@@ -192,8 +192,8 @@ class RunTest(unittest.TestCase):
 
   JOB = "#!/bin/bash\n#SBATCH --nodes=1\n{env}\n{launcher} {prefix}/bin/demo --n {n}\n"
 
-  def add(self, name, end="", more="", job=JOB):
-    self.sb.add_study(name, STUDY.format(name=name, more=more, end=end), job)
+  def add(self, name, end="", more="", job=JOB, n="[1, 2]"):
+    self.sb.add_study(name, STUDY.format(name=name, more=more, end=end).replace("n = [1, 2]", f"n = {n}"), job)
     return self.y.study(name)
 
   def outdated(self, name, rid):
@@ -264,6 +264,29 @@ class RunTest(unittest.TestCase):
     self.assertRegex(warn("o4")[0], "ends in exec")
     self.add("o4", job=self.JOB.replace("{launcher}", "exec"))
     self.assertEqual(warn("o4"), [])
+
+  def test_warning_of_a_run_of_before_under_way(self):
+    """It writes the file a new run would write: said; not one that ended, one that counts (no new run of it), of another
+    value, or where the path is each run's own."""
+    late = lambda: [w for w in self.y.study_plan("o7")["warnings"] if "still under way" in w]  # noqa: E731
+    later = self.JOB + "echo later\n"
+    self.add("o7", self.OUT)
+    rid = self.sb.add_run(self.y, "o7", "n=1", "running")
+    self.assertEqual(late(), [])
+    self.add("o7", self.OUT, job=later)
+    self.assertEqual(late(), [f"output file $SCRATCH/out_{{n}}.json: run {rid} on local%default (n=1) is still under way and does not count: it may write the same file "
+                              "as the new run of n=1: one may take the other's. Let it end, or cancel it, before Run…"])
+    self.y.x("UPDATE runs SET dont_count=1 WHERE id=?", (rid,))
+    self.assertEqual(len(late()), 1)
+    for p in ("$S/{n}_$SLURM_JOB_ID", "{point_dir}/a"):
+      self.add("o7", f'[[output]]\npath = "{p}"', job=later)
+      self.assertEqual(late(), [], p)
+    self.add("o7", self.OUT, n="[2, 3]", job=later)  # (its point no longer in the study)
+    self.assertEqual(late(), [])
+    self.add("o7", '[[output]]\npath = "$S/a.json"', n="[2]", job=later)
+    self.assertRegex(late()[0], r"\(n=1\) is still .* new run of n=2:")
+    self.y.x("UPDATE runs SET state='completed' WHERE id=?", (rid,))
+    self.assertEqual(late(), [])
 
   def test_only_the_studys_values_in_it(self):
     with self.assertRaisesRegex(ValueError, "unknown placeholder {nosuch}"):

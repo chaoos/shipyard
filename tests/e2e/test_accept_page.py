@@ -102,7 +102,30 @@ class AcceptPageTest(PageTest):
     expect(pg.locator("#run-view td.rc .badge.s-stale")).to_have_count(2)
     self.assertEqual([x["undo"] for x in sent], [False, True])
 
-  def test_c_changed_meanwhile(self):
+  def test_c_one_that_failed(self):
+    """Not offered, where it changes nothing: not in its view, nor of those shown; what changed is. Where its files still are, when
+    they could not be moved."""
+    one, two, three = self.ran("ad")
+    y = self.sb.yard()
+    try:
+      y.x("UPDATE runs SET state='failed' WHERE id=?", (two,))
+      root = y.study(self.name).path.parent
+      (root / "real/r1").mkdir(parents=True)
+      y.x("INSERT INTO moves (run, old_run, old_study, old_rep, src, dest, done) VALUES (?, ?, ?, 1, 'real/r1', '', 0)", (two, two, self.name))
+    finally:
+      y.db.close()
+    pg = self.page(f"/run/{two}")
+    view, dlg = pg.locator("#run-detail"), pg.locator("#old-dlg")
+    expect(view.locator(".runnow").first).to_contain_text("outdated")
+    expect(view.get_by_role("button", name="Accept as current…")).to_have_count(0)
+    expect(view.locator(".runnow", has_text="still where they were before")).to_contain_text("real/r1")
+    expect(pg.locator(".batchbar [data-accept]")).to_have_attribute("data-accept", re.compile(f"^({one},{three}|{three},{one})$"))
+    view.locator("a[data-outdated]").click()
+    expect(dlg.locator(".da")).to_contain_text("+echo now")
+    expect(dlg.locator(".oldact")).to_have_text("It did not complete: it does not count either way.")
+    expect(dlg.locator("[data-go]")).to_have_count(0)
+
+  def test_d_changed_meanwhile(self):
     """The study changed after what changed was shown: not accepted, shown as it is now."""
     _, two, _ = self.ran("ac")
     pg = self.page()

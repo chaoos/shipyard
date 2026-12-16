@@ -88,6 +88,17 @@ class AcceptTest(Case):
     self.assertEqual(self.accept(gone, wait, off), {"runs": [off], "count": 0, "changed": [], "unknown": []})
     self.assertEqual([x[:2] for x in self.now(gone, wait, off)], [("not in the study", False), (None, True), ("accepted", False)])
 
+  def test_not_completed(self):
+    """One that failed or was cancelled: it does not count either way: not offered, said how many; one under way is."""
+    self.study("repeats = 5")
+    bad, gone, run, ok = (self.run_(state=st, queued=i) for i, st in enumerate(("failed", "cancelled", "running", "completed")))
+    self.study("repeats = 5", script=ONE)
+    self.assertEqual([x[0] for x in self.now(bad, gone, run, ok)], ["outdated"] * 4)
+    got = self.y.changes_of(self.name)
+    self.assertEqual((sorted(r["id"] for g in got["groups"] for r in g["runs"]), got["failed"], got["other"]), ([run, ok], 2, 2))
+    self.assertEqual([bool(self.y.outdated_detail(i)["change"]) for i in (bad, gone, run, ok)], [False, False, True, True])
+    self.assertEqual(self.accept(bad, gone, run, ok), {"runs": [run, ok], "count": 2, "changed": [], "unknown": []})
+
   def test_files_missing(self):
     """Also accepted: its files missing said, it counts."""
     self.study()

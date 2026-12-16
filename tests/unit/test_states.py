@@ -95,6 +95,21 @@ class StatesTest(Case):
     with self.assertRaisesRegex(ValueError, "no point n=7"):
       self.y.dont_count(self.name, [[a, "n=7"]])
 
+  def test_files_not_moved(self):
+    """Files of a run of before not in its place yet, or a further copy of them that is not the same: where they are."""
+    self.study(tail='[[output]]\npath = "a.json"')
+    a, b, c, d = (self.run_(queued=k) for k in range(4))
+    self.local(c, **{"a.json": "{}", "stdout": ""})
+    root = self.y.study(self.name).path.parent
+    for i, done, there in ((a, 0, True), (b, 2, True), (c, 2, True), (d, 0, False)):
+      self.y.x("INSERT INTO moves (run, old_run, old_study, old_rep, src, dest, done) VALUES (?, ?, ?, 1, ?, '', ?)", (i, i, self.name, f"real/r{i}", done))
+      if there:
+        (root / f"real/r{i}").mkdir(parents=True)
+    e = self.states()
+    self.assertEqual([e[i]["stay"] for i in (a, b, c, d)], [[str(root / f"real/r{a}")], [str(root / f"real/r{b}")], [], []])  # (c: it has them all)
+    at = {r["run"]["id"]: r["run"].get("stay") for r in self.y.study_plan(self.name)["runs"] if r["run"]}
+    self.assertEqual((at[a], at[c]), ([str(root / f"real/r{a}")], None))
+
   def test_a_batch_that_does_not_count(self):
     self.study("repeats = 5")
     a, b = self.run_(batch=self.batch("try", 0)), self.run_(queued=2, batch=self.batch("try"))

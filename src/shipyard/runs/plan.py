@@ -312,6 +312,8 @@ class Planning:
         seen.add(x["pattern"])
         warnings.append(f"{x['name']} {x['why']}")
     warnings += s.profile_warnings([dict(r, rep=r["ran_rep"]) for r in out_runs], {m["target"]: m["launcher"] for m in self.machines_run(s)}) + s.output_warnings(plan)
+    old = [x for x in [*runs, *gone_rows] if x["row"] and x["row"]["state"] in UNDER_WAY and not x["run"]["counts"]]
+    warnings += s.late_output_warnings([r for r in runs if not r["row"]], [x["row"] for x in old])
     for j in s.all_jobs():
       for u in s.units:
         sv = j.unit_view(u)
@@ -391,7 +393,7 @@ class Planning:
             "day": time.strftime("%Y-%m-%d", time.localtime(at)) if (at := row["queued"] or row["submitted"] or row["finished"]) else None,  # (as at in the results)
             "fetched": self.fetched_said(row), "fetchable": fetchable(e["missing"]),
             "outdated": e["why"] if not e["gone"] else [], "accepted": e["accepted"], "subs_gone": e["subs_gone"],
-            **({"lacks": e["lacks"]} if e["lacks"] else {}), **({"short": True} if e["short"] else {})}
+            **({"lacks": e["lacks"]} if e["lacks"] else {}), **({"short": True} if e["short"] else {}), **({"stay": e["stay"]} if e["stay"] else {})}
 
   def render_params(self, s: Study, inst) -> str:
     commit = split_instance(inst or "")[2]

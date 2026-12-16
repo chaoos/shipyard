@@ -1047,7 +1047,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
 - **Accept as current…** (an outdated run's, those of a Try or Run, or of the points chosen; `shipyard study accept NAME
   --run ID | --batch N`): for a change that does not matter (a comment, an `echo`). It shows what changed, the runs with
   the same change together; once accepted they count, and say *accepted*. Another change makes them outdated again. *Undo*
-  (`--undo`) takes it back.
+  (`--undo`) takes it back. Not for runs that did not complete (failed, cancelled …): they do not count either way.
 - **A file forgotten?** Add it under *Output*: the runs that completed say *files missing* and why (not asked for when it
   ran, not written …), and **Fetch** (a run's, a Try's or Run's, of the points chosen; `shipyard study fetch NAME [--batch N]
   [--run ID] [--point P] [--on M]`) copies it from their directories on the machines and takes their values

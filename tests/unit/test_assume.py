@@ -182,7 +182,7 @@ class AssumeTest(Case):
     self.assertEqual([(e[i]["run"]["point"]["slug"], e[i]["current"], e[i]["why"][0], e[i]["counts"], e[i]["lacks"]) for i in (a, b)],
                      [(p, "outdated", "the study now varies q too", False, {"q": None}) for p in ("n=1", "n=2")])
     self.assertEqual(self.y.accept(self.name, [a])["runs"], [])
-    self.assertEqual(self.y.changes_of(self.name), {"groups": [], "other": 2, "short": 2})
+    self.assertEqual(self.y.changes_of(self.name), {"groups": [], "other": 2, "short": 2, "failed": 0})
     self.assertIn("2 runs lack a value", self.sb.cli("study", "accept", self.name, "--run", a, "--run", b).stdout)
     self.assertEqual(self.y.assume(self.name, {"q": 1}, [a])["runs"], 1)
     e = self.states()[a]

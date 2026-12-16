@@ -257,17 +257,11 @@ class StudyChecks:
     directory when its job script ends: runs on a machine that write the same file; a job script whose end is exec.
     runs: of the plan (runs_of)."""
     there, out = [o["there"] for o in self.outputs if "there" in o], []
-    scripts = list(dict.fromkeys(j.unit_view(u).script_text for j in self.all_jobs() for u in self.units)) if there else []
-    for path in there:
-      at = set_vars(path, scripts)  # (as the job script has it: OUT="$SCRATCH/{n}", $OUT/a.json)
-      names = set().union(*(ph_names(m[0]) for m in ANY_PH.finditer(at)))
-      if RUNS_OWN.search(at) or names - {"repeat", "point", "study", "study_dir", "target", *self.value_names()}:  # (the run's own, or not known before)
-        continue
+    for path, names in self.outputs_shared():
       same = {}
       for r in runs:
-        for vals in {json.dumps({**{k: x["values"].get(k) for k in sorted(names)}, "point": x["slug"] if "point" in names else None}, sort_keys=True, default=str)
-                     for x in r["point"].get("subs") or [r["point"]]}:
-          same.setdefault((r["target"], vals, r["rep"] if "repeat" in names else None), []).append(r)
+        for k in self.output_keys(names, r["target"], r["point"].get("subs") or [r["point"]], r["rep"]):
+          same.setdefault(k, []).append(r)
       most = max(same.values(), key=len, default=[])
       if len(most) > 1:
         slugs = list(dict.fromkeys(r["point"]["slug"] for r in most))
@@ -280,6 +274,44 @@ class StudyChecks:
           out.append(j.unit_view(u).job_said(f"the job script ends in exec: nothing runs after it, so {', '.join(there)} "
                                 f"{'is' if len(there) == 1 else 'are'} not copied into the run's directory: leave the exec out", True))
     return list(dict.fromkeys(out))
+
+  def outputs_shared(self) -> list[tuple[str, set]]:
+    """The output files written elsewhere whose path may be the same for several runs, with the names in it ({n},
+    {repeat}); not those of the run's own ($SLURM_JOB_ID, {run_dir}), or whose names are not known before it runs."""
+    there, out = [o["there"] for o in self.outputs if "there" in o], []
+    scripts = list(dict.fromkeys(j.unit_view(u).script_text for j in self.all_jobs() for u in self.units)) if there else []
+    for path in there:
+      at = set_vars(path, scripts)  # (as the job script has it: OUT="$SCRATCH/{n}", $OUT/a.json)
+      names = set().union(*(ph_names(m[0]) for m in ANY_PH.finditer(at)))
+      if not RUNS_OWN.search(at) and not names - {"repeat", "point", "study", "study_dir", "target", *self.value_names()}:
+        out.append((path, names))
+    return out
+
+  @staticmethod
+  def output_keys(names: set, target, points, rep) -> set[tuple]:
+    """What tells the files apart that a run (of points: each {slug, values}) writes at a path with these names in it."""
+    return {(target, json.dumps({**{k: x["values"].get(k) for k in sorted(names)}, "point": x["slug"] if "point" in names else None}, sort_keys=True, default=str),
+             rep if "repeat" in names else None) for x in points}
+
+  def late_output_warnings(self, new: list[dict], old: list) -> list[str]:
+    """The output files written elsewhere that runs of before still under way (old: rows) may write too, as the study names
+    them now: of those Run would submit (new: of the plan) one would take the other's."""
+    out = []
+    for path, names in self.outputs_shared() if new and old else []:
+      keys, by = {}, []
+      for r in new:
+        for k in self.output_keys(names, r["target"], r["point"].get("subs") or [r["point"]], r["rep"]):
+          keys.setdefault(k, r["point"]["slug"])
+      for r in old:
+        own = json.loads(r["points"] or "null") or [{"slug": r["slug"], "values": {**json.loads(r["computed"] or "{}"), **json.loads(r["point"] or "{}")}}]
+        if hit := next((keys[k] for k in sorted(self.output_keys(names, r["target"], own, r["rep"]), key=str) if k in keys), None):
+          by.append((r, hit))
+      if by:
+        r, slug = by[0]
+        out.append(f"output file {path}: run {r['id']} on {r['target']} ({r['slug']}{f', and {len(by) - 1} more' if len(by) > 1 else ''}) is still under way and "
+                   f"does not count: it may write the same file as the new run of {slug}: one may take the other's. "
+                   "Let it end, or cancel it, before Run…")
+    return out
 
   def profiled(self, rep) -> bool:
     """Whether the run of this repeat (1, 2, …) is profiled."""

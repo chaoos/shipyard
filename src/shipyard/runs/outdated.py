@@ -14,6 +14,7 @@ from ..params import recipe_id, split_instance
 from ..render import build_paths
 from ..studies import split_multi
 from .helpers import code_of, FP_PARTS, files_fp, own_files, run_norm, run_fp, run_texts, udiff, recipe_lines
+from .states import to_accept
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -276,7 +277,7 @@ class Outdated:
   def outdated_detail(self, run_id) -> dict:
     """Why a run is outdated, and of each reason what changed (run_outdated's detail): {run {id, target, slug, rep,
     submitted, settings: the study's version it was made from (history_ref)}, items, current, change: what differs as a hash, to
-    accept it (run_change; None: it cannot be, or it is not known which point it is of), accepted: when this change was accepted (None: it was not)}."""
+    accept it (run_change; None: it cannot be: to_accept), accepted: when this change was accepted (None: it was not)}."""
     row = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),), f"No run {run_id}")
     s = self.study(row["study"])
     states = self.run_states(s)  # (of all: its place among them)
@@ -292,4 +293,4 @@ class Outdated:
     return {"run": {"id": row["id"], "target": row["target"], "slug": row["slug"], "rep": e["rep"], "state": row["state"],
                     "submitted": row["submitted"], "variant": row["variant"], "settings": self.history_ref(row.get("settings"))},
             "items": items, "current": e["current"], "accepted": e["accepted"] and e["accepted"]["at"],
-            "change": self.run_change(s, row, e["instance"], e["point"]) if e["current"] == "outdated" and not e["short"] else None}
+            "change": self.run_change(s, row, e["instance"], e["point"]) if to_accept(row, e) else None}

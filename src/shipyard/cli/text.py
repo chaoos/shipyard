@@ -102,7 +102,7 @@ def label(titles, kind, id, suffix="") -> str:
 NAMES = r"[^\s,]+(?:, (?!line \d|or )[^\s,]+)*"
 MSG_NAMES = re.compile(rf"(?P<job>\b[Jj]ob script|\btasks per run\*?)(?: for (?:(?P<none>no machine)|(?P<for>{NAMES})))?"
                        r"(?: of (?:(?P<group>run group \d+) \((?P<builds>[^)]*)\)|(?P<code>(?!run group \d)[^\s,:;()]+)))?"
-                       r"|(?P<at>\bthe (?:launch command|rank wrapper|run env|sbatch option --.+?) on |\b\d+ runs on )(?P<on>\S+)"
+                       r"|(?P<at>\bthe (?:launch command|rank wrapper|run env|sbatch option --.+?) on |\b(?:\d+ runs|run \d+) on )(?P<on>\S+)"
                        rf"|(?P<not>: not on )(?P<noslurm>{NAMES})(?= \(no Slurm\))"
                        r"|(?P<tasks>\bruns have several tasks \()(?P<each>[^)]*)|^(?P<point>\S+)(?= \S+: )")
 

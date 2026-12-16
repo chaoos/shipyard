@@ -13,7 +13,7 @@ from ..logs import fingerprint_diff, fingerprint_lines
 from ..params import recipe_id, split_instance
 from ..studies import split_multi
 from .helpers import FP_PARTS, code_of
-from .states import run_order
+from .states import run_order, to_accept
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -110,16 +110,16 @@ class Accepting:
     return sorted((r for r in rows if batch is None or r["batch"] == int(batch)), key=run_order)
 
   def changes_of(self, name, runs=None, batch=None, accepted=False) -> dict:
-    """What changed since the outdated ones of these runs ran (accept_rows; accepted: those whose change was accepted),
+    """What changed since the outdated ones of these runs ran (accept_rows, to_accept; accepted: those whose change was accepted),
     the runs of the same change together, the most first: {groups: [{runs: [{id, target, slug, rep, state, batch,
     change: to accept it (None: it cannot be)}], items: what changed (outdated_detail's), of the newest of them, of: its
     id, sure: the others are known to have the same (their files were kept)}], other: how many runs are neither, short: of
-    them those that lack a value put in one run since (run_states)}."""
+    them those that lack a value put in one run since (run_states), failed: the outdated ones that did not complete}."""
     s = self.study(name)
     rows, states, groups, n = self.accept_rows(s, runs, batch), self.run_states(s), {}, 0
     for r in reversed(rows):
       e = states[r["id"]]
-      if not (e["accepted"] if accepted else e["current"] == "outdated" and not e["short"]):
+      if not (e["accepted"] if accepted else to_accept(r, e)):
         n += 1
         continue
       items = []
@@ -136,7 +136,8 @@ class Accepting:
         g["items"] = []
         self.run_outdated(s, r, states[r["id"]]["instance"], states[r["id"]]["point"], detail=g["items"])
       out.append({**g, "of": r["id"], "sure": sure or len(g["runs"]) == 1})
-    return {"groups": out, "other": n, "short": short}
+    return {"groups": out, "other": n, "short": short,
+            "failed": sum(e["current"] == "outdated" and not e["short"] and not to_accept(r, e) for r in rows for e in [states[r["id"]]])}
 
   def accept(self, name, runs=None, batch=None, undo=False, changes=None) -> dict:
     """The change since they ran accepted for the outdated ones of these runs (accept_rows), or (undo) not any more: at
@@ -158,7 +159,7 @@ class Accepting:
             self.x("DELETE FROM accepted WHERE run=? AND at=?", (r["id"], e["accepted"]["at"]))
             out["runs"].append(r["id"])
           continue
-        if e["current"] != "outdated" or e["short"]:  # (short: nor known which point it is of)
+        if not to_accept(r, e):
           continue
         change = self.run_change(s, r, e["instance"], e["point"])
         if not change:

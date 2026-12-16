@@ -21,6 +21,12 @@ def run_order(r) -> tuple:
   return (r["queued"] or 0, r["id"])
 
 
+def to_accept(r, e) -> bool:
+  """Whether the change since a run (its row, run_states: e) ran can be accepted: not of one of which it is not known which
+  point it is of (short), nor of one that ended without completing: it does not count either way."""
+  return e["current"] == "outdated" and not e["short"] and r["state"] in (*UNDER_WAY, "completed")
+
+
 def key_values(key) -> tuple[dict, str]:
   """(the values of a point's key, what comes after them in it)."""
   try:
@@ -75,6 +81,7 @@ class States:
       submitting, its build failed); gone: why its point is not the study's now,
     accepted: {at, why: [what changed]} of one whose change was accepted (also with files missing), else None,
     missing: the files it lacks (missing_files), of a completed one, whatever it is else,
+    stay: where files of it still are that runs/migrate.py did not move to its place (files_stay),
     points: {name of its point, or of each it has: {key: the study's point now (None), counts: it is one of the
       study's repeats, off: it is not to count (dont_count), use: it is in the results, rep: its place
       among those that count (None: it does not), warm}},
@@ -86,11 +93,12 @@ class States:
       rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     points, out, accepted = Points(s, runs), {}, self.accepted_changes(s.name)
     aside = {b["id"]: f"of a {b['kind'].capitalize()} that is not to count" for b in self.q("SELECT id, kind FROM batches WHERE study=? AND counts=0", (s.name,))}
+    stay = self.files_stay(s)
     places = defaultdict(list)  # ((target, point): the runs that count, in their order)
     for r in sorted(rows, key=run_order):
       e = out[r["id"]] = self.run_state(s, r, points, runs, accepted.get(r["id"]))
       no = json.loads(str(r["dont_count"])) if r["dont_count"] else None
-      e["aside"] = aside.get(r["batch"])
+      e["aside"], e["stay"] = aside.get(r["batch"]), [x["at"] for x in stay.get(r["id"], []) if not x["copy"] or e["missing"]]
       for slug, x in e["points"].items():
         mine = x["key"] is not None
         off = no == 1 or isinstance(no, list) and slug in no
@@ -151,6 +159,15 @@ class States:
     if e["why"]:
       return {**e, "current": "outdated"}
     return {**e, "current": "files missing" if e["missing"] else "accepted" if e["accepted"] else "yes"}
+
+  def files_stay(self, s: Study) -> dict[int, list[dict]]:
+    """The files of runs of before that are still where they were (runs/migrate.py): {run: [{at: the directory, copy: a
+    further copy of them, not the same; else they could not be moved}]}."""
+    out = defaultdict(list)
+    for m in self.q("SELECT run, src, done FROM moves WHERE done!=1 AND run IN (SELECT id FROM runs WHERE study=?) ORDER BY id", (s.name,)):
+      if (at := s.path.parent / m["src"]).is_dir():
+        out[m["run"]].append({"at": str(at), "copy": m["done"] == 2})
+    return out
 
   @staticmethod
   def row_now(r, e) -> dict:

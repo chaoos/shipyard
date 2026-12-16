@@ -337,8 +337,10 @@ def cmd_study_accept(y: Yard, args):
   n = sum(len(g["runs"]) for g in got["groups"])
   if got["short"] and not args.undo:
     print(f"{got['short']} run{'s lack' if got['short'] > 1 else ' lacks'} a value the study puts in one run since: give it first (study assume {args.study})")
+  if got["failed"] and not args.undo:
+    print(f"{got['failed']} outdated run{'s' if got['failed'] > 1 else ''} did not complete: {'they do' if got['failed'] > 1 else 'it does'} not count either way")
   if not n:
-    print("None of them is accepted as current." if args.undo else "None of them is outdated: nothing to accept." if not got["short"] else "Nothing to accept.")
+    print("None of them is accepted as current." if args.undo else "Nothing to accept." if got["short"] or got["failed"] else "None of them is outdated: nothing to accept.")
     return 0
   for g in got["groups"]:
     print(", ".join(f"#{r['id']} {label(titles, 'targets', r['target'])} {r['slug']}" for r in g["runs"]))

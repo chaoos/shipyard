@@ -94,6 +94,7 @@ class NamesTest(unittest.TestCase):
     ("SLURM_PROCID: not on 3, 4 (no Slurm), so", "SLURM_PROCID: not on Daint GPU, Alps (no Slurm), so", "SLURM_PROCID: not on Daint GPU [3], Alps [4] (no Slurm), so"),
     ("and runs have several tasks (3: 4, 4%x: 8): the", "and runs have several tasks (Daint GPU: 4, Alps%x: 8): the", "and runs have several tasks (Daint GPU [3]: 4, Alps%x [4%x]: 8): the"),
     ("output file a: 2 runs on 3 write the same file", "output file a: 2 runs on Daint GPU write the same file", "output file a: 2 runs on Daint GPU [3] write the same file"),
+    ("output file a: run 3 on 3 (n=1) is", "output file a: run 3 on Daint GPU (n=1) is", "output file a: run 3 on Daint GPU [3] (n=1) is"),
     ("the job script, line 3: x 7 on 3 for 4", None, None), ("the job script loads no environment", None, None), ("n: 7 values", None, None),
   ]
 
@@ -108,7 +109,6 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(said(titles, msg), line or msg)
         self.assertEqual(said({}, msg), msg)
     self.assertEqual(run_js("lib/names.js", "[m.msgT(undefined), m.msgT(null)]"), ["", ""])
-
 
   def test_build_messages_by_title(self):
     """The machine, the code and the builds a build's error names: by title (the environment, the variant as they are); a
@@ -134,6 +134,7 @@ class NamesTest(unittest.TestCase):
     """Its first line with text, without its marks or a list's dot (' · · ' in a list otherwise)."""
     got = run_js("lib/util.js", """['- **CPU:** 2× EPYC\\n- x', '\\n\\n* a', '| | |\\n|---|---|\\n| a | b |', '# T · x', '- \\n- b', '', null].map(m.mdLine)""")
     self.assertEqual(got, ["CPU: 2× EPYC", "a", "a · b", "T · x", "b", "", ""])
+
 
 class FilterTest(unittest.TestCase):
   def setUp(self):

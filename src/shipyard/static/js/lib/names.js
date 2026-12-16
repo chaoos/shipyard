@@ -29,7 +29,7 @@ export const targetHtml = t => { const i = (t || '').indexOf('%'); return i < 0 
 const NAMES = '[^\\s,]+(?:, (?!line \\d|or )[^\\s,]+)*';
 export const JOB_FOR = ` for (no machine|${NAMES})`, JOB_OF = ' of (?:(run group \\d+) \\(([^)]*)\\)|((?!run group \\d)[^\\s,:;()]+))';
 const MSG_NAMES = new RegExp(`(\\b[Jj]ob script|\\btasks per run\\*?)(?:${JOB_FOR})?(?:${JOB_OF})?`
-  + '|(\\bthe (?:launch command|rank wrapper|run env|sbatch option --.+?) on |\\b\\d+ runs on )(\\S+)'
+  + '|(\\bthe (?:launch command|rank wrapper|run env|sbatch option --.+?) on |\\b(?:\\d+ runs|run \\d+) on )(\\S+)'
   + `|(: not on )(${NAMES})(?= \\(no Slurm\\))|(\\bruns have several tasks \\()([^)]*)|^(\\S+)(?= \\S+: )`, 'g');
 const namesT = s => s === 'no machine' ? s : s.replace(/[^\s,]+?(?=[:;.)]*(?:[\s,]|$))/g, tT);
 // that message with their titles
