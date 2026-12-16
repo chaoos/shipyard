@@ -165,13 +165,28 @@ export const BAD_STATES = ['failed', 'cancelled', 'lost', 'skipped'];
 const noUpdate = c => c.stages && c.stages.update;  // (why it cannot be updated: its render failed)
 const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you last looked (click)` : '';
 
-function cellHtml(c, dim) {
+// what the configuration says of a cell (tip: in full, and what to do); those every cell of a code's variant has alike
+// are said once, at its row (or column), a short mark in its cells
+function cellNotes(c) {
+  const bt = c.build_type, out = [];
+  if (c.error) out.push({key: 'error', text: c.error, tip: c.error});
+  if (bt && bt.unused) { const text = `build_type ${bt.set} not used by any command`; out.push({key: 'build_type', text, tip: text + ': add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command'}); }
+  if (c.missing && c.missing.length) { const text = 'not set: ' + c.missing.join(', '); out.push({key: 'missing', text, tip: text + ' (requires_env: the environment there does not set them)'}); }
+  return out;
+}
+function sharedNotes(row) {
+  const cs = Object.values(row.cells).map(cellNotes);
+  return cs.length < 2 ? [] : cs[0].filter(n => cs.every(ns => ns.some(x => x.key === n.key && x.text === n.text)));
+}
+const notesTip = ns => esc(ns.map(n => n.tip).join('\n'));
+
+function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
   const key = `${c.code}@${c.machine}:${c.variant}`;
   const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
   const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
   if (mv.compact) {
-    const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${agoTip(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${c.error ? ' · ' + c.error : ''}`;
+    const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${agoTip(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${cellNotes(c).map(n => ' · ' + n.text).join('')}`;
     return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
   }
   return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
@@ -182,10 +197,9 @@ function cellHtml(c, dim) {
     ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${agoT(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
     ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
     ${c.reasons.length ? `<div class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</div>` : ''}
-    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
-    ${c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
-    ${c.build_type && c.build_type.unused ? `<div class="cellerr" title="add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command">build_type ${esc(c.build_type.set)} not used by any command</div>` : ''}
-    ${c.missing && c.missing.length ? `<div class="cellerr" title="requires_env: the environment there does not set them">not set: ${c.missing.map(esc).join(', ')}</div>` : ''}</td>`;
+    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr" title="${esc(c.last.error || c.last.state)}">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
+    ${cellNotes(c).filter(n => !shared.some(x => x.key === n.key)).map(n => `<div class="cellerr" title="${notesTip([n])}">${esc(n.text)}</div>`).join('')}
+    ${shared.length ? `<div class="cellerr" title="${notesTip(shared)}">⚠ config</div>` : ''}</td>`;
 }
 // a collapsed group's cell: a dot per cell (the shown ones), the worst state, and an Update of its stale ones
 function groupCellHtml(cs, expand) {
@@ -246,14 +260,17 @@ export function renderMatrix({poll = false} = {}) {
   // row or column, or folded; a study build's variant: none)
   const sl = app.sel, selLeaf = l => !!sl && (l.row ? l.row.code === sl.code && l.variant === sl.variant : l.m.name === sl.machine);
   const selIn = g => (!sub(g) || folded(g)) && g.vis.some(selLeaf);
+  // (a folded group's cells show no notes: its row neither; compact: in the squares' tooltips)
+  const shared = new Map(codes.flatMap(g => g.leaves.map(l => [l.key, sharedNotes(l.row)])));
+  const rowErr = (g, l) => mv.compact || folded(g) ? '' : shared.get(l.key).map(n => `<div class="cellerr rowerr" title="${notesTip([n])}">${esc(n.text)}</div>`).join('');
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
     ? `<a class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}`;
+    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}${sub(g) ? '' : rowErr(g, g.leaves[0])}`;
   const lHead = (g, l) => g.kind === 'machine'
     ? `<a class="focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>`;
+    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>${rowErr(g, l)}`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
@@ -283,7 +300,7 @@ export function renderMatrix({poll = false} = {}) {
     if (g.kind === 'code') {
       const r = l.row, any = Object.values(r.cells)[0], loc = any ? any.local : null;
       return (loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '')
-        + `<div class="rbs">${remoteBadges(r.remote, false, r.code)}</div>`;
+        + `<div class="rbs">${remoteBadges(r.remote, false, r.code)}</div>${rowErr(g, l)}`;
     }
     return `<div>${facts(l.key, l.m)}</div>`;
   }
@@ -298,7 +315,7 @@ export function renderMatrix({poll = false} = {}) {
         const rl = l ? [l] : g.vis, collapsedHere = !l || col.leaves.length > 1;
         if (collapsedHere) { h += groupCellHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`); continue; }
         const c = get(l, col.leaves[0]);
-        h += c ? cellHtml(c, filtering && !pass(c)) : '<td class="na">—</td>';
+        h += c ? cellHtml(c, filtering && !pass(c), shared.get(`${c.code}:${c.variant}`)) : '<td class="na">—</td>';
       }
       h += '</tr>';
     }

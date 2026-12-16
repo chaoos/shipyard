@@ -320,7 +320,7 @@ export function renderDetail({poll = false} = {}) {
         ${(mc => mc && lastDone(mc) ? `<button data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}
         ${closeBtn('data-do="close"', 'Close', '', 'Close (Esc)')}</span></div>
     ${gone ? `<div class="banner err">${esc(gone)}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
-      : c && c.error ? `<div class="cellerr">${esc(c.error)}</div>` : ''}
+      : c && c.error ? `<div class="banner err">${esc(c.error)} (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</div>` : ''}
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${gone ? '' : remoteDetail(d.remote)}
     ${active.length ? `<div class="queue">jobs: ${active.slice().sort((x, y) => x.id - y.id).map(x => `<span class="kind">${kindOf(x)}</span> ${x.id} (${esc(x.state)})`).join(' → ')}</div>` : ''}

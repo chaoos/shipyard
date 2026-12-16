@@ -131,6 +131,9 @@ th.sort-desc::after { content: ' ▼'; }
 #matrix td.code.leaf .variant { color: var(--fg); }
 #matrix td.code.leaf .meta { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 #matrix th.c2 { width: auto; }
+/* an error of the configuration, two lines of it (in full in its title; a variant's: once, at its row) */
+#matrix td.cell .cellerr, #matrix .rowerr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+#matrix .rowerr { font-weight: 400; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
 #matrix tr.gin > td:not(.grp) { border-bottom-style: dashed; }
 /* scrolled (in its own box: down and sideways), the header rows stay on top and the code and variant columns on the
    left (each with a background; their borders as shadows, which stay with them) */

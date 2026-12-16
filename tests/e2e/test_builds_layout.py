@@ -1,6 +1,6 @@
 """The Builds matrix's layout on a wide configuration: the box fits the first screen (its sideways scrollbar in sight),
 a cell opened (the URL, #/build/ID, Recent, a click) brought into the box's and the window's sight, its row and column
-marked, and a reveal done once."""
+marked, and a reveal done once; an error of the configuration every cell of a row has, said once at the row."""
 
 import re
 import unittest
@@ -11,6 +11,8 @@ from shipyard.common import ACTIVE
 SEL = re.compile(r"\bsel\b")
 M09 = 'td.cell[data-code="demo"][data-machine="m09%default"]'
 M01 = 'td.cell[data-code="demo"][data-machine="m01%default"]'
+
+ERR = "codes.demo: a long error of its configuration, the same on every machine: " + "what is wrong and how to put it right, " * 4 + "at last"
 
 # the selected cell in the matrix box's sight (right of the sticky code column, within the box), the detail's top in
 # the window's, below the sticky header
@@ -166,6 +168,68 @@ class WideMatrixTest(PageTest):
     self.assertGreater(pg.evaluate("document.querySelector('.mwrap').scrollLeft"), 0)
     self.assertGreater(pg.evaluate("scrollY"), 0)
     self.assertMarked(pg)
+
+  def open_with(self, change, hash_=""):
+    """The page, each cell of demo in /api/state changed (change(cell)) before it gets there."""
+    def state(r):
+      a = r.fetch()
+      s = a.json()
+      for row in s.get("rows", []):
+        for c in row["cells"].values():
+          change(c)
+      r.fulfill(response=a, json=s)
+    return self.open(hash_, setup=lambda p: p.route("**/api/state*", state))
+
+  def test_shared_error_once(self):
+    """An error every cell of a row has: in full once, at the row (two lines, its title in full), '⚠ config' in its
+    cells with it in their titles; codes as columns: at its column; compact: in the squares' titles only."""
+    pg = self.open_with(lambda c: c.update(error=ERR))
+    expect(pg.locator(M01)).to_have_count(1)
+    where = "e => [...document.querySelectorAll(e)].filter(x => !x.children.length && x.textContent.includes('codes.demo: a long')).length"
+    row = pg.locator("#matrix td.code .rowerr")
+    expect(row).to_have_text(ERR)
+    expect(row).to_have_attribute("title", ERR)
+    self.assertEqual(pg.evaluate(where, "#matrix *"), 1)
+    self.assertEqual(row.evaluate("e => getComputedStyle(e).webkitLineClamp"), "2")
+    self.assertTrue(row.evaluate("e => e.scrollHeight > e.clientHeight"))  # (cut, really)
+    cells = pg.locator("#matrix td.cell")
+    expect(cells).to_have_count(14)
+    expect(pg.locator("#matrix td.cell .cellerr")).to_have_text(["⚠ config"] * 14)
+    self.assertEqual(pg.evaluate("e => [...document.querySelectorAll(e)].filter(x => x.title === " + repr(ERR) + ").length", "#matrix td.cell .cellerr"), 14)
+    pg.locator('[data-mrows="machine"]').click()
+    expect(pg.locator("#matrix thead .rowerr")).to_have_text(ERR)
+    self.assertEqual(pg.evaluate(where, "#matrix *"), 1)
+    expect(pg.locator(M01 + " .cellerr")).to_have_text("⚠ config")
+    pg.locator('[data-mcompact="1"]').click()
+    expect(pg.locator(M01 + " .sq")).to_have_count(1)
+    expect(pg.locator("#matrix .cellerr")).to_have_count(0)
+    expect(pg.locator(M01)).to_have_attribute("title", re.compile(re.escape(ERR)))
+
+  def test_unshared_error_stays_in_cell(self):
+    """An error of one cell: there, in full, nothing at the row; another in each cell (variables not set): in each."""
+    def change(c):
+      if c["machine"] == "m01%default":
+        c["error"] = ERR
+      c["missing"] = ["ROOT_" + c["machine"][:3].upper()]
+    pg = self.open_with(change)
+    err = pg.locator(M01 + " .cellerr")
+    expect(err).to_have_text([ERR, "not set: ROOT_M01"])
+    expect(err.first).to_have_attribute("title", ERR)
+    expect(pg.locator(M09 + " .cellerr")).to_have_text(["not set: ROOT_M09"])
+    expect(pg.locator("#matrix .rowerr")).to_have_count(0)
+
+  def test_error_in_detail(self):
+    """The cell opened: its error in a banner, with a link to the code."""
+    def cell(r):
+      a = r.fetch()
+      d = a.json()
+      d["cell"]["error"] = ERR
+      r.fulfill(response=a, json=d)
+    pg = self.open("#demo@m01%25default", setup=lambda p: p.route("**/api/cell?*", cell))
+    b = pg.locator("#detail .banner.err")
+    expect(b).to_contain_text(ERR)
+    expect(b.locator("a")).to_have_attribute("href", "#/config/codes/demo")
+
 
 if __name__ == "__main__":
   unittest.main()

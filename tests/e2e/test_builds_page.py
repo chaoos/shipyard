@@ -938,7 +938,7 @@ class RenderErrorTest(PageTest):
     expect(btn).to_have_attribute("title", c["error"])
     cell(pg, "hides").locator(".badge").click()
     d = pg.locator("#detail .detail")
-    expect(d.locator(".cellerr").first).to_contain_text(c["error"])
+    expect(d.locator(".banner.err").first).to_contain_text(c["error"])
     up = d.locator('[data-do="update"]')
     expect(up).to_be_disabled()
     expect(up).to_have_attribute("title", c["error"])
