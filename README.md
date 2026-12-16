@@ -365,7 +365,7 @@ is kept while the page refreshes, and in the browser.
   lists and the CLI).
 - **Configuration:** add, change and delete machines and codes, as a form or as TOML (which
   keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
-  *Builds* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the
+  *Build settings* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the
   build environments again, each with how runs start in it); a code's *Code* (path, commit), *Where*,
   *Environment*, *Build* (the build system and its settings, the commands, tests), *Tunnel*, *By property*
   (machines whose var has a value), *On a machine*, *Variants*, *Runs*; each ends with a *Summary*: what it will be, what is
@@ -420,6 +420,11 @@ is kept while the page refreshes, and in the browser.
   5…* beside the button), then what it found. *Fetch* fetches that branch
   only. git logs in as in your terminal; https logins fall back to `gh` or `glab` (hosts in
   `[forges]`).
+- **Keyboard:** Tab stops once in a list, a row of tabs and the matrix, the arrows go on from there (*Home*, *End*),
+  Enter opens. `/` goes to the filter (Builds) or the search of the studies (Runs), Ctrl+S saves (a machine, a code, a
+  study's Settings, Post-process, Plot), Escape closes what is open (in a text editor it leaves it: then Tab goes on).
+  What is open is in the address: Back, Forward and a link kept show it again. *◐* in the header: as the system's
+  colours, light or dark.
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
 
