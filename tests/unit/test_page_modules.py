@@ -158,6 +158,13 @@ class PageModulesTest(unittest.TestCase):
       with self.subTest(module=p.relative_to(JS).as_posix()):
         self.assertEqual(re.findall(r">\s*[✕✖×]\s*</button>", p.read_text(encoding="utf-8")), [])
 
+  def test_no_smooth_scrolls(self):
+    """A smooth scroll only by motion() (lib/reveal.js: none where the system asks for less motion)."""
+    for p in sorted(JS.rglob("*.js")):
+      m = p.relative_to(JS).as_posix()
+      with self.subTest(module=m):
+        self.assertEqual(len(re.findall(r"""['"`]smooth['"`]""", p.read_text(encoding="utf-8"))), int(m == "lib/reveal.js"))
+
   def test_index_references(self):
     """index.html: each /static/{{v}}/ file there, every stylesheet linked, the one script MAIN as a module; before
     the stylesheets CLASSIC (the theme before the first paint), neither async nor deferred."""

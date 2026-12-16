@@ -884,3 +884,41 @@ class SortTest(PageTest):
     pg.reload()
     expect(pg.locator("#recent tr[data-id]")).to_have_count(2)
     self.sorted(pg, "ascending", self.old)
+
+
+class MotionTest(PageTest):
+  """Where the system asks for less motion: nothing pulses, slides or scrolls smoothly; what is under way still shown."""
+  study = False
+  MOVES = """() => { const b = document.querySelector('#check-remotes'), d = document.querySelector('#detail');
+    b.classList.add('busy');
+    d.insertAdjacentHTML('beforeend', `<div id="mt"><div class="pbar busy"><div></div></div><span class="pulse">…</span>
+      <button><span class="sm run">●</span></button><div class="pbar"><div></div></div><p class="flash">…</p></div>`);
+    const of = e => getComputedStyle(e), q = s => of(d.querySelector('#mt ' + s)), bar = d.querySelector('#mt .pbar.busy');
+    return {busy: of(b).animationName, bar: q('.pbar.busy > div').animationName, pulse: q('.pulse').animationName, run: q('.sm.run').animationName,
+      whole: bar.firstChild.offsetWidth === bar.offsetWidth, faded: [of(b), q('.pulse'), q('.pbar.busy > div')].every(s => +s.opacity < 1),
+      turns: q('.pbar:not(.busy) > div').transitionDuration, flash: q('.flash').animationName}; }"""
+
+  def test_less(self):
+    pg = self.open("#", setup=lambda p: p.emulate_media(reduced_motion="reduce"))
+    self.assertEqual(pg.evaluate(self.MOVES), {"busy": "none", "bar": "none", "pulse": "none", "run": "none", "whole": True, "faded": True,
+                                               "turns": "0s", "flash": "flash"})
+
+  def test_as_usual(self):
+    pg = self.open("#", setup=lambda p: p.emulate_media(reduced_motion="no-preference"))
+    got = pg.evaluate(self.MOVES)
+    self.assertEqual([got[k] for k in ("busy", "bar", "pulse", "run", "whole", "turns", "flash")],
+                     ["skel", "pbusy", "skel", "skel", False, "0.6s", "flash"])
+
+  def test_commands_drawer(self):
+    """Its jumps, to a placeholder's row and to the block a setting is from: at once, or smooth."""
+    for media, way in (("reduce", "auto"), ("no-preference", "smooth")):
+      with self.subTest(media=media):
+        pg = self.open("#/config/codes/demo", wait="#cfg-editor [data-cmd-open]", setup=lambda p: p.emulate_media(reduced_motion=media))
+        pg.evaluate("""() => { window.went = []; const was = Element.prototype.scrollIntoView;
+          Element.prototype.scrollIntoView = function (o) { if (o && o.behavior) went.push(o.behavior); return was.call(this, o); }; }""")
+        pg.locator("#cfg-editor [data-cmd-open]").click()
+        for at in (".xpl [data-xph]", "[data-xref]"):
+          pg.evaluate("went.length = 0")
+          pg.locator(f"#cmdpanel {at}").locator("visible=true").first.click()
+          pg.wait_for_function("went.length > 0")
+          self.assertEqual(set(pg.evaluate("went")), {way}, at)

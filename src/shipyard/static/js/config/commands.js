@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {focusBack, focusIn} from '../lib/keys.js';
 import {tT} from '../lib/names.js';
-import {listReveal} from '../lib/reveal.js';
+import {listReveal, motion} from '../lib/reveal.js';
 import {toast} from '../lib/toast.js';
 import {$, api, closeBtn, esc} from '../lib/util.js';
 import {bsMode} from './buildsys.js';
@@ -115,7 +115,7 @@ function xgoto(ref) {
   if (b.classList.contains('coll')) subToggle(b, true);
   const el = ref[0] === 'code' ? b.querySelector('[data-cpanel="build"] .fields') || b.querySelector('.fields') : b;
   const p = el.closest('[data-cpanel]'); if (p) cfgGoStep(p.dataset.cpanel, true);
-  el.scrollIntoView({behavior: 'smooth', block: 'start'});
+  el.scrollIntoView({behavior: motion(), block: 'start'});
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
 }
 function xcustomise(cmd) {
@@ -179,10 +179,10 @@ export function wireCommands() {
     const xp = !t.closest('[data-jenv], [data-jblk], .jfile') && t.closest('.xpl [data-xph]');  // (a caret in it, or the file it opened: theirs only)
     if (xp) {  // (a placeholder in a command: its row under Placeholders, highlighted)
       const row = [...xp.closest('.xpl').querySelectorAll('tr[data-xphrow]')].find(r => r.dataset.xphrow === xp.dataset.xph);
-      if (row) { row.scrollIntoView({behavior: 'smooth', block: 'center'}); row.classList.remove('xhl'); void row.offsetWidth; row.classList.add('xhl'); }
+      if (row) { row.scrollIntoView({behavior: motion(), block: 'center'}); row.classList.remove('xhl'); void row.offsetWidth; row.classList.add('xhl'); }
       return;
     }
-    if (t.closest('[data-xenv]')) { const e = t.closest('.xpl').querySelector('#x-env'); if (e) e.scrollIntoView({behavior: 'smooth', block: 'start'}); return; }
+    if (t.closest('[data-xenv]')) { const e = t.closest('.xpl').querySelector('#x-env'); if (e) e.scrollIntoView({behavior: motion(), block: 'start'}); return; }
     const r = t.closest('[data-xref]');
     if (r) { ev.preventDefault(); return xgoto(JSON.parse(r.dataset.xref)); }
     const cu = t.closest('[data-xcustom]');
