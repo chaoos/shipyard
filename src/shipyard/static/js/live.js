@@ -26,6 +26,7 @@ async function loadState(whole) {
   return {...state, ...a, light: undefined};
 }
 export async function refresh(poll = false, whole = false) {
+  const first = !state;
   try { state = await loadState(whole); } catch (e) { outage(e); return; }
   const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
   const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
@@ -40,7 +41,7 @@ export async function refresh(poll = false, whole = false) {
   if (back && view === 'config' && !app.cfgDirty) return loadConfig(true);
   if (view !== 'builds') return;
   renderMatrix({poll});  // (and Recent)
-  if (settled && app.sel && app.cellData) renderDetail({poll});
+  if ((settled || first) && app.sel && app.cellData) renderDetail({poll});  // (first: a cell of the URL, drawn before the matrix: Mark as unread)
   const failed = app.cellData && app.cellData.failed;  // (not loaded: again, till it is; a 404 not)
   if (app.sel && (state.version !== lastVersion || !app.cellData || (failed && failed.status !== 404))) await loadCell({poll});
   else if (app.sel && app.tab === 'log') pollLog();

@@ -704,6 +704,18 @@ class FinishedBuildsTest(PageTest):
     expect(pg.locator(f'#detail .hist [data-b="{d2["id"]}"]')).to_have_class(ON)
     expect(pg.locator('#detail [data-tab="warn"]')).to_have_text("Warnings & errors")
 
+  def test_unread_once_the_matrix_is_there(self):
+    """A build's route whose cell is loaded before the matrix: Mark as unread once that is there, not only after a change."""
+    held = []
+    pg = self.open(f"#/build/{self.f1['id']}", setup=lambda p: p.route("**/api/state?**", lambda r: held.append(r)))
+    expect(pg.locator("#detail .logfile")).to_contain_text(f"/{self.f1['id']}.log")
+    unread = pg.locator('#detail .histh [data-do="unread"]')
+    expect(unread).to_have_count(0)
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/state?**")
+    expect(unread).to_have_count(1)
+
   def test_target_hint_one_piece(self):
     """The hints without a build_target or test_target command: one piece of text each, not a flex item per word of it."""
     def answer(r):
