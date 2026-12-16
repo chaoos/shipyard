@@ -80,6 +80,50 @@ class LaunchedTest(unittest.TestCase):
     self.assertEqual(self.paths("for p in a b; do {launcher} {prefix}/$p; done\n"), ["/b/prefix/a", "/b/prefix/b"])
     self.assertEqual(self.paths("if x; then e={prefix}/a; else e={prefix}/b; fi\n{launcher} $e\n"), ["/b/prefix/a", "/b/prefix/b"])
 
+  def test_what_a_variable_may_be(self):
+    """Set in an if, after && or ||, in a loop: each it may be, with words of its own; another's value with it, += too."""
+    a, b = "/b/prefix/a", "/b/prefix/b"
+    for body, want in {
+        "W=\nif [ $N = 4 ]; then W='numactl -N 0'; fi\n{launcher} $W {prefix}/a\n": [a, "numactl"],
+        "O='-n 4'\n[ $N = 4 ] && O='-n 8 --exclusive'\n{launcher} $O onpath\n": ["onpath"],
+        "e=a; [ $N = 4 ] && e=b\n{launcher} {prefix}/$e\n": [a, b], "e=a; test x || { x=1; e=b; }\n{launcher} {prefix}/$e\n": [a, b],
+        "e=b; { e=a; }\n{launcher} {prefix}/$e\n": [a],
+        "for p in a b; do e=\"{prefix}/$p -x\"; {launcher} $e; done\n": [a, b], "c=({launcher} -n 4)\nc+=({prefix}/a)\n\"${c[@]}\"\n": [a],
+        "e={prefix}/; e+=a; {launcher} $e\n": [a], "p=(x {prefix}/a)\n{launcher} ${p[1]}\n": [a], "e=b; eval e=a; {launcher} {prefix}/$e\n": [a],
+        "{launcher} ${W:-} {prefix}/a\n": [a], "e=\n{launcher} ${e:-{prefix}/a}\n": [a],
+        "echo ${x:-a<b}\n{launcher} {prefix}/a\n": [a]}.items():
+      with self.subTest(body=body):
+        self.assertEqual(sorted(self.paths(body)), sorted(want))
+
+  def test_functions(self):
+    """A function of the script: what it launches with the words of each call; one called in a way not seen too."""
+    a, b = "/b/prefix/a", "/b/prefix/b"
+    for body, want in {
+        'f() {\n  {launcher} "$@" > out\n}\nf {prefix}/a x || exit 1\nf -n 2 {prefix}/b\n': [a, b],
+        'function f {\n  local n=$1 e=$2; shift 2\n  {launcher} -n $n $e "$@"\n}\nf 2 {prefix}/a 3\n': [a],
+        'f() { {launcher} {prefix}/${1:-a}; }\nf\ny=$(f b)\n': [a, b], 'run() { echo "+ $*"; "$@"; }\nrun {launcher} {prefix}/a\n': [a],
+        'f() { g "$@"; }\ng() ( {launcher} "$@" )\nf {prefix}/a | tee x\n': [a], "f() { {launcher} {prefix}/a; }\ntrap f EXIT\n": [a],
+        "e=b; f() { e=a; }; f\n{launcher} {prefix}/$e\n": [a], 'set -- {prefix}/a x\n{launcher} "$@"\n': [a],
+        "f() { {launcher} {prefix}/b; }\n{launcher} {prefix}/a\n": [a]}.items():  # (the last: never called)
+      with self.subTest(body=body):
+        self.assertEqual(self.paths(body), want)
+    self.assertEqual(programs('f() {\n  {launcher} "$1"\n}\n\nf {prefix}/a\n'), [("{prefix}/a", a, "program")])
+    self.assertEqual(programs('f() {\n  x=$1; $x\n}\nf "$(cat l)" {launcher} {prefix}/a\n'), [("{launcher}", 6, "no program found after {launcher}")])
+
+  def test_where(self):
+    """Of the environment, the home, a build's directory gone to: looked for; what a shell reads or finds in the run's: said."""
+    self.assertEqual(programs('{launcher} "$HOME/bin/h" x\n'), [("$HOME/bin/h", "$HOME/bin/h", "program")])
+    self.assertEqual(self.paths('{launcher} "$HOME"/bin/h\n'), ["$HOME/bin/h"])
+    self.assertEqual(self.paths("cd {build}/tests\n{launcher} ./t\ncd -\n"), ["/b/build/tests/t"])
+    self.assertEqual(programs("cd sub\n{launcher} ./t\n"), [("./t", 4, RELATIVE)])
+    self.assertEqual(programs("{launcher} bash wrap.sh {prefix}/a\n")[1], ("wrap.sh", 3, RELATIVE))
+    self.assertEqual(programs("{launcher} bash <<EOF\n{prefix}/a\nEOF\n")[1], ("bash", 3, "what it runs is given on its input: not looked for"))
+    self.assertEqual(self.paths("{launcher} bash -euo pipefail -c '{prefix}/a'\n"), ["bash", "/b/prefix/a"])
+    self.assertEqual(self.paths("{launcher} bash -c 'case $X in 0|1) {prefix}/a;; *) {prefix}/b;; esac'\n"), ["bash", "/b/prefix/a", "/b/prefix/b"])
+    self.assertEqual(self.paths("export E={prefix}/a\n{launcher} bash -c '$E'\n"), ["bash", "/b/prefix/a"])
+    self.assertEqual(self.paths("diff <({launcher} {prefix}/a) <({launcher} {prefix}/b)\ntrap '{launcher} {prefix}/c' EXIT\n"), [f"/b/prefix/{x}" for x in "abc"])
+    self.assertEqual(programs("while IFS= read -r p; do {launcher} {prefix}/$p; done < l\n")[0][2], "known only when it runs: it cannot be checked")
+
   def test_line_of_a_build(self):
     """The shell launcher: a line that begins with a program of a build."""
     for body in ("{prefix}/a --n 1\n", "OMP=1 {prefix}/a\n", "shipyard_capture -f X -- {prefix}/a\n", "[ -x x ] && {prefix}/a\n"):
@@ -109,6 +153,7 @@ class LaunchedTest(unittest.TestCase):
     self.assertEqual(word("{launcher} \"$A/b c;touch x\"/d\n"), "\"${A-}\"'/b c;touch x'/d")
     self.assertEqual(word("{launcher} ~/bin/x\n"), "~/bin/x")
     self.assertEqual(word("{launcher} a\\ b\n"), "a' 'b")
+    self.assertEqual(word("{launcher} ${A:-/x/'$y`z'}/b\n"), '"${A:-"/x/\\$y\\`z"}"/b')
 
 
 if __name__ == "__main__":

@@ -994,6 +994,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   for` block, with and without the profiler), lines continued with `\` as one; after the launcher's options the program,
   what it goes through (`env`, `bash -c '…; exec "$@"' --`, `numactl`, `nsys profile …`, a wrapper script; `a : b` of
   `srun` both) and the words that are the path of an executable file there (another, an input, is an argument, no error).
+  The script's own variables and functions are followed, each value one may have (`if`, `&&`).
   Also of a line that begins with `{prefix}/…`, `{CODE.prefix}/…`, `{build}/…`. Nothing of the job script is run. Libraries
   often only on compute nodes (`libcuda`, `libnvidia-*`, `libcxi`, `libpmi`) are noted, not failed. Also the
   launcher (the first word of `{launcher}`: `srun`, `mpirun` …) must be found there, and Slurm is asked whether

@@ -20,6 +20,7 @@ LAUNCH, WRAP = "\x11", "\x12"
 AT = re.compile("\x13(\\d+)[.](\\d+)\x14")
 WRITTEN = re.compile(rf"(?:{ANY_PH.pattern}|\S)+")  # (a word as written: the spaces in {a * b} do not end it)
 BARE = re.compile(r"(?:[A-Za-z_]\w*=)?(?:\$\(|[(\"'`])*(.*?)[;)&|\"'`]*", re.S)  # (that without the shell's signs around it: ( ) ; quotes)
+ANY_VAR = re.compile(rf"{ANY_PH.pattern}|\$\w+|\$\{{\w+\}}")  # ({NAME}, $NAME: the word is written with it)
 ENV_MARK = "\x00shipyard-env"  # (env_token's: {env}, {CODE.env})
 
 PLAIN = re.compile(r"[^\s\\'\"`$;|&()<>]+")
@@ -30,6 +31,11 @@ ASSIGN = re.compile(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?(\+?)=")
 VAR = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)(\[[@*]\])?\})")
 TILDE = re.compile(r"~[\w.-]*(?=/|$)")
 BRACES = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+PARAM = re.compile(r"\$(?:(\d)|\{(\w+)(?:\[(\d+)\])?(?:(:?[-=])(.*))?\})", re.S)  # ($1, ${NAME:-what it is if not set}, ${NAME[0]})
+ARGS = re.compile(r"\$(?:([@*])|\{([@*])(?::([1-9]))?\})")  # ($@, ${@:2})
+NAME = re.compile(r"[A-Za-z_]\w*")
+FUNCTION = re.compile(r"[A-Za-z_][\w.:-]*")
+MANY = 64  # (what a variable may be: more are not followed)
 
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}", "fi", "done", "time", "coproc"}
 OPENS, CLOSES = {"if", "while", "until", "for", "select", "case"}, {"fi", "done", "esac"}
@@ -117,9 +123,9 @@ def written(lines: list[str], at, path: str) -> str:
   a text given to a shell, the one after it that becomes path; none: path."""
   ws = [BARE.fullmatch(m[0])[1] for m in WRITTEN.finditer(lines[at[0] - 1])] if 0 < at[0] <= len(lines) else []
   own = ws[at[1]] if at[1] < len(ws) else ""
-  for w in sorted(ws[at[1]:], key=lambda w: w == "{launcher}"):  # (that the launch command itself last)
+  for w in sorted(ws[at[1]:], key=lambda w: w == "{launcher}" or w is not own and bool(VAR.fullmatch(w))):  # (that the launch command itself last)
     last, rx = 0, ""
-    for m in ANY_PH.finditer(w):
+    for m in ANY_VAR.finditer(w):
       rx, last = rx + re.escape(w[last:m.start()]) + ".+", m.end()
     if w and re.fullmatch(rx + re.escape(w[last:]), path, re.S):
       return w
@@ -258,7 +264,8 @@ def tokens(t: str, i=0, begins=True):
 
 
 # A word in parts: ("t", text, quoted), ("v", NAME, quoted, as written, all of an array), ("~", "~user"), ("a", [the parts it
-# may be: a variable with several values]), ("x", as written: known only when it runs)
+# may be: a variable with several values]), ("x", as written, quoted: known only when it runs); a "v" of ${NAME:-…}: also the
+# parts it is if not set
 def segments(raw: str) -> tuple:
   out, i, dq = [], 0, False
 
@@ -292,11 +299,13 @@ def segments(raw: str) -> tuple:
         text("$", True)
       else:
         j = max(j, i + 2)
-        out.append(("x", raw[i:j]))
+        out.append(("x", raw[i:j], dq))
       i = j
     elif c == "$" and not dq or c in "<>(" and not dq:  # ($'…', <(…), NAME=(…))
       j = word_end(raw, i) if c != "(" else paren_end(raw, i)
-      out.append(("x", raw[i:j]))
+      if j == i:  # (a < in a ${NAME:-…})
+        j = i + 1
+      out.append(("x", raw[i:j], dq))
       i = j
     else:
       j = i + 1
@@ -330,17 +339,24 @@ def pathlike(w: Word) -> bool:
   return "/" in s and not s.startswith("-") and "://" not in s and "=" not in s.split("/")[0]
 
 
+def alternatives(segs, most=256):
+  """The words one may be (its variables with several values); None: more than most."""
+  alts = [list(x[1]) if x[0] == "a" else [(x,)] for x in segs]
+  out = [tuple(x for p in parts for x in p) for parts in itertools.islice(itertools.product(*alts), most + 1)]
+  return out if len(out) <= most else None
+
+
 def inner_scripts(raw: str) -> list[str]:
-  """The scripts in a word's $(…) and `…`."""
+  """The scripts in a word's $(…), `…` and <(…)."""
   out, i, sq = [], 0, False
   while i < len(raw):
     if raw[i] == "'" and not sq and raw.count('"', 0, i) % 2 == 0:
       i = raw.find("'", i + 1) + 1 or len(raw)
     elif raw[i] == "\\":
       i += 2
-    elif raw.startswith("$(", i) or raw[i] == "`":
-      j = dollar_end(raw, i)
-      out.append(raw[i + (2 if raw[i] == "$" else 1):j - 1])
+    elif raw.startswith(("$(", "<(", ">("), i) or raw[i] == "`":
+      j = dollar_end(raw, i) if raw[i] in "$`" else paren_end(raw, i + 1)
+      out.append(raw[i + (2 if raw[i] != "`" else 1):j - 1])
       i = j
     else:
       i += 1
@@ -349,23 +365,69 @@ def inner_scripts(raw: str) -> list[str]:
 
 class Shell:
   """Where a command runs: the environments loaded before it ({CODE.env}), the variables the script set ({NAME: [what it may
-  be: ([words], an array?)]; None: not known}), how deep in if, for … it is."""
+  be: ([words], an array?)]; None: not known), those exported, how deep in if, for, after && … it is (what is set there may
+  not be), cwd: the build's directory it went to (as parts; None: the run's), args: "$0" "$@" of a bash -c '…', of a
+  function (None: not known), inner: in a bash -c '…' launched."""
 
-  def __init__(self, envs=(), names=None, depth=0):
-    self.envs, self.names, self.depth = tuple(envs), dict(names or {}), depth
+  def __init__(self, envs=(), names=None, depth=0, args=None, inner=False, cwd=None, exported=()):
+    self.envs, self.names, self.depth, self.args, self.inner, self.cwd = tuple(envs), dict(names or {}), depth, args, inner, cwd
+    self.exported, self.groups = set(exported), []  # (groups: of each { open, if what is in it may not be run)
 
   def copy(self) -> Shell:
-    return Shell(self.envs, self.names, self.depth)
+    sh = Shell(self.envs, self.names, self.depth, self.args, self.inner, self.cwd, self.exported)
+    sh.groups = list(self.groups)
+    return sh
 
-  def set(self, name, value, more=False):
-    """value: ([words], an array?), or None. In an if, a loop: it may be what it was before too."""
+  def set(self, name, values, more=False):
+    """values: [([words], an array?)], or None. more: added to what it is (+=). In an if, a loop: it may be what it was before too."""
     was = self.names.get(name, [])
-    if value is None or more:
+    if more and values is not None and was is not None:
+      values = [added(w, v) for w in was or [((), v[1]) for v in values[:1]] for v in values]
+    if values is None or self.depth and was is None:
       self.names[name] = None
-    elif self.depth and was:
-      self.names[name] = was if value in was or len(was) > 63 else [*was, value]
-    elif name not in self.names or not self.depth:
-      self.names[name] = [value]
+    else:
+      values = [*was, *(v for v in values if v not in was)] if self.depth else values
+      self.names[name] = values if len(values) <= MANY else None
+
+
+def added(was, value):
+  """NAME+=…: an array's words, or text."""
+  (a, array), (b, more) = was, value
+  return ((*a, *b), True) if array or more else ((Word(sum((w.segs for w in (*a, *b)), ()), b[0].at if b else (0, 0)),), False)
+
+
+def one_word(value) -> bool:
+  """A variable's value that is one word and launches nothing by itself (a name, a number, a program's path)."""
+  ws, array = value
+  text = shown(ws[0].segs) if len(ws) == 1 and not array else ""
+  return bool(text) and not re.search(rf"\s|^-|{LAUNCH}", text) and posixpath.basename(text) not in {*WRAPPERS, *SHELLS, *THROUGH}
+
+
+def function(toks: list, j: int):
+  """The function the tokens from j on define: (its name, the tokens its body begins and ends with, the one after it); None: none."""
+  word = lambda k, *x: k < len(toks) and toks[k][0] and (not x or toks[k][1] in x)  # noqa: E731
+  op = lambda k, x: k < len(toks) and not toks[k][0] and toks[k][1] == x  # noqa: E731
+  named = word(j, "function")
+  k = j + named
+  if not word(k) or not FUNCTION.fullmatch(toks[k][1]):
+    return None
+  parens = op(k + 1, "(") and op(k + 2, ")")
+  if not named and not parens:
+    return None
+  name, k = toks[k][1], k + (3 if parens else 1)
+  while op(k, "\n"):
+    k += 1
+  if not word(k, "{") and not op(k, "("):
+    return None
+  first, depth, opens, closes = k, 0, *("{}" if word(k, "{") else "()")
+  for k in range(first, len(toks)):
+    w, x, _ = toks[k]
+    if opens == "{" and not (w and (k == first or not toks[k - 1][0] or toks[k - 1][1] in KEYWORDS | CLOSES)):
+      continue  # (a brace is one only where a command begins)
+    depth += (x == opens) - (x == closes)
+    if not depth:
+      return name, first, k, k + 1
+  return None
 
 
 class Reader:
@@ -376,21 +438,43 @@ class Reader:
 
   def __init__(self, builds):
     self.builds, self.found, self.launchers, self.unused = tuple(b.rstrip("/") + "/" for b in builds), [], [], {}
+    self.functions, self.called, self.calling, self.calls = {}, set(), [], 0  # ({NAME: (its text, where a place of it is)})
+    self.launches, self.lost = 0, False  # (commands with {launcher}; a command whose program is not known)
 
-  def read(self, t: str, at, sh: Shell, args=None):
-    """Its commands, in order. at: where in the job script a place of t is. args: of a bash -c '…': its "$0" "$@"."""
-    words, stack, ran = [], [], False
-    for word, x, i in itertools.chain(tokens(t), [(False, "\n", len(t))]):
+  def read(self, t: str, at, sh: Shell):
+    """Its commands, in order. at: where in the job script a place of t is."""
+    toks = [*tokens(t), (False, "\n", len(t))]
+    words, stack, ran, j, cond = [], [], False, 0, False  # (stack: the shells around a ( … ), None: a case; cond: after && or ||)
+    pattern = False  # (of a case: its a|b) )
+    while j < len(toks):
+      if not words and (f := function(toks, j)):
+        name, first, last, j = f
+        start = toks[first][2] + 1
+        self.functions[name] = t[start:toks[last][2]], lambda i, start=start, at=at: at(i + start)
+        continue
+      word, x, i = toks[j]
+      j += 1
       if word:
         words.append((x, at(i)))
         continue
       first = next((w for w, _ in words if w not in KEYWORDS), "")
-      ran = self.command(words, sh, args) or ran
+      if pattern and first != "esac":
+        pattern, words = x != ")", []
+        continue
+      if words:
+        sh.depth += cond
+        ran = self.command(words, sh, cond) or ran
+        sh.depth -= cond
+      if words or x != "\n":
+        cond = x in ("&&", "||")
       words = []
       if first == "case":
         stack.append(None)
-      elif first == "esac" and stack and stack[-1] is None:
+        pattern = x != ")"
+        continue
+      if first == "esac" and stack and stack[-1] is None:
         stack.pop()
+      pattern = x in (";;", ";&", ";;&") and bool(stack) and stack[-1] is None
       if x == "(":
         stack.append(sh)
         sh = sh.copy()
@@ -398,11 +482,17 @@ class Reader:
         sh = stack.pop()
     return ran
 
-  def command(self, raws: list, sh: Shell, args) -> bool:
-    """One command; whether it launches something (of a bash -c '…': runs a program)."""
+  def command(self, raws: list, sh: Shell, cond=False) -> bool:
+    """One command; whether it launches something (of a bash -c '…': runs a program). cond: only if the one before did, or did not."""
     while raws and raws[0][0] in KEYWORDS | CLOSES:
-      sh.depth = max(0, sh.depth + (raws[0][0] in OPENS) - (raws[0][0] in CLOSES))
-      raws = raws[2 if raws[0][0] == "time" and raws[1:] and raws[1][0] == "-p" else 1:]
+      w = raws[0][0]
+      sh.depth = max(0, sh.depth + (w in OPENS) - (w in CLOSES))
+      if w == "{":
+        sh.groups.append(cond)
+        sh.depth += cond
+      elif w == "}" and sh.groups:
+        sh.depth -= sh.groups.pop()
+      raws = raws[2 if w == "time" and raws[1:] and raws[1][0] == "-p" else 1:]
     if not raws:
       return False
     first = raws[0][0]
@@ -415,24 +505,27 @@ class Reader:
       return False
     if first in ("for", "select", "case"):
       sh.depth += 1
-      if first != "case" and len(raws) > 3 and raws[2][0] == "in":
-        vs = [w for w in self.words(raws[3:], sh, args)]
-        sh.names[raws[1][0]] = [((w,), False) for w in vs] if all(x[0] not in "xa" for w in vs for x in w.segs) else None
-      elif first != "case" and len(raws) > 1:
-        sh.names[raws[1][0]] = None
+      if first != "case" and len(raws) > 1:
+        ws = raws[3:] if len(raws) > 2 and raws[2][0] == "in" else [('"$@"', raws[0][1])]
+        vs = [Word(s, w.at) for x in self.each(ws, sh) for w in self.words(ws, x) for s in alternatives(w.segs) or [(("x", "", False),)]]
+        known = all(x[0] != "x" and not (x[0] == "t" and not x[2] and re.search(r"[*?\[]", x[1])) for w in vs for x in w.segs)  # (a pattern: of what is there then)
+        sh.names[raws[1][0]] = [((w,), False) for w in dict.fromkeys(vs)] if known else None
       return False
-    for raw, at in raws:  # (a {launcher} in a $(…), and in a text: of a variable, of a shell)
-      for inner in inner_scripts(raw) if LAUNCH in raw and "$(" in raw or "`" in raw else []:
-        if LAUNCH in inner:
+    for raw, at in raws:  # (a {launcher}, or a function called, in a $(…), a <(…), `…`)
+      for inner in inner_scripts(raw) if "(" in raw or "`" in raw else []:
+        if LAUNCH in inner or any(re.search(rf"(?<![\w.-]){re.escape(f)}(?![\w.-])", inner) for f in self.functions):
           self.read(inner, lambda _, at=at: at, sh.copy())
     own, k = {}, 0  # (NAME=value before the command)
     declares = first in DECLARES
+    if first in ("export", "declare", "typeset") and (first == "export" or any(re.match(r"-\w*x", x) for x, _ in raws)):
+      sh.exported |= {m[0] for x, _ in raws[1:] if (m := NAME.match(x))}
     for k, (raw, at) in enumerate(raws):
       m = ASSIGN.match(raw)
       if not m and not (declares and (k == 0 or raw.startswith("-"))):
         break
       if m:
-        own[m[1]] = (self.value(raw[m.end():], at, sh, args), bool(m[2] or "[" in m[0]), at, LAUNCH in raw and not any(LAUNCH in x for x in inner_scripts(raw)))
+        own[m[1]] = (self.values(raw[m.end():], at, sh) if "[" not in m[0] else None, bool(m[2]), at,
+                     LAUNCH in raw and not any(LAUNCH in x for x in inner_scripts(raw)))
       k += 1
     if k >= len(raws) or declares:  # (nothing but those)
       for n, (v, more, at, has) in own.items():
@@ -440,76 +533,146 @@ class Reader:
         if has:
           self.unused[n] = at
       return False
-    if first == "read":
-      sh.names.update({raw: None for raw, _ in raws[1:] if re.fullmatch(r"[A-Za-z_]\w*", raw)})
+    raws, first = raws[k:], raws[k][0]
+    if first in ("read", "mapfile", "readarray", "getopts") or first == "printf" and raws[1:] and raws[1][0] == "-v":
+      sh.names.update({raw: None for raw, _ in raws[1:] if NAME.fullmatch(raw)})
       return False
-    ws = self.words(raws[k:], sh, args)
-    sets = {n: v for n, v in [*((n, (sh.names.get(n) or [None])[0] if len(sh.names.get(n) or ()) == 1 else None) for n in ("PATH", "LD_LIBRARY_PATH")),
-                              *((n, v) for n, (v, *_) in own.items() if n in ("PATH", "LD_LIBRARY_PATH"))] if v and len(v[0]) == 1}
-    sets = tuple((n, v[0][0].segs) for n, v in sets.items() if all(x[0] in "tv~" for x in v[0][0].segs))
-    here = (sh, sets)
+    if first == "unset":
+      sh.names.update({raw: [((), False)] for raw, _ in raws[1:] if NAME.fullmatch(raw)})
+      return False
+    if first in ("shift", "set") and (first == "shift" or any(x == "--" for x, _ in raws)):
+      ws = self.words(raws[1:], sh) if all(len(sh.names.get(n) or "") < 2 for n in sh.names) or first == "shift" else None
+      if sh.depth or ws is None or first == "shift" and (sh.args is None or ws and not re.fullmatch(r"\d+", text_of_word(ws[0]) or "")):
+        sh.args = None
+      elif first == "shift":
+        sh.args = [*sh.args[:1], *sh.args[1 + int(text_of_word(ws[0]) if ws else 1):]]
+      else:
+        sh.args = [Word((("t", "bash", True),), raws[0][1]), *ws[next(k for k, w in enumerate(ws) if text_of_word(w) == "--") + 1:]]
+      return False
+    ran = False
+    for one in self.each(raws, sh):
+      ran = self.simple(raws, own, one) or ran
+    return ran
+
+  def simple(self, raws, own: dict, sh: Shell) -> bool:
+    """A command without what it sets (own), each of its variables one value."""
+    ws = self.words(raws, sh)
+    sets = {n: v for n, v in [*((n, sh.names.get(n)) for n in ("PATH", "LD_LIBRARY_PATH")),
+                              *((n, v) for n, (v, *_) in own.items() if n in ("PATH", "LD_LIBRARY_PATH"))] if v and len(v) == 1 and len(v[0][0]) == 1}
+    sets = tuple((n, v[0][0][0].segs) for n, v in sets.items() if all(x[0] in "tv~" for x in v[0][0][0].segs))
+    here, ws = (sh, sets), after_capture(ws)
+    if not ws:
+      return False
+    marked = next((w for w in ws if LAUNCH in shown(w.segs)), None)
+    name = posixpath.basename(text_of_word(ws[0]) or "")
+    self.lost = self.lost or ws[0].segs[:1] and ws[0].segs[0][0] == "x"
+    if name in self.functions:
+      return self.call(name, ws, sh, marked)
+    if name == "cd":
+      to = ws[1].segs if len(ws) == 2 else ()
+      sh.cwd = to if (shown(to) + "/").startswith(self.builds) and all(x[0] == "t" for x in to) else None
+      return False
+    if name == "eval":
+      return self.read(" ".join(shown(w.segs) for w in ws[1:]), lambda _: ws[0].at if not marked else marked.at, sh)
+    if name == "trap" and marked:
+      return self.read(shown(ws[1].segs), lambda _: marked.at, sh.copy())
     if any(text_of_word(w) == LAUNCH for w in ws):
       return self.launch(ws, here)
-    if marked := next((w for w in ws if LAUNCH in shown(w.segs)), None):  # (in a text: one the shell runs, else not launched)
-      name = posixpath.basename(text_of_word(ws[0]) or "")
-      if name == "eval":
-        return self.read(" ".join(shown(w.segs) for w in ws[1:]), lambda _: marked.at, sh)
+    if marked:  # (in a text: one the shell runs, else not launched)
       if name in SHELLS:
         return self.through(ws, here)
       if name not in SAYS and not any(LAUNCH in x for raw, _ in raws for x in inner_scripts(raw)):
         self.none(marked, here)
       return False
-    if args is not None:
+    if sh.inner:
       return self.through(ws, here, "inner")
     n, bad = len(self.found), dict(self.unused)  # (the shell launcher: a line that begins with a program of a build)
-    ws = after_capture(ws)
-    name = posixpath.basename(text_of_word(ws[0]) or "") if ws else ""
-    if ws and shown(ws[0].segs).startswith(self.builds) or name in WRAPPERS or name in SHELLS:
+    if shown(ws[0].segs).startswith(self.builds) or sh.cwd and shown(ws[0].segs).startswith("./") or name in WRAPPERS or name in SHELLS:
       self.through(ws, here)
       if not any(x["kind"] in ("program", "inner") and not x["why"] and shown(x["word"].segs).startswith(self.builds) for x in self.found[n:]):
         del self.found[n:]
         self.unused = bad
     return len(self.found) > n
 
-  def value(self, raw: str, at, sh: Shell, args):
-    """A variable's value as the script sets it: ([words], an array?); None: not known before it runs."""
-    if raw.startswith("("):
-      ws = self.words([(x, at) for word, x, _ in tokens(raw[1:-1]) if word], sh, args)
-    else:
-      ws = self.words([(raw, at)], sh, args, split=False) or [Word((), at)]
-    return None if any(x[0] in "xa" for w in ws for x in w.segs) else (tuple(ws), raw.startswith("("))
+  def call(self, name, ws: list[Word], sh: Shell, marked) -> bool:
+    """A function of the script called: what it launches with these words."""
+    self.called.add(name)
+    self.calls += 1
+    if name in self.calling:
+      return False
+    if self.calls > 1000:
+      raise ValueError("its functions are called too often to follow")
+    args, n, lost, self.lost = sh.args, self.launches, self.lost, False
+    sh.args = ws
+    self.calling.append(name)
+    ran = self.read(*self.functions[name], sh)
+    self.calling.pop()
+    sh.args = args
+    if marked and self.launches == n and self.lost:
+      self.none(marked, (sh, ()))
+    self.lost = self.lost or lost
+    return ran
 
-  def words(self, raws, sh: Shell, args=None, split=True) -> list[Word]:
-    """Words with the variables the script set in them; "$0" "$@" of a bash -c '…': args."""
+  def each(self, raws, sh: Shell) -> list[Shell]:
+    """The shell once for each of what the variables in these words may be together (where it matters: one that is no word of its own)."""
+    used = {n: sh.names[n] for raw, _ in raws for n in re.findall(r"\$\{?([A-Za-z_]\w*)", raw) if len(sh.names.get(n) or ()) > 1}
+    used = {n: vs for n, vs in used.items() if not all(map(one_word, vs)) or any(re.search(rf"\$\{{{n}[^}}]", raw) for raw, _ in raws)}
+    out = []
+    for vs in itertools.islice(itertools.product(*used.values()), MANY + 1) if used else ():
+      out.append(sh.copy())
+      out[-1].names.update(zip(used, ([v] for v in vs)))
+    if len(out) > MANY:
+      out = [sh.copy()]
+      out[0].names.update(dict.fromkeys(used))
+    return out or [sh]
+
+  def values(self, raw: str, at, sh: Shell):
+    """What a variable is as the script sets it: [([words], an array?)]; None: not known before it runs."""
+    out = []
+    for one in self.each([(raw, at)], sh):
+      if raw.startswith("("):
+        ws = self.words([(x, at) for word, x, _ in tokens(raw[1:-1]) if word], one)
+      else:
+        ws = self.words([(raw, at)], one, split=False) or [Word((), at)]
+      alts = [alternatives(w.segs, MANY) for w in ws]
+      if any(x[0] == "x" for w in ws for x in w.segs) or None in alts:
+        return None
+      out += [(tuple(Word(s, w.at) for s, w in zip(parts, ws)), raw.startswith("(")) for parts in itertools.islice(itertools.product(*alts), MANY + 1)]
+    return list(dict.fromkeys(out)) if len(out) <= MANY else None
+
+  def words(self, raws, sh: Shell, split=True) -> list[Word]:
+    """Words with the variables the script set in them, and "$0" "$@"."""
     out = []
     for raw, at in raws:
-      if args is not None and raw.strip('"') in ("$@", "$*", "${@}", "${*}"):
-        out += args[1:]
+      if sh.args is not None and (m := ARGS.fullmatch(raw.strip('"'))):
+        mine = sh.args[int(m[3] or 1):]
+        if split and not (raw[0] == '"' and (m[1] or m[2]) == "*"):
+          out += mine
+        elif mine:
+          out.append(Word(tuple(x for k, w in enumerate(mine) for x in ([("t", " ", True)] if k else []) + list(w.segs)), at))
         continue
       cur = []
+      if sh.args and (m := PARAM.fullmatch(raw.strip('"'))) and (m[1] or m[2]).isdigit() and 0 < int(m[1] or m[2]) < len(sh.args):  # ($1: where it is given)
+        at = sh.args[int(m[1] or m[2])].at
       for x in segments(raw):
-        if x[0] == "x" and x[1] in ("$0", "${0}") and args:
-          cur += args[0].segs
-        elif x[0] != "v" or x[1] not in sh.names:
-          cur.append(x)
-        elif not sh.names[x[1]]:
-          cur.append(("x", x[3]))
+        part = self.variable(x, sh, at)
+        if isinstance(part, list):
+          cur += part
+          continue
+        ws, array, quoted = part
+        if array and (x[0] == "v" and x[4]):
+          for w in ws[:-1]:
+            out.append(Word(tuple([*cur, *w.segs]), at))
+            cur = []
+          cur += ws[-1].segs if ws else ()
+        elif quoted or not split:  # ("$NAME")
+          cur += [(s[0], s[1], True, *s[3:]) if s[0] in "tv" else s for s in (ws[0].segs if ws else ())]
         else:
-          self.unused.pop(x[1], None)
-          opts = sh.names[x[1]]
-          if len(opts) > 1:
-            cur.append(("a", tuple(ws[0].segs for ws, _ in opts if ws)))
-            continue
-          ws, array = opts[0]
-          if array and x[4]:
-            for w in ws[:-1]:
-              out.append(Word(tuple([*cur, *w.segs]), at))
+          for n, w in enumerate(ws if not array else ws[:1]):
+            if n and cur:
+              out.append(Word(tuple(cur), at))
               cur = []
-            cur += ws[-1].segs if ws else ()
-          elif x[2] or not split:  # ("$NAME")
-            cur += [(s[0], s[1], True, *s[3:]) if s[0] in "tv" else s for s in (ws[0].segs if ws else ())]
-          else:
-            for s in ws[0].segs if ws else ():  # ($NAME: at its spaces several words)
+            for s in w.segs:  # ($NAME: at its spaces several words)
               parts = re.split(r"\s+", s[1]) if s[0] == "t" else [None]
               for j, p in enumerate(parts):
                 if j and cur:
@@ -523,16 +686,51 @@ class Reader:
         out.append(Word(tuple(cur), at))
     return out
 
+  def variable(self, x: tuple, sh: Shell, at):
+    """What a part of a word is: [the part it is], or what it stands for: (words, an array?, quoted: not to be split)."""
+    m = PARAM.fullmatch(x[1]) if x[0] == "x" else None
+    if x[0] != "v" and not m:
+      return [x]
+    name, dq, unknown = m[1] or m[2] if m else x[1], x[2], [("x", x[1] if m else x[3], x[2])]
+    index, op, default = (m[3], m[4], m[5]) if m else (None, None, None)
+    if name.isdigit():
+      if sh.args is None:
+        return unknown
+      ws, array = tuple(sh.args[int(name):int(name) + 1]), False
+    elif name in sh.names:
+      self.unused.pop(name, None)
+      opts = sh.names[name]
+      if not opts or len(opts) > 1 and not all(map(one_word, opts)):
+        return unknown
+      if len(opts) > 1:
+        return [("a", tuple(ws[0].segs for ws, _ in opts))]
+      ws, array = opts[0]
+      if index:
+        ws, array = ws[int(index):int(index) + 1], False
+    elif not op or index:
+      return unknown if m else [x]
+    else:  # (of the environment: what it is there, or what is written)
+      ds = self.words([(default, at)], sh, split=not dq)
+      if any(y[0] in "xa" for w in ds for y in w.segs):
+        return unknown
+      if len(ds) > 1:
+        return ds, False, False
+      return [("v", name, dq, x[1], False, ds[0].segs if ds else ())]
+    if op and not "".join(shown(w.segs) for w in ws):
+      return self.words([(default, at)], sh, split=not dq), False, dq
+    return ws, array, dq
+
   def launch(self, ws: list[Word], here) -> bool:
     """A command with {launcher}: what it runs the launcher through, the launcher, the programs launched."""
+    self.launches += 1
     k = next(k for k, w in enumerate(ws) if text_of_word(w) == LAUNCH)
     mark, pre, ws = ws[k], after_capture(ws[:k]), ws[k + 1:]
     if pre and text_of_word(pre[0]) in SAYS:
       return False
     while pre and (text_of_word(pre[0]) in THROUGH or [x[0] for x in pre[0].segs] == ["v"]):  # ($TIMER {launcher} …: no word if not set)
       pre = pre[1:]
-    if pre:
-      self.through(pre, here)
+    if pre:  # (run by the job's shell: may be a function of the environment's)
+      self.through(pre, here, "inner")
     k = next((k for k, w in enumerate(ws) if text_of_word(w) == WRAP), 0)
     cmd, ws, name = ws[:k], ws[k + 1:], ""
     while cmd and ASSIGN.match(shown(cmd[0].segs)):
@@ -591,12 +789,13 @@ class Reader:
       if o == "--":
         break
       run = run or bool(re.fullmatch(r"-\w*c\w*", o))
-      if o in ("-o", "-O", "+o", "+O", "--rcfile", "--init-file"):
+      if re.fullmatch(r"[-+]\w*[oO]|--rcfile|--init-file", o):  # (-euo pipefail)
         rest = rest[1:]
     if run and rest:
-      script = shown(rest[0].segs)
+      script, sh = shown(rest[0].segs), here[0]
       try:
-        ran = self.read(script, lambda _: rest[0].at, Shell(here[0].envs), rest[1:] or [Word((("t", "bash", True),), rest[0].at)])
+        ran = self.read(script, lambda _: rest[0].at, Shell(sh.envs, {n: v for n, v in sh.names.items() if n in sh.exported}, cwd=sh.cwd, inner=True,
+                                                            args=rest[1:] or [Word((("t", "bash", True),), rest[0].at)]))
       except ValueError:
         return False
       return ran or not re.search(r"\$\{?[@*]", script)
@@ -605,22 +804,23 @@ class Reader:
       for w in rest[1:] if args else ():
         if pathlike(w):
           self.add(w, "arg", here)
+    elif args and not run:  # (bash <<EOF, … | bash)
+      self.none(ws[0], here, "what it runs is given on its input: not looked for")
     return True
 
   def add(self, w: Word, kind: str, here):
     """A word launched, or (kind arg) one that is a path: each it may be."""
-    alts = [list(x[1]) if x[0] == "a" else [(x,)] for x in w.segs]
-    if len(list(itertools.islice(itertools.product(*alts), 257))) > 256:
-      alts = [[(("x", shown(w.segs)),)]]
-    for parts in itertools.product(*alts):
-      segs = tuple(x for p in parts for x in p)
+    for segs in alternatives(w.segs) or [(("x", shown(w.segs), False),)]:
       s, why = shown(segs), None
       if not s:
         continue
       if any(x[0] == "x" for x in segs):
         why = "known only when it runs: it cannot be checked"
-      elif "/" in s and segs[0][0] == "t" and not s.startswith(("/", "\x00")):
-        why = "a path relative to the run's directory (it does not exist before the run)"
+      elif ("/" in s or kind == "script") and next(x[0] for x in segs if x[1]) == "t" and not s.startswith(("/", "\x00")):
+        if here[0].cwd:  # (after a cd into a build's directory)
+          segs = (*here[0].cwd, ("t", "/" + s.removeprefix("./"), True))
+        else:
+          why = "a path relative to the run's directory (it does not exist before the run)"
       if why and kind == "arg":
         continue
       self.found.append({"at": w.at, "word": Word(segs, w.at), "kind": kind, "envs": here[0].envs, "sets": here[1], "why": why,
@@ -685,7 +885,11 @@ def launched(text: str, builds: tuple) -> tuple[list[dict], list[dict]]:
   at = lambda i: ats[bisect.bisect_right(offs, i + head) - 1]  # noqa: E731
   r = Reader(builds)
   try:
-    r.read(text[head:], at, Shell())
+    sh = Shell()
+    r.read(text[head:], at, sh)
+    for name, (body, where) in list(r.functions.items()):  # (one called in a way not seen: trap, xargs …)
+      if name not in r.called and LAUNCH in body and len(re.findall(rf"(?<![\w.-]){re.escape(name)}(?![\w.-])", text)) > 1:
+        r.read(body, where, sh)
   except ValueError as e:
     raise ValueError(f"the job script cannot be read as the shell does: {e}") from None
   for a in r.unused.values():  # (NAME="{launcher}" that no command uses)

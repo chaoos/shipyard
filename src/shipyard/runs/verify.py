@@ -50,7 +50,10 @@ def quoted(segs, fix=lambda x: x) -> str:
   """A word of the job script for a script of shipyard's: what the shell would make of it ($VAR, ~), and nothing run."""
   out = ""
   for k, x in enumerate(segs):
-    if x[0] == "v":
+    if x[0] == "v" and len(x) > 5:  # (${NAME:-…})
+      other = "".join(re.sub(r'([\\"$`])', r"\\\1", fix(y[1])) if y[0] == "t" else "${HOME}" if y[0] == "~" else f"${{{y[1]}-}}" for y in x[5])
+      out += f'"${{{x[1]}:-"{other}"}}"'
+    elif x[0] == "v":
       out += f'"${{{x[1]}-}}"'
     elif x[0] == "~":
       out += x[1] + "/"

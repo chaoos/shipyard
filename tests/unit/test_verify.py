@@ -330,6 +330,27 @@ class MachineTest(unittest.TestCase):
     self.assertIn("not found: ", got[1][2])
     self.assertEqual(got[3][0::2], (f"$(touch {out})", "known only when it runs: it cannot be checked"))
 
+  def test_what_a_script_may_launch(self):
+    """A path of the environment's, a wrapper in some of the runs, the program by a condition, through a function: each looked for."""
+    self.study("""\
+      wrap=""
+      if [ -n "$X" ]; then wrap="nice -n 1"; fi
+      exe=one; [ -n "$X" ] && exe=two
+      run() { {launcher} $wrap "$@"; }
+      run {prefix}/bin/$exe x
+      {launcher} "$HOME/mine/three"
+      """)
+    self.put("one")
+    self.put("two")
+    (self.sb.home / "mine").mkdir()
+    shutil.copy("/bin/true", self.sb.home / "mine" / "three")
+    self.check("verified", ("$wrap", True), ("{prefix}/bin/$exe", True), ("$HOME/mine/three", True))
+    self.put("one", "broken")
+    self.check("failed", ("$wrap", True), ("{prefix}/bin/$exe", False), ("$HOME/mine/three", True))
+    self.put("one")
+    (self.sb.home / "mine" / "three").unlink()
+    self.check("failed", ("$wrap", True), ("{prefix}/bin/$exe", True), ("$HOME/mine/three", False))
+
   def test_line_without_a_program(self):
     """A {launcher} with no program to be found: said with its line, never verified; a relative path: said, verified."""
     self.study("{launcher} {prefix}/bin/prog\n{launcher} ./gen/x\n{launcher} -n 2\n")
