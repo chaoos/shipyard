@@ -131,6 +131,8 @@ class Selecting:
   def fits(self, where: dict, have: dict) -> bool:
     """Whether a row (where_values) has one of the values of each name: as text, or as a number; a machine or target by its id
     or title; the day or hour of at (2026-12-16); #12 and v3 of batch and version."""
+    same = lambda v, w: value_text(v) == w or number(v) is not None and number(v) == number(w)  # noqa: E731
+
     def one(k, w):
       v = have.get(k)
       if v is None or v == "":
@@ -141,7 +143,9 @@ class Selecting:
       if k == "at":
         return w != "" and str(v).startswith(w)
       w = w[1:] if k in ("batch", "run", "version") and re.fullmatch(r"[#v]\d+", w) else w
-      return value_text(v) == w or number(v) is not None and number(v) == number(w)
+      if isinstance(v, (list, tuple)):  # (4x8: each of its parts)
+        return value_text(v) == w or len(v) == len(ws := w.split("x")) and all(same(a, b) for a, b in zip(v, ws))
+      return same(v, w)
     return all(any(one(k, w) for w in ws) for k, ws in where.items())
 
   def results_of(self, s: Study, sel: dict, put=lambda src, path: None, again=False, anew=False) -> list[dict]:

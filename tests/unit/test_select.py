@@ -104,6 +104,14 @@ class SelectTest(Case):
     with self.assertRaisesRegex(ValueError, "where zz: no column"):
       self.rows("all where zz=1")
 
+  def test_where_of_a_grid(self):
+    """Each of its parts as a number: the page writes 1.0 as 1."""
+    self.study(axes="g = [[0.5, 1.0], [2, 4]]", script="#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\n{launcher} {prefix}/bin/demo --g {g}\n")
+    a, b = self.run_("g=0.5x1.0", queued=1), self.run_("g=2x4", queued=2)
+    for where, want in (("g=0.5x1", [a]), ("g=0.5x1.0", [a]), ("g=2x4|0.50x1", [a, b]), ("g=2", []), ("g=2x4x1", []), ("g=2x", [])):
+      with self.subTest(where):
+        self.assertEqual(self.rows(f"all where {where}"), want)
+
   def test_versions(self):
     """Those that ran with these versions of the study; its number and its name in their rows and where they are shown."""
     self.study(tail=VALUES)
