@@ -1222,6 +1222,20 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     for x in lines[:-1]:
       self.assertTrue(x.endswith("/"), lines)
 
+  def test_long_directory_stays_in_the_list(self):
+    """The configuration's directory below the list: a name with '-' longer than the list is wide, broken, not cut off."""
+    name = "2cc5259f-d4e9-4214-ba9e-89c6240ef897"
+    pg = self.open("#/config", wait="#cfg-list a.item")
+    def answer(route):
+      c = route.fetch()
+      route.fulfill(response=c, json={**c.json(), "dir": f"/tmp/{name}/cfg"})
+    pg.route(re.compile(r"/api/config(\?|$)"), answer)
+    pg.reload()
+    code = pg.locator("#cfg-list .help code").first
+    expect(code).to_have_text(f"/tmp/{name}/cfg")
+    self.assertLessEqual(*code.evaluate("""e => [Math.max(...[...e.querySelectorAll('*')].map(x => x.getBoundingClientRect().right)),
+      e.closest('#cfg-list').getBoundingClientRect().right]"""))
+
   # deleting
   def test_delete_machine_and_restore_it_from_the_deleted(self):
     """Delete: the file gone, the machine under Deleted; its history there, a version of it restored: a new machine

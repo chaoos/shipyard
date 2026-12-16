@@ -20,7 +20,7 @@
 .help details.more[open] { display: block; }
 .help details.more > summary { display: inline; cursor: pointer; color: var(--accent); }
 .editor > .meta code, .ehead > .meta code { overflow-wrap: anywhere; }
-code .nobr { white-space: nowrap; }  /* (a name of a path) */
+code .nobr { display: inline-block; max-width: 100%; background: inherit; }  /* (a name of a path: broken inside only where it is longer than the line) */
 .err-inline { color: var(--err); white-space: pre-wrap; margin-top: 10px; }
 textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
 .ced:has(> .ced-in > textarea.invalid) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }  /* (an editor: its frame) */
