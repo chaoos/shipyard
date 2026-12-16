@@ -270,9 +270,19 @@ class Sandbox:
     self.wait_for(lambda: not [f for f in self.slurm.glob("run_*") if "RUNNING" in f.read_text()], timeout,
                   msg="fake Slurm tasks still running")
 
+  def at_work(self) -> bool:
+    """Whether a process still works in the directory or on something in it (Linux; else not known: False)."""
+    here = str(self.tmp)
+    for p in Path("/proc").glob("[0-9]*"):
+      try:
+        if os.readlink(p / "cwd").startswith(here) or here in (p / "cmdline").read_bytes().decode(errors="replace"):
+          return True
+      except OSError:  # (ended, or another user's)
+        pass
+    return False
+
   def close(self):
-    for _ in range(50):  # (a build a test left running writes there until it finds its directory gone)
-      shutil.rmtree(self.tmp, ignore_errors=True)
-      if not self.tmp.exists():
-        break
-      time.sleep(0.2)
+    end = time.time() + 10
+    while self.at_work() and time.time() < end:  # (a build a test left running: it would make its directory again)
+      time.sleep(0.1)
+    shutil.rmtree(self.tmp, ignore_errors=True)
