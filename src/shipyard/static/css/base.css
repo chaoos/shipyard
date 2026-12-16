@@ -183,6 +183,8 @@ td.sqc.rbh .sq { box-shadow: 0 0 0 2px var(--info); }
 .rlist { font-size: 12px; margin: 4px 0 2px 14px; }
 .rlist div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rlist .mono { color: var(--muted); margin-right: 6px; }
+details.rfold > summary { cursor: pointer; }
+details.rfold .rlist { max-height: 40vh; overflow: auto; }
 .stages { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .stages button { border: 0; border-radius: 0; border-left: 1px solid var(--line); }
 .stages button:first-child { border-left: 0; }

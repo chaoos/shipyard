@@ -5,6 +5,7 @@ import json
 import os
 import re
 import signal
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -181,6 +182,53 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#detail .detail")).to_contain_text("Never built.")
     self.assertIn("/api/cell", asked)
     self.assertNotIn("/api/instances", asked)
+
+  REMOTE = {"kind": "branch", "branch": "main", "remote": "origin", "ref": "main", "local": "main", "builds_changes": "tracked",
+            "remote_sha": "f" * 40, "changed": 0, "untracked": 0}
+
+  def open_with_remote(self, **remote):
+    """The cell's page, the answer of /api/cell with this state of the clone against its remote (the demo has none)."""
+    def cell_of(route):
+      d = route.fetch().json()
+      d["remote"] = {**self.REMOTE, "checked": time.time(), **remote}
+      route.fulfill(json=d)
+    pg = self.open("#demo@local%25default", setup=lambda p: p.route("**/api/cell?**", cell_of))
+    expect(pg.locator("#detail .remote")).to_be_visible()
+    return pg
+
+  @staticmethod
+  def commits(n, what="commit"):
+    return [{"sha": f"{i:08x}", "subject": f"{what} {i}", "author": "me", "time": time.time() - 60 * i} for i in range(n)]
+
+  def test_long_commit_lists_folded(self):
+    """More than 5 commits not pushed, or on the remote only: folded, how many in the line; at most 30 come, how many
+    are left out below them. Opened: still open once the detail is drawn anew."""
+    pg = self.open_with_remote(ahead=52, not_pushed=self.commits(30), behind=7, on_remote=self.commits(7, "theirs"))
+    folds = pg.locator("#detail details.rfold")
+    expect(folds).to_have_count(2)
+    down, up = folds.nth(0), folds.nth(1)
+    expect(pg.locator("#detail details.rfold[open]")).to_have_count(0)
+    expect(up.locator("summary")).to_have_text("↑ 52 not pushed (built here, but on no remote)")
+    expect(down.locator("summary")).to_have_text("↓ 7 on origin, not in what is built from")
+    expect(pg.locator("#detail")).to_contain_text("diverged: git pull --rebase")  # (what to do: in sight)
+    expect(up.locator(".rlist")).to_be_hidden()
+    up.locator("summary").click()
+    expect(up.locator(".rlist .mono")).to_have_count(30)
+    expect(up.locator(".rlist")).to_contain_text("… and 22 more (git log origin/main..main in the clone)")
+    expect(down).not_to_contain_text("more")
+    up.locator(".rlist").evaluate("e => { e.scrollTop = 100; e.dataset.old = '1'; }")
+    pg.locator("#detail [data-tab]:not(.on)").first.click()
+    expect(up.locator(".rlist:not([data-old])")).to_have_count(1)  # (drawn anew)
+    expect(up).to_have_attribute("open", "")
+    expect(down).not_to_have_attribute("open", "")
+    self.assertEqual(up.locator(".rlist").evaluate("e => e.scrollTop"), 100)
+
+  def test_short_commit_lists_as_they_are(self):
+    pg = self.open_with_remote(ahead=4, not_pushed=self.commits(4))
+    expect(pg.locator("#detail .rlist .mono")).to_have_count(4)
+    expect(pg.locator("#detail")).to_contain_text("↑ 4 not pushed (built here, but on no remote)")
+    expect(pg.locator("#detail details.rfold")).to_have_count(0)
+    expect(pg.locator("#detail .rlist")).not_to_contain_text("more")
 
   def test_cell_hash_opens_detail_and_close_clears_it(self):
     pg = self.open("#demo@local%25default")

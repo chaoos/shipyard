@@ -106,7 +106,14 @@ function remoteBadges(r, full, code) {
 export function remoteDetail(r) {
   if (!r || !app.sel) return '';
   const src = r.ref ? `${esc(r.remote)}/${esc(r.ref)}` : '', rk = 'remote:' + app.sel.code + ':' + app.sel.variant;
-  const busy = pend.has(rk), list = (cs, sign) => cs && cs.length ? `<div class="rlist">${cs.map(x => `<div>${sign} <span class="mono">${esc(x.sha)}</span>${esc(x.subject)} <span class="meta">— ${esc(x.author || '')}${x.time ? ', ' + agoT(x.time) : ''}</span></div>`).join('')}</div>` : '';
+  const busy = pend.has(rk);
+  // the commits of one side (at most 30 of them come, newest first): folded when more than 5, and how many are left out
+  const fold = (cs, total, sign, head, log) => {
+    const n = Math.max(total || 0, cs.length), k = `rf:${sign}:${esc(`${app.sel.code}:${app.sel.variant}`)}`;
+    const rows = !cs.length ? '' : `<div class="rlist" data-keep="${k}">${cs.map(x => `<div>${sign} <span class="mono">${esc(x.sha)}</span>${esc(x.subject)} <span class="meta">— ${esc(x.author || '')}${x.time ? ', ' + agoT(x.time) : ''}</span></div>`).join('')}
+      ${n > cs.length ? `<div class="meta">… and ${n - cs.length} more (<code>${log}</code> in the clone)</div>` : ''}</div>`;
+    return rows && n > 5 ? `<details class="rfold" data-k="${k}"><summary class="meta">${head}</summary>${rows}</details>` : `<div class="meta">${head}</div>${rows}`;
+  };
   let h = `<div class="meta remote">${r.kind === 'none' ? esc(r.why || 'no remote') : r.kind === 'pinned' ? 'a fixed commit' : r.kind === 'detached' ? 'no branch checked out'
       : `${r.kind === 'tag' ? 'tag' : 'remote'} <span class="mono">${src}</span>${r.remote_sha ? ` at <span class="mono">${r.remote_sha.slice(0, 10)}</span>` : ''}`}
     ${remoteBadges(r, true, app.sel.code)}${r.checked ? ` <span>(checked ${agoT(r.checked)}${r.via ? ', logged in with ' + esc(r.via) : ''})</span>` : ''}
@@ -114,10 +121,11 @@ export function remoteDetail(r) {
     ${r.kind === 'branch' ? `<button class="small${busy ? ' busy' : ''}" data-rfetch ${busy ? 'disabled' : ''} title="git fetch ${src}: brings its commits into the clone (${src} moves; no pull, no merge: your branch and files stay)">Fetch</button>` : ''}</div>`;
   if (r.error) h += `<div class="banner err">${esc(r.error)}${r.missing ? `<div class="meta">Install ${esc(r.need)}, then log in once in a terminal:</div><pre>${esc(r.need)} auth login${r.host && !['github.com', 'gitlab.com'].includes(r.host) ? ' --hostname ' + esc(r.host) : ''}</pre>`
     : r.login ? `<pre>${esc(r.need)} auth login${r.host && !['github.com', 'gitlab.com'].includes(r.host) ? ' --hostname ' + esc(r.host) : ''}</pre>` : ''}</div>`;
-  if (r.behind) h += `<div class="meta">↓ on ${esc(r.remote)}, not in what is built from: ${r.local ? (r.ahead ? `the branch ${esc(r.local)} and ${src} diverged: <code>git pull --rebase</code> (or merge) in the clone, then Update`
-      : `<code>git pull</code> in the clone (the branch ${esc(r.local)}), then Update`) : 'Fetch, then Update builds them'}</div>` + list(r.on_remote, '↓');
+  if (r.behind) h += `<div class="meta">${r.local ? (r.ahead ? `the branch ${esc(r.local)} and ${src} diverged: <code>git pull --rebase</code> (or merge) in the clone, then Update`
+      : `<code>git pull</code> in the clone (the branch ${esc(r.local)}), then Update`) : 'Fetch, then Update builds them'}</div>`
+    + fold(r.on_remote || [], r.behind, '↓', `↓ ${r.behind} on ${esc(r.remote)}, not in what is built from`, `git log ${esc(r.local || '') || (r.kind === 'tag' ? esc(r.ref) : src)}..${esc((r.remote_sha || '').slice(0, 10))}`);
   else if (r.moved) h += `<div class="meta">${src} moved to a commit the clone does not have: Fetch to see the commits</div>`;
-  if (r.not_pushed && r.not_pushed.length) h += `<div class="meta">↑ not pushed (built here, but on no remote)</div>` + list(r.not_pushed, '↑');
+  if (r.not_pushed && r.not_pushed.length) h += fold(r.not_pushed, r.ahead, '↑', `↑ ${r.ahead} not pushed (built here, but on no remote)`, r.no_remote_branch ? `git log ${esc(r.local)} --not --remotes` : `git log ${src}..${esc(r.local)}`);
   const files = (r.changed_files || []).map(f => `<div>✎ <span class="mono">${esc(f)}</span></div>`).concat((r.untracked_files || []).map(f => `<div>✎ <span class="mono">${esc(f)}</span><span class="meta">untracked</span></div>`));
   if (files.length) h += `<div class="meta">uncommitted (${r.builds_changes === 'all' ? 'built' : r.builds_changes === 'tracked' ? 'tracked files built, untracked not' : 'not built'})</div><div class="rlist">${files.join('')}</div>`;
   return h;
