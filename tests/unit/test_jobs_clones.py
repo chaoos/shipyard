@@ -16,6 +16,7 @@ from tests.support import GIT_ENV, Sandbox, git
 from shipyard.clones import (clone_refs, commits_between, forge_of, local_state, ls_remote, pinned_snapshot, remote_call,
                              remote_source, snapshot)
 from shipyard.common import ACTIVE
+from shipyard.hub import NotFound
 from shipyard.names import dir_name, ref_name, variant_dir
 from shipyard.params import instance_dir
 
@@ -518,6 +519,35 @@ class QueueTest(unittest.TestCase):
     self.assertEqual(self.y.diagnostics(bid), d)  # (kept)
     self.y.x("UPDATE builds SET diagnostics=? WHERE id=?", (json.dumps(old), bid))
     self.assertEqual(self.y.diagnostics(bid)["items"], old)  # (without its log: as they are)
+
+  def test_log_as_text(self):
+    """The whole log as text: of a finished job its file, of one that runs its machine's, cut at LOG_TXT_MAX (said so)."""
+    add = lambda state, **kw: self.y.x(f"INSERT INTO builds (code, machine, variant, state, kind, jobdir, error) VALUES ('lib', ?, 'default', ?, 'build', ?, ?)",
+                                       (T, state, kw.get("jobdir"), kw.get("error")))[0]
+    text = b"prep\n[shipyard] build\n\x1b[31mred\x1b[0m \xc3\xa9 \xff\n[shipyard] test\nok\n"
+    a = add("done")
+    (self.y.logs / f"{a}.log").write_bytes(text)
+    self.assertEqual(self.y.log_bytes(a).decode(), "prep\n[shipyard] build\nred \u00e9 \ufffd\n[shipyard] test\nok\n")
+    self.assertEqual(self.y.log_bytes(a, "test"), b"[shipyard] test\nok\n")
+    self.assertEqual((self.y.log_bytes(a, "install"), self.y.log_bytes(a, "nosuch")), (b"", b""))
+    self.assertEqual(self.y.log_bytes(add("failed", error="no connection")), b"[shipyard] no connection\n")  # (it has no log)
+    self.assertEqual(self.y.log_bytes(add("queued")), b"")
+    job = self.y.logs / "job dir"  # (on its machine: this one)
+    job.mkdir()
+    r = add("running", jobdir=str(job))
+    self.assertEqual(self.y.log_bytes(r), b"")  # (none yet)
+    (job / "log").write_bytes(text)
+    self.assertEqual(self.y.log_bytes(r), self.y.log_bytes(a))
+    cut = f"[shipyard] cut at 0 MiB: shipyard log {r}\n".encode()
+    with mock.patch("shipyard.jobs.polling.LOG_TXT_MAX", len(text)):
+      self.assertEqual(self.y.log_bytes(r), self.y.log_bytes(a))  # (just as long: whole)
+    with mock.patch("shipyard.jobs.polling.LOG_TXT_MAX", 25):
+      self.assertEqual(self.y.log_bytes(r), b"prep\n[shipyard] build\n" + cut)
+      self.assertEqual(self.y.log_bytes(r, "prep"), b"prep\n")
+      self.assertEqual(self.y.log_bytes(r, "build"), b"[shipyard] build\n" + cut)
+      self.assertEqual(self.y.log_bytes(r, "test"), cut)
+    with self.assertRaisesRegex(NotFound, "^No build 9999$"):
+      self.y.log_bytes(9999)
 
   def test_stage_jobs_and_the_cells_queue(self):
     """One stage: after the jobs under way for the codes it needs, refused while an update of the cell does it,

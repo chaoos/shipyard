@@ -428,9 +428,9 @@ class BaseHandler(BaseHTTPRequestHandler):
     etag = body_etag(data) if code == 200 and self.command == "GET" else None
     self.send_body(data, "application/json", "no-store", etag=etag, code=code)
 
-  def send_body(self, data: bytes, ctype, cache, etag=None, gz=None, code=200):
+  def send_body(self, data: bytes, ctype, cache, etag=None, gz=None, code=200, name=None):
     """An answer in memory: gzipped (gz if given) when its type compresses, it is over 1 KB and the browser takes
-    gzip; with an etag, 304 without a body to a request that has it already (in either encoding)."""
+    gzip; with an etag, 304 without a body to a request that has it already (in either encoding). name: its file's."""
     vary = zippable(ctype)
     zipped = vary and len(data) > 1024 and accepts_gzip(self.headers.get("Accept-Encoding"))
     tag = etag and (etag[:-1] + '-gz"' if zipped else etag)
@@ -444,6 +444,8 @@ class BaseHandler(BaseHTTPRequestHandler):
       self.send_header("Content-Length", str(len(data)))
       if zipped:
         self.send_header("Content-Encoding", "gzip")
+    if name:
+      self.disposition(name)
     self.send_header("Cache-Control", cache)
     if vary:
       self.send_header("Vary", "Accept-Encoding")
@@ -452,15 +454,18 @@ class BaseHandler(BaseHTTPRequestHandler):
     self.end_headers()
     self.wfile.write(data)
 
+  def disposition(self, name, attachment=False):
+    ascii_name = re.sub(r'[^\w.+-]', "_", name, flags=re.A)
+    self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
+                                            f"filename*=UTF-8''{quote(name)}")
+
   def send_path(self, path, ctype, name=None, immutable=False, attachment=False):
     with open(path, "rb") as f:  # (before the headers: a file gone meanwhile is an error, not half an answer)
       name, size = name or Path(path).name, os.fstat(f.fileno()).st_size
       self.send_response(200)
       self.send_header("Content-Type", ctype)
       self.send_header("Content-Length", str(size))
-      ascii_name = re.sub(r'[^\w.+-]', "_", name)
-      self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
-                                              f"filename*=UTF-8''{quote(name)}")
+      self.disposition(name, attachment)
       # A versioned URL (?v=mtime&s=size) never changes: the browser keeps it.
       self.send_header("Cache-Control", "max-age=31536000, immutable" if immutable else "no-cache")
       self.end_headers()

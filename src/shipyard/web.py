@@ -10,7 +10,6 @@ import re
 import time
 import zipfile
 from pathlib import Path
-from urllib.parse import quote
 
 from .buildsys import configured_targets, path_check
 from .clones import clone_refs
@@ -110,6 +109,8 @@ class Handler(BaseHandler):
   def get_build(self, arg, bid):
     b = self.hub.one("SELECT * FROM builds WHERE id=?", (int(bid),), f"No build {bid}")
     b["after"], b["deps"] = json.loads(b["after"] or "[]"), json.loads(b["deps"] or "{}")
+    f = self.hub.logs / f"{b['id']}.log"
+    b["log_file"] = str(f.absolute()) if f.exists() else None  # (here, once it ended)
     b["settings"] = self.hub.build_settings_view(b)  # (the versions of the code, machine, … it was made from)
     self.send_json(b)
 
@@ -122,6 +123,11 @@ class Handler(BaseHandler):
   def get_log(self, arg, bid):
     text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
     self.send_json({"text": text, "offset": offset, "state": state, "size": size})
+
+  def get_log_text(self, arg, bid):  # (as text, for another tab, a download or curl)
+    part = arg.get("part")
+    self.send_body(self.hub.log_bytes(int(bid), part), "text/plain; charset=utf-8", "no-store",
+                   name=f"build-{int(bid)}{'-' + part if part else ''}.log")
 
   def get_stale(self, arg):  # (why a build is stale: what changed)
     self.send_json(self.hub.stale_detail(arg["code"], arg["machine"], arg.get("variant") or "default"))
@@ -425,8 +431,7 @@ class Handler(BaseHandler):
         logging.getLogger(self.server_version).exception(f"{self.path}: cut short")
 
   def attachment(self, name):
-    ascii_name = re.sub(r"[^\w.+-]", "_", name, flags=re.A)
-    self.send_header("Content-Disposition", f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}")
+    self.disposition(name, attachment=True)
     self.send_header("Cache-Control", "no-cache")
 
   def get_study_results(self, arg, name):  # (the results of a selection, data: its rows as results.csv has them)
@@ -551,6 +556,7 @@ Handler.ROUTES = [
   ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
+  ("GET", r"/api/build/(\d+)/log\.txt", Handler.get_log_text),
   ("GET", r"/api/build/(\d+)/config_log", Handler.get_config_log),
   ("GET", r"/api/build/(\d+)/diagnostics", Handler.get_diagnostics),
   ("GET", r"/api/cell", Handler.get_cell),

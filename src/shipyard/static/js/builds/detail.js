@@ -5,7 +5,7 @@ import {buildBadge, versionRef} from '../history.js';
 import {lnWidth, logAppend, logChunks, logFollow, logLine, logOptsHtml, logPlace, logPreCls, logTo, scriptView, textView} from '../lib/log.js';
 import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
-import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
+import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, pathCopy, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {parseRoute} from '../lib/route.js';
@@ -120,6 +120,15 @@ function firstErrorBtn(src, part) {
   if (!src || ACTIVE.includes(src.state) || (n && !n[1])) return '';
   const at = ((diagOf(src.id) || {}).items || []).filter(x => x.kind === 'error' && (x.phase || 'build') === part && x.at != null).map(x => x.at);
   return at.length ? ` <button class="small" data-logat="${Math.min(...at)}" data-part="${part}" title="go to the first error of this part (all of them: Warnings & errors)">✖ first error</button>` : '';
+}
+// The part shown as text, and the whole log (src: the job it is of); where it is, of the job shown: here, or while it
+// runs on its machine
+function logFileRow(src, part, b, full) {
+  if (!src || ['queued', 'starting'].includes(src.state)) return '';  // (no log yet)
+  const url = `/api/build/${src.id}/log.txt`, of = src.id === b.id ? '' : ` of ${kindOf(src)} ${src.id}`;
+  const where = src.id !== b.id || !full ? '' : !ACTIVE.includes(b.state) ? pathCopy(full.log_file, 'the path of the log here')
+    : full.jobdir ? `on ${esc(tT(app.sel.machine))}: ${pathCopy(full.jobdir + '/log', 'the path of the log on the machine')}` : '';
+  return `<div class="meta logfile">as text: <a href="${url}?part=${part}" target="_blank" title="the ${part} part${of}, without colours (a new tab)">this part</a> · <a href="${url}" target="_blank" title="the whole log${of}, without colours (a new tab)">all</a> · <code>shipyard log ${src.id} -p ${part}</code>${where ? ' · ' + where : ''}</div>`;
 }
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
@@ -285,7 +294,7 @@ export function renderDetail({poll = false} = {}) {
           <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
-    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${firstErrorBtn(srcJob, pane)}${failed}${verSel}${oldNote}
+    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${firstErrorBtn(srcJob, pane)}${logFileRow(srcJob, pane, b, d.full && d.full.id === b.id ? d.full : null)}${failed}${verSel}${oldNote}
       <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
@@ -300,7 +309,6 @@ export function renderDetail({poll = false} = {}) {
       + (['configure', 'install', 'test'].includes(app.tab) && !text && !(d.error && !rec)
          ? `<p class="meta">${{configure: 'No configure step (a code without one, e.g. plain make, builds right away).', install: 'No install step.',
                               test: rec ? 'This build did not run tests.' : 'No test step.'}[app.tab]}</p>` : scriptView(text || ''));
-    if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);
   } else if (app.tab === 'conflog') {
     body = b ? confLogHtml(b) : '<p class="meta">Never built.</p>';
   } else if (app.tab === 'why') {
@@ -314,14 +322,14 @@ export function renderDetail({poll = false} = {}) {
       + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p>${scriptView(d.preview.test_sh)}` : '');
   } else if (app.tab === 'fp') {
     const rec = d.full && b && d.full.id === b.id ? d.full : null;
-    if (b && !rec) loadFull(b.id);
     const chk = c && c.check;
     body = `<p class="meta">What build ${b ? b.id : '–'} was made with (after loading its environment). <b>Check</b> compares it with the machine now.</p>
       ${chk ? `<p>${chk.diff ? badge('stale') + ' the environment changed' : badge('up to date') + ' the environment is the same'} <span class="meta">(checked ${agoT(chk.at)})</span></p>
         ${chk.diff ? `<pre class="diff">${chk.diff.split('\n').map(l => `<span class="${l[0] === '+' ? 'add' : 'del'}">${esc(l)}</span>`).join('\n')}</pre><p></p>` : ''}` : ''}
       <pre>${esc(rec ? rec.fingerprint || '(none recorded)' : '')}</pre>`;
   }
-  if (b && (!d.full || d.full.id !== b.id)) loadFull(b.id);  // (what it was built against, made from: on every tab)
+  // (what it was built against, made from: on every tab; again as it starts and ends: where its log is)
+  if (b && (!d.full || d.full.id !== b.id || d.full.asked !== b.state)) loadFull(b.id, b.state);
   const deps = (d.full && b && d.full.id === b.id && Object.keys(d.full.deps || {}).length
     ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${nameHtml('codes', k)} (build ${v})`).join(', ')}</div>` : '')
     + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
@@ -552,11 +560,12 @@ function btRow(c) {
     ${bt.unused ? `<span class="cellerr">build_type ${esc(bt.set)} is set, but no command uses it: add <code>{cmake_build_type}</code> (or <code>-DCMAKE_BUILD_TYPE={build_type}</code>) to the configure command (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</span>` : ''}</div>`;
 }
 
-async function loadFull(id) {
-  if (loadFull.busy === id) return;
-  loadFull.busy = id;
-  try { const r = await api(`/api/build/${id}`); if (app.cellData) { app.cellData.full = r; renderDetail(); } } catch (e) { toastError(e); }
-  loadFull.busy = null;
+async function loadFull(id, asked) {  // (asked: its state then)
+  const k = id + ':' + asked;
+  if (loadFull.busy === k) return;
+  loadFull.busy = k;
+  try { const r = await api(`/api/build/${id}`); if (app.cellData) { app.cellData.full = {...r, asked}; renderDetail(); } } catch (e) { toastError(e); }
+  if (loadFull.busy === k) loadFull.busy = null;
 }
 
 export async function pollLog() {

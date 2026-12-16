@@ -195,6 +195,7 @@ select.psel:not(.on) { color: var(--muted); }
 .segs a.empty:not(.on) { color: var(--muted); }
 .segs .live { color: var(--run); font-size: 10px; }
 .segs.loading a { pointer-events: none; opacity: .5; }
+.logfile { margin-bottom: 6px; overflow-wrap: anywhere; }
 pre.loadlog { color: var(--muted); }
 .pulse { animation: skel .8s ease-in-out infinite alternate; }
 .segs a.on .live { color: inherit; }

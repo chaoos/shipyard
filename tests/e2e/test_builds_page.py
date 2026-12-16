@@ -9,6 +9,7 @@ import time
 import unittest
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from tests.e2e.base import PageTest, expect, page_modules
@@ -547,6 +548,55 @@ class FinishedBuildsTest(PageTest):
     expect(log).not_to_have_class(re.compile(r"\bwrapped\b"))
     pg.wait_for_function(wide)
 
+  def test_log_as_text(self):
+    """/api/build/ID/log.txt: the whole log, or a part, without colours, under a name of its own."""
+    def get(path):
+      with urllib.request.urlopen(self.url + path, timeout=30) as r:
+        return r.read().decode(), r.headers
+    d1 = self.d1["id"]
+    raw = Path(self.sb.get(f"/api/build/{d1}")["log_file"]).read_text()
+    self.assertIn("\x1b", raw)  # (CMake's colours, in the file)
+    text, head = get(f"/api/build/{d1}/log.txt")
+    self.assertIn("[shipyard] configure (", text)
+    self.assertNotIn("\x1b", text)
+    self.assertRegex(text, r"(?m)^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[shipyard\] build$")  # (its timestamps kept)
+    self.assertEqual((head["Content-Type"], head["Cache-Control"]), ("text/plain; charset=utf-8", "no-store"))
+    self.assertRegex(head["Content-Disposition"], rf'^inline; filename="build-{d1}\.log"')
+    part, head = get(f"/api/build/{d1}/log.txt?part=build")
+    self.assertIn("Built target demo", part)
+    self.assertNotIn("[shipyard] configure (", part)
+    self.assertIn(part, text)
+    self.assertRegex(head["Content-Disposition"], rf'^inline; filename="build-{d1}-build\.log"')
+    self.assertEqual(get(f"/api/build/{self.d2['id']}/log.txt?part=configure")[0], "")  # (it did not run it)
+    with self.assertRaises(urllib.error.HTTPError) as e:
+      get("/api/build/9999/log.txt")
+    with e.exception:
+      self.assertEqual(e.exception.code, 404)
+
+  def test_log_links(self):
+    d1, d2 = self.d1["id"], self.d2["id"]
+    pg = self.open(f"#/build/{d1}")
+    expect(pane(pg, "install")).to_have_class(ON)
+    row = pg.locator("#detail .logfile")
+    expect(row.locator("a").first).to_have_attribute("href", f"/api/build/{d1}/log.txt?part=install")
+    expect(row.locator("a").nth(1)).to_have_attribute("href", f"/api/build/{d1}/log.txt")
+    expect(row).to_contain_text(f"shipyard log {d1} -p install")
+    f = self.sb.get(f"/api/build/{d1}")["log_file"]
+    self.assertTrue(f.endswith(f"/{d1}.log"), f)
+    expect(row).to_contain_text(f)
+    expect(row.locator("[data-copy]")).to_have_attribute("data-copy", f)
+    with pg.context.expect_page() as p:
+      row.locator("a").first.click()
+    expect(p.value.locator("body")).to_contain_text("[shipyard] install")
+    p.value.close()
+    # a part another job ran: that job's, its file not (the page has not asked for it)
+    pg.locator(f'#detail .hist [data-b="{d2}"]').click()
+    expect(row).to_contain_text(self.sb.get(f"/api/build/{d2}")["log_file"])
+    pane(pg, "configure").click()
+    expect(row.locator("a").first).to_have_attribute("href", f"/api/build/{d1}/log.txt?part=configure")
+    expect(row).to_contain_text(f"shipyard log {d1} -p configure")
+    expect(row.locator("[data-copy]")).to_have_count(0)
+
   def test_recent_row_opens_its_build(self):
     pg = self.open("")
     pg.locator(f'#recent tr[data-id="{self.d1["id"]}"] td').first.click()
@@ -996,6 +1046,11 @@ class CancelRunningBuildTest(PageTest):
     expect(pane(pg, "build")).to_have_class(ON, timeout=30000)
     expect(pane(pg, "build").locator(".live")).to_have_count(1)
     expect(pg.locator("#detail .queue")).to_contain_text(f"{bid} (running)")
+    # where its log is: on the machine while it runs, here once it ended
+    row = pg.locator("#detail .logfile")
+    expect(row).to_contain_text(f"on local%default: {sb.get(f'/api/build/{bid}')['jobdir']}/log")
+    with urllib.request.urlopen(f"{self.url}/api/build/{bid}/log.txt?part=build", timeout=30) as r:
+      self.assertIn("[shipyard] build", r.read().decode())
     pg.locator('#detail [data-do="cancel"]').click()
     b = wait_build(sb, bid, timeout=60)
     self.assertEqual(b["state"], "cancelled", b)
@@ -1005,6 +1060,8 @@ class CancelRunningBuildTest(PageTest):
     expect(btn).to_be_enabled()
     expect(pg.locator("#nav-builds .nact .run")).to_have_count(0)
     expect(pane(pg, "build").locator(".live")).to_have_count(0)
+    expect(row).to_contain_text(sb.get(f"/api/build/{bid}")["log_file"])
+    expect(row).not_to_contain_text("on local")
 
 
 class DeadCellTest(PageTest):

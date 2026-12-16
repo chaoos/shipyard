@@ -10,9 +10,9 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from ..hub import EOF, job_state_sh
-from ..common import ACTIVE, BAD, CONFIG_LOG_MAX, LOG_CHUNK, MARK, POLL_SECONDS, log
-from ..logs import (COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of, parse_progress,
-                    parse_tests, scan_diagnostics, tests_text)
+from ..common import ACTIVE, BAD, CONFIG_LOG_MAX, LOG_CHUNK, LOG_TXT_MAX, MARK, POLL_SECONDS, log
+from ..logs import (ANSI_RE, COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of,
+                    parse_progress, parse_tests, scan_diagnostics, tests_text)
 from ..buildsys import cache_compare, parse_cache
 from ..names import base_of
 
@@ -320,6 +320,25 @@ class Polling:
       cut -= 1
     cut = cut if cut else len(data)
     return data[:cut].decode("utf-8", "replace"), int(offset) + cut, b["state"], max(size, int(offset) + cut)
+
+  def log_bytes(self, build_id, part=None) -> bytes:
+    """The whole log as text (UTF-8), its colours taken off; part: only that part of it (b"": it has none). Of a
+    job under way: what its machine has of it now, at most LOG_TXT_MAX bytes (a last line says so)."""
+    b = self.one("SELECT * FROM builds WHERE id=?", (build_id,), f"No build {build_id}")
+    f, data, cut = self.logs / f"{build_id}.log", b"", b""
+    if b["state"] == "running" and b["jobdir"]:
+      data = self.machine(b["machine"]).sh(f'head -c {LOG_TXT_MAX + 1} {shlex.quote(b["jobdir"])}/log 2>/dev/null; true', timeout=300)
+      if len(data) > LOG_TXT_MAX:
+        cut = f"\n[shipyard] cut at {LOG_TXT_MAX >> 20} MiB: shipyard log {build_id}\n".encode()
+        data = data[:LOG_TXT_MAX].rsplit(b"\n", 1)[0] + cut  # (whole lines)
+    elif f.exists():
+      data = f.read_bytes()
+    elif b["error"] and b["state"] in BAD:  # (as read_log)
+      data = f"[shipyard] {b['error']}\n".encode()
+    if part:
+      rng = log_sections(data).get(part)
+      data = data[slice(*rng)] if rng else cut.lstrip()  # (cut before it: says so)
+    return ANSI_RE.sub("", data.decode("utf-8", "replace")).encode()
 
   def list_names(self, code, machine, variant) -> dict:
     """Run the code's list_targets and list_tests in its build directory on the machine (in its environment and

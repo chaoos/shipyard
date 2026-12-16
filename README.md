@@ -319,7 +319,8 @@ of the build. Without an install step, studies run the build directory (`{build}
 - **Logs** are split into *Preparation*, *Configure*, *Build*, *Install*, *Test*; a part the shown
   job did not run comes from the last job that did, older versions can be chosen, and outdated parts
   are marked. Colors are forced (`CLICOLOR_FORCE`, `CMAKE_COLOR_DIAGNOSTICS`, `FORCE_COLOR`; plain
-  make needs `-fdiagnostics-color=always`).
+  make needs `-fdiagnostics-color=always`). The view links the part shown and the whole log as plain text
+  (`/api/build/ID/log.txt`, `?part=build`) and says where the file is.
 - **config.log** (autotools): the one a configure step writes (in the build directory, or the source's),
   also of one that failed, is copied back with the log; the build view shows it in its own tab (from its
   end, why configure stopped in red), for a build whose configure was skipped the last one before it.

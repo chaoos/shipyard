@@ -30,7 +30,7 @@ class ApiErrorsTest(ServerTest):
 
   def test_unknown_build_and_run(self):
     self.assertEqual(fetch(self.url + "/api/build/999999"), (404, {"error": "No build 999999"}))
-    for part in ("log", "config_log", "diagnostics"):
+    for part in ("log", "log.txt", "config_log", "diagnostics"):
       with self.subTest(part=part):
         self.assertEqual(fetch(f"{self.url}/api/build/999999/{part}"), (404, {"error": "No build 999999"}))
     self.assertEqual(fetch(self.url + "/api/build/999999/cancel", {}), (404, {"error": "No build 999999"}))
