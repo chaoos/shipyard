@@ -117,6 +117,15 @@ class FetchTest(FetchCase):
     self.fetch(a)
     self.assertEqual({k for k in self.here(a) if k.startswith("d/")}, {"d/1.txt", "d/2.txt", "d/9.log"})
 
+  def test_a_file_where_a_directory_goes(self):
+    """A file made here in the way of a directory: it stays, said; the other files, and the other runs, still come."""
+    self.study()
+    a, b = self.ran(files={"d/1.txt": "there", "e.txt": "e"}, here={"d": "made here"}), self.ran("n=2", 2, files={"d/1.txt": "there", "e.txt": "e"})
+    self.study(tail=OUT.format("d/*.txt") + '\n[[output]]\nname = "e"\npath = "e.txt"')
+    self.fetch()
+    self.assertEqual((self.here(a)["d"], self.here(a)["e.txt"], self.here(b)["d/1.txt"], self.why(b)), ("made here", "e", "there", {}))
+    self.assertEqual(json.loads(self.row(a)["fetched"])["o"]["kept"], ["d/1.txt"])
+
   def test_points_of_a_run(self):
     """Of how many of its points; those come that are there, each into its own directory, with their values."""
     self.study('one_run = ["n"]', script=ONE_RUN)

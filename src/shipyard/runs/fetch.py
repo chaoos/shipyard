@@ -340,10 +340,10 @@ class Fetching:
     to = job["local"] / rel
     if not self.q("SELECT 1 FROM runs WHERE id=?", (job["r"]["id"],)):  # (deleted meanwhile)
       return
-    to.parent.mkdir(parents=True, exist_ok=True)
     try:
+      to.parent.mkdir(parents=True, exist_ok=True)
       os.link(file, to)
-    except FileExistsError:
+    except (FileExistsError, NotADirectoryError):  # (also: a file here where it needs a directory)
       job["kept"][rel] = 1
       return
     except OSError:  # (no hard links there)
