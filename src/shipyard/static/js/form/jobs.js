@@ -285,6 +285,7 @@ export function insertPlaceholder(name, el = app.runLastField) {
 export async function saveStudy(btn, force = false) {  // (force: Save mine anyway, over a change since the form was loaded)
   const name = app.runSel, created = app.runNew, gone = () => app.runSel !== name || app.runNew !== created;  // (another study opened meanwhile)
   const sent = app.runForm = readStudyForm();
+  if (!btn.isConnected) btn = $('#study-form > .shead [data-ssave]') || btn;  // (the form drawn anew with its last change)
   btn.disabled = true; btn.classList.add('busy');
   try {
     const r = created ? await api('/api/studies', {location: app.runLoc, form: app.runForm, restore: app.runRestore, restore_of: app.runRestoreOf})

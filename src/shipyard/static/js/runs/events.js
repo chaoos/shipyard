@@ -10,7 +10,7 @@ import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tr
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
 import {mT, tT} from '../lib/names.js';
-import {isTextEntry} from '../lib/paint.js';
+import {findByKey, focusKey, isTextEntry} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
@@ -29,7 +29,8 @@ import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
 // meanwhile, which has the change (readStudyForm draws it first).
-function deferRender() { clearTimeout(app.sfPending); app.sfPending = setTimeout(flushRender, 0); }
+let pressed = false;  // (a button of the mouse held down on no field: the form is drawn after its click, which would be lost with a Save gone under it)
+function deferRender() { clearTimeout(app.sfPending); app.sfPending = setTimeout(() => { if (!pressed) flushRender(); }, 0); }
 // Several job scripts (a code's builds that run alone, a run group): this one's shown
 export function showScriptUnit(key) {
   app.runForm = readStudyForm(); app.sfScriptCode = key;
@@ -43,8 +44,17 @@ export function flushRender(opts = {}) {
 }
 export function wireFormFocus() {
   let downAt = 0;  // (a click in a field: its caret was put in the copy that goes: at the end of the new one instead)
-  document.addEventListener('pointerdown', ev => { downAt = isTextEntry(ev.target) ? Date.now() : 0; }, true);
-  document.addEventListener('focusin', () => { if (app.sfPending) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
+  document.addEventListener('pointerdown', ev => { pressed = !isTextEntry(ev.target); downAt = pressed ? 0 : Date.now(); }, true);
+  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { pressed = false; setTimeout(() => { if (app.sfPending) flushRender(); }, 0); }, true);
+  document.addEventListener('focusin', () => { if (app.sfPending && !pressed) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
+  document.addEventListener('click', ev => {  // (a box clicked out of a field: the form drawn with that field's change, then the click on the box as it is now)
+    const v = $('#run-view'), k = app.sfPending && /^(checkbox|radio)$/.test(ev.target.type) ? focusKey(ev.target, v) : null;
+    if (!k) return;
+    ev.stopImmediatePropagation(); ev.preventDefault();
+    flushRender();
+    const now = findByKey(v, k);
+    if (now) now.click();
+  }, true);
 }
 // Another tab of the study (a click, Verify first): its changes not saved asked first (false: refused, it stays), then
 // in the URL, its data loaded

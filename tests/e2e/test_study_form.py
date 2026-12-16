@@ -365,6 +365,29 @@ class StudyFormTest(PageTest):
     self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg2).input_value().strip()), ["1", "2", "4"])
     self.assertEqual(self.changes(pg2), [])
 
+  def test_save_clicked_from_the_field_typed_in(self):
+    """Its change draws the form anew: after the click, which Save (a box ticked, a button) does not lose; a value
+    renamed so: what uses it follows, in the one save."""
+    self.sb.add_study("fromfield")
+    pg = self.open("#/runs/fromfield/settings/varies", wait="#study-form")
+    pg.locator('[data-srow="axes"] [data-r="name"]').first.fill("size")
+    sv = pg.locator("#study-form > .shead [data-ssave]").bounding_box()
+    pg.mouse.move(sv["x"] + 8, sv["y"] + 8)
+    pg.mouse.down()
+    pg.wait_for_timeout(120)  # (a hand's click: not at once)
+    pg.mouse.up()
+    expect(pg.locator("#toasts")).to_contain_text("Saved")
+    d = self.sb.studies / "fromfield"
+    self.assertEqual(tomllib.loads((d / "study.toml").read_text())["axes"], {"size": [1, 2]})
+    self.assertIn("--n {size}", (d / "job.sh").read_text())
+    expect(pg.locator("#study-form > .shead [data-ssave]")).to_be_enabled()
+    expect(pg.locator("#study-form > .shead")).not_to_contain_text("not saved")
+    row = pg.locator('[data-srow="axes"]').first
+    row.locator('[data-r="name"]').fill("len")
+    row.locator('[data-r="one_run"]').click()
+    expect(row.locator('[data-r="one_run"]')).to_be_checked()
+    expect(row.locator('[data-r="name"]')).to_have_value("len")
+
   def test_values_have_room(self):
     """What varies at the widths of a laptop: the field of the values is wide enough to type in, Remove within the form."""
     pg = self.settings("edit", "varies")
