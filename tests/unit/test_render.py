@@ -8,11 +8,12 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 
 from tests.support import GIT_ENV, Sandbox, git
 
 from shipyard import render as R  # (tests.support puts src/ on the path)
+from shipyard.common import ACTIVE
 from shipyard.runs.helpers import run_layer_name
 
 RECIPE = "abcdef012345"  # (a study's changes to a build, kept in the recipes table: +RECIPE)
@@ -1050,6 +1051,45 @@ class StatusTest(unittest.TestCase):
     self.assertIn("Nothing matches.", self.sb.cli("status", "--stale").stdout)
     self.demo_with(bt="Debug")
     self.assertEqual(rows("--stale"), {"demo": "stale"})
+
+
+class EndedTest(unittest.TestCase):
+  def test_as_the_matrix(self):
+    """Each cell's newest finished job (the counts of a hidden page) as the page takes it of the matrix's cells."""
+    with closing(Sandbox(study=False)) as sb, sb.patched_env():
+      y = sb.yard()
+      self.addCleanup(y.db.close)
+      add = lambda state, kind="build", target=None: y.x(  # noqa: E731
+        "INSERT INTO builds (code, machine, variant, state, kind, target, finished) VALUES ('demo', 'local%default', 'default', ?, ?, ?, ?)",
+        (state, kind, target, None if state in ACTIVE else 5))[0]
+
+      def check(*want):
+        got = y.ended()
+        self.assertEqual(got["demo@local%default:default"], list(want))
+        for r in y.matrix()["rows"]:
+          for m, c in r["cells"].items():
+            jobs = [b for b in (c["ok"], c["last"], c["partial"]) if b and b["finished"]]
+            b = max(jobs, key=lambda b: b["id"], default={"id": 0, "state": None})
+            self.assertEqual(got.pop(f"{r['code']}@{m}:{r['variant']}"), [b["id"], b["state"]])
+        self.assertEqual(got, {})
+      check(0, None)
+      run = add("running")
+      check(0, None)
+      y.x("UPDATE builds SET state='done', finished=5 WHERE id=?", (run,))
+      check(run, "done")
+      add("queued")  # (what is built, while the last one is under way)
+      check(run, "done")
+      some = add("done", "compile", "one")
+      check(some, "done")
+      bad = add("cancelled", "configure")
+      check(bad, "cancelled")
+      add("done", "test")  # (a test run: no build)
+      check(bad, "cancelled")
+      add("done", "clean")
+      add("running")  # (cleaned: nothing built)
+      check(0, None)
+      sb.config.write_text(sb.config.read_text() + "\nnot toml")
+      self.assertEqual(y.ended(), {})
 
 
 if __name__ == "__main__":

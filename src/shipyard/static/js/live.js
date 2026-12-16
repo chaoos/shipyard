@@ -10,7 +10,7 @@ import {cfgData, loadConfig} from './config/list.js';
 import {isFailed} from './lib/load.js';
 import {setTitles} from './lib/names.js';
 import {$, api, esc, q, setHome} from './lib/util.js';
-import {fromHash, hashOpen, renderHead, renderNav, rseen, syncRoute, view} from './nav.js';
+import {countTitle, fromHash, hashOpen, renderHead, renderNav, rseen, seenAnew, syncRoute, view} from './nav.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
@@ -27,6 +27,7 @@ async function loadState(whole) {
 }
 export async function refresh(poll = false, whole = false) {
   const first = !state;
+  if (counting) counting.abort();  // (its counts older than these)
   try { state = await loadState(whole); } catch (e) { outage(e); return; }
   const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
   const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
@@ -63,12 +64,25 @@ export function outage(e) {
 }
 // Updates: the server says when something changed (server-sent events, /api/events), and the page then fetches
 // it; a refresh asked for while one is under way runs once after it. Polled as well, slowly (clocks, a clone's
-// files) or, while the events do not come through, every 2.5 s. A hidden page neither listens nor polls.
+// files) or, while the events do not come through, every 2.5 s. A hidden page does not listen: it asks for
+// its title's counts alone (countHidden).
 let refreshing = null, refreshAgain = false, events = null, eventsOk = false, lastRefresh = 0;
 export function refreshSoon() {
   if (refreshing) { refreshAgain = true; return; }
   lastRefresh = Date.now();
   refreshing = refresh(true).finally(() => { refreshing = null; if (refreshAgain) { refreshAgain = false; refreshSoon(); } });
+}
+// A hidden page: what runs and failed, in the browser tab's title, once a minute (/api/counts: small, no machine asked);
+// nothing else is drawn. No answer, signed out: the title as it is, asked again a minute later
+let counting = null;  // (under way: aborted by the state asked for, e.g. shown again)
+async function countHidden() {
+  if (refreshing || counting) return;
+  lastRefresh = Date.now();
+  const c = counting = new AbortController();
+  seenAnew();
+  const a = await api('/api/counts?' + q({seen: JSON.stringify(rseen || {})}), undefined, {signal: c.signal}).catch(() => null);
+  counting = null;
+  if (a && !c.signal.aborted) countTitle(a.activity, a.ended);
 }
 function listen() {
   if (events || document.hidden || typeof EventSource === 'undefined') return;
@@ -83,5 +97,9 @@ export function wireLive() {
 export function startLive() {
   refreshSoon();
   listen();
-  setInterval(() => { if (!document.hidden && Date.now() - lastRefresh >= (eventsOk ? 10000 : 2400)) refreshSoon(); }, 2500);
+  setInterval(() => {
+    const ago = Date.now() - lastRefresh;
+    if (document.hidden) { if (ago >= 57000) countHidden(); }  // (under a minute: a browser may run a hidden page's timers once in one)
+    else if (ago >= (eventsOk ? 10000 : 2400)) refreshSoon();
+  }, 2500);
 }

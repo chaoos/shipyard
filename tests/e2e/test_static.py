@@ -100,6 +100,15 @@ class StaticTest(ServerTest):
     self.assertIsNone(fetch(self.url + "/api/state", Accept_Encoding="gzip;q=0")[1]["Content-Encoding"])
     self.assertEqual(self.sb.get("/api/state")["config_path"], str(self.sb.config))  # (without gzip as before)
 
+  def test_counts(self):
+    """/api/counts (a hidden page's title): the state's activity and each cell's newest finished job; nothing else."""
+    whole, counts = self.sb.get("/api/state"), self.sb.get("/api/counts")
+    self.assertEqual(sorted(counts), ["activity", "ended"])
+    self.assertEqual(counts["activity"], whole["activity"])
+    self.assertEqual(sorted(counts["ended"]), sorted(f"{r['code']}@{m}:{r['variant']}" for r in whole["rows"] for m in r["cells"]))
+    tag = fetch(self.url + "/api/counts")[1]["ETag"]
+    self.assertEqual(fetch(self.url + "/api/counts", If_None_Match=tag)[::2], (304, b""))
+
   def test_light_state(self):
     """/api/state?light=1 (the page off Builds): all but the matrix and the list of builds."""
     light, whole = self.sb.get("/api/state?light=1"), self.sb.get("/api/state")

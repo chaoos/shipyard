@@ -267,6 +267,23 @@ class Status:
       steps.append("test")
     return " → ".join(steps)
 
+  def ended(self) -> dict:
+    """Each cell of the matrix ("CODE@MACHINE:VARIANT", as the page names it): its newest finished job and how it ended,
+    [id, state] ([0, None]: none), of those its cell has: the last job, while it runs what is built."""
+    try:
+      cfg = self.config()
+    except ValueError:  # (as the matrix: no cells)
+      return {}
+    out = {}
+    for code in cfg.codes:
+      for v in cfg.variants(code):
+        for m in cfg.machines_of(code, v):
+          b = self.last(code, m, v, kind=None)
+          if b and not b["finished"]:
+            b = self.built(code, m, v, targets_too=True)
+          out[f"{code}@{m}:{v}"] = [b["id"], b["state"]] if b and b["finished"] else [0, None]
+    return out
+
   def matrix(self) -> dict:
     with self.one_config():
       return self._matrix(self.config())

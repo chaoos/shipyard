@@ -319,6 +319,19 @@ class TitleTest(unittest.TestCase):
       {view: 'builds', failed: 3}].map(m.pageTitle)""")
     self.assertEqual(got, ["Builds — Shipyard", "▶2 ✕1 sweep · Runs — Shipyard", "code demo · Configuration — Shipyard", "✕3 Builds — Shipyard"])
 
+  def test_tab_counts(self):
+    """What the title counts, of the page shown and of a hidden one: running (a build starting too) and, of what was not
+    looked at, what failed (cancelled, lost, skipped too; not a job its cell was seen with), of both tabs."""
+    need_node(self)
+    got = run_js("lib/title.js", """[m.tabCounts(undefined, {}, () => true), m.tabCounts(
+      {builds: {queued: 4, starting: 1, running: 2},
+       studies: {a: {active: {waiting: 1, pending: 2, running: 3}, last: 5, new: {completed: 6, failed: 1, oom: 2}}, b: {active: {running: 1}, last: 0, new: {}}}},
+      {'c@m:default': [7, 'failed'], 'c@m:dbg': [8, 'cancelled'], 'd@m:default': [9, 'done'], 'e@m:default': [3, 'failed'], 'f@m:default': [0, null]},
+      (k, id) => id > 5)]""")
+    none = {"running": 0, "queued": 0, "done": 0, "failed": 0}
+    self.assertEqual(got, [{"builds": none, "runs": none},
+                           {"builds": {"running": 3, "queued": 4, "done": 1, "failed": 2}, "runs": {"running": 4, "queued": 3, "done": 6, "failed": 3}}])
+
 
 class RunFactsTest(unittest.TestCase):
   def setUp(self):

@@ -419,6 +419,117 @@ class TitleCountsTest(PageTest):
     expect(pg).to_have_title("slow@local%default · Builds — Shipyard")  # (looked at)
 
 
+class HiddenTitleTest(PageTest):
+  """The browser tab in the background: what runs and failed in its title still, asked for alone once a minute; nothing
+  else asked for or drawn, nothing looked at. (document.hidden set, the page's clock a minute on.)"""
+  HIDE = """on => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => on});
+    document.dispatchEvent(new Event('visibilitychange')); }"""
+  LOOK = """() => [document.querySelector('header').innerHTML, document.querySelector('main').innerHTML,
+    document.querySelectorAll('.toast').length, localStorage.getItem('shipyard.seen'), localStorage.getItem('shipyard.seenruns')]"""
+
+  @classmethod
+  def prepare(cls, sb):
+    cls.y = sb.yard()
+    sb.add_run(cls.y, "demo", "n=1")
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    super().tearDownClass()
+
+  def build_row(self, state, build=None):
+    """demo's build as if by the command line: a new row, or that one's state. (Starting: counted as
+    running; a running one without its job the server takes for lost.)"""
+    end = None if state == "starting" else 5
+    if build:
+      return self.y.x("UPDATE builds SET state=?, finished=? WHERE id=?", (state, end, build))
+    return self.y.x("INSERT INTO builds (code, machine, variant, state, finished) VALUES ('demo', 'local%default', 'default', ?, ?)", (state, end))[0]
+
+  def open(self, hash_, wait):
+    """The page and what it asks for since."""
+    pg = super().open(hash_, wait=wait, setup=lambda p: p.clock.install())
+    with pg.expect_response("**/api/state?**"):  # (one more: what its start asks for is done)
+      pg.evaluate(self.HIDE, False)
+    pg.wait_for_timeout(300)
+    asked = []
+    pg.on("request", lambda r: asked.append(r.url.removeprefix(self.url).split("?")[0]))
+    return pg, asked
+
+  def minute(self, pg, n=1):
+    for _ in range(n):
+      pg.clock.fast_forward(60000)
+      pg.wait_for_timeout(200)
+
+  def test_counts(self):
+    pg, asked = self.open("#demo@local%25default", "#detail .histh")
+    title = "demo@local%default · Builds — Shipyard"
+    expect(pg).to_have_title(title)
+    pg.evaluate(self.HIDE, True)
+    pg.wait_for_timeout(100)
+    was = pg.evaluate(self.LOOK)
+    asked.clear()
+    build = self.build_row("starting")
+    pg.clock.fast_forward(20000)
+    pg.wait_for_timeout(200)
+    self.assertEqual(asked, [])  # (not yet)
+    self.minute(pg)
+    expect(pg).to_have_title("▶1 " + title)
+    self.build_row("failed", build)
+    run = self.sb.add_run(self.y, "demo", "n=2", state="failed", finished=9)
+    self.addCleanup(self.y.x, "DELETE FROM runs WHERE id=?", (run,))
+    self.minute(pg)
+    expect(pg).to_have_title("✕2 " + title)  # (the cell open too: nobody looks at it)
+    self.assertEqual(asked, ["/api/counts"] * 2)
+    self.assertEqual(pg.evaluate(self.LOOK), was)
+    # looked at in another tab of the browser: here too, at the next
+    pg.evaluate("() => localStorage.setItem('shipyard.seenruns', JSON.stringify({demo: 9}))")
+    self.minute(pg)
+    expect(pg).to_have_title("✕1 " + title)
+    asked.clear()
+    pg.evaluate(self.HIDE, False)  # (back: all at once, the cell looked at)
+    expect(pg).to_have_title(title)
+    self.assertIn("/api/state", asked)
+    self.assertNotIn("/api/counts", asked)
+    expect(pg.locator("#nav-builds .nact")).to_be_empty()
+
+  def test_no_answer(self):
+    """No answer, signed out: the title as it is, nothing said; one asked for at a time; its answer dropped once back."""
+    pg, asked = self.open("#/config", "#cfg-list a.item")
+    build = self.build_row("starting")
+    self.addCleanup(self.build_row, "done", build)
+    pg.evaluate(self.HIDE, True)
+    self.minute(pg)
+    title = "▶1 Configuration — Shipyard"
+    expect(pg).to_have_title(title)
+    was = pg.evaluate(self.LOOK)
+    asked.clear()
+    pg.route("**/api/counts*", lambda r: r.abort())
+    self.minute(pg)
+    pg.unroute("**/api/counts*")
+    pg.route("**/api/counts*", lambda r: r.fulfill(status=401, json={"error": "Token required"}))
+    self.minute(pg)
+    pg.unroute("**/api/counts*")
+    self.assertEqual(asked, ["/api/counts"] * 2)
+    self.assertEqual((pg.title(), pg.evaluate(self.LOOK)), (title, was))
+    self.assertEqual(len(pg.errors), 2, pg.errors)  # (the browser's own: the two that failed)
+    pg.errors.clear()
+    held = []
+    pg.route("**/api/counts*", lambda r: held.append(r))
+    self.minute(pg, 3)
+    self.assertEqual((len(held), len(asked)), (1, 3))
+    pg.evaluate(self.HIDE, False)
+    expect(pg.locator("#nav-builds .nact")).to_have_text("▶ 1")
+    old = {"activity": {"builds": {"running": 7}, "studies": {}}, "ended": {}}
+    held[0].fulfill(json=old)
+    pg.wait_for_timeout(200)
+    self.assertEqual(pg.title(), title)
+    pg.unroute("**/api/counts*")
+    pg.evaluate(self.HIDE, True)
+    self.build_row("done", build)
+    self.minute(pg)
+    expect(pg).to_have_title("Configuration — Shipyard")  # (done: not counted)
+
+
 class SidebarTest(PageTest):
   """The header's tabs and the lists of studies, machines and codes: landmarks with a name, the one open said (aria-current),
   one stop of the Tab key; one opened by keyboard: the focus on the heading of what it shows, by the mouse: in the list."""

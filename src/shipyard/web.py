@@ -87,11 +87,7 @@ class Handler(BaseHandler):
       out.update(titles=y.config().titles(), config_error=None)
     except ValueError as e:
       out.update(titles={"machines": {}, "codes": {}}, config_error=str(e))
-    try:
-      seen = json.loads(arg.get("seen") or "{}")
-    except ValueError:
-      seen = {}
-    out["activity"] = y.activity(seen if isinstance(seen, dict) else {})
+    out["activity"] = self.activity(arg)
     if light:
       return {**out, "light": True}
     try:
@@ -102,6 +98,18 @@ class Handler(BaseHandler):
     out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
                      for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (limit,))]
     return out
+
+  def activity(self, arg) -> dict:
+    try:
+      seen = json.loads(arg.get("seen") or "{}")
+    except ValueError:
+      seen = {}
+    return self.hub.activity(seen if isinstance(seen, dict) else {})
+
+  def get_counts(self, arg):
+    """What the page's title counts (a hidden page asks once a minute): the state's activity, and the newest finished job
+    of each cell of its matrix. From the database alone: no machine and no clone is asked, nothing rendered."""
+    self.send_json({"activity": self.activity(arg), "ended": self.hub.ended()})
 
   def get_events(self, arg):
     """Server-sent events: the version whenever it changes (the page then fetches what it shows), at most about
@@ -580,6 +588,7 @@ Handler.PUBLIC = [
 Handler.ROUTES = [
   ("GET", r"/", Handler.page),
   ("GET", r"/api/state", Handler.get_state),
+  ("GET", r"/api/counts", Handler.get_counts),
   ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),

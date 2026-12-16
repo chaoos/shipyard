@@ -2,7 +2,7 @@
 import {app} from './app.js';
 import {cellKey} from './builds/actions.js';
 import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
-import {BAD_STATES, isNew, lastDone, mv, renderMatrix, setFilter, syncSeen} from './builds/matrix.js';
+import {endedOf, mv, readSeen, renderMatrix, setFilter, syncSeen, unseen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
 import {KINDS, cleanLoad, loadConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
@@ -13,7 +13,7 @@ import {isFailed} from './lib/load.js';
 import {cT, tT, titleOf} from './lib/names.js';
 import {reveal} from './lib/reveal.js';
 import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
-import {pageTitle} from './lib/title.js';
+import {pageTitle, tabCounts} from './lib/title.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
@@ -36,14 +36,17 @@ export function wireNavIcons() {
 // for the first time counts as looked at
 const RSEEN_KEY = 'shipyard.seenruns';
 export let rseen = null;
-try { rseen = JSON.parse(localStorage.getItem(RSEEN_KEY) || 'null'); } catch { }
-function syncRunSeen() {
-  const st = (state.activity || {}).studies || {};
+const readRunSeen = () => { try { rseen = JSON.parse(localStorage.getItem(RSEEN_KEY) || 'null') ?? rseen; } catch { } };
+readRunSeen();
+// (what was looked at in another tab of the browser meanwhile)
+export function seenAnew() { readSeen(); readRunSeen(); }
+function syncRunSeen(activity) {
+  const st = (activity || {}).studies || {};
   const first = !rseen;
   if (first) rseen = {};
   let changed = first;
   for (const [n, s] of Object.entries(st)) {
-    const look = view === 'run' && app.runSel === n;
+    const look = !document.hidden && view === 'run' && app.runSel === n;
     if ((!(n in rseen) || look) && rseen[n] !== s.last) { rseen[n] = s.last; changed = true; }
     if (look || first) s.new = {};
   }
@@ -63,19 +66,17 @@ function navAct(id, n, tip) {
 let titleRunning = 0, titleFailed = 0;  // (of both tabs: what the title counts)
 // the tabs Builds and Runs: what is running, queued, and finished since it was looked at
 export function renderNav() {
-  const a = state.activity || {builds: {}, studies: {}}, b = a.builds;
-  syncSeen(); syncRunSeen();
-  const fresh = (state.rows || []).flatMap(r => Object.values(r.cells)).filter(isNew);
-  const bad = c => { const j = [c.ok, c.last, c.partial].find(x => x && x.id === lastDone(c)); return !!j && BAD_STATES.includes(j.state); };
-  const bn = {running: (b.running || 0) + (b.starting || 0), queued: b.queued || 0,
-              done: fresh.filter(c => !bad(c)).length, failed: fresh.filter(bad).length};
-  navAct('builds', bn, 'the cells with a yellow border; click one');
-  const ss = Object.values(a.studies), act = k => ss.reduce((n, s) => n + (s.active[k] || 0), 0);
-  const nw = ss.reduce((o, s) => { for (const [k, v] of Object.entries(s.new || {})) o[k === 'completed' ? 'done' : 'failed'] += v; return o; }, {done: 0, failed: 0});
-  const rn = {running: act('running'), queued: act('waiting') + act('submitting') + act('pending'), ...nw};
-  navAct('run', rn, 'the studies marked in the list; open one');
-  titleRunning = bn.running + rn.running; titleFailed = bn.failed + rn.failed;
+  const n = countTitle(state.activity, endedOf(state.rows || []));
+  navAct('builds', n.builds, 'the cells with a yellow border; click one');
+  navAct('run', n.runs, 'the studies marked in the list; open one');
+}
+// (the title alone: all a hidden page draws, live.js; what it has open is not looked at then)
+export function countTitle(activity, ended) {
+  syncSeen(ended); syncRunSeen(activity);
+  const n = tabCounts(activity, ended, unseen);
+  titleRunning = n.builds.running + n.runs.running; titleFailed = n.builds.failed + n.runs.failed;
   setTitle();
+  return n;
 }
 // the header in every view: the configuration's file (~ for the home, cut to fit: whole in its title), and a chip
 // when serve runs without a token (as its log says)

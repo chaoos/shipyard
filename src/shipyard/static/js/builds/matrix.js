@@ -137,10 +137,17 @@ export function remoteDetail(r) {
 // with, in this browser. A cell met for the first time counts as seen; so does the one shown below the matrix
 const SEEN_KEY = 'shipyard.seen';
 let seen = null;
-try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null'); } catch { }
+export const readSeen = () => { try { seen = JSON.parse(localStorage.getItem(SEEN_KEY) || 'null') ?? seen; } catch { } };
+readSeen();
 const seenKey = c => `${c.code}@${c.machine}:${c.variant}`;
 export const lastDone = c => Math.max(0, ...[c.ok, c.last, c.partial].filter(b => b && b.finished).map(b => b.id));
-export const isNew = c => !!seen && lastDone(c) > (seen[seenKey(c)] || 0);
+export const unseen = (k, id) => !!seen && id > (seen[k] || 0);
+const isNew = c => unseen(seenKey(c), lastDone(c));
+// each cell's newest finished job and how it ended ({cell: [id, state]}; a hidden page has it from /api/counts)
+export const endedOf = rows => Object.fromEntries(rows.flatMap(r => Object.values(r.cells)).map(c => {
+  const n = lastDone(c), j = [c.ok, c.last, c.partial].find(b => b && b.id === n);
+  return [seenKey(c), [n, j ? j.state : null]];
+}));
 const newShown = new Set();
 export const matrixCell = s => { for (const r of (state && state.rows) || []) for (const c of Object.values(r.cells)) if (c.code === s.code && c.machine === s.machine && c.variant === s.variant) return c; return null; };
 export function markUnread(s) {  // (a cell's finished builds as not looked at: new again, yellow, until it is clicked)
@@ -149,21 +156,19 @@ export function markUnread(s) {  // (a cell's finished builds as not looked at: 
   seen[seenKey(c)] = 0;
   try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
 }
-export function syncSeen() {
+export function syncSeen(ended) {
   const first = !seen;
   if (first) seen = {};
   let changed = first;
-  for (const r of state.rows || []) for (const c of Object.values(r.cells)) {
-    const k = seenKey(c), n = lastDone(c);
-    const look = view === 'builds' && app.sel && k === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
+  for (const [k, [n]] of Object.entries(ended)) {
+    const look = !document.hidden && view === 'builds' && app.sel && k === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
     if ((!(k in seen) || look) && seen[k] !== n) {
-      if (look && mv.st === 'new' && isNew(c)) newShown.add(k);
+      if (look && mv.st === 'new' && unseen(k, n)) newShown.add(k);
       seen[k] = n; changed = true;
     }
   }
   if (changed) try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
 }
-export const BAD_STATES = ['failed', 'cancelled', 'lost', 'skipped'];
 const noUpdate = c => c.stages && c.stages.update;  // (why it cannot be updated: its render failed)
 const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you last looked (click)` : '';
 
