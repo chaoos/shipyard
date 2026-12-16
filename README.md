@@ -1051,7 +1051,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   anew. Nothing runs again and nothing here is replaced: a file of that name made here stays, said. One written elsewhere
   (`$SCRATCH/…`) is taken only if it was written while that run ran. *directory gone*: it was deleted there. Only by hand:
   shipyard does not fetch by itself.
-- **A value added** (*What varies*) that the runs there are did not have: the form asks *The runs there are had:*
+- **A value added** (*What varies*) that the runs there are did not have: the form asks below it: *The 4 runs there are had:*
   (`Q = 1`). They are then the runs of the points with `Q = 1`, current if they would run the same now, and only the new
   values are to run. Left empty (or added in the TOML) they are *no longer in the study*, until *Give them a value…* there, or
   `shipyard study assume NAME Q=1` (`--run`, `--batch`). Kept in shipyard's database with each run; its own files and values stay
@@ -1118,7 +1118,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   state, build, commit, parameters, environment fingerprint, job, nodes, elapsed, node-hours and
   metrics, then which run it is: `run` (its number), `batch` (its Try or Run), `submitted_as` (`try`, `run`),
   `version` (the study's it ran with), `at`, `current` (`yes`, `accepted`, `files missing`); a value of the study
-  with one of these names takes its place. Its rows: the runs that count (below), the warm-up ones too
+  with one of these names takes its place. Its rows: the runs that count (above), the warm-up ones too
   (rewritten only when it changes); `files/MACHINE/POINT/ID/…` has the files kept whole
   (hard links to the copied-back ones where it can). When the values taken change (saving the
   study, `shipyard study results`), they are taken anew from the finished runs' copied-back files.
@@ -1157,7 +1157,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   yet as `<unnamed>`: *Save* asks for one), the summary. A pattern that takes too long is stopped (6 s).
   Which runs are in the results: those that count and match `only` (each a part of the run's name
   `MACHINE/POINT/rN`, rN its place, e.g. `SOLVER=cg`, or a pattern with `*` `?`; none: all). Unticking a run in the
-  table is *Don't count* (below), at once. *Results* shows them, with *Download
+  table is *Don't count* (above), at once. *Results* shows them, with *Download
   results.csv* (and *summary.csv*, *results.zip*: the files kept whole too); *Data* above takes others.
   *Save* writes `[[extract]]`, `[[derive]]`, `combine` and `only` into study.toml and takes the values anew
   from every finished run; runs that finish later get them too;
