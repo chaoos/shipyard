@@ -365,6 +365,16 @@ class StudyFormTest(PageTest):
     self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg2).input_value().strip()), ["1", "2", "4"])
     self.assertEqual(self.changes(pg2), [])
 
+  def test_values_have_room(self):
+    """What varies at the widths of a laptop: the field of the values is wide enough to type in, Remove within the form."""
+    pg = self.settings("edit", "varies")
+    for w in (720, 820, 1150, 1300, 1440, 1600):
+      pg.set_viewport_size({"width": w, "height": 900})
+      field, row = self.axis_values(pg).bounding_box(), pg.locator('#study-form .vrow[data-srow="axes"]').first
+      table, rm = pg.locator("#study-form .vtab").first.bounding_box(), row.locator("[data-srm]").bounding_box()
+      self.assertGreater(field["width"], 120, w)
+      self.assertLessEqual(rm["x"] + rm["width"], table["x"] + table["width"] + 1, w)
+
   def test_revert_restores_the_saved_values(self):
     """A value added, then Revert: the form as saved again, nothing changed, the file untouched."""
     pg = self.settings("revert", "varies")
