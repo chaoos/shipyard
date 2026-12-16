@@ -702,3 +702,124 @@ class EditorKeysTest(PageTest):
     pg.locator("#pt-list [data-ptopen]").first.click()
     expect(pg.locator("#pt-text")).to_be_focused()
     self.keys(pg, "#pt-text", "#pt-text.tabout")
+
+
+# The labels of fields that are not those of one: label[for] names a control beside it, its id there once; one without
+# names the group beside it
+UNTIED = """root => [...document.querySelectorAll(root + ' label[for], ' + root + ' .fields > label, ' + root + ' .bsf > label')].filter(l => {
+  const on = l.htmlFor ? document.querySelectorAll('#' + CSS.escape(l.htmlFor)) : [], box = l.nextElementSibling;
+  return l.htmlFor ? on.length !== 1 || !box.contains(on[0]) || !on[0].matches('input, textarea, select')
+    : !l.id || box.getAttribute('role') !== 'group' || box.getAttribute('aria-labelledby') !== l.id; }).map(l => l.outerHTML.slice(0, 160))"""
+
+
+class LabelsTest(PageTest):
+  """A field's label is its own: a click on it goes there, a screen reader says it; that of several boxes their group's."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("codes/lib.toml", f"""\
+      [codes.lib]
+      path = "{sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+      [codes.lib.cmake]
+      c_flags = ["-O2"]
+      [codes.lib.variants.debug]
+      build_type = "Debug"
+      [codes.lib.variants.debug.cmake]
+      c_flags = ["-g"]
+      options = {{ A = true }}
+      """)
+
+  def tied(self, pg, root, least):
+    self.assertEqual(pg.evaluate(UNTIED, root), [])
+    self.assertGreaterEqual(pg.locator(f"{root} label[for]").count(), least)
+
+  def test_config(self):
+    for at in ("codes/demo", "codes/lib", "machines/local", "codes/_new"):
+      pg = self.open(f"#/config/{at}", wait="#cfg-editor .fields")
+      self.tied(pg, "#cfg-editor", 8)
+    pg = self.open("#/config/codes/demo", wait="#cfg-editor .fields")
+    for key, text in (("path", "path"), ("title", "title"), ("description", "description")):
+      f = pg.locator("#cfg-editor").get_by_label(text, exact=True).first
+      expect(f).to_have_attribute("data-f", key)
+      pg.locator("#cfg-editor label:visible", has_text=re.compile(f"^{text}$")).first.click()
+      expect(f).to_be_focused()
+
+  def test_reset_box(self):
+    """The flags of a variant: the label of the field, not of its box "reset"."""
+    pg = self.open("#/config/codes/lib", wait="#cfg-editor .fields")
+    v = pg.locator('#cfg-editor [data-layer="variants"]')
+    f = v.locator('[data-c="c_flags"]')
+    self.assertIsNotNone(f.get_attribute("id"))
+    self.assertEqual(v.locator('.bsf[data-k="c_flags"] > label').get_attribute("for"), f.get_attribute("id"))
+    expect(v.locator('.bsf[data-k="c_flags"] [data-creset]')).to_have_count(1)
+    self.assertEqual(v.locator('[data-sys="cmake"] .bsf[data-k="options"] > label').get_attribute("for"), v.locator('[data-sys="cmake"] [data-c="options"]').get_attribute("id"))
+
+  def test_study(self):
+    self.tied(self.open("#/runs/+new", wait="#study-form .fields"), "#study-form", 8)
+    pg = self.open("#/runs/demo/settings", wait="#study-form .fields")
+    page_modules(pg)
+    self.tied(pg, "#study-form", 8)
+    f = pg.locator("#study-form").get_by_label("name", exact=True)
+    expect(f).to_have_attribute("data-s", "title")
+    # (its id another each time the form is drawn: found again all the same, its caret too)
+    f.fill("Some title")
+    f.evaluate("e => e.setSelectionRange(4, 4)")
+    was = f.get_attribute("id")
+    pg.evaluate("() => { shipyard.app.runForm = shipyard.readStudyForm(); shipyard.renderRunInnerKeep(); }")
+    expect(f).to_be_focused()
+    self.assertNotEqual(f.get_attribute("id"), was)
+    self.assertEqual(f.evaluate("e => e.selectionStart"), 4)
+
+  def test_boxes_of_runs(self):
+    """Each box of a point, a run or a build by what it is of."""
+    y = self.sb.yard()
+    try:
+      for n in ("n=1", "n=2"):
+        self.sb.add_run(y, "demo", n)
+    finally:
+      y.db.close()
+    for at, box in (("", "data-ptsel"), ("/builds", "data-bsel"), ("/process", "data-ppin")):
+      pg = self.open(f"#/runs/demo{at}", wait=f"#run-view input[{box}]")
+      self.boxes(pg.locator(f"#run-view input[{box}]"), {"data-ptsel": "^choose n=", "data-bsel": "^build demo:default on ", "data-ppin": r"^run \d+: n="}[box])
+    pg = self.open("#/runs/demo", wait="#run-view [data-run=run]")
+    pg.locator("#run-view [data-run=run]").click()
+    self.boxes(pg.locator("dialog input[data-rpt]"), "^point n=")
+
+  def boxes(self, loc, says):
+    expect(loc.first).to_be_visible()
+    names = loc.evaluate_all("es => es.map(e => e.getAttribute('aria-label') || '')")
+    self.assertEqual(len(set(names)), len(names))
+    for n in names:
+      self.assertRegex(n, says)
+
+  def test_combo(self):
+    """The list of a combo box: its options, the one chosen said as the arrows go through them; closed: none."""
+    pg = self.open("#/config/codes/lib", wait="#cfg-editor .fields")
+    pg.locator('#cfg-editor .csteps [data-cstep="variants"]').click()
+    v = pg.locator('#cfg-editor [data-layer="variants"]')
+    v.locator("[data-subtog]").first.click()
+    f, other = v.locator('[data-f="build_type"]'), v.locator('[data-f="branch"]')
+    fid, on = f.get_attribute("id"), lambda: f.get_attribute("aria-activedescendant")
+    expect(f).to_have_attribute("aria-controls", fid + "-pop")
+    expect(pg.locator(f"[id='{fid}-pop'][role=listbox]")).to_have_count(1)
+    f.fill("")
+    seen = []
+    for _ in range(2):
+      pg.keyboard.press("ArrowDown")
+      pg.keyboard.press("ArrowDown")
+      expect(f).to_have_attribute("aria-expanded", "true")
+      expect(pg.locator(f"[id='{fid}-pop'] [role=option][aria-selected=true]")).to_have_attribute("id", on())
+      seen.append(on())
+    self.assertNotEqual(*seen)
+    # (another's opened: that of the first is closed)
+    pg.locator(f"[data-combo-btn='{other.get_attribute('id')}']").click()
+    expect(other).to_have_attribute("aria-expanded", "true")
+    expect(f).to_have_attribute("aria-expanded", "false")
+    self.assertIsNone(on())
+    expect(pg.locator(".combo-pop:visible")).to_have_count(1)
+    pg.keyboard.press("ArrowDown")
+    pg.keyboard.press("Escape")
+    expect(other).to_have_attribute("aria-expanded", "false")
+    self.assertIsNone(other.get_attribute("aria-activedescendant"))

@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {toast} from '../lib/toast.js';
 import {$, api, asBtn, esc} from '../lib/util.js';
+import {fieldRow} from '../lib/widgets.js';
 import {setMark} from './check.js';
 import {BH_KEYS, fld} from './layers.js';
 // The settings of a build system in a layer ([… .cmake], [… .make], [… .autotools], [… .meson]): fields of their own
@@ -87,15 +88,15 @@ function bsFieldsHtml(sys, fields, c, inherit, hide = [], show = null) {  // (sh
     let body;
     if (kind === 'map') {
       const text = Object.entries(c[k] || {}).map(([n, v]) => `${n} = ${o.str ? v : cmShowVal(v)}`).join('\n');
-      body = `<label>${label}</label><div><textarea data-c="${k}" data-lang="toml" rows="${Math.min(20, Math.max(2, text.split('\n').length + 1))}" spellcheck="false" placeholder="${esc(o.ph || '')}">${esc(text)}</textarea>
-        ${o.add ? `<input type="text" class="mono bs-add" data-add="${k}" list="bs-${sys}-${k}" placeholder="+ one the project declares (type to search)" spellcheck="false">` : ''}${hint}</div>`;
+      body = fieldRow(label, `<textarea data-c="${k}" data-lang="toml" rows="${Math.min(20, Math.max(2, text.split('\n').length + 1))}" spellcheck="false" placeholder="${esc(o.ph || '')}">${esc(text)}</textarea>`, `
+        ${o.add ? `<input type="text" class="mono bs-add" data-add="${k}" aria-label="${label}: one the project declares" list="bs-${sys}-${k}" placeholder="+ one the project declares (type to search)" spellcheck="false">` : ''}${hint}`);
     } else if (kind === 'tri') {
-      body = `<label>${label}</label><div><select data-c="${k}">${[['', inherit ? 'as before' : 'as the project has it'], ['true', 'yes'], ['false', 'no']].map(([v, n]) =>
-        `<option value="${v}" ${String(c[k] ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select> <span class="hint">${o.what || ''}</span></div>`;
+      body = fieldRow(label, `<select data-c="${k}">${[['', inherit ? 'as before' : 'as the project has it'], ['true', 'yes'], ['false', 'no']].map(([v, n]) =>
+        `<option value="${v}" ${String(c[k] ?? '') === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`, ` <span class="hint">${o.what || ''}</span>`);
     } else {
       const val = kind === 'text' ? (c[k] || '') : kind === 'names' ? (c[k] || []).join(' ') : cmShowList(c[k]);
-      body = `<label>${label}</label><div><div class="row" style="flex-wrap:nowrap"><input type="text" class="mono" data-c="${k}" value="${esc(val)}" spellcheck="false" placeholder="${ph}" style="flex:1"${o.list ? ` list="bs-${sys}-${o.list}"` : ''}>
-        ${kind === 'list' && inherit ? `<label class="help" style="white-space:nowrap" title="drop what the layers before added to ${k}, then add these"><input type="checkbox" data-creset="${k}" ${rs.has(k) ? 'checked' : ''}>reset</label>` : ''}</div>${hint}</div>`;
+      body = fieldRow(label, `<div class="row" style="flex-wrap:nowrap"><input type="text" class="mono" data-c="${k}" value="${esc(val)}" spellcheck="false" placeholder="${ph}" style="flex:1"${o.list ? ` list="bs-${sys}-${o.list}"` : ''}>
+        ${kind === 'list' && inherit ? `<label class="help" style="white-space:nowrap" title="drop what the layers before added to ${k}, then add these"><input type="checkbox" data-creset="${k}" ${rs.has(k) ? 'checked' : ''}>reset</label>` : ''}</div>`, hint);
     }
     return `<div class="bsf${hide.includes(k) && !(k in c) ? ' hide' : ''}${(inherit || show) && !(k in c) && !rs.has(k) && !(show || []).includes(k) ? ' off' : ''}" data-k="${k}">${body}</div>`;
   };

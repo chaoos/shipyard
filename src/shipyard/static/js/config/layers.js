@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {cT, inOrder, tT} from '../lib/names.js';
 import {$, asBtn, esc, mdPrev} from '../lib/util.js';
-import {comboHtml} from '../lib/widgets.js';
+import {comboHtml, fieldRow} from '../lib/widgets.js';
 import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, bsPairs, buildSystemFld} from './buildsys.js';
 import {gatherLayer} from './editor.js';
 import {cfgData, envChecks, envsOf, machineChecks, machineIds, targetsOf} from './list.js';
@@ -18,7 +18,7 @@ export function fld(label, key, value, o = {}) {
     : o.combo ? comboHtml(`cfg-${key}-${++comboSeq}`, value ?? '', o.combo, o.ph || '', !!o.multi, {attrs: `data-f="${key}"`, full: true, cls: o.mono ? 'mono' : ''})
     : `<input type="text" data-f="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}>`;
   const hint = o.more ? `<details class="hint"><summary>${o.hint}</summary>${o.more}</details>` : o.hint ? `<div class="hint">${o.hint}</div>` : '';  // (more: a long hint, folded)
-  return `<label>${label}</label><div>${input}${hint}</div>`;
+  return fieldRow(label, input, hint);
 }
 
 // In the tables of a machine, a property or a variant only the settings they have are shown, with links to

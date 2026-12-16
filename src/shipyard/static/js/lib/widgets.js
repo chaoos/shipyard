@@ -3,6 +3,20 @@ import {TAB_EDITORS} from './keys.js';
 import {lnOptsHtml, logOpt} from './log.js';
 import {findByKey, focusKey} from './paint.js';
 import {$, esc} from './util.js';
+// A field of a form with its label: tied to its one control (by its id, else one it gets: fl-…); with none or several
+// (boxes, a table, words) the label names the group. after: what comes below (a hint), not looked at for controls. The
+// ids go on counting: for what is drawn by the user's actions, not by each poll (its HTML would always be another)
+let fieldSeq = 0;
+const CONTROL = /<(?:input|textarea|select)\b(?![^>]*\stype="(?:hidden|button|submit)")[^>]*>/g;
+export function fieldRow(label, input, after = '') {
+  const own = input.replace(/<label\b[^>]*>[\s\S]*?<\/label>/g, '').match(CONTROL) || [];  // (one in a label of its own is named)
+  if (own.length !== 1) {
+    const id = label ? `fl-${++fieldSeq}` : '';
+    return `<label${id && ` id="${id}"`}>${label}</label><div${id && ` role="group" aria-labelledby="${id}"`}>${input}${after}</div>`;
+  }
+  const has = /\sid="([^"]*)"/.exec(own[0]), id = has ? has[1] : `fl-${++fieldSeq}`;
+  return `<label for="${id}">${label}</label><div>${has ? input : input.replace(own[0], t => t.replace(/^<\w+/, `$& id="${id}"`))}${after}</div>`;
+}
 // A combo box: a text field (any text) with a list of suggestions [[name, group], ...] that opens with ▾, ↓ or
 // typing, filters by what is typed (multi: by the last word, and picking replaces that word), and is picked with
 // a click, or ↑ ↓ and Enter; Esc closes it. The page re-renders often: its state (combo) survives that.
@@ -13,9 +27,9 @@ export let combo = null;  // {id, hi}: the open list
 // none: what the list says when it has nothing to offer, paths: its group headings are file names (kept as written).
 export function comboHtml(id, val, opts, ph, multi = false, o = {}) {
   comboOpts[id] = {opts, multi, pick: o.pick, none: o.none, paths: o.paths};
-  return `<span class="combo${o.full ? ' full' : ''}"><input type="text" id="${id}" ${o.attrs || ''} class="${o.cls || 'mono'}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false"${o.title ? ` title="${esc(o.title)}"` : ''}${o.width ? ` style="width:${o.width}"` : ''}>`
+  return `<span class="combo${o.full ? ' full' : ''}"><input type="text" id="${id}" ${o.attrs || ''} class="${o.cls || 'mono'}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="${id}-pop" aria-autocomplete="list"${o.title ? ` title="${esc(o.title)}"` : ''}${o.width ? ` style="width:${o.width}"` : ''}>`
     + (n => `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${n} suggestions" aria-label="${n} suggestions" ${n ? '' : 'disabled'}>▾</button>`)(typeof opts === 'function' ? 1 : opts.length)
-    + `<div class="combo-pop" data-combo-pop="${id}" hidden></div></span>`;
+    + `<div class="combo-pop" id="${id}-pop" role="listbox" aria-label="suggestions" data-combo-pop="${id}" hidden></div></span>`;
 }
 function comboWord(id) {  // the text the list filters by
   const inp = $('#' + id), o = comboOpts[id];
@@ -41,7 +55,7 @@ export function comboRender() {
   let html = '', group = null;
   hits.forEach(([x, g, hint], i) => {  // (hint: shown faint after it, e.g. a column's first value)
     if (g !== group && !q) { group = g; html += `<div class="cg${comboOpts[combo.id].paths ? ' path' : ''}">${esc(g)}</div>`; }
-    html += `<div class="co${i === combo.hi ? ' hi' : ''}" data-combo-i="${i}" title="${esc(x)} (${esc(g)})">${mark(x)}${hint ? ` <span class="chint">${esc(hint)}</span>` : ''}</div>`;
+    html += `<div class="co${i === combo.hi ? ' hi' : ''}" id="${combo.id}-o${i}" role="option" aria-selected="${i === combo.hi}" data-combo-i="${i}" title="${esc(x)} (${esc(g)})">${mark(x)}${hint ? ` <span class="chint">${esc(hint)}</span>` : ''}</div>`;
   });
   if (all.length > hits.length) html += `<div class="cmore">${all.length - hits.length} more: type to narrow</div>`;
   const none = comboOpts[combo.id].none;
@@ -49,10 +63,11 @@ export function comboRender() {
   else if (!hits.length) html += `<div class="cnone">no suggestion matches${q ? ` <code>${esc(q)}</code>` : ''}: Enter takes the text as it is</div>`;
   pop.innerHTML = html; pop.hidden = false; inp.setAttribute('aria-expanded', 'true'); combo.pop = pop;
   const h = pop.querySelector('.co.hi');
-  if (h) h.scrollIntoView({block: 'nearest'});
+  if (h) { h.scrollIntoView({block: 'nearest'}); inp.setAttribute('aria-activedescendant', h.id); } else inp.removeAttribute('aria-activedescendant');
 }
 // all: the whole list (opened with ▾ or ↓), the current value marked; typing filters again
 function comboOpen(id, hi = -1, all = false) {
+  if (combo && combo.id !== id) comboClose();  // (another's, its ▾ pressed while this one is open)
   if (all) { const w = comboWord(id), i = comboList(id).findIndex(([x]) => x === w); if (i >= 0 && i < COMBO_MAX) hi = i; }
   combo = {id, hi, all}; comboRender();
 }
@@ -60,7 +75,7 @@ function comboClose() {
   if (!combo) return;
   const pop = $(`[data-combo-pop="${combo.id}"]`), inp = $('#' + combo.id);
   if (pop) pop.hidden = true;
-  if (inp) inp.setAttribute('aria-expanded', 'false');
+  if (inp) { inp.setAttribute('aria-expanded', 'false'); inp.removeAttribute('aria-activedescendant'); }
   combo = null;
 }
 function comboPick(id, i) {
@@ -178,7 +193,7 @@ export const langOf = name => /\.py$/.test(name || '') ? 'py' : /\.(sh|bash|sbat
 // the page is open (a form drawn again: as it was)
 const cedSizes = new Map();
 function cedKey(ta) {
-  const a = ['id', 'data-f', 'data-s', 'data-c'].find(k => ta.hasAttribute(k));
+  const a = ['id', 'data-f', 'data-s', 'data-c'].find(k => ta.hasAttribute(k) && !(k === 'id' && ta.id.startsWith('fl-')));  // (fieldRow's: another each time)
   if (a) return `${a}=${ta.getAttribute(a)}`;
   const r = ta.getAttribute('data-r') || '';
   return `r=${r}#${[...document.querySelectorAll(`textarea[data-r="${CSS.escape(r)}"]`)].indexOf(ta)}`;

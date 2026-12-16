@@ -5,7 +5,7 @@ import {placeholder} from '../lib/load.js';
 import {cT, inOrder, mT, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {asBtn, closeBtn, esc, foldBtn, ico, pathCopy} from '../lib/util.js';
-import {comboHtml, helpFold, langOf} from '../lib/widgets.js';
+import {comboHtml, fieldRow, helpFold, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
 import {conflictBox, restoreBanner, runList, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
 import {prereqHtml} from '../runs/view.js';
@@ -41,8 +41,8 @@ export function studyEditorHtml(isNew) {
   if (first) return first;
   if (isNew && !L.length) return `<div class="editor">${head}
     <p>First, where studies go: a directory with one directory per study.</p>
-    <div class="fields"><label>directory</label><div><input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">
-      <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div></div></div>
+    <div class="fields">${fieldRow('directory', '<input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">', `
+      <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div>`)}</div>
     <p><button class="primary" data-rglob>Use it</button></p></div>`;
   if (isNew && !L.some(l => l.pattern === app.runLoc)) app.runLoc = L[0].pattern;
   const c = codes[f.code] || {variants: {}}, vs = Object.keys(c.variants);

@@ -6,7 +6,7 @@ import {shortcut} from '../lib/keys.js';
 import {buildT, cT, reasonText, tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, agoT, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml} from '../lib/util.js';
-import {comboHtml} from '../lib/widgets.js';
+import {comboHtml, fieldRow} from '../lib/widgets.js';
 import {go, view} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
 import {renderRun, renderRunInnerKeep} from '../runs/view.js';
@@ -80,7 +80,7 @@ export function jobCardsHtml(f) {  // (the job scripts of some machines: [[job]]
     return `<div class="jcard" data-jcard="${k}"><div class="row jhead">${jobCaret(f, k)}<b class="jtitle" data-jtoggle="${k}">Job script ${k + 1}</b>${jobPickHtml(f, k)}<button class="small" data-jdel="${k}" style="margin-left:auto" title="Its machines take job script 1 again">✕ Remove</button></div>
       <div class="jbody" data-jbody="${k}" ${jobIsOpen(f, k) ? '' : 'hidden'}><textarea data-j="script" data-lang="sh" data-hlmark="study" class="mono" rows="${Math.max(8, Math.min(30, (j.script || '').split('\n').length + 2))}" spellcheck="false">${esc(j.script || '')}</textarea>
       <div class="fielderr" data-phbad>${esc(phBadText(j.script))}</div>
-      <div class="fields" style="margin-top:8px"><label>tasks per run</label><div><input type="text" data-j="tasks" class="mono" value="${esc(j.tasks || '')}" spellcheck="false" placeholder="${esc(tasksHint(f))}"><div class="hint">as in job script 1, for these machines</div></div></div>
+      <div class="fields" style="margin-top:8px">${fieldRow('tasks per run', `<input type="text" data-j="tasks" class="mono" value="${esc(j.tasks || '')}" spellcheck="false" placeholder="${esc(tasksHint(f))}">`, '<div class="hint">as in job script 1, for these machines</div>')}</div>
       ${profileHtml(f, k)}</div></div>`; }).join('');
   return cards;
 }

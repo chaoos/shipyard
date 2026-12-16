@@ -30,7 +30,7 @@ function busy(el) {
 const NAMED = ['id', 'data-k', 'data-s', 'data-r', 'data-j', 'data-sl', 'data-tg'];
 const attrSel = (n, v) => `[${n}="${CSS.escape(v)}"]`;
 function selOf(e) {
-  const n = NAMED.find(a => e.hasAttribute(a));
+  const n = NAMED.find(a => e.hasAttribute(a) && !(a === 'id' && e.id.startsWith('fl-')));  // (that: another each time it is drawn, lib/widgets.js fieldRow)
   if (n) return attrSel(n, e.getAttribute(n)) + (n === 'data-sl' && e.hasAttribute('value') ? attrSel('value', e.getAttribute('value')) : '');
   return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || (a.name.startsWith('data-') && a.name !== 'data-sortkey'))  // (that: put there once drawn, lib/widgets.js)
     .map(a => attrSel(a.name, a.value)).sort().join('');
