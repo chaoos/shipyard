@@ -1,6 +1,7 @@
 """The yard: the database, the configuration, the machines; the rest comes from its parts."""
 
 from __future__ import annotations
+import contextlib
 import sqlite3
 import threading
 import time
@@ -50,6 +51,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.version_cv = threading.Condition()  # (waited on by the page's event streams)
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self._config, self.config_error = None, None
+    self._one = threading.local()  # (one_config: the one its thread answers from)
     self._render_all = None  # (the saved configuration, its roots, render_all of it, the scans it read)
     # (a database of before: its runs in one pool per study first; the studies with files still to move: studies())
     self.pool_left = open_pool(state_dir / "shipyard.sqlite", lambda: study_files(Config(config_path)))
@@ -105,7 +107,9 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
 
   # configuration
   def config(self) -> Config:
-    """The configuration, read again when one of its files changed; raises its error."""
+    """The configuration, read again when one of its files changed (not within one_config); raises its error."""
+    if (one := getattr(self._one, "cfg", None)) is not None:
+      return one
     with self.lock:
       c = self._config
       if c is None or c.stamp() != c.mtime or c.path != self.config_path:
@@ -121,7 +125,23 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
           self.history_scan_config(self._config)
       if self._config is None:
         raise ValueError(self.config_error)
+      if getattr(self._one, "on", False):
+        self._one.cfg = self._config
       return self._config
+
+  @contextlib.contextmanager
+  def one_config(self):
+    """One configuration for one answer: config() in it, in this thread, is the one it read first, also when a code or
+    a machine is changed or deleted meanwhile (then the next answer's). For what only reads (a Save and a Test put
+    another in its place to render with)."""
+    if getattr(self._one, "on", False):
+      yield
+      return
+    self._one.on = True
+    try:
+      yield
+    finally:
+      self._one.on, self._one.cfg = False, None
 
   def config_mtime(self) -> float:
     """The newest modification time of the configuration's files (those config() looks at; of one that does not read:

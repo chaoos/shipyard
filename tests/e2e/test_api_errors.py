@@ -53,6 +53,10 @@ class ApiErrorsTest(ServerTest):
     self.assertIn("machine nosuch", body["error"])
     self.assertNotIn("Not found", body["error"])
     self.assertEqual(fetch(self.url + "/api/history/machines/nosuch"), (404, {"error": "No machine nosuch"}))
+    for part in ("cell", "stale"):  # (a cell deleted since)
+      with self.subTest(part=part):
+        status, body = fetch(f"{self.url}/api/{part}?code=nosuch&machine=local")
+        self.assertEqual((status, body["error"][:16]), (404, "No code 'nosuch'"))
 
   def test_field_error_says_where(self):
     status, body = fetch(self.url + "/api/config/machines", {"form": {"root": "/x"}})  # (a new one: no title)

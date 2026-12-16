@@ -263,7 +263,10 @@ class Status:
     return " → ".join(steps)
 
   def matrix(self) -> dict:
-    cfg = self.config()
+    with self.one_config():
+      return self._matrix(self.config())
+
+  def _matrix(self, cfg) -> dict:
     memo, rows = {}, []
     for code in cfg.codes:
       for v in cfg.variants(code):

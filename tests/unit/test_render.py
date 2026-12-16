@@ -974,6 +974,38 @@ class StatusTest(unittest.TestCase):
                               ("demo", "bad"): {"local%default": "failed"}, ("lib", "default"): {"local%default": "never built"}})
     self.assertEqual([m["name"] for m in mx["machines"]], ["local%default"])
 
+  def test_matrix_code_and_machine_deleted_meanwhile(self):
+    """A code and a machine deleted while the matrix is made: there in all of this answer, gone in the next one."""
+    self.sb.write("machines/going.toml", f"""\
+      [machines.going]
+      root = "{self.sb.tmp / 'going-root'}"
+      [machines.going.envs.default]
+      """)
+    self.sb.write("codes/going.toml", f"""\
+      [codes.going]
+      path = "{self.sb.code}"
+      build = "true"
+      machines = ["going"]
+      """)
+    files = [self.sb.cfg_dir / d / "going.toml" for d in ("codes", "machines")]
+    self.addCleanup(lambda: [f.unlink(missing_ok=True) for f in files])
+    with self.yard() as y:
+      remote_info = y.remote_info
+
+      def deleted(code, *a, **kw):
+        for f in files:
+          f.unlink(missing_ok=True)
+        return remote_info(code, *a, **kw)
+      y.remote_info = deleted
+      mx = y.matrix()
+      cell = next(r for r in mx["rows"] if r["code"] == "going")["cells"]["going%default"]
+      self.assertEqual((cell["state"], cell["error"]), ("never built", None))
+      self.assertIn("going", mx["titles"]["codes"])
+      mx = y.matrix()
+      self.assertNotIn("going", [r["code"] for r in mx["rows"]])
+      self.assertNotIn("going", mx["titles"]["codes"])
+      self.assertRaisesRegex(ValueError, "No machine 'going'", y.machine, "going")
+
   def test_cli_status_filters(self):
     def rows(*args):
       out = self.sb.cli("status", *args).stdout

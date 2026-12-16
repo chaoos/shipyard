@@ -68,8 +68,17 @@ class Handler(BaseHandler):
   def get_state(self, arg):
     """The page's state. light=1 (every view but Builds): without the matrix (its rows are the costly part) and the
     list of builds; the page keeps those it has until builds_stamp or config_mtime says they changed. Both are read
-    before the matrix: what changes while it is made is seen the next time."""
-    y, light = self.hub, arg.get("light") == "1"
+    before the matrix: what changes while it is made (a code deleted: still there in all of it) is seen the next time."""
+    y = self.hub
+    with contextlib.suppress(ValueError):
+      y.config()
+    mtime = y.config_mtime()  # (changed: an open editor of the configuration loaded again)
+    with y.one_config():
+      out = self.state(y, arg)
+    self.send_json({**out, "config_mtime": mtime})
+
+  def state(self, y, arg) -> dict:
+    light = arg.get("light") == "1"
     b = y.one("SELECT MAX(id) AS id, MAX(finished) AS f FROM builds")
     out = {"version": y.version, "config_path": str(y.config_path), "home": str(Path.home()), "connections": y.connections(),
            "token": bool(self.server.token), "public": bool(self.server.public),  # (the header: a 'no token' chip)
@@ -78,14 +87,13 @@ class Handler(BaseHandler):
       out.update(titles=y.config().titles(), config_error=None)
     except ValueError as e:
       out.update(titles={"machines": {}, "codes": {}}, config_error=str(e))
-    out["config_mtime"] = y.config_mtime()  # (changed: an open editor of the configuration loaded again)
     try:
       seen = json.loads(arg.get("seen") or "{}")
     except ValueError:
       seen = {}
     out["activity"] = y.activity(seen if isinstance(seen, dict) else {})
     if light:
-      return self.send_json({**out, "light": True})
+      return {**out, "light": True}
     try:
       out.update(y.matrix())
     except ValueError as e:
@@ -93,7 +101,7 @@ class Handler(BaseHandler):
     limit = max(1, min(int(arg.get("limit", 50)), 1000))  # (the last builds: Recent's 'older builds' asks for more)
     out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
                      for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (limit,))]
-    self.send_json(out)
+    return out
 
   def get_events(self, arg):
     """Server-sent events: the version whenever it changes (the page then fetches what it shows), at most about
@@ -140,9 +148,19 @@ class Handler(BaseHandler):
                    name=f"build-{int(bid)}{'-' + part if part else ''}.log")
 
   def get_stale(self, arg):  # (why a build is stale: what changed)
-    self.send_json(self.hub.stale_detail(arg["code"], arg["machine"], arg.get("variant") or "default"))
+    key = (arg["code"], arg["machine"], arg.get("variant") or "default")
+    with self.hub.one_config():
+      if key[0] not in self.hub.config().codes:  # (deleted since)
+        raise NotFound(f"No code {key[0]!r}")
+      out = self.hub.stale_detail(*key)
+    self.send_json(out)
 
   def get_cell(self, arg):
+    with self.hub.one_config():
+      out = self.cell_view(arg)
+    self.send_json(out)
+
+  def cell_view(self, arg) -> dict:
     key = (arg["code"], arg["machine"], arg.get("variant", "default"))
     cfg = self.hub.config()  # (a broken configuration: a 400)
     try:
@@ -159,8 +177,7 @@ class Handler(BaseHandler):
     if gone:
       if not builds:
         raise NotFound(gone)
-      return self.send_json({"cell": None, "gone": gone, "error": gone, "preview": None, "remote": {"kind": "none"},
-                             "builds": builds_view(builds)})
+      return {"cell": None, "gone": gone, "error": gone, "preview": None, "remote": {"kind": "none"}, "builds": builds_view(builds)}
     try:
       r = self.hub.render(*key, explain=True)
       self.hub.explain_cache(r["explain"], *key)
@@ -184,7 +201,7 @@ class Handler(BaseHandler):
       remote = self.hub.remote_info(key[0], key[2], detail=True)
     except Exception as e:
       remote = {"kind": "none", "why": str(e)}
-    self.send_json({"cell": self.hub.cell(*key), "remote": remote, "builds": builds_view(builds), "preview": preview, "error": error})
+    return {"cell": self.hub.cell(*key), "remote": remote, "builds": builds_view(builds), "preview": preview, "error": error}
 
   def post_build(self, arg):
     specs = [(s["code"], s["machine"], s.get("variant", "default")) for s in arg.get("builds", [])]
