@@ -80,7 +80,10 @@ textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fon
    wrapped lines) and views (pre[data-lang]) */
 .ced { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--code); max-height: 70vh; overflow: auto; resize: vertical; min-height: 3.5em; }
 .ced.sized { max-height: none; }  /* (enlarged by hand, with the corner: as tall as it was pulled) */
-.ced:focus-within { border-color: var(--accent); }
+.ced:focus-within { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
+/* (Escape in it: what Tab does now, at its top right, also of a long one scrolled; it takes no height) */
+.ced.tabout::before { content: 'Tab: next field'; position: sticky; top: 4px; z-index: 1; display: block; width: max-content; height: 18px; margin: 0 6px -18px auto; box-sizing: border-box;
+  padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 18px; color: var(--muted); background: var(--panel); pointer-events: none; }
 .ced-in { position: relative; display: flex; flex-direction: column; min-height: 100%; }
 .ced-in > .ced-hl { flex: 1 0 auto; }
 .ced-hl, .ced .ced-ta, pre.cview { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4; letter-spacing: 0; }

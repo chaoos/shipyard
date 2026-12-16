@@ -1,4 +1,5 @@
 // Widgets of every view: the combo box, code editors and views (highlighted), sortable tables
+import {TAB_EDITORS} from './keys.js';
 import {lnOptsHtml, logOpt} from './log.js';
 import {findByKey, focusKey} from './paint.js';
 import {$, esc} from './util.js';
@@ -193,6 +194,7 @@ export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data
     const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
     w.className = 'ced'; inner.className = 'ced-in'; hl.className = 'ced-hl'; hl.setAttribute('aria-hidden', 'true');
     ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft'); if (!ta.title) ta.title = 'Tab indents; Esc then Tab leaves';
+    ta.setAttribute('aria-describedby', 'ced-keys');
     if (!ta.placeholder) ta.placeholder = ' ';  // (one with no example looks empty too: :placeholder-shown)
     ta.replaceWith(w); w.append(inner); inner.append(hl, ta);
     cedPaint(ta);
@@ -309,9 +311,21 @@ function sortTables(root = document) {
   }
 }
 let sortQueued = false;
-const tabOut = new WeakSet();  // (editors where Escape was the last key: the next Tab leaves)
+// Editors where Escape was the last key (marked: .tabout): the next Tab is the browser's, to the next field
+const tabOut = new WeakSet();
+const tabMark = (ta, on) => { if (on) tabOut.add(ta); else tabOut.delete(ta); (ta.closest('.ced') || ta).classList.toggle('tabout', on); };
+export function editorTabOut(ta) {  // (true: this Tab leaves it, not caught)
+  const out = tabOut.has(ta);
+  if (out) tabMark(ta, false);
+  return out;
+}
 export function wireEditors() {
-  document.addEventListener('focusout', e => { tabOut.delete(e.target); });
+  document.addEventListener('focusout', e => { editorTabOut(e.target); });
+  document.addEventListener('keydown', e => {
+    if (!e.target.matches || !e.target.matches(TAB_EDITORS) || ['Tab', 'Shift'].includes(e.key)) return;
+    const on = e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (on || tabOut.has(e.target)) tabMark(e.target, on);
+  }, true);
   document.addEventListener('pointerdown', e => {  // (the corner: from the height it has, beyond 70vh too)
     const w = e.target.closest && e.target.closest('.ced');
     if (!w || e.button !== 0) return;
@@ -359,11 +373,7 @@ export function wireEditors() {
   });
   document.addEventListener('keydown', e => {  // (Tab in an editor: two spaces, not the next field; after Escape: the next field)
     const ta = e.target;
-    if (!ta.classList || !ta.classList.contains('ced-ta')) return;
-    if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return tabOut.add(ta);
-    if (e.key === 'Shift') return;
-    const out = tabOut.delete(ta);
-    if (e.key !== 'Tab' || e.shiftKey || out) return;
+    if (!ta.classList || !ta.classList.contains('ced-ta') || e.key !== 'Tab' || e.shiftKey || editorTabOut(ta)) return;
     e.preventDefault();
     const a = ta.selectionStart, b = ta.selectionEnd;
     ta.value = ta.value.slice(0, a) + '  ' + ta.value.slice(b);

@@ -24,7 +24,7 @@ button.subtog { border: 0; border-radius: 2px; background: none; padding: 0; }
 code .nobr { display: inline-block; max-width: 100%; background: inherit; }  /* (a name of a path: broken inside only where it is longer than the line) */
 .err-inline { color: var(--err); white-space: pre-wrap; margin-top: 10px; }
 textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
-.ced:has(> .ced-in > textarea.invalid) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }  /* (an editor: its frame) */
+.ced:has(> .ced-in > textarea.invalid) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }  /* (an editor: its frame) */
 .lf { display: contents; }
 .lf.off { display: none; }
 .editor.bt-sys .lfadd > a.bt-gen { display: none; }
@@ -256,6 +256,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .pttree { max-height: 45vh; }
 .pttree a { display: inline-block; padding: 1px 6px; border-radius: 4px; }
 #pt-text { width: 100%; box-sizing: border-box; tab-size: 4; font-size: 13px; line-height: 1.4; white-space: pre; overflow: auto; }
+#pt-text.tabout { outline: 2px dashed var(--accent); }  /* (Escape in it: Tab goes to the next field) */
 .srcstep .num { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 9px; background: var(--line); font-size: 12px; }
 .srcba { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
 .srcba > div { min-width: 0; }

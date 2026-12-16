@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {cT} from '../lib/names.js';
 import {$, api, asBtn, esc, foldBtn} from '../lib/util.js';
+import {editorTabOut} from '../lib/widgets.js';
 import {formCodes} from './fields.js';
 import {gitDiffHtml} from './preview.js';
 import {readStudyForm, updateFormTabs} from './read.js';
@@ -51,6 +52,7 @@ export function wirePatch() {
     if (ev.target.id !== 'pt-text') return;
     if (ev.key === 's' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); return ptSave(); }
     if (ev.key === 'Tab' && !ev.shiftKey && !ev.ctrlKey && !ev.altKey) {  // (indents, as the file does: a tab or spaces)
+      if (editorTabOut(ev.target)) return;  // (after Escape: the next field)
       ev.preventDefault();
       const t = ev.target, unit = /\n\t/.test(t.value) ? '\t' : '  ';
       t.setRangeText(unit, t.selectionStart, t.selectionEnd, 'end');
@@ -159,7 +161,7 @@ function ptEditorHtml() {
       <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''} title="Save edit (Ctrl+S)">Save edit</button><button data-ptclose>Close</button></div>
     ${o.error ? `<div class="banner warn">${esc(o.error)}</div>` : ''}
     ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a${asBtn()} class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(app.runForm || {}))}
-    <textarea id="pt-text" class="mono" rows="28" spellcheck="false" wrap="off">${esc(o.text)}</textarea>
+    <textarea id="pt-text" class="mono" aria-describedby="ced-keys" title="Tab indents; Esc then Tab leaves" rows="28" spellcheck="false" wrap="off">${esc(o.text)}</textarea>
     <div class="meta" id="pt-msg">${esc(o.msg || '')}</div></div>`;
 }
 export function patchHtml() {

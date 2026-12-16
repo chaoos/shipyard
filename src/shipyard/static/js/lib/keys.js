@@ -15,7 +15,8 @@ export function shortcut(spec, when, fn) {
 // the focus where keys are text: a field, a textarea, a code editor
 export const typing = () => isTextEntry(document.activeElement);
 // in a code editor (Escape is its own there: then Tab leaves it)
-export const inEditor = () => !!(document.activeElement && document.activeElement.matches('textarea.ced-ta, #pt-text'));
+export const TAB_EDITORS = 'textarea.ced-ta, #pt-text';
+export const inEditor = () => !!(document.activeElement && document.activeElement.matches(TAB_EDITORS));
 export function wireShortcuts() {  // (after wireCombo: an open list keeps its keys, stopImmediatePropagation)
   document.addEventListener('keydown', ev => {
     if (ev.defaultPrevented || ev.isComposing || ev.altKey || document.querySelector('dialog[open]')) return;

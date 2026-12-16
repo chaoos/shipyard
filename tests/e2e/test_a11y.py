@@ -645,3 +645,60 @@ class NamesTest(PageTest):
     pg.locator('#run-view [data-rtab="verify"]').click()
     pg.locator("#run-view [data-vshow]").first.click()
     self.dialog(pg, "local")
+
+
+class EditorKeysTest(PageTest):
+  """Tab in a code editor indents; after Escape (said on it) it goes to the next field, once."""
+
+  def keys(self, pg, sel, mark):
+    """Tab, Escape, Tab, back, Tab in the editor sel; mark: what is marked after Escape."""
+    ta, at, tabout = pg.locator(sel), pg.evaluate("location.hash"), pg.locator(".tabout")
+    expect(ta).to_have_attribute("aria-describedby", "ced-keys")
+    self.assertIn("Escape", pg.locator("#ced-keys").text_content())
+    ta.evaluate("e => { e.focus(); e.setSelectionRange(0, 0); }")
+    text = ta.input_value()
+    pg.keyboard.press("Tab")
+    expect(ta).to_be_focused()
+    self.assertEqual(ta.input_value(), "  " + text)
+    pg.keyboard.press("Escape")
+    expect(tabout).to_have_count(1)
+    expect(pg.locator(mark)).to_have_count(1)
+    expect(ta).to_be_focused()
+    pg.keyboard.press("ArrowRight")  # (another key: it indents again)
+    expect(tabout).to_have_count(0)
+    pg.keyboard.press("Escape")
+    pg.keyboard.press("Tab")
+    expect(ta).not_to_be_focused()
+    expect(tabout).to_have_count(0)
+    self.assertEqual(ta.input_value(), "  " + text)
+    ta.focus()
+    pg.keyboard.press("Escape")
+    pg.keyboard.press("Shift+Tab")  # (backwards: as ever)
+    expect(ta).not_to_be_focused()
+    pg.keyboard.press("Tab")
+    expect(ta).to_be_focused()
+    expect(tabout).to_have_count(0)
+    pg.keyboard.press("Tab")  # (the Escape of before is forgotten)
+    expect(ta).to_be_focused()
+    self.assertEqual(len(ta.input_value()), len(text) + 4)
+    self.assertEqual(pg.evaluate("location.hash"), at)
+
+  def test_code_editor(self):
+    pg = self.open("#/config/codes/demo/toml", wait="#cfg-raw.ced-ta")
+    self.keys(pg, "#cfg-raw", ".ced.tabout")
+    # (what it says: in sight also in one scrolled, and over none of its height)
+    pg.evaluate("""() => { const t = document.querySelector('#cfg-raw'); t.value = 'x = 1\\n'.repeat(200); t.dispatchEvent(new Event('input', {bubbles: true})); }""")
+    w = pg.locator(".ced:has(#cfg-raw)")
+    w.evaluate("e => { e.scrollTop = 500; }")
+    high = w.evaluate("e => e.scrollHeight")
+    pg.keyboard.press("Escape")
+    expect(pg.locator(".ced.tabout")).to_have_count(1)
+    self.assertEqual(w.evaluate("e => getComputedStyle(e, '::before').position"), "sticky")
+    self.assertEqual(w.evaluate("e => e.scrollHeight"), high)
+
+  def test_patch_editor(self):
+    pg = self.open("#/runs/demo/settings", wait="#study-form .stabs [data-sftab='patch']")
+    pg.locator("#study-form .stabs [data-sftab='patch']").click()
+    pg.locator("#pt-list [data-ptopen]").first.click()
+    expect(pg.locator("#pt-text")).to_be_focused()
+    self.keys(pg, "#pt-text", "#pt-text.tabout")

@@ -237,7 +237,7 @@ h3 .dsep { color: var(--muted); font-weight: 400; margin: 0 .3em 0 .2em; }
 button .sm { margin-left: 6px; font-size: 12px; font-weight: 700; }
 button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); } button .sm.part { color: var(--ok); }
 #study-form input.ferr, #study-form textarea.ferr, #study-form input.ferr:focus, #study-form textarea.ferr:focus { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }
-#study-form .ced:has(> .ced-in > textarea.ferr) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }  /* (an editor: its frame) */
+#study-form .ced:has(> .ced-in > textarea.ferr) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }  /* (an editor: its frame) */
 .fielderr { color: var(--err); font-size: 12.5px; } .fielderr:empty { display: none; }
 .csteps .haserr::after, #study-form .stabs .haserr::after, #cfg-editor .tabs [data-ctab].haserr::after, #study-toml [data-stoml].haserr::after { content: ' !'; color: var(--err); font-weight: 700; }
 .partchip { font-size: 12px; color: var(--muted); border: 1px dashed var(--muted); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
