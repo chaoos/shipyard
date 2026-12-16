@@ -543,6 +543,8 @@ class Editing(Impact):
         self.x("UPDATE builds SET renamed_from=NULL WHERE renamed_from = code || ':' || variant || '@' || machine")  # (back)
         self.x("DELETE FROM checks WHERE machine=?", (b,))
         self.x("UPDATE checks SET machine=? WHERE machine=?", (b, a))
+    of = lambda w: new if w == old else new + w[len(old):] if "%" not in old + new and base_of(w) == old else w  # noqa: E731  (in a saved selection)
+    self.selections_follow(lambda where: {k: [of(w) if k in ("machine", "target") else w for w in ws] for k, ws in where.items()})
     for key, pairs in keys.items():  # (the runs' directories copied back, and the results)
       try:
         s = self.study(key)

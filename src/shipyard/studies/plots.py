@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import re
 
+from .selection import is_spec, parse_selection
 from .values import number
 
 
@@ -17,7 +18,8 @@ PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("
                 "legend": ("top right", "top left", "bottom right", "bottom left", "none"),
                 "template": ("strong", "weak", "throughput", "free"),
                 "x_scale": PLOT_SCALES, "y_scale": PLOT_SCALES}
-PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label", "panels", "panel_title")  # (title, labels: {NAME} of the values filled in)
+PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label", "panels", "panel_title", "data")  # (title, labels: {NAME} of the values filled in)
+# data: the runs it takes: a selection (selection.py), or the name of a saved one; none: current
 PLOT_FLAGS = ("ideal", "lines", "markers", "share_x", "share_y")
 PLOT_PANEL = ("columns", "share_x", "share_y", "panel_title")  # (a plot series: a plot per value of panels, side by side; columns per row)
 PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns",
@@ -109,6 +111,11 @@ def check_plots(rows, where: str) -> list[dict]:
     c = p.get("columns")
     if "columns" in p and (isinstance(c, bool) or not isinstance(c, int) or c < 1):
       raise ValueError(f"{w}: columns = a whole number, 1 or more (the plots in a row)")
+    if is_spec(p.get("data") or ""):  # (else a saved one's name: shipyard's state has those)
+      try:
+        parse_selection(p["data"])
+      except ValueError as e:
+        raise ValueError(f"{w}: data = {e}") from None
     if not str(p.get("x") or "").strip():
       raise ValueError(f"{w}: x = the value along the x-axis")
     if p.get("panels") and p["panels"] in (p.get("x"), p.get("series")):

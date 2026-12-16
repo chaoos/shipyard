@@ -22,6 +22,7 @@ from .values import (time_hours, zip_groups, parts_of, number, size_value, GRID_
 from .exprs import (DERIVE_FUNCS, GRID_FULL, GRID_LIT, REDUCE_FUNCS, PART_FUNCS, CALC_FUNCS, UnknownName, Unmet, grid_text,
                     as_grid, calc_names, calc, is_calc, check_calc, computed_order, expr_value, check_derive, derive_values, row_env)
 from .patches import source_path, PATCH_PH, patch_lines, patch_names, fill_patch, patch_file, study_sources
+from .selection import CURRENT, is_spec, parse_selection, selection_text, clean as clean_selection
 from .plots import (PLOT_SCALES, PLOT_NUMS, PLOT_CHOICES, PLOT_TEXT, PLOT_FLAGS, PLOT_PANEL, PLOT_KEYS, LINE_STYLES,
                     MARKER_STYLES, FUNC_KEYS, PLOT_FUNCS, SHOW_REPEATS, plot_expr, check_plots, plot_form,
                     plots_from_form)
@@ -35,7 +36,7 @@ from .extract import (check_extract, check_path, run_path, shell_path, check_out
                       _LISTINGS, listing_cache, run_listing, run_files, pick_files, extract_metrics, point_metrics,
                       collect_globs, point_dir_of, point_rows, regex_group, csv_columns, csv_cells, where_text,
                       WHERE_TOKEN, WHERE_CMP, WHERE_NODES, cell_value, csv_where, csv_rows_where, extract_from)
-from .results import (run_name, run_selected, is_warm, summary_csv, results_csv, write_if_changed, SIGNALS, WHY_RES,
+from .results import (run_name, run_selected, is_warm, summary_csv, results_csv, RUN_COLUMNS, write_if_changed, SIGNALS, WHY_RES,
                       log_order, log_files, failure_reason)
 from .form import (STUDY_ORDER, SCRIPT_FILE, study_to_form, outputs_from_form, extract_from_form, study_from_form,
                    derive_from_form, profile_form, profile_from_form, jobs_from_form, study_toml)

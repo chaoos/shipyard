@@ -113,11 +113,16 @@ const RUN_FIELDS = ['machine', 'commit', 'version'];
 export const plotShown = (k, v) => k === 'machine' ? tT(v) : k === 'code' && typeof v === 'string' ? cT(v) : v;
 const shownVars = vars => Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, plotShown(k, v)]));
 export const plotRunFields = runs => RUN_FIELDS.filter(k => new Set(runs.map(r => String(plotField(r, k)))).size > 1);
+// a plot's own data as the server read it (/process: sets): {data, name, said, runs: {id: [its points]}}; null: it has none
+export const plotOwn = p => (p && p.data && ((app.runPlot.out || {}).sets || {})[p.data]) || null;
 // The runs plotted: ended (completed, or failed with the values it has: a point without a number is not drawn), in the
-// results (Post-process → Runs, as edited), of the repeats chosen (runReps).
-export function plotRuns() {
+// results (Post-process → Runs, as edited), of the repeats chosen (runReps). Of a plot p with data of its own (a selection,
+// or the name of a saved one): those it takes.
+export function plotRuns(p) {
   const o = app.runPlot && app.runPlot.out;
   if (!o || !o.runs || !app.runPost || !app.runPost.form) return [];
+  const own = plotOwn(p);
+  if (own) return o.runs.filter(r => (own.runs[r.id] || []).includes(r.slug) && repsOk(r, o.warmup) && ppSelected(app.runPost.form, r.name));
   return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (app.runOld || !outWhy(r).length) && !r.off && ppSelected(app.runPost.form, r.name));
 }
 export function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
@@ -147,13 +152,13 @@ function plotStat(ys, stat, err) {  // a point of its repeats: {y, lo, hi, n, sd
 // What a plot shows: {lines: [{label, y, key, pts: [{x, y, lo, hi, n, runs}], ideal: [[x, y]]}], cat (x not numbers),
 // cats, warn: [why it may mislead], mixed: [values mixed into a point], none (why there is nothing)}
 export function plotData(p) {
-  const all = plotRuns(), fixed = p.fixed || {}, ser = p.series || '', as = p.as || 'value', scaling = p.scaling || 'strong';
+  const all = plotRuns(p), fixed = p.fixed || {}, ser = p.series || '', as = p.as || 'value', scaling = p.scaling || 'strong';
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
   if (!all.length) {  // (none: those there outdated, unless ticked; or none ended yet)
-    const n = app.runOld ? 0 : oldRunCount((app.runPlot.out || {}).runs || []);
-    out.none = n ? `No current runs: the ${n} there ${n > 1 ? 'are' : 'is'} outdated (tick “${n} outdated run${n > 1 ? 's' : ''}” to plot them).`
+    const n = app.runOld || plotOwn(p) ? 0 : oldRunCount((app.runPlot.out || {}).runs || []);
+    out.none = plotOwn(p) ? `None of its runs (data) ended${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}, or none is in the results (Post-process → Runs).` : n ? `No current runs: the ${n} there ${n > 1 ? 'are' : 'is'} outdated (tick “${n} outdated run${n > 1 ? 's' : ''}” to plot them).`
       : `No ended runs in the results yet${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`;
     return out;
   }

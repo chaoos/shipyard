@@ -3,10 +3,10 @@ import {app} from '../app.js';
 import {oldHtml} from '../history.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, badge, closeBtn, esc, itemsHtml} from '../lib/util.js';
-import {oldRunCount} from '../runs/facts.js';
+import {oldRunCount, runsN} from '../runs/facts.js';
 import {dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotRuns, plotShown} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotOwn, plotRuns, plotShown} from './data.js';
 import {plotDownload} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
 // --- the tab ---
@@ -59,7 +59,7 @@ function plotScaleCtl(p, ax, cat = false) {
 const plotOpen = i => (app.runPlot.open || [])[i] ?? i === 0;
 function plotOpenSplice(i, del, ...add) { const o = app.runPlot.plots.map((_, j) => plotOpen(j)); o.splice(i, del, ...add); app.runPlot.open = o; }
 function plotCardHtml(p, i) {
-  const open = plotOpen(i), what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${p.series ? `, a line per ${p.series}` : ''}${p.panels ? `, a plot per ${p.panels}` : ''}`;
+  const open = plotOpen(i), what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${p.series ? `, a line per ${p.series}` : ''}${p.panels ? `, a plot per ${p.panels}` : ''}${p.data ? `; data: ${p.data}` : ''}`;
   const head = `<div class="row"><a class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
       <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
       <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
@@ -67,7 +67,7 @@ function plotCardHtml(p, i) {
       <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
       <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
   if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
-  const runs = plotRuns(), o = app.runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
+  const runs = plotRuns(p), o = app.runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
   const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version: to fix too)
   const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l ?? v)}</option>`;
   const sel = (k, cur, opts, title, w) => `<select data-pk="${k}" style="width:auto${w ? ';max-width:' + w : ''}" title="${esc(title || '')}">${opts.map(o2 => Array.isArray(o2) ? opt(o2[0], cur, o2[1]) : opt(o2, cur)).join('')}${opts.some(o2 => String(Array.isArray(o2) ? o2[0] : o2) === String(cur ?? '')) ? '' : opt(cur, cur, `${cur} (not in the runs)`)}</select>`;
@@ -94,7 +94,7 @@ function plotCardHtml(p, i) {
       ${closeBtn(`data-pfnrm="${j}"`, 'Remove this function')}</span>`;
   }).join('');
   const vars = d.vars || {}, perLine = [...(p.series ? [p.series] : []), ...('y' in vars ? [] : ['y'])];
-  const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(plotRuns()).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
+  const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(runs).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
     ...(p.panels ? [[p.panels, `${p.panels}: each plot's (of the plot series: in its title, its lines' labels)`]] : [])];
   const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
   const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
@@ -102,7 +102,7 @@ function plotCardHtml(p, i) {
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
     <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots, no repeat of its point (as unticking it in Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
-    ${head}
+    ${head}${plotDataHtml(p)}
     <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${plotScaleCtl(p, 'x', d.cat)}
       <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${plotScaleCtl(p, 'y')}
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
@@ -123,6 +123,13 @@ function plotCardHtml(p, i) {
     ${chipsHtml}${colors ? `<div class="plotctl plines">${colors}${resets ? `<span class="row" style="gap:6px">${resets}</span>` : ''}</div>` : ''}
     <div class="plotctl plines">${fnRows}<button class="small" data-pfnadd title="A line y = f(x) drawn into the plot, e.g. 2*x + 1 (its colour, line, markers, label as a line's)">+ function</button></div>
     <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, P)}</div>${pickHtml}<div class="plottip"></div></div>`;
+}
+// the runs of a plot with data of its own (study.toml: data): which, how many; what of it is not there
+function plotDataHtml(p) {
+  const own = plotOwn(p);
+  if (!own) return '';
+  return `<div class="meta plotdata" title="The runs this plot takes, whatever the others show: data in its [[plot]] of study.toml (Settings → TOML)">data: <b>${esc(own.name || own.data)}</b>${own.name ? ` (<code>${esc(own.data)}</code>)` : ''}, ${runsN(Object.keys(own.runs).length)}</div>`
+    + (own.said.length ? `<div class="banner warn" style="margin:6px 0">${itemsHtml(own.said, x => esc(x))}</div>` : '');
 }
 function plotFigHtml(p, i, P) {
   P = P || plotAll(p); app.runPlot.cache[i] = P;
@@ -154,7 +161,7 @@ export async function loadPlotData() {
   const seq = app.runPlot.seq = (app.runPlot.seq || 0) + 1;
   app.runPlot.busy = true; if (!app.runPlot.out) rerenderPlot();
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, outdated: true}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, outdated: true, sets: [...new Set(app.runPlot.plots.map(p => p.data).filter(Boolean))]}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
   app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot();
@@ -241,7 +248,7 @@ export function wirePlot() {
     if (t.matches('input[type=text], input[data-poff]')) return;
     if (t.matches('[data-pk]')) plotSet(i, t.dataset.pk, t.type === 'checkbox' ? t.checked : t.value);
     else if (t.matches('[data-py]')) p.y[+t.dataset.py] = t.value;
-    else if (t.matches('[data-pfix]')) { const f = {...(p.fixed || {})}; if (t.value === '') delete f[t.dataset.pfix]; else { const v = plotDistinct(plotRuns(), t.dataset.pfix).find(x => String(x) === t.value); f[t.dataset.pfix] = v ?? t.value; } p.fixed = f; }
+    else if (t.matches('[data-pfix]')) { const f = {...(p.fixed || {})}; if (t.value === '') delete f[t.dataset.pfix]; else { const v = plotDistinct(plotRuns(p), t.dataset.pfix).find(x => String(x) === t.value); f[t.dataset.pfix] = v ?? t.value; } p.fixed = f; }
     else if (t.matches('[data-pcol]')) p.colors = {...(p.colors || {}), [t.dataset.pcol]: t.value};
     else if (t.matches('[data-plsty], [data-pmk]')) {  // (a line's own line or marker; empty: the plot's)
       const k = t.dataset.plsty !== undefined ? 'line_styles' : 'marker_styles', l = t.dataset.plsty ?? t.dataset.pmk, o = {...(p[k] || {})};

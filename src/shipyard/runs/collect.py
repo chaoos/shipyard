@@ -3,7 +3,6 @@
 from __future__ import annotations
 import contextlib
 import fcntl
-import hashlib
 import itertools
 import json
 import os
@@ -20,12 +19,10 @@ from typing import TYPE_CHECKING
 from ..hub import NotFound, job_state_sh
 from ..common import MARK, log
 from ..names import base_of
-from ..studies import (col_of, ph_names, point_metrics, point_rows, ALWAYS_COLLECT, failure_reason,
-                       RESERVED_FILES, derive_values, file_pattern, row_env, run_files, listing_cache, summary_csv,
-                       FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed, point_dir_of)
+from ..studies import (point_metrics, ALWAYS_COLLECT, CURRENT, failure_reason, RESERVED_FILES, summary_csv,
+                       FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed)
 from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, sacct_ids, sacct_time
 from .arrays import not_warm
-from .states import run_order
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -339,70 +336,15 @@ class Collecting:
           continue
 
   def write_results(self, s: Study, again=False) -> bool:
-    """The results folder: results.csv (a row per finished run that is current and not left out) and
-    files/TARGET/POINT/ID/… (the files kept whole, by their run's id; their column has the path in the folder). again:
-    the values are taken anew from the runs' copied-back files (after the values taken changed). Each run's directory is listed once."""
-    with listing_cache():
-      return self._write_results(s, again)
+    """The results folder, of the selection current (results_of): results.csv (a row per finished run that is current and not
+    left out), summary.csv and files/TARGET/POINT/ID/… (the files kept whole, by their run's id; their column has the path
+    in the folder). again: the values are taken anew from the runs' copied-back files (after the values taken changed)."""
+    keep = self.files_kept(s, [r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,)) if not self.local_run_dir(s, r).is_dir()])
 
-  def _write_results(self, s: Study, again=False) -> bool:
-    states = self.run_states(s)  # (only those that are to count, as they would run now, of points the study has)
-    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
-    keep = self.files_kept(s, [r for r in rows if not self.local_run_dir(s, r).is_dir()])
-    rows = [r for r in rows if any(x["use"] for x in states[r["id"]]["points"].values())]
-    rows = [self.row_now(r, states[r["id"]]) for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))]
-    whole = [col_of(e) for e in s.extract if e.get("how") == "file"]
-    builds = {}
-    out, expanded = [], []
-    for r in rows:  # (a run of several points: a row per point)
-      if again and r["points"] and self.local_run_dir(s, r).is_dir():
-        pts = point_metrics(s, self.local_run_dir(s, r), r)
-        ran = json.loads(self.one("SELECT points FROM runs WHERE id=?", (r["id"],))["points"])
-        new = [{**x, "metrics": y["metrics"], "problems": y["problems"]} for x, y in zip(ran, pts)]  # (its values: as it ran)
-        if new != ran:
-          self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(new), r["id"]))
-        r = {**r, "points": json.dumps(pts)}
-      expanded += point_rows(r)
-    for r in expanded:
-      ps = r.get("point_slug") or r["slug"]
-      now = states[r["id"]]["points"][ps]
-      rep = now["rep"] or r["rep"]  # (its place among those that count; a run that does not, a failed one: as submitted)
-      if not now["use"] or not s.run_in(r["target"], ps, rep):  # (the runs selected: Post-process)
-        continue
-      local = self.local_run_dir(s, r)
-      metrics = json.loads(r["metrics"] or "{}")
-      if again and local.is_dir() and not r.get("point_slug"):
-        metrics, problems = extract_metrics(s, local, json.loads(r["point"] or "{}"))
-        problems = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ")] + problems  # (of its copy: still so)
-        if json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]"):
-          self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
-      under_point = f"files/{run_dir_name(r['target'])}/{ps}/{r['id']}"
-      under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/{r['id']}"  # (a file all the points of a run share: once)
-      rc = json.loads(r["point"] or "{}").get("code")
-      ex_file = {col_of(e): e.get("file") or "stdout" for e in s.extract if e.get("code") in (None, rc)}
-      dep = s.one_run_dep | ({"code", "variant"} if r.get("point_slug") and s.groups else set()) | ({"point_dir"} if r.get("point_slug") else set())  # (a run of several builds: each its code, variant)
-      under = lambda name: under_point if ph_names(s.output_paths.get(name, name)) & dep else under_run  # noqa: E731
-      for name in whole:
-        if name in metrics and name in ex_file:
-          metrics[name] = self.keep_files(s, local, under(ex_file[name]), metrics[name], keep, r.get("point_slug") if under(ex_file[name]) == under_point else None)
-      if local.is_dir():  # (the files kept: their column has their path in the folder)
-        values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
-        for name in s.keep:
-          rels = [str(f.relative_to(local)) for f in run_files(local, file_pattern(s.output_paths.get(name, name), values, point_dir_of(r)))]
-          if rels:
-            metrics[name] = self.keep_files(s, local, under(name), rels[0] if len(rels) == 1 else rels, keep, r.get("point_slug") if under(name) == under_point else None)
-      if s.derive_cols:  # (the derived columns: of the values taken and the run's)
-        metrics.update(derive_values(s.derive_cols, row_env({**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, metrics, dict(r, rep=rep)))[0])
-      b = builds.get(r["build"])
-      if r["build"] and b is None:
-        b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
-      b = b or {}
-      out.append({"target": r["target"], "values": {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, "rep": rep, "ran_rep": r["rep"],
-                  "warm": now["warm"], "state": r["state"],
-                  "build": r["build"], "commit": b.get("sha"),
-                  "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
-                  "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
-                  "metrics": metrics})
+    def put(src: Path, path: str):
+      keep.add(s.results_dir / path)
+      self.keep_file(s, src, s.results_dir / path)
+    out = self.results_of(s, CURRENT, put, again=again)
     files = s.results_dir / "files"
     if files.is_dir():  # (what is no longer kept: away)
       for p in sorted(files.rglob("*"), key=lambda p: -len(p.parts)):
@@ -433,29 +375,21 @@ class Collecting:
         out |= {f for f in d.rglob("*") if f.is_file()}
     return out
 
-  def keep_files(self, s: Study, local: Path, under: str, rels, keep: set, point_dir: str | None = None):
-    """A run's files kept whole (rels: a path in its copied-back directory, or a list) into the results folder, under
-    under/ (a hard link where it can, else a copy; one already there and the same: left): their paths there. point_dir:
-    the point's directory in the run's (under/ is the point's already: a file in it without it)."""
-    def one(rel):
-      src = local / rel
-      if point_dir and rel.startswith(point_dir + "/"):
-        rel = rel[len(point_dir) + 1:]
-      dest = s.results_dir / under / rel
-      keep.add(dest)
+  @staticmethod
+  def keep_file(s: Study, src: Path, dest: Path) -> None:
+    """A run's file kept whole (src: copied back) into the results folder (a hard link where it can, else a copy; one
+    already there and the same: left)."""
+    try:
+      if dest.exists() and (os.path.samefile(src, dest) or (dest.stat().st_size, int(dest.stat().st_mtime))
+                                                             == (src.stat().st_size, int(src.stat().st_mtime))):
+        return
+      dest.parent.mkdir(parents=True, exist_ok=True)
+      tmp = dest.with_name(f".{dest.name}.tmp")
+      tmp.unlink(missing_ok=True)
       try:
-        if dest.exists() and (os.path.samefile(src, dest) or (dest.stat().st_size, int(dest.stat().st_mtime))
-                                                               == (src.stat().st_size, int(src.stat().st_mtime))):
-          return f"{under}/{rel}"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f".{dest.name}.tmp")
-        tmp.unlink(missing_ok=True)
-        try:
-          os.link(src, tmp)
-        except OSError:
-          shutil.copy2(src, tmp)
-        tmp.replace(dest)
-      except OSError as e:
-        log.warning(f"study {s.name}: {src} not kept in the results: {e}")
-      return f"{under}/{rel}"
-    return [one(x) for x in rels] if isinstance(rels, list) else one(rels)
+        os.link(src, tmp)
+      except OSError:
+        shutil.copy2(src, tmp)
+      tmp.replace(dest)
+    except OSError as e:
+      log.warning(f"study {s.name}: {src} not kept in the results: {e}")

@@ -1,11 +1,16 @@
 """The web server."""
 
 from __future__ import annotations
+import contextlib
 import gzip
 import json
+import logging
 import mimetypes
+import re
 import time
+import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 from .buildsys import configured_targets, path_check
 from .clones import clone_refs
@@ -245,6 +250,9 @@ class Handler(BaseHandler):
   def get_history_restore(self, arg, kind, name, n):
     self.send_json(self.hub.history_restore(kind, name, int(n)))
 
+  def post_version_name(self, arg, name, n):  # (a name for a study's version; empty: none)
+    self.send_json(self.hub.name_version(name, int(n), arg.get("name")))
+
   def post_machine_test(self, arg, name):  # (the form or TOML as edited, not saved: a new one's, _new)
     self.send_json(self.hub.test_machine(None if name == "_new" else name, form=arg.get("form"), raw=arg.get("raw"),
                                          renames=arg.get("renames") or (arg.get("form") or {}).get("renames")))
@@ -369,11 +377,67 @@ class Handler(BaseHandler):
       self.send_json({"name": name, "error": str(e)})
 
   def get_study_download(self, arg, name, file):
-    """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv)."""
+    """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv), or both with the files kept whole
+    (results.zip); data: of this selection, worked out (else those of the results folder)."""
+    data = arg.get("data")
+    if data or file == "results.zip":
+      r = self.hub.selection_results(name, data)
+      of = f"{name}-" + (re.sub(r"[^\w.=+-]+", "-", r["name"] or r["data"]).strip("-")[:80] + "-" if data else "")
+      texts = {"results.csv": r["csv"], "summary.csv": r["summary"]}
+      if file == "results.zip":
+        return self.send_zip(of + file, {k: t for k, t in texts.items() if t is not None}, r["files"])
+      if texts[file] is None:
+        raise NotFound(f"{name}: no {file}: the repeats are not combined (Post-process)")
+      return self.send_text_file(of + file, texts[file])
     p = self.hub.study(name).results_dir / file
     if not p.is_file():
       raise NotFound(f"{name}: no {file} yet")
     self.send_path(p, "text/csv; charset=utf-8", name=f"{name}-{file}", attachment=True)
+
+  def send_text_file(self, name, text):
+    self.send_response(200)
+    data = text.encode()
+    self.send_header("Content-Type", "text/csv; charset=utf-8")
+    self.send_header("Content-Length", str(len(data)))
+    self.attachment(name)
+    self.end_headers()
+    self.wfile.write(data)
+
+  def send_zip(self, name, texts, files):
+    """A ZIP of texts ({name: text}) and files ({name: path}), written as it is sent (its length is not known before: the
+    end of the connection is its end); a file gone meanwhile is left out."""
+    self.close_connection = True
+    self.send_response(200)
+    self.send_header("Content-Type", "application/zip")
+    self.send_header("Connection", "close")
+    self.attachment(name)
+    self.end_headers()
+    try:
+      with zipfile.ZipFile(self.wfile, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
+        for k, t in texts.items():
+          z.writestr(k, t)
+        for k, f in files.items():
+          with contextlib.suppress(FileNotFoundError, PermissionError):
+            z.write(f, k)
+    except (OSError, ValueError, RuntimeError, zipfile.LargeZipFile) as e:  # (the answer has begun: it ends here, no other; the ZIP is cut short)
+      if not isinstance(e, (BrokenPipeError, ConnectionResetError)):
+        logging.getLogger(self.server_version).exception(f"{self.path}: cut short")
+
+  def attachment(self, name):
+    ascii_name = re.sub(r"[^\w.+-]", "_", name, flags=re.A)
+    self.send_header("Content-Disposition", f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}")
+    self.send_header("Cache-Control", "no-cache")
+
+  def get_study_results(self, arg, name):  # (the results of a selection, data: its rows as results.csv has them)
+    r = self.hub.selection_results(name, arg.get("data"))
+    self.send_json({k: r[k] for k in ("data", "name", "said", "rows", "warm")})
+
+  def get_study_selections(self, arg, name):
+    self.send_json({"selections": self.hub.selections(self.hub.study(name))})
+
+  def post_study_selections(self, arg, name):  # (one saved under a name: {name, data}; or deleted: {delete: its name})
+    y = self.hub
+    self.send_json({"selections": y.delete_selection(name, arg["delete"]) if arg.get("delete") else y.save_selection(name, arg.get("name"), arg.get("data"))})
 
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "fill"), repin_arg(arg.get("repin")), arg.get("points") or None,
@@ -395,7 +459,8 @@ class Handler(BaseHandler):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"),
                                             bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None,
                                             arg.get("target") or None, arg.get("reps") or None,
-                                            arg.get("code") or None, bool(arg.get("outdated"))))
+                                            arg.get("code") or None, bool(arg.get("outdated")), arg.get("data") or None,
+                                            arg.get("sets") or None))
 
   def post_study_shared(self, arg, name):
     self.send_json(self.hub.study_shared(name, arg.get("delete") or None))
@@ -543,7 +608,10 @@ Handler.ROUTES = [
   ("GET", r"/api/study/([\w.-]+)/captured", Handler.get_study_captured),
   ("POST", r"/api/study/([\w.-]+)/post", Handler.post_study_post_save),
   ("POST", r"/api/study/([\w.-]+)/plots", Handler.post_study_plots),
-  ("GET", r"/api/study/([\w.-]+)/download/(results\.csv|summary\.csv)", Handler.get_study_download),
+  ("GET", r"/api/study/([\w.-]+)/download/(results\.csv|summary\.csv|results\.zip)", Handler.get_study_download),
+  ("GET", r"/api/study/([\w.-]+)/results", Handler.get_study_results),
+  ("GET", r"/api/study/([\w.-]+)/selections", Handler.get_study_selections),
+  ("POST", r"/api/study/([\w.-]+)/selections", Handler.post_study_selections),
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)", Handler.get_run),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
@@ -557,6 +625,7 @@ Handler.ROUTES = [
   ("GET", r"/api/history/(machines|codes|studies)/([\w.~-]+)", Handler.get_history),
   ("GET", r"/api/history/(machines|codes|studies)/([\w.~-]+)/(\d+)/diff", Handler.get_history_diff),
   ("GET", r"/api/history/(machines|codes|studies)/([\w.~-]+)/(\d+)/restore", Handler.get_history_restore),
+  ("POST", r"/api/history/studies/([\w.~-]+)/(\d+)/name", Handler.post_version_name),
   ("POST", r"/api/config/explain", Handler.post_config_explain),
   ("POST", r"/api/cmake-cache", Handler.post_cmake_cache),
   ("GET", r"/api/project-names", Handler.get_project_names),

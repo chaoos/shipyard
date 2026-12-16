@@ -138,6 +138,13 @@ def only_naming(d: dict, tmap: dict) -> list[str]:
   return [o for o in tmap if any(isinstance(p, str) and o in p for p in only)]
 
 
+def data_naming(d: dict, tmap: dict) -> list[str]:
+  """The plots whose data (a selection: where machine=…) names one of the old targets (not rewritten)."""
+  plots = d.get("plot") if isinstance(d.get("plot"), list) else []
+  return [str(p.get("name")) for p in plots if isinstance(p, dict) and isinstance(p.get("data"), str)
+          and any(re.search(rf'[=|"]{re.escape(o)}(?=[\s|"]|$)', p["data"]) for o in tmap)]
+
+
 def rewrite_code_text(text: str, code: str, expected: dict, tmap: dict) -> str | None:
   """text (a file with code) with the code's on keys of tmap renamed (in its table headers and dotted keys) and its
   machines and envs arrays as expected (the whole file's data after the rewrite) has them; the comments stay. None:
@@ -370,6 +377,7 @@ def study_why(d: dict, new: dict, tmap: dict) -> str:
   out = [k for k in ("targets", "leave_out") if d.get(k) != new.get(k)]
   out += ["[[job]] machines"] if d.get("job") != new.get("job") else []
   out += [f"only: check the patterns naming {o}" for o in only_naming(d, tmap)]
+  out += [f"plot {n}: check its data" for n in data_naming(d, tmap)]
   return ", ".join(out)
 
 
@@ -483,7 +491,7 @@ class Impact:
                   "rewritten": True})
     for s, (f, d) in study_data(cfg).items():
       new = rewrite_study(d, tmap)
-      if new == d and not only_naming(d, tmap):
+      if new == d and not only_naming(d, tmap) and not data_naming(d, tmap):
         continue
       x = {"file": str(f), "kind": "studies", "name": s, "title": study_title(s, d), "why": study_why(d, new, tmap),
            "note": note, "rewritten": new != d}
@@ -507,7 +515,7 @@ class Impact:
       tmap, emap = target_map(machine, renames), env_map(renames, others)
       codes = [c for c, d in cfg.codes.items() if rewrite_code(d, tmap, emap, c) != d]
       studies = [{"id": s, "title": study_title(s, d)} for s, (_, d) in sd.items()
-                 if rewrite_study(d, tmap) != d or only_naming(d, tmap)]
+                 if rewrite_study(d, tmap) != d or only_naming(d, tmap) or data_naming(d, tmap)]
       if codes or studies:
         out[e] = {"codes": codes, "studies": studies}
     return out

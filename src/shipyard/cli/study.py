@@ -13,6 +13,7 @@ from ..common import POLL_SECONDS
 from ..names import base_of
 from ..params import value_text
 from ..studies import split_multi
+from ..studies.selection import HELP as SPEC_HELP
 from .text import batch_text, change_lines, counts_text, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
@@ -365,10 +366,36 @@ def cmd_study_assume(y: Yard, args):
 
 def cmd_study_results(y: Yard, args):
   s = y.study(args.study)
+  if args.data is not None:  # (of a selection: printed only, the results folder stays)
+    r = y.selection_results(args.study, args.data)
+    for x in r["said"]:
+      print(paint(x, "failed"), file=sys.stderr)
+    if args.summary and r["summary"] is None:
+      raise ValueError(f"{args.study}: the repeats are not combined (combine in study.toml)")
+    sys.stdout.write(r["summary"] if args.summary else r["csv"])
+    return
+  if args.summary:
+    raise ValueError(f"--summary: with --data (the study's own: {s.results_dir}/summary.csv)")
   changed = y.write_results(s, again=True)
   print(f"{s.results} ({'written' if changed else 'unchanged'})")
   if s.results.exists():
     sys.stdout.write(s.results.read_text())
+
+
+def cmd_study_select(y: Yard, args):
+  """The study's saved selections of runs; one saved, or deleted."""
+  if args.save:
+    y.save_selection(args.study, *args.save)
+  if args.delete is not None:
+    y.delete_selection(args.study, args.delete)
+  s = y.study(args.study)
+  xs = y.selections(s)
+  for x in xs:
+    got = y.selection(s, x["name"], fall=True)
+    n = len(y.chosen_runs(s, got["sel"]))
+    print(f"{x['name']}: {x['data']}  ({n} run{'s' if n != 1 else ''})" + "".join(paint(f"; {w}", "failed") for w in got["said"]))
+  if not xs:
+    print(f"{args.study}: no selections saved (shipyard study select {args.study} --save NAME SPEC)")
 
 
 def cmd_study_cancel(y: Yard, args):
@@ -512,10 +539,17 @@ def add_study_parser(sub):
                  "repeat; default: all that lack the name and were given none).")
   q.add_argument("--batch", type=int, metavar="N", help="Only the runs of this Try or Run (its number in study batches), also if given one before.")
   q.set_defaults(fn=cmd_study_assume)
-  q = ss.add_parser("results", help="Write its results table (if it changed) and print it.")
+  q = ss.add_parser("results", help="Write its results table (if it changed) and print it; --data: print that of other runs.")
   q.add_argument("study")
+  q.add_argument("--data", metavar="SPEC", help=f"The runs: {SPEC_HELP.replace('%', '%%')}; or the name of a saved selection (study select). Printed only.")
+  q.add_argument("--summary", action="store_true", help="With --data: the repeats combined (summary.csv), if the study combines them.")
   q.add_argument("--trial", action=NoTrial)
   q.set_defaults(fn=cmd_study_results)
+  q = ss.add_parser("select", help="Its saved selections of runs (study results --data NAME; data = \"NAME\" of a plot): which runs each takes.")
+  q.add_argument("study")
+  q.add_argument("--save", nargs=2, metavar=("NAME", "SPEC"), help=f"Save one under NAME (instead of one saved under it before): {SPEC_HELP.replace('%', '%%')}.")
+  q.add_argument("--delete", metavar="NAME", help="Delete a saved one (the runs stay).")
+  q.set_defaults(fn=cmd_study_select)
   q = ss.add_parser("cancel", help="Cancel its runs under way (only of these points).")
   q.add_argument("study")
   q.add_argument("points", nargs="*")

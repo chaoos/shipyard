@@ -5,6 +5,7 @@ import {STUDY_DEFAULTS, startNewStudy} from './form/model.js';
 import {schedulePreview} from './form/preview.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
 import {cT, reasonText, tT} from './lib/names.js';
+import {paint} from './lib/paint.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, agoT, agoTip, api, badge, closeBtn, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
 import {canLeave, go, syncRoute, view} from './nav.js';
@@ -52,7 +53,7 @@ function vhistGoto() {
 export async function vhistLoad(kind, name, box) {
   const was = vhist && vhist.kind === kind && vhist.name === name ? vhist : null;
   const h = vhist = {kind, name, box: box || (kind === 'studies' ? '#run-view .vhist' : '#cfg-editor .vhist'), data: was ? was.data : null,
-    sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null};
+    sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null, typed: was ? was.typed : null};
   vhistRender();
   try { h.data = await api(`/api/history/${kind}/${encodeURIComponent(name)}`); }
   catch (e) { h.err = e.message; }
@@ -74,7 +75,7 @@ async function vhistDiff() {
 }
 function vhistRender() {  // (in the view it is of: the configuration's editor stays in the page, hidden, as the study's)
   const h = vhist, box = h && $(h.box);
-  if (box) box.innerHTML = vhistHtml(h.kind, h.name);
+  if (box) paint(box, vhistHtml(h.kind, h.name), {force: true});  // (a name being typed keeps the focus)
   const help = h && h.data && $('#vhist-dlg [data-hhelp]'), what = h && (h.kind === 'studies' ? 'study' : h.kind.slice(0, -1));
   if (help) help.innerHTML = h.data.deleted ? `Its versions until it was removed. <b>Restore…</b> loads one into a new ${what}, not saved: creating it makes it again (its history goes on).`
     : `Its versions, each save one. <b>Open in History</b> goes to the ${what}'s History, where one can be restored.`;
@@ -87,7 +88,7 @@ export function vhistHtml(kind, name) {
   const vs = h.data.versions, newest = vs.length ? vs[0].n : 0, gone = h.data.deleted;
   const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
   const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
-    <td class="mono">v${v.n}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
+    <td class="vn">${vhistN(v)}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
     <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
   const v = vs.find(x => x.n === h.sel);
   if (!v) return list;
@@ -103,11 +104,23 @@ export function vhistHtml(kind, name) {
       + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
   }
   const first = d && d.a === 'nothing';
-  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b><span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
+  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b>${h.kind === 'studies' && !gone ? `<input type="text" data-hname value="${esc(h.typed && h.typed.n === v.n ? h.typed.text : v.name || '')}" placeholder="a name, e.g. added Q" aria-label="name of version ${v.n}" title="A name for this version, shown where its runs say which they ran with (saved as you leave the field or press Enter; Escape: as it was; empty: none)">` : v.name ? `<b>${esc(v.name)}</b>` : ''}<span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
       ${gone ? '' : `<span class="segs" style="margin:0"><a class="${h.against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && h.against === 'prev' ? 'Its files' : 'What it changed'}</a><a class="${h.against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a></span>`}
       <span style="margin-left:auto">${h.box.startsWith('#vhist-dlg') && !gone ? `<button data-hgoto title="The ${h.kind === 'studies' ? 'study' : h.kind.slice(0, -1)}'s History, this version shown">Open in History →</button>` : `<button data-hrestore="${v.n}" ${(v.n === newest && !gone) || v.origin === 'deleted' ? `disabled title="${v.origin === 'deleted' ? 'The removal: restore the one before it' : 'This is how it is now'}"` : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button>`}</span></div>
     ${body}</div>`;
 }
+async function vhistName() {  // (the name typed, left or Enter: once)
+  const h = vhist, t = h && h.typed;
+  if (!t || t.busy) return;
+  const v = h.data && h.data.versions.find(x => x.n === t.n), text = t.text.trim();
+  if (!v || text === (v.name || '')) { h.typed = null; return; }
+  t.busy = true;
+  try { v.name = (await api(`/api/history/studies/${encodeURIComponent(h.name)}/${t.n}/name`, {name: text})).name; } catch (e) { t.busy = false; return toastError(e); }  // (as typed, still there)
+  if (h.typed === t) h.typed = null;
+  const td = $(`${h.box} tr[data-hv="${v.n}"] .vn`);  // (its row only: the click that left the field may be on another)
+  if (td) td.innerHTML = vhistN(v);
+}
+const vhistN = v => `v${v.n}${v.name ? ` <b title="${esc(v.name)}">${esc(v.name)}</b>` : ''}`;
 async function vhistRestore(n) {
   const h = vhist;
   const r = await api(`/api/history/${h.kind}/${encodeURIComponent(h.name)}/${n}/restore`);
@@ -260,8 +273,16 @@ function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's 
   vhistLoad(kind, key, '#vhist-dlg .vhist');
 }
 // a version a build or run was made from: vN (now vM), a link to it in its history
-export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.title || v.shown}: version ${v.n}`)}" title="${(v.title || v.shown) !== v.shown ? `id ${esc(v.shown)}; ` : ''}${v.deleted ? 'Removed since' : v.n === v.now ? 'As it is now' : `Changed since: now version ${v.now}`}: its history, this version against now">${esc(what || v.title || v.shown)} v${v.n}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
+export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.title || v.shown}: version ${v.n}`)}" title="${(v.title || v.shown) !== v.shown ? `id ${esc(v.shown)}; ` : ''}${v.deleted ? 'Removed since' : v.n === v.now ? 'As it is now' : `Changed since: now version ${v.now}`}: its history, this version against now">${esc(what || v.title || v.shown)} v${v.n}${v.name ? ` “${esc(v.name)}”` : ''}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
 export function wireHistory() {
+  const named = ev => ev.target.matches && ev.target.matches('[data-hname]') && vhist;
+  document.addEventListener('input', ev => { if (named(ev)) vhist.typed = {n: vhist.sel, text: ev.target.value}; });
+  document.addEventListener('focusout', ev => { if (named(ev)) vhistName(); });
+  document.addEventListener('keydown', ev => {
+    if (!named(ev)) return;
+    if (ev.key === 'Enter') { ev.preventDefault(); vhistName(); }
+    else if (ev.key === 'Escape' && vhist.typed) { ev.stopPropagation(); ev.preventDefault(); ev.target.value = (vhist.data.versions.find(x => x.n === vhist.sel) || {}).name || ''; vhist.typed = null; }
+  });
   document.addEventListener('click', ev => {
     const t = ev.target, hd = t.closest('[data-hdel]');
     if (hd) { ev.preventDefault(); return openDeletedHist(hd.dataset.hdel, hd.dataset.hkey, hd.dataset.hlabel); }

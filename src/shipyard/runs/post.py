@@ -15,6 +15,7 @@ from ..studies import (point_rows, csv_cells, csv_columns, BIG_FILE, glob_re, pa
                        derive_values, file_pattern, row_env, run_files, summary_csv, FINAL, check_extract, run_path,
                        extract_from_form, extract_metrics, point_dir_of)
 from .helpers import run_limited
+from .select import current_of
 from .states import run_order
 
 
@@ -33,16 +34,18 @@ class PostProcessing:
       (r for r in mine if fits(r)), None) or next(iter(mine), None)
 
   def process_preview(self, name, post, run_id=None, file=None, every=False, rel=None, heads=None,
-                      target=None, reps=None, code=None, outdated=False) -> dict:
+                      target=None, reps=None, code=None, outdated=False, data=None, sets=None) -> dict:
     """The study's post-processing as on the page (post: extract, derive, combine), tried on its finished runs' copied-
     back files (the first 200): {runs: [{id, target, slug, rep (its place among
-    those of its point that count; None: it does not), ran_rep, state, values, metrics, derived, problems, in: it is one
-    of the results, off: it is not to count (dont_count)}], total, file: the file of a run, with where each text pattern matches, summary, axes,
+    those of its point that count; None: it does not), ran_rep, state, batch, submitted_as, current, values, metrics, derived, problems, in: it is one
+    of the results (of data), off: it is not to count (dont_count)}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
     all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
     too long). target: those of one target only (targets: the finished runs of each).
     outdated: those not as they would run now too, and those of a Try or Run that is not to count (default: only those
-    that are; each run's why: outdated, aside). reps
+    that are; each run's why: outdated, aside). data: the runs of this selection instead (selection; current: also those
+    that only their own tick leaves out, to tick them again); in the answer data: {data, name, said}. sets: the selections
+    the plots name (one not there: current, said), each with the runs it takes: {as named: {data, name, said, runs: {id: [its points]}}}. reps
     (a study with warm-up repeats): "repeats" (default: without the warm-up ones, as summary.csv), "warmup" (those
     only) or "both"; the summary of the page combines those."""
     s = self.study(name)
@@ -57,17 +60,26 @@ class PostProcessing:
     name_of = str(file or "stdout")
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     states, rows = self.run_states(s, rows), [r for r in rows if r["state"] in FINAL]
+    picked = self.selection(s, data) if data else None
+    shown = self.choose(s, picked["sel"], rows, states, off=True) if picked else {}
+    taken = self.choose(s, picked["sel"], rows, states) if picked else {}
+    kinds, sets = self.batch_kinds(s), {k: self.selection(s, k, fall=True) for k in dict.fromkeys(map(str, sets or []))}
+    for x in sets.values():
+      x["runs"] = {str(i): sorted(ps) for i, ps in self.choose(s, x.pop("sel"), rows, states).items()}
 
     def row_of(r, x):  # (why it is not one of the results, whatever its tick: not as it would run now; of a Try or Run that does not count)
       e = states[r["id"]]
       p = e["points"].get(x.get("point_slug") or r["slug"]) or next(iter(e["points"].values()))
       why = e["why"] or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get("point_slug") and p["key"] is None else [])
       return dict(x, local=str(self.local_run_dir(s, r)), outdated=why, accepted=e["accepted"], aside=e["aside"],
-                  place=p["rep"], warm=p["warm"], off=p["off"], use=p["use"])
+                  place=p["rep"], warm=p["warm"], off=p["off"], use=p["use"], current=current_of(e, p))
     rows = [row_of(r, x) for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))
             for x in point_rows(self.row_now(r, states[r["id"]]))]  # (a run of several points: a row per point)
     n_old, warm_any = len({r["id"] for r in rows if r["outdated"] or r["aside"]}), any(r["warm"] for r in rows)  # (runs: not a row per point)
-    if not outdated:
+    at = lambda of, r: (r.get("point_slug") or r["slug"]) in of.get(r["id"], ())  # noqa: E731
+    if picked:
+      rows = [dict(r, use=at(taken, r)) for r in rows if at(shown, r)]
+    elif not outdated:
       rows = [r for r in rows if not r["outdated"] and not r["aside"]]
     if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)
       rows = [r for r in rows if reps == "both" or r["warm"]]
@@ -100,11 +112,12 @@ class PostProcessing:
         derived, more = derive_values(derive, row_env(values, metrics, dict(r, rep=rep)))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
         out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["place"], "ran_rep": r["rep"], "state": r["state"], "warm": r["warm"],
+                    "batch": r["batch"], "submitted_as": kinds.get(r["batch"]), "current": r["current"],
                     "outdated": r["outdated"], "accepted": r["accepted"], "aside": r["aside"], "commit": r["commit"], "version": r["version"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
                     "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, rep), "off": r["off"],
                     **({"run_slug": r["slug"], "sub": r["sub"]} if r.get("point_slug") else {}),
-                    "in": not r["off"] and (r["use"] or bool(r["outdated"] or r["aside"])) and run_selected(only, r["target"], ps, rep)})
+                    "in": (r["use"] if picked else not r["off"] and (r["use"] or bool(r["outdated"] or r["aside"]))) and run_selected(only, r["target"], ps, rep)})
       shown = None
       if pick:
         local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
@@ -161,7 +174,7 @@ class PostProcessing:
       if combine and out and not every:
         summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}, warm=False) for x in out if x["in"]], combine))))
       return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup or int(warm_any),
-              "outdated": n_old,
+              "outdated": n_old, "sets": sets, "data": picked and {k: picked[k] for k in ("data", "name", "said")},
               "same_file": [{k: x[k] for k in ("name", "code", "pattern", "why")} for x in s.same_file_values(extract)],
               "columns": columns, "targets": targets, "target": target if target in targets else None}
     return run_limited(work, 6)

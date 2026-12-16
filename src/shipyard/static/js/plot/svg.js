@@ -201,7 +201,7 @@ export function plotAll(p) {
   const pan = p.panels || '';
   if (!pan) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, idx: null, cols: 1, rows: 1, warn: d.warn, note: d.note, none: d.none, panels: false}; }
   const fixed = {...(p.fixed || {})}; delete fixed[pan];
-  const d = plotData({...p, fixed}), runs = plotRuns().filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
+  const d = plotData({...p, fixed}), runs = plotRuns(p).filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const list = d.none ? [] : plotDistinct(runs, pan).map(v => {
     const pd = plotData({...p, fixed: {...fixed, [pan]: v}});
     return {v, d: pd, title: plotFill(p.panel_title || `${pan} = {${pan}}`, {...(pd.vars || d.vars || {}), [pan]: plotShown(pan, v)})};

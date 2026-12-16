@@ -71,8 +71,15 @@ def summary_csv(study, runs: list[dict], how: str) -> str:
   return buf.getvalue()
 
 
+# which run a row of the results is, after its values: its id, its Try or Run (batch) and which of the two it was
+# (submitted_as), the study's version it ran with, when it was submitted, what it is now (current: yes, accepted, files
+# missing, outdated, not in the study; none: it never ran)
+RUN_COLUMNS = ("run", "batch", "submitted_as", "version", "at", "current")
+
+
 def results_csv(study: Study, runs: list[dict]) -> str:
-  """The results table: one row per finished run, with its point, provenance and metrics."""
+  """The results table: one row per finished run, with its point, provenance, metrics and which run it is (RUN_COLUMNS:
+  but those the study has a value of the name of)."""
   axes = study.axis_names()
   derived = sorted({k for r in runs for k in r["values"] if k not in axes})
   metrics = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in getattr(study, "derive_cols", [])]
@@ -81,9 +88,10 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   warm = ["warmup"] if any(r.get("warm") for r in runs) or getattr(study, "warmup", 0) else []  # (a warm-up run: yes)
   head = ["target", *axes, *derived, "repeat", *warm, *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
+  own = [c for c in RUN_COLUMNS if c not in {*axes, *derived, *metrics}]
   buf = io.StringIO()
   w = csv.writer(buf, lineterminator="\n")
-  w.writerow(head)
+  w.writerow(head + own)
   for r in runs:
     v, m = r["values"], r["metrics"]
     w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"],
@@ -91,7 +99,8 @@ def results_csv(study: Study, runs: list[dict]) -> str:
                 r["commit"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
                 "" if r["elapsed"] is None else round(r["elapsed"]),
                 "" if r["node_hours"] is None else f"{r['node_hours']:.4f}",
-                *[json.dumps(m[k]) if isinstance(m.get(k), list) else m.get(k, "") for k in metrics]])
+                *[json.dumps(m[k]) if isinstance(m.get(k), list) else m.get(k, "") for k in metrics],
+                *["" if r.get(c) is None else r[c] for c in own]])
   return buf.getvalue()
 
 

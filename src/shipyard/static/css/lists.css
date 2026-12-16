@@ -8,6 +8,8 @@
 .vhlist tr:hover td, .vhlist tr.on td { background: var(--code); }
 .vhlist td.vhsum { color: var(--muted); }
 .vhlist td:not(.vhsum) { width: 1%; white-space: nowrap; }
+.vhlist td.vn:not(.vhsum) { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }  /* (a long name: cut, whole in its tip) */
+.vhist input[data-hname] { width: 200px; }
 .vhfile { margin: 8px 0 0; }
 .vhfile .logbox { margin: 4px 0 0; }
 .vhfile pre { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }  /* (long lines wrap) */

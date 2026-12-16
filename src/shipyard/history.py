@@ -345,7 +345,7 @@ class History:
                        "needs": {d: self.history_current_id("codes", d) for d in needs or {}}})
 
   def history_ref(self, vid) -> dict | None:
-    """A version by its id: {kind, key (its history's, as it is now), shown (the name), n, now (the last n),
+    """A version by its id: {kind, key (its history's, as it is now), shown (its name), name (a study's version given one), n, now (the last n),
     deleted (the history ends with the removal)}."""
     if vid is None:
       return None
@@ -355,7 +355,8 @@ class History:
     v = rows[0]
     last = self.history_last(v["kind"], v["name"])
     shown = v["as_name"] or v["name"].split("~")[0]
-    return {"kind": v["kind"], "key": v["name"], "shown": shown, "title": self.version_title(v) or shown, "n": v["n"],
+    named = self.version_names(v["name"]).get(v["id"]) if v["kind"] == "studies" else None
+    return {"kind": v["kind"], "key": v["name"], "shown": shown, **({"name": named} if named else {}), "title": self.version_title(v) or shown, "n": v["n"],
             "now": last["n"] if last else v["n"], "deleted": bool(last and last["origin"] == "deleted")}
 
   def build_settings_view(self, b) -> list[dict]:
@@ -372,13 +373,34 @@ class History:
     return out
 
   def history_ids(self, kind, name) -> dict:
-    """{ids: {version id: n}, now: the last n} of its history (a study's: its runs' settings shown as vN)."""
+    """{ids: {version id: n}, now: the last n} of its history (a study's: its runs' settings shown as vN; and names: {n:
+    the name it was given})."""
     rows = self.q("SELECT id, n FROM versions WHERE kind=? AND name=? ORDER BY n", (kind, name))
-    return {"ids": {str(r["id"]): r["n"] for r in rows}, "now": rows[-1]["n"] if rows else None}
+    out = {"ids": {str(r["id"]): r["n"] for r in rows}, "now": rows[-1]["n"] if rows else None}
+    if kind == "studies":
+      named = self.version_names(name)
+      out["names"] = {str(r["n"]): named[r["id"]] for r in rows if r["id"] in named}
+    return out
+
+  def version_names(self, study) -> dict:
+    """{version id: its name} of a study's versions given one."""
+    return {r["version"]: r["name"] for r in self.q("SELECT version, name FROM version_names WHERE study=?", (study,))}
+
+  def name_version(self, study, n, text) -> dict:
+    """A name for version n of a study ("v2: added Q"; empty: none), shown where its version is: {n, name}."""
+    v, text = self.history_version("studies", study, n), " ".join(str(text or "").split())
+    if len(text) > 80:
+      raise ValueError("a version's name: up to 80 characters")
+    if text:
+      self.x("INSERT INTO version_names (study, version, name) VALUES (?, ?, ?) ON CONFLICT (study, version) DO UPDATE SET name=excluded.name", (study, v["id"], text))
+    else:
+      self.x("DELETE FROM version_names WHERE study=? AND version=?", (study, v["id"]))
+    self.changed()
+    return {"n": v["n"], "name": text or None}
 
   # the page
   def history(self, kind, name) -> dict:
-    """{versions: [{n, at, origin, how, note, as_name, files [names], changes [lines: from the one before]}], newest
+    """{versions: [{n, name (a study's, given one), at, origin, how, note, as_name, files [names], changes [lines: from the one before]}], newest
     first}. What is there now is kept first if the history does not have it yet."""
     if kind not in KINDS:
       raise NotFound(f"No such kind: {kind} (machines, codes, studies)")
@@ -388,11 +410,11 @@ class History:
     rows = self.q("SELECT * FROM versions WHERE kind=? AND name=? ORDER BY n", (kind, name))
     if not rows:
       raise NotFound(f"No {kind[:-1]} {name}")
-    out, prev, prev_name = [], {}, None
+    out, prev, prev_name, named = [], {}, None, self.version_names(name) if kind == "studies" else {}
     for v in rows:
       files = self.history_files(v)
       first = not out or out[-1]["origin"] == "deleted"
-      out.append({"n": v["n"], "at": v["at"], "origin": v["origin"], "how": ORIGINS.get(v["origin"], v["origin"]),
+      out.append({"n": v["n"], "name": named.get(v["id"]), "at": v["at"], "origin": v["origin"], "how": ORIGINS.get(v["origin"], v["origin"]),
                   "note": v["note"], "as_name": v["as_name"], "files": list(files),
                   "changes": [] if first or v["origin"] == "deleted" else changes(
                     kind, prev, files, f"{prev_name} → {v['as_name']}" if prev_name and prev_name != v["as_name"] else None)})

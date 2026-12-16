@@ -67,6 +67,7 @@ export function renameValue(f, a, b) {
   for (const x of [...(f.derive || []), ...(f.computed || [])]) x.expr = nm(x.expr);  // (and the computed values)
   for (const p of f.plots || []) {
     for (const k of ['x', 'series', 'panels']) if (p[k] === a) p[k] = b;
+    if (/^\s*(current|latest|all|batches:.*|versions:.*)\s+where\s/i.test(p.data || '')) p.data = p.data.replace(new RegExp(`(\\s)${q}(?==)`, 'g'), `$1${b}`);  // (its selection of runs: where a=…)
     for (const k of ['title', 'xlabel', 'ylabel', 'label', 'panel_title']) p[k] = ph(p[k]);
     if (p.fixed && typeof p.fixed === 'object' && a in p.fixed && !(b in p.fixed)) p.fixed = Object.fromEntries(Object.entries(p.fixed).map(([k, v]) => [k === a ? b : k, v]));
   }

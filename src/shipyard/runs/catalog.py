@@ -262,6 +262,8 @@ class Catalog:
     self.history_saved("studies", dr["new"], "restore" if restore else origin if name else "created",
                        f"restored version {int(restore)}" + (f" of removed study {restore_of.split('~')[0]}" if restore_of else "") if restore else None)
     assumed = self.assume_saved(name, had, renamed) if name else 0
+    if name and renamed:  # (and a saved selection that names one)
+      self.selections_follow(lambda where: {renamed.get(k, k): ws for k, ws in where.items()}, name)
     self.changed()
     if name and results:  # (the values taken may have changed: anew from the runs' files)
       try:

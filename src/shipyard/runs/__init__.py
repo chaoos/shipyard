@@ -19,11 +19,12 @@ from .submit import Submitting
 from .arrays import Arrays
 from .collect import Collecting
 from .fetch import Fetching
+from .select import Selecting
 from .post import PostProcessing
 from .manage import Managing
 from .browse import Browsing
 from .verify import Verifying
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, PostProcessing, Managing, Browsing, Verifying):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying):
   """Yard: studies."""
