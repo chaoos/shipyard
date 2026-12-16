@@ -280,7 +280,7 @@ export function outFileSelect(cur, attr, title) {  // stdout, stderr and the out
 }
 export function runDirHtml() {  // (where a run's files are: its directory on the machine)
   const d = app.runPrev && app.runPrev.run_dir;
-  return d ? `for the run of the preview: <code>${esc(d)}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/rN</code> on the machine';
+  return d ? `for the run of the preview: <code>${esc(d)}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/ID</code> (ID: its number) on the machine';
 }
 // a computed value in the run of the preview: its value, or what is wrong with it (red)
 export function computedValHtml(n) {

@@ -5,8 +5,12 @@ problems) the Yard works out of it. Nothing is submitted here."""
 import itertools
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 
 from tests.support import Sandbox
 
@@ -15,7 +19,7 @@ from shipyard.hub import NotFound
 from shipyard.runs import program_paths, view_of
 from shipyard.studies import (ONE_BUILD_PH, Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options,
                               option_values, parse_list, ph_tokens, profile_command, range_values, resources_of,
-                              sbatch_options, split_key, time_hours,
+                              sbatch_options, shell_runner, split_key, time_hours,
                               zip_groups)
 
 HEAD = 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n'
@@ -557,6 +561,22 @@ class StudyDefinitionTest(unittest.TestCase):
     self.assertEqual(s.script_of({"n": 1, "launcher": "srun", "prefix": "/p"})["res"]["ntasks"], 2)  # (they agree)
     with self.assertRaisesRegex(ValueError, "make them agree"):
       s.script_of({"n": 2, "launcher": "srun", "prefix": "/p"})
+
+  def test_shell_runner_without_its_directories(self):
+    """Waiting for a slot: the slots' directory deleted, it is made again and the tasks run; its job directory too: it ends."""
+    if not shutil.which("flock"):
+      self.skipTest("no flock")
+    top = Path(tempfile.mkdtemp(prefix="shipyard-test-"))
+    self.addCleanup(shutil.rmtree, top)
+    job, slots = top / "a1", top / ".slots"
+    job.mkdir()
+    (job / "job.sh").write_text(f'echo "$SHIPYARD_TASK" >> {top}/ran\nrm -rf {slots}\n')
+    run = lambda: subprocess.run(["bash", "-c", shell_runner(str(job), 2, str(slots), 1)], timeout=20, capture_output=True)  # noqa: E731
+    run()
+    self.assertEqual((top / "ran").read_text(), "0\n1\n")
+    (job / "job.sh").write_text(f"echo x >> {top}/ran\nrm -rf {slots} {job}\n")
+    run()
+    self.assertEqual(((top / "ran").read_text(), slots.exists()), ("0\n1\nx\n", False))
 
   def test_profiler_in_the_first_repeat_or_all(self):
     script = JOB.replace("{launcher}", "{launcher} {profile}")

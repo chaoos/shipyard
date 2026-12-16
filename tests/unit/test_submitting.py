@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.unit.test_states import T, Case
 
@@ -436,6 +437,11 @@ class CutOffTest(SubmitCase):
       self.y.reset_run(a)
     with self.assertRaisesRegex(ValueError, "cancelled while it went in"):
       self.y.runs_kept(self.name, [a])
+    with self.assertRaisesRegex(ValueError, "cancelled while it went in"):
+      self.y.delete_study(self.name)
+    self.assertTrue(self.y.study(self.name).path.is_file())
+    with mock.patch.object(self.y.config(), "machines", {}):  # (a machine no longer configured cannot be asked: not waited for)
+      self.y.settled([self.row(a)])
     self.down = False
     self.y.look_at[self.row(a)["array"]] = 1
     self.go()

@@ -23,6 +23,13 @@ export function pointRows(runs) {
   }
   return [...rows.values()];
 }
+// The builds each point's runs run, of a study whose run groups share runs: {point: ['CODE:VARIANT', …]}; null where they are
+// the same for all (points of other builds look the same otherwise: code and variant are no columns there)
+export function buildsByPoint(d) {
+  if (!(d.run_groups || []).length) return null;
+  const by = new Map(d.runs.map(r => [pointOf(r), (r.variant || '').includes('|') ? r.variant.split('|').filter(Boolean) : [`${r.code || d.code}:${r.variant}`]]));
+  return new Set([...by.values()].map(String)).size > 1 ? by : null;
+}
 // How many of a point's runs on a machine count, the warm-up ones aside, of those the study wants (of a run of several
 // points: the fewest of its points'; each: of each)
 export function countsOf(r, d) {

@@ -317,10 +317,12 @@ class Catalog:
 
   def delete_study(self, name) -> dict:
     """Remove a study: its directory (definition, collected outputs, results) and its runs in the database. Not
-    while runs are under way; the runs' directories on the machines stay (prune)."""
+    while runs are under way, or one cancelled while it went in is still looked for; the runs' directories on the
+    machines stay."""
     f, _ = self.study_entry(name)
     if self.q(f"SELECT 1 FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, *UNDER_WAY)):
       raise ValueError(f"{name} has runs under way: cancel them first")
+    self.settled(self.q("SELECT * FROM runs WHERE study=?", (name,)))
     with self.lock:
       self.x("DELETE FROM accepted WHERE run IN (SELECT id FROM runs WHERE study=?)", (name,))
       for table in ("arrays", "runs", "batches", "selections", "version_names", "verifications"):  # (verifications: tab Verify, what it verified)

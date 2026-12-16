@@ -145,9 +145,11 @@ class Managing:
       self.x("DELETE FROM batches WHERE id=? AND study=? AND NOT EXISTS (SELECT 1 FROM runs WHERE batch=?)", (b, s.name, b))
 
   def settled(self, rows) -> None:
-    """Raises ValueError: of these runs one was cancelled while it went in, and its job is still looked for."""
+    """Raises ValueError: of these runs one was cancelled while it went in, and its job is still looked for (not on a
+    machine no longer configured: it cannot be asked)."""
+    out = {a["id"] for a in self.q("SELECT id FROM arrays WHERE job IS NULL AND jobdir IS NOT NULL")} if any(r["array"] for r in rows) else ()
     for r in rows:
-      if r["array"] and self.q("SELECT 1 FROM arrays WHERE id=? AND job IS NULL AND jobdir IS NOT NULL", (r["array"],)):
+      if r["array"] in out and base_of(r["target"]) in self.config().machines:
         raise ValueError(f"run {r['id']} was cancelled while it went in, and {base_of(r['target'])} is still asked for its job: delete it in a moment")
 
   def own_dir(self, r, ids=()) -> str | None:

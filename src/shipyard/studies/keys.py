@@ -70,7 +70,6 @@ NAME_RE = re.compile(r"[\w][\w.-]*")
 # of before (the migration reads them: runs/migrate.py): a study's trial runs, in the state under NAME#trial (not a study
 # name: # is not in one); a kept trial, NAME#kept:K, K = 1, 2 …
 TRIAL = "#trial"
-KEPT = "#kept:"
 
 
 def split_key(key: str) -> tuple[str, bool | str]:

@@ -90,6 +90,24 @@ class BatchesPageTest(PageTest):
     expect(self.picked(pg)).not_to_contain_text("after the fix")
     self.assertIsNone(self.sb.get(f"/api/study/{NAME}/batches")["batches"][0]["note"])
 
+  def test_b_typed_and_gone(self):
+    """A note typed, the field not left: saved by the browser's Back, also to another study, and by a reload."""
+    note = lambda: self.sb.get(f"/api/study/{NAME}/batches")["batches"][0]["note"]  # noqa: E731
+    for first in ("#/runs/demo", f"#/runs/{NAME}"):
+      with self.subTest(first=first):
+        pg = self.open(first, wait="#run-view .detail")
+        pg.evaluate("h => { location.hash = h; }", f"#/runs/{NAME}?batch={self.tri}")
+        pg.locator("#batch-note").fill(f"typed at {first}")
+        pg.go_back()
+        expect(pg.locator("#batch-note")).to_have_count(0)
+        self.sb.wait_for(lambda: note() == f"typed at {first}", 10, msg="the note saved")  # noqa: B023
+        pg.go_forward()
+        expect(pg.locator("#batch-note")).to_have_value(f"typed at {first}")
+    pg.locator("#batch-note").fill("typed, then loaded anew")
+    pg.reload()
+    self.sb.wait_for(lambda: note() == "typed, then loaded anew", 10, msg="the note saved")
+    self.sb.post(f"/api/study/{NAME}/batches", {"id": self.tri, "note": ""})
+
   def test_c_whether_it_counts(self):
     """Unticked: its runs no repeats, one more to run; its runs' own Don't count says why it cannot be."""
     pg = self.page_at(f"?batch={self.tri}")

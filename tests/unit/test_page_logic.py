@@ -21,7 +21,7 @@ class NamesTest(unittest.TestCase):
 
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
-                     ["buildT", "cT", "inOrder", "instT", "mT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
+                     ["buildT", "buildsT", "cT", "inOrder", "instT", "mT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
                       "titleOf"])
 
   def test_title_of(self):
@@ -267,6 +267,15 @@ class RunFactsTest(unittest.TestCase):
     got = run_js("runs/facts.js", """[m.oldWhy({run: {outdated: ['x']}, outdated: null}), m.oldWhy({gone: 'g', run: {state: 'completed'}}),
       m.oldWhy({slug: 'n=1', run: {points: [{}], subs_gone: ['n=1']}}), m.oldWhy({run: null})]""")
     self.assertEqual(got, [["x"], ["g"], ["no longer one of the study's points"], []])
+
+  def test_builds_by_point(self):
+    """The builds of each point where run groups make them differ; null where all are the same, or nothing is grouped."""
+    runs = [{"slug": "a", "point": "a", "code": None, "variant": "demo:default|demo:x"}, {"slug": "b", "code": "other", "variant": "default"},
+            {"slug": "c", "code": None, "variant": "y"}]
+    got = lambda **d: run_js("runs/facts.js", f"(m => m && [...m])(m.buildsByPoint({json.dumps({'code': 'demo', 'run_groups': [['demo:default', 'demo:x']], 'runs': runs, **d})}))")  # noqa: E731
+    self.assertEqual(got(), [["a", ["demo:default", "demo:x"]], ["b", ["other:default"]], ["c", ["demo:y"]]])
+    self.assertIsNone(got(runs=runs[:1]))
+    self.assertIsNone(got(run_groups=[]))
 
   def test_count_entries(self):
     self.assertEqual(run_js("runs/facts.js", "m.countEntries({new: 1, completed: 2, failed: 1}).map(([k]) => k)"), ["completed", "failed", "new"])

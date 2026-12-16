@@ -292,10 +292,15 @@ def counts_text(counts) -> str:
   return ", ".join(rpaint(f"{n} {COUNT_LABEL.get(k, k)}", k) for k, n in count_entries(counts))
 
 
+def day_time(t) -> str:
+  """15 Dec 14:02"""
+  at = time.localtime(t)
+  return f"{at.tm_mday} {time.strftime('%b %H:%M', at)}"
+
+
 def batch_text(b) -> str:
   """A Try or Run in a line (batch_list): #12 · Try · P=2 · Beverin mi300 · 1 run ✓ · 15 Dec 14:02 · "its note" · does not count."""
-  at = time.localtime(b["created"]) if b["created"] else None
-  return " · ".join(x for x in (f"#{b['id']}", b["kind"].capitalize(), b["what"], at and f"{at.tm_mday} {time.strftime('%b %H:%M', at)}",
+  return " · ".join(x for x in (f"#{b['id']}", b["kind"].capitalize(), b["what"], b["created"] and day_time(b["created"]),
                                 b["note"] and f'"{b["note"]}"', "" if b["counts"] else "does not count") if x)
 
 

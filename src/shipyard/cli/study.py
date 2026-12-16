@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..common import POLL_SECONDS
@@ -14,7 +15,7 @@ from ..names import base_of
 from ..params import value_text
 from ..studies import split_multi
 from ..studies.selection import HELP as SPEC_HELP
-from .text import batch_text, change_lines, counts_text, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
+from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -207,6 +208,22 @@ def cmd_study_build(y: Yard, args):
     print(paint(f"problem: {x}", "failed"))
   print(f"{r['total']} builds needed, {len(r['builds'])} to build" + ("" if r["builds"] else ": all up to date or under way"))
   return run_jobs(y, args, r["builds"]) if r["builds"] else 0
+
+
+def cmd_study_moved(y: Yard, args):
+  """Where the files of runs are whose path is one of before (trial/runs/…/r1, e.g. in a note)."""
+  got, before = y.moved_to(args.path), False
+  for x in got:
+    if x["before"] and not before:
+      before = True
+      print("There before it (each kept aside when its point was tried again): a note of then means the one of its time")
+    print(f"{x['path']}  (run #{x['run']}" + (f", {day_time(x['at'])}" if x["at"] else "") + (", deleted since" if x["state"] is None else "" if not x["stays"] else ": not moved")
+          + (": not there" if x["state"] and not x["there"] else "") + ")")
+  if not got:
+    there = Path(args.path).expanduser().exists()
+    print(f"{args.path}: " + ("there (no run's files moved from it)" if there else "no run had its files there"))
+    return 0 if there else 1
+  return 0
 
 
 def study_in_background(y: Yard, name):
@@ -451,8 +468,8 @@ def add_study_parser(sub):
   q.add_argument("study")
   q.set_defaults(fn=cmd_study_plan)
   q = ss.add_parser("submit", help="Build what its runs need and submit them as their builds finish: each point up to "
-                    "the study's repeats of current runs (under way, or completed and not outdated). The runs there are "
-                    "stay as they ran: a new one is the next repeat of its point.")
+                    "the study's repeats of runs that count (under way, or completed and not outdated; a Try's too). The runs "
+                    "there are stay as they ran: a new one is the next repeat of its point.")
   q.add_argument("study")
   q.add_argument("--again", action="store_true", help="A batch more of each point (with --point: of those points): the "
                  "study's repeats (warm-up ones first); the runs there are stay.")
@@ -488,6 +505,10 @@ def add_study_parser(sub):
   q.add_argument("study")
   q.add_argument("--delete", action="store_true", help=argparse.SUPPRESS)
   q.set_defaults(fn=cmd_study_trials)
+  q = ss.add_parser("moved", help="Where a run's files are now whose path is one of before a study's runs were one pool (in a note, a "
+                    "script): DIR/trial/runs/…/r1, DIR/trial/kept/…, DIR/runs/…/r1, a file in it, or a directory above (each run's).")
+  q.add_argument("path")
+  q.set_defaults(fn=cmd_study_moved)
   q = ss.add_parser("build", help="Build what its runs need (not up to date), without submitting them: check the "
                     "builds, then study submit (which uses them).")
   q.add_argument("study")
@@ -539,7 +560,7 @@ def add_study_parser(sub):
                  "repeat; default: all that lack the name and were given none).")
   q.add_argument("--batch", type=int, metavar="N", help="Only the runs of this Try or Run (its number in study batches), also if given one before.")
   q.set_defaults(fn=cmd_study_assume)
-  q = ss.add_parser("results", help="Write its results table (if it changed) and print it; --data: print that of other runs.")
+  q = ss.add_parser("results", help="Write its results table, of the runs that count (if it changed), and print it; --data: print that of other runs.")
   q.add_argument("study")
   q.add_argument("--data", metavar="SPEC", help=f"The runs: {SPEC_HELP.replace('%', '%%')}; or the name of a saved selection (study select). Printed only.")
   q.add_argument("--summary", action="store_true", help="With --data: the repeats combined (summary.csv), if the study combines them.")

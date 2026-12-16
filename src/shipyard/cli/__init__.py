@@ -1,6 +1,7 @@
 """
 Shipyard: get code to the machines and build it there, against the machine's own environment
-(modules, uenv, spack, ...) and against your other codes. It does not run anything else.
+(modules, uenv, spack, ...) and against your other codes; and run studies (scaling runs, parameter
+scans) on what it built, as Slurm job arrays, and collect their results.
 
 One TOML file (keep it in a git repository of its own) says, per machine, how to enter its
 environment and, per code, how to build it; settings come in layers: machine, code, code on a
@@ -19,6 +20,8 @@ compares the fingerprint with the machine now (e.g. after maintenance changed de
   shipyard update quda@daint            what is needed (the codes it needs first, if stale), follow the log
   shipyard configure quda@daint         one stage alone: configure, build, install, test or clean
   shipyard show openqcd@mi300:debug     the env.sh and build.sh it would run
+  shipyard study try NAME …             one run of some points of a study, to see that it works; study submit: the rest
+  shipyard study status NAME            how its runs are (shipyard study -h: plan, verify, batches, results, fetch …)
   shipyard serve                        the same as a web page, http://localhost:8766
 
 Builds run detached on the machine (setsid) and report through files, like plot_hub's jobs: they
@@ -49,7 +52,7 @@ from .builds import (cmd_status, cmd_remote, cmd_show, cmd_explain, follow, star
                      cmd_connect)
 from .study import (cmd_study_list, cmd_study_plan, cmd_study_submit, cmd_study_try, wait_submitted, cmd_study_build,
                     study_in_background, cmd_study_drive, cmd_study_status, cmd_study_results,
-                    cmd_study_cancel, find_run, cmd_study_log, cmd_study_reset, add_study_parser)
+                    cmd_study_cancel, find_run, cmd_study_log, cmd_study_reset, cmd_study_moved, add_study_parser)
 
 
 def cmd_serve(y: Yard, args):

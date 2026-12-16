@@ -317,7 +317,8 @@ class OpeningTest(unittest.TestCase):
       db.execute("INSERT INTO runs (id, study, target, pkey, rep, slug, point, variant, state, queued, run_env) VALUES (?, ?, ?, '{\"n\": 1}', 1, 'n=1', '{\"n\": 1}', 'default', "
                  "'completed', ?, '{}')", (i, key, T, i))
       name, _, trial = key.partition("#")
-      d = self.sb.studies / name / ("trial/runs" if trial else "runs") / "local@default" / "n=1" / "r1"
+      top = f"trial/kept/{trial[5:]}/runs" if trial.startswith("kept:") else "trial/runs" if trial else "runs"
+      d = self.sb.studies / name / top / "local@default" / "n=1" / "r1"
       d.mkdir(parents=True)
       (d / "stdout").write_text(f"{key}\n")
     return db
@@ -343,6 +344,30 @@ class OpeningTest(unittest.TestCase):
     y.study_plan("demo")  # (its results: written anew, once)
     self.assertIsNone(y.setting("results:demo"))
     self.assertTrue(s.results.is_file())
+
+  def test_where_its_files_are_now(self):
+    """A path of before (a note has it): of a run, a file in it, all below one; a trial kept since was at the trial's place."""
+    self.before("demo", "demo#trial", "demo#kept:4", "other").close()
+    y, d = self.yard(), self.sb.studies / "demo"
+    self.sb.add_study("other")
+    to = lambda p: [(x["run"], x["path"].removeprefix(f"{d}/runs/local@default/n=1/"), x["there"], x["before"]) for x in y.moved_to(d / p)]  # noqa: E731
+    at = "runs/local@default/n=1/r1"
+    self.assertEqual(to(at), [(1, "1", True, False)])
+    self.assertEqual(to(f"trial/{at}/stdout"), [(2, "2/stdout", True, False), (3, "3/stdout", True, True)])
+    self.assertEqual(to(f"trial/kept/4/{at}/nope"), [(3, "3/nope", False, False)])
+    self.assertEqual(to(f"results/files/{at.removeprefix('runs/')}/stdout"), [(1, "1/stdout", True, False)])  # (kept in the results: the run's own)
+    self.assertEqual([x[0] for x in to("trial/kept")], [3])
+    self.assertEqual([x[0] for x in to(".")], [3, 2, 1])
+    self.assertEqual((to("runs/local@default/n=1/1"), to("trial/runs/local@default/n=1/r11"), to("study.toml")), ([], [], []))
+    with self.assertRaisesRegex(ValueError, "not in the directory of a study"):
+      y.moved_to("/nowhere/trial/runs")
+    out = self.sb.cli("study", "moved", str(d / "trial" / at)).stdout.splitlines()
+    self.assertRegex(out[0], rf"^{d}/runs/local@default/n=1/2  \(run #2, 1 Jan ")
+    self.assertTrue(out[1].startswith("There before it") and "n=1/3  (run #3, " in out[2], out)
+    y.x("DELETE FROM runs WHERE id=2")
+    self.assertIn("(run #2, deleted since)", self.sb.cli("study", "moved", str(d / "trial" / at)).stdout)
+    r = self.sb.cli("study", "moved", str(d / "runs/nope"), check=False)
+    self.assertEqual((r.returncode, r.stdout), (1, f"{d}/runs/nope: no run had its files there\n"))
 
   def test_a_study_listed_later(self):
     """Its rows at once, its files once it is listed."""

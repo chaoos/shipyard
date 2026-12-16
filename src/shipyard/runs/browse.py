@@ -13,7 +13,7 @@ from ..hub import NotFound
 from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
-                       FINAL, Study, point_dir_of, RUN_SCRIPT)
+                       FINAL, Study, point_dir_of, RUN_SCRIPT, run_dir_name, split_key)
 from .helpers import RUN_FILES_SHOWN
 
 
@@ -31,6 +31,40 @@ class Browsing:
     if s is None:
       raise NotFound(f"No run {run_id}: its study {r['study']} is gone")
     return {**r, "rep": self.run_states(s)[r["id"]]["rep"] if isinstance(s, Study) else None}
+
+  def moved_to(self, path) -> list[dict]:
+    """Where the files of a path of before are now (a note has it). Before a study's runs were one pool they were in runs/T/P/rN,
+    trial/runs/T/P/rN, trial/kept/K/runs/T/P/rN (T: the machine, P: the point). Of a run, of a file in it, or of all runs below
+    path: [{run, study, path, stays: its files are where they were (not moved), state (None: deleted since), at: when it was submitted,
+    there, before: it was there until the trial was kept, when its point was tried again}], the newest first."""
+    p, name, rel = Path(os.path.abspath(Path(path).expanduser())), None, None
+    for n, s in self.studies().items():
+      d = s.dir if isinstance(s, Study) else Path(s["path"]).parent
+      for a, b in ((p, d), (Path(os.path.realpath(p)), Path(os.path.realpath(d)))):
+        if a.is_relative_to(b):
+          name, top, rel = n, d, a.relative_to(b).as_posix()
+    if name is None:
+      raise ValueError(f"{p}: not in the directory of a study")
+    if not rel.startswith("trial/") and (m := re.search(r"(?:^|/)files/([^/]+/[^/]+/r[0-9]+(?:/.*)?)$", rel)):
+      rel = f"runs/{m[1]}"  # (kept in the results folder: the run's own file)
+    out = {}
+    for m in self.q("SELECT moves.*, runs.target, runs.slug, runs.state, COALESCE(runs.submitted, runs.queued) AS at FROM moves LEFT JOIN runs ON runs.id = moves.run ORDER BY moves.id"):
+      src = m["src"] or ""
+      was = re.sub(r"^trial/kept/[0-9]+/", "trial/", src) if rel.startswith("trial/runs/") else src
+      if split_key(m["old_study"])[0] != name or not src:
+        continue
+      if rel == was or rel.startswith(was + "/"):
+        below = rel[len(was) + 1:]
+      elif rel == "." or was.startswith(rel + "/"):
+        below = ""
+      else:
+        continue
+      d = top / (src if m["done"] != 1 else f"runs/{run_dir_name(m['target'])}/{m['slug']}/{m['run']}" if m["state"] else m["dest"])
+      x = {"run": m["run"], "study": name, "path": str(d / below if below else d), "stays": m["done"] != 1, "state": m["state"], "at": m["at"],
+           "there": (d / below).exists(), "before": was != src}
+      if m["run"] not in out or (out[m["run"]]["before"], out[m["run"]]["stays"]) > (x["before"], x["stays"]):  # (of its copies: the one moved)
+        out[m["run"]] = x
+    return sorted(out.values(), key=lambda x: (x["before"], -(x["at"] or 0)))
 
   def run_log(self, run_id, nbytes=20000, file=None) -> dict:
     """run_files_log, and the files of the run's shared directory ({shared_dir}, on the machine: shared with other

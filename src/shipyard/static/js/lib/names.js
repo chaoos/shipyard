@@ -16,8 +16,9 @@ export const cT = id => titleOf('codes', id);
 export const tT = t => { const i = (t || '').indexOf('%'); return i < 0 ? mT(t) : mT(t.slice(0, i)) + t.slice(i); };
 // a build of a study (CODE:VARIANT, CODE:VARIANT@REF) by its code's title
 export const buildT = b => { const i = (b || '').indexOf(':'); return i < 0 ? cT(b) : cT(b.slice(0, i)) + b.slice(i); };
+export const buildsT = bs => (bs || []).map(buildT).join(' + ');  // (several: a run group's)
 // the build a run runs (its instance: VARIANT[…]); of a run group (CODE:VARIANT|CODE:VARIANT) each, by its code's title
-export const instT = inst => (inst || '').includes('|') ? inst.split('|').filter(Boolean).map(buildT).join(' + ') : inst || '';
+export const instT = inst => (inst || '').includes('|') ? buildsT(inst.split('|').filter(Boolean)) : inst || '';
 // a value of a point as shown: the value code (a study of several codes) by its title
 export const shownVal = (n, v) => n === 'code' && typeof v === 'string' ? cT(v) : v;
 // that, escaped, with the machine's id in a tooltip (nameHtml)

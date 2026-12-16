@@ -433,12 +433,13 @@ def task_file(run: dict) -> str:
 def shell_runner(jobdir: str, n: int, slots: str | None = None, parallel: int = 1) -> str:
   """The shell launcher: the tasks of an array one after another (in a detached job of its own), each once it has
   one of the machine's slots (slots: their directory; parallel: how many there are), which every array of every
-  study on the machine shares: no more runs at once than that (with flock; without it, an array's alone)."""
+  study on the machine shares: no more runs at once than that (with flock; without it, an array's alone). Their
+  directory deleted: made again; the array's own deleted: it ends (nothing left to run)."""
   q = shlex.quote
   take = (f"  if command -v flock >/dev/null 2>&1; then  # (a slot of the machine: wait for one)\n"
-          f"    while :; do for s in $(seq 1 {parallel}); do exec 9>{q(slots)}/slot$s; flock -n 9 && break 2; exec 9>&-; done; sleep 2; done\n"
+          f"    while :; do [ -e {q(jobdir)}/job.sh ] || exit 1; mkdir -p {q(slots)}; for s in $(seq 1 {parallel}); do exec 9>{q(slots)}/slot$s; flock -n 9 && break 2; exec 9>&-; done; sleep 2; done\n"
           f"  fi\n") if slots else ""
-  return ((f"mkdir -p {q(slots)}\n" if slots else "") + f"for i in $(seq 0 {n - 1}); do\n{take}"
+  return (f"for i in $(seq 0 {n - 1}); do\n{take}"
           f"  SHIPYARD_TASK=$i bash {q(jobdir)}/job.sh\n  exec 9>&-\ndone\nexit 0\n")
 
 

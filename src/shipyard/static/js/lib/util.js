@@ -117,10 +117,10 @@ export const conflictHtml = msg => !msg ? '' : `<div class="banner warn conflict
 export class ApiError extends Error {
   constructor(msg, status, data) { super(msg); this.name = 'ApiError'; this.status = status; this.data = data || {}; }
 }
-export async function api(path, body, {signal} = {}) {
+export async function api(path, body, {signal, keepalive} = {}) {
   let r;
   try {
-    r = await fetch(path, body === undefined ? {signal} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal});
+    r = await fetch(path, body === undefined ? {signal} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal, keepalive});
   } catch (e) {
     if (e.name === 'AbortError') throw e;  // (aborted: as it was)
     throw new ApiError('No answer from shipyard serve', 0, {});

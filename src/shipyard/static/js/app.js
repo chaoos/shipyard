@@ -39,7 +39,7 @@ export const app = {
   runIdWait: null,  // (a run opened by its id alone, #/run/ID: its study asked for meanwhile, nav.js)
   runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
   runBatch: null,  // (the Try or Run whose runs alone the Runs tab shows, ?batch=; null: all)
-  batchNote: null,  // (its note being typed, not saved yet: {id, text, busy})
+  batchNote: null,  // (its note being typed, not saved yet: {study, id, was (its note as it is), text, busy})
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/table.js)
   runOlderFor: null,  // (the run opened last whose row was shown among them)

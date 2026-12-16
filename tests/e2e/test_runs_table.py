@@ -149,5 +149,31 @@ class RunsTableTest(TryMixin, PageTest):
     expect(pg.locator('#run-detail [data-run="again1"]')).to_have_text("Run again")
 
 
+class RunGroupsTableTest(PageTest):
+  """Two builds that share runs and one that runs alone: each value of n twice, its builds beside it."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("codes/demo.toml", (sb.cfg_dir / "codes/demo.toml").read_text() + '[codes.demo.variants.a]\n[codes.demo.variants.b]\n[codes.demo.variants.c]\n')
+    sb.add_study("rg", 'name = "rg"\ncode = "demo"\nvariant = ["a", "b", "c"]\ntargets = ["local%default"]\nscript = "job.sh"\n'
+                 'run_groups = [["demo:a", "demo:b"]]\n\n[axes]\nn = [1, 2]\n',
+                 script="#!/bin/bash\n#SBATCH --nodes=1\n# shipyard: for demo\n(\n  {demo.env}\n  {launcher} {demo.prefix}/bin/demo --n {n} > {point_dir}/out.txt\n)\n# shipyard: end\n")
+
+  def test_their_builds(self):
+    pg = self.open("#/runs/rg", wait="#run-view table.runs")
+    expect(pg.locator("#run-view table.runs th")).to_contain_text(["", "builds", "n", "points", "local%default"])
+    rows = pg.locator("#run-view table.runs tr:has(input[data-ptsel])")
+    self.assertEqual([r.locator("td").all_inner_texts()[1:3] for r in rows.all()],
+                     [["demo:a + demo:b", "1"], ["demo:a + demo:b", "2"], ["demo:c", "1"], ["demo:c", "2"]])
+    for what, sel in (("run", "tr:has([data-rpt])"), ("try", "label:has([data-tpt])")):
+      pg.locator(f'button[data-run="{what}"]').click()
+      got = pg.locator("dialog.ask").locator(sel)
+      expect(got).to_have_count(4)
+      expect(got).to_contain_text(["n=1 demo:a + demo:b", "n=2 demo:a + demo:b", "n=1 demo:c", "n=2 demo:c"])
+      pg.keyboard.press("Escape")
+    pg = self.open("#/runs/demo", wait="#run-view table.runs")
+    expect(pg.locator("#run-view table.runs th", has_text="builds")).to_have_count(0)
+
+
 if __name__ == "__main__":
   unittest.main()

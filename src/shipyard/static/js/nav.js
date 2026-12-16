@@ -14,6 +14,7 @@ import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
+import {saveNote} from './runs/batches.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
@@ -157,7 +158,7 @@ function applyBuilds(r) {
 }
 function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
-    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runBatch = null; app.batchNote = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;
@@ -190,6 +191,7 @@ function applyRoute(r, {load = true} = {}) {
   if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'builds'}, {push: false, load}); }
   if (r.view === 'runid') return applyRunId(r);
   app.runIdWait = null;
+  if ($('#batch-note')) saveNote();  // (being typed, not left: by Back)
   let switched = false, another = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   app.reveal = null;  // (a cell's route sets it: brought into sight once drawn)
   hashOpen = false;
