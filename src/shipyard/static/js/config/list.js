@@ -17,8 +17,16 @@ import {nOf} from './summary.js';
 export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
 
+// (an answer asked for before another one was is not drawn: from before a save, the one just added is not in it)
+export let cfgAsks = 0;
 export async function loadConfig(poll = false, got = null) {  // (poll: from a poll or an event, not the user's own action; got: fetched)
-  try { cfgData = got || await api('/api/config'); setHome(cfgData.home); setTitles(cfgData.titles); } catch (e) {
+  const n = got ? cfgAsks : ++cfgAsks;
+  try {
+    const d = got || await api('/api/config');
+    if (n !== cfgAsks) return;
+    cfgData = d; setHome(cfgData.home); setTitles(cfgData.titles);
+  } catch (e) {
+    if (n !== cfgAsks) return;
     if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the lists as they were)
     cfgData = {failed: e};  // (the list and the editor say so, with Retry)
   }

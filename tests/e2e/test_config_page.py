@@ -1290,6 +1290,30 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertIn("restored version 1 of removed machine doomed", vs[0]["note"])
     expect(pg).to_have_url(re.compile(r"#/config/machines/doomed/toml$"))  # (added from its TOML: on it)
 
+  def test_added_while_the_list_of_before_is_still_on_its_way(self):
+    """The configuration asked for before a Save, its answer after it: the one just added stays open, in the list."""
+    pg, held = self.edit("#/config/machines/local"), []
+    def hold(route):
+      if held:
+        return route.continue_()
+      held.append(route)
+      held.append(route.fetch())
+    pg.route("**/api/config", hold)
+    pg.locator('#cfg-list [data-cfg-new="machines"]').click()
+    pg.locator(f'{EDITOR} [data-ctab="toml"]').click()
+    pg.locator("#cfg-raw").fill(f'[machines.lately]\nroot = "{self.sb.tmp / "lately-root"}"\n[machines.lately.envs.default]\n')
+    self.until(pg, lambda: len(held) == 2, msg="the list asked for as New was opened")
+    self.save(pg)
+    expect(pg).to_have_url(re.compile(r"#/config/machines/lately/toml$"))
+    route, answer = held
+    self.assertNotIn("lately", answer.json()["machines"])
+    with pg.expect_response("**/api/config"):
+      route.fulfill(response=answer)
+    pg.wait_for_timeout(200)
+    expect(pg).to_have_url(re.compile(r"#/config/machines/lately/toml$"))
+    expect(pg.locator('#cfg-list a.item[href="#/config/machines/lately"]')).to_have_attribute("aria-current", "page")
+    expect(pg.locator('#toasts .toast[role="alert"]')).to_have_count(0)
+
   def test_delete_refused_while_a_code_names_it(self):
     """Delete of a machine a code names: refused at once, not asked first nor sent; the codes named, by title and
     the key there (the TOML path in its tooltip)."""

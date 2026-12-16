@@ -18,7 +18,7 @@ import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {keepOf, keepTyped, typedSince} from './keep.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
-import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
+import {KINDS, cfgAsks, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
 import {staleNote} from './summary.js';
 import {cfgRootIs, cfgTest} from './test.js';
@@ -327,9 +327,11 @@ export const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || !!app.cfgCa
 // when it changed and nothing was changed in the editor; else, changed in it, nothing anew: a banner (Save would overwrite it)
 export async function cfgLive() {
   let d;
+  const n = cfgAsks;
   if (cfgSaving) { cfgMissed = true; return; }  // (its own, as a rule; once it is done)
   try { d = await api('/api/config'); } catch { return; }  // (no answer: the banner under the header; the next refresh)
   if (cfgSaving) { cfgMissed = true; return; }
+  if (n !== cfgAsks) return;  // (asked again since)
   const s = app.cfgSel, was = s && s.name && cfgData && !isFailed(cfgData) && (cfgData[s.kind] || {})[s.name];
   const now = was && (d[s.kind] || {})[s.name], moved = was && (!now || now.base !== app.cfgBase);
   if (cfgChanged()) { if (moved && view === 'config' && !$('#cfg-out .conflict')) cfgShowOut(conflictHtml(MEANWHILE)); return; }  // (a Save refused: said so already)
