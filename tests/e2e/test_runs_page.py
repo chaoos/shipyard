@@ -453,6 +453,21 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-view .plotpick")).to_be_visible()
     self.assertEqual(pg.evaluate("shipyard.runPoints.size"), 0)
 
+  def test_plots_follow_the_theme(self):
+    """A theme chosen while plots are shown: the figures and the lines' colour fields in its colours, at once."""
+    pg = self.open("#/runs/rp/plot", wait="#pl .plotcard svg [data-pt]", setup=lambda p: p.emulate_media(color_scheme="light"))
+    look = """() => { const c = document.querySelector('#pl .plotcard'); return [c.querySelector('svg rect').getAttribute('fill'), c.querySelector('input[data-pcol]').value]; }"""
+    auto = pg.evaluate(look)
+    self.assertNotEqual(auto[0], "#1f1f22")
+    pg.locator("#theme").click()
+    self.assertEqual(pg.evaluate(look), auto)  # (light, as the system's)
+    pg.locator("#theme").click()
+    dark = pg.evaluate(look)
+    self.assertEqual(dark[0], "#1f1f22")
+    self.assertNotEqual(dark[1], auto[1])
+    pg.locator("#theme").click()
+    self.assertEqual(pg.evaluate(look), auto)
+
   def test_list_and_header_agree(self):
     """The list's counts and the header's: the same chips in the same order; rpold's runs outdated, not completed."""
     for name in ("rp", "rpold"):

@@ -38,6 +38,8 @@ class StaticTest(ServerTest):
     self.assertTrue(m, page[-500:])
     self.assertIn(f'<link rel="stylesheet" href="/static/{m.group(1)}/css/base.css">', page)
     self.assertIn(f'<link rel="modulepreload" href="/static/{m.group(1)}/js/lib/util.js">', page)
+    self.assertIn(f'<script src="/static/{m.group(1)}/js/theme0.js"></script>', page)
+    self.assertNotIn(f'<link rel="modulepreload" href="/static/{m.group(1)}/js/theme0.js">', page)  # (no module)
     self.assertNotIn("{{", page)
     return m.group(1)
 

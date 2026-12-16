@@ -93,7 +93,15 @@ class SmokeTest(PageTest):
   def test_every_tab_by_its_route(self):
     """Each tab of a cell, of the study, of its settings and of a machine's and a code's editor, by its route (typed
     in: the view as the URL says, no error)."""
-    pg = self.open("")
+    self.every_tab(self.open(""))
+
+  def test_every_tab_in_the_dark(self):
+    """The same with the dark theme chosen."""
+    pg = self.open("", setup=lambda p: p.add_init_script("localStorage.setItem('shipyard.theme', 'dark')"))
+    self.every_tab(pg)
+    self.assertEqual(pg.evaluate("[document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]"), ["dark", "rgb(22, 22, 24)"])
+
+  def every_tab(self, pg):
     page_modules(pg)
     routes = [(f"#demo@local%25default?tab={t}", f'#detail [data-tab="{t}"].on') for t in ("env", "configure", "why", "warn", "fp", "next")]
     routes += [(f"#/runs/demo/{t}", f'[data-rtab="{t}"].on') for t in ("builds", "process", "plot", "results")]

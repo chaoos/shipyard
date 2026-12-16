@@ -51,7 +51,7 @@ class Handler(BaseHandler):
     once, not one import after the other: each request is a round trip, over an ssh tunnel too)."""
     v, js = static_version(), STATIC_DIR / "js"
     preload = "\n".join(f'<link rel="modulepreload" href="/static/{v}/js/{p.relative_to(js).as_posix()}">'
-                        for p in sorted(js.rglob("*.js")))
+                        for p in sorted(js.rglob("*.js")) if p.name != "theme0.js")  # (no module)
     page = INDEX_FILE.read_text(encoding="utf-8").replace("{{v}}", v).replace("{{preload}}", preload)
     data = page.encode()
     self.send_body(data, "text/html; charset=utf-8", "no-cache", etag=body_etag(data))

@@ -197,6 +197,7 @@ function plotSet(i, k, v) {
   }
 }
 export function wirePlot() {
+  document.addEventListener('themechange', rerenderPlot);  // (its colours: the theme's as it was drawn)
   $('#run-view').addEventListener('input', ev => {
     const t = ev.target, c = t.closest('.plotcard');
     if (app.runPlot && c && t.matches('input[data-poff]')) {  // (a line moved sideways: the figure only, the field keeps its focus)

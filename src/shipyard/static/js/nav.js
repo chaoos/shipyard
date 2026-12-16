@@ -84,6 +84,26 @@ export function renderHead(s) {
   t.hidden = !html;
 }
 
+// The theme: as the system's (auto), light or dark, kept in this browser; on <html> (data-theme; none: auto), where
+// theme0.js puts it before the first paint. 'themechange': what is drawn with the colours of then, anew (the plots)
+const THEMES = ['auto', 'light', 'dark'], THEME_SIGN = {auto: '◐', light: '☀', dark: '☾'};
+const theme = () => document.documentElement.dataset.theme || 'auto';
+const nextTheme = () => THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
+function renderTheme() {
+  const b = $('#theme'), t = theme(), tip = `Theme: ${t === 'auto' ? 'auto, as the system' : t} (click: ${nextTheme()})`;
+  b.textContent = THEME_SIGN[t]; b.title = tip; b.setAttribute('aria-label', tip);
+}
+function setTheme(t) {
+  if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('shipyard.theme', t); } catch { }
+  renderTheme();
+  document.dispatchEvent(new Event('themechange'));
+}
+export function wireTheme() {
+  renderTheme();
+  $('#theme').addEventListener('click', () => setTheme(nextTheme()));
+}
+
 // --- routes: the URL says what is shown (lib/route.js) -----------------------------------------------------------
 // What is shown as a route: the view and what is open in it, how it is looked at
 function currentRoute() {

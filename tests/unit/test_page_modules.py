@@ -14,6 +14,7 @@ from tests.support import REPO, SRC
 STATIC = SRC / "shipyard" / "static"
 JS = STATIC / "js"
 MAIN = "main.js"  # (the module index.html loads: it wires the page up)
+CLASSIC = "theme0.js"  # (no module: a classic script in the head, before the stylesheets; its own work when loaded)
 # the language's and the browser's globals the page uses
 GLOBALS = frozenset({
   "AbortController", "Array", "Blob", "Boolean", "CSS", "Date", "Error", "Event", "EventSource", "Image", "Infinity", "Int32Array", "Intl",
@@ -46,7 +47,8 @@ def load_time(toks):
 class PageModulesTest(unittest.TestCase):
   @classmethod
   def setUpClass(cls):
-    cls.toks = {p.relative_to(JS).as_posix(): jsscan.scan(p.read_text(encoding="utf-8")) for p in sorted(JS.rglob("*.js"))}
+    cls.toks = {p.relative_to(JS).as_posix(): jsscan.scan(p.read_text(encoding="utf-8")) for p in sorted(JS.rglob("*.js"))
+                if p.name != CLASSIC}
     cls.imports = {m: jsscan.imports(t) for m, t in cls.toks.items()}
     cls.exports = {m: jsscan.exports(t) for m, t in cls.toks.items()}
 
@@ -122,7 +124,8 @@ class PageModulesTest(unittest.TestCase):
                           and (x.text != "$" or t.at(i + 1).text == "(")], [], "side effects when the module is loaded (name, line)")
 
   def test_index_references(self):
-    """index.html: each /static/{{v}}/ file there, every stylesheet linked, the one script MAIN as a module."""
+    """index.html: each /static/{{v}}/ file there, every stylesheet linked, the one script MAIN as a module; before
+    the stylesheets CLASSIC (the theme before the first paint), neither async nor deferred."""
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     refs = re.findall(r'"/static/\{\{v\}\}/([^"]+)"', html)
     for r in refs:
@@ -130,7 +133,10 @@ class PageModulesTest(unittest.TestCase):
         self.assertTrue((STATIC / r).is_file(), f"{r}: no such file")
     self.assertEqual(sorted(r for r in refs if r.endswith(".css")),
                      sorted(p.relative_to(STATIC).as_posix() for p in (STATIC / "css").glob("*.css")))
-    self.assertEqual(re.findall(r"<script[^>]*>", html), [f'<script type="module" src="/static/{{{{v}}}}/js/{MAIN}">'])
+    self.assertEqual(re.findall(r"<script[^>]*>", html), [f'<script src="/static/{{{{v}}}}/js/{CLASSIC}">',
+                                                          f'<script type="module" src="/static/{{{{v}}}}/js/{MAIN}">'])
+    self.assertLess(html.index(CLASSIC), html.index('rel="stylesheet"'))
+    self.assertEqual(jsscan.imports(jsscan.scan((JS / CLASSIC).read_text(encoding="utf-8"))), [])
 
   def test_package_data_covers_static(self):
     """(CI installs editable: a file the patterns miss would be missing only from a wheel.)"""

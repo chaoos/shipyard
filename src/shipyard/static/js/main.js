@@ -25,7 +25,7 @@ import {wireHeader} from './lib/reveal.js';
 import {$, wireCopy, wireMdPreview} from './lib/util.js';
 import {wireCombo, wireEditors, wireHelpFold} from './lib/widgets.js';
 import {refresh, startLive, wireLive} from './live.js';
-import {startNav, view, wireNavIcons} from './nav.js';
+import {startNav, view, wireNavIcons, wireTheme} from './nav.js';
 import {wirePlot} from './plot/tab.js';
 import {wireAccept} from './runs/accept.js';
 import {wireAssume} from './runs/assume.js';
@@ -41,6 +41,7 @@ wireHeader();  // (--hdr: the header's height, kept)
 wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();
+wireTheme();
 wireMatrix();
 wireMdPreview();
 wireFilter();

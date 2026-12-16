@@ -20,7 +20,7 @@ except ImportError:  # (the unit tests run without it)
   sync_playwright = expect = None
 
 JS = SRC / "shipyard" / "static" / "js"
-FILES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
+FILES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js") if p.name != "theme0.js")  # (no module)
 
 
 def page_modules(pg):

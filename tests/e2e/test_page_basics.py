@@ -1,5 +1,6 @@
 """What every view has: the toasts (a stack at the bottom; an error stays until closed, hovering pauses the others);
-loading, failed and empty the same way (lib/load.js); the connection's banner under the header; the shortcuts (lib/keys.js: '/', Escape, Ctrl+S)."""
+loading, failed and empty the same way (lib/load.js); the connection's banner under the header; the shortcuts (lib/keys.js: '/', Escape, Ctrl+S);
+the theme (auto, light, dark)."""
 
 import json
 import re
@@ -341,6 +342,49 @@ class ShortcutsTest(PageTest):
     self.assertIs(pg.evaluate("window.kept"), True, "the browser's Save page as… not opened")
     pg.wait_for_timeout(300)
     self.assertEqual(downloads, [])
+
+
+class ThemeTest(PageTest):
+  """The header's theme: auto (the system's) → light → dark → auto, kept in this browser, on <html> before the page is
+  drawn (theme0.js)."""
+  study = False
+
+  def look(self, pg):  # (data-theme, what is kept, the background, the native controls' scheme)
+    return pg.evaluate("""() => { const e = document.documentElement, c = getComputedStyle(e);
+      return [e.dataset.theme ?? null, localStorage.getItem('shipyard.theme'), c.getPropertyValue('--bg').trim(), c.colorScheme]; }""")
+
+  def test_auto_light_dark(self):
+    # (the stylesheets in the page and no module run yet: the theme as it is then)
+    early = """new MutationObserver((_, o) => { if (document.querySelector('link[rel=stylesheet]')) {
+      window.early = document.documentElement.dataset.theme ?? null; window.up = 'ready' in document.documentElement.dataset; o.disconnect(); } })
+      .observe(document, {childList: true, subtree: true});"""
+    pg = self.open("", setup=lambda p: (p.emulate_media(color_scheme="dark"), p.add_init_script(early)))
+    b = pg.locator("header #theme")
+    self.assertEqual(self.look(pg), [None, None, "#161618", "light dark"])
+    self.assertIsNone(pg.evaluate("window.early"))
+    expect(b).to_have_text("◐")
+    expect(b).to_have_attribute("aria-label", "Theme: auto, as the system (click: light)")
+    b.click()
+    self.assertEqual(self.look(pg), ["light", "light", "#f7f7f5", "light"])
+    expect(b).to_have_text("☀")
+    expect(b).to_have_attribute("title", "Theme: light (click: dark)")
+    pg.reload()
+    pg.wait_for_selector("html[data-ready]", state="attached")
+    self.assertEqual(pg.evaluate("[window.early, window.up]"), ["light", False])
+    self.assertEqual(self.look(pg), ["light", "light", "#f7f7f5", "light"])
+    expect(b).to_have_text("☀")
+    pg.emulate_media(color_scheme="light")  # (dark also where the system is light)
+    b.click()
+    self.assertEqual(self.look(pg), ["dark", "dark", "#161618", "dark"])
+    expect(b).to_have_text("☾")
+    b.click()
+    self.assertEqual(self.look(pg), [None, "auto", "#f7f7f5", "light dark"])
+    expect(b).to_have_text("◐")
+
+  def test_kept_nonsense_is_auto(self):
+    pg = self.open("", setup=lambda p: p.add_init_script("localStorage.setItem('shipyard.theme', 'pink')"))
+    self.assertEqual(self.look(pg)[0], None)
+    expect(pg.locator("#theme")).to_have_text("◐")
 
 
 if __name__ == "__main__":
