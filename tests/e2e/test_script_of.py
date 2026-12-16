@@ -88,6 +88,20 @@ class ScriptOfTest(PageTest):
     expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(HASERR)
     expect(pg.locator(SCRIPT)).not_to_have_class(FERR)
 
+  def test_summary_names_them_all(self):
+    """The Summary: every code of the study with its variants, what runs together, and each job script's options."""
+    for study, programs, scripts in (
+        ("edit", ["demo, variant default; Mini app, variant default", "a run of each"], ["of demo: --nodes=1", "of Mini app: --nodes=1"]),
+        ("group", ["demo, variants dbg default; Mini app, variant default", "in one run: demo:default + Mini app:default; the others a run of each"],
+         ["of demo: --nodes=1", "of run group 1: --nodes={max(1, nosuch)}"])):
+      with self.subTest(study=study):
+        pg = self.settings(study, "summary")
+        row = lambda n: pg.locator("#sf-summary tr", has=pg.locator("th a", has_text=re.compile(f"^{n}$"))).first.locator("td")  # noqa: E731
+        for text in programs:
+          expect(row("programs")).to_contain_text(text)
+        for text in scripts:
+          expect(row("job script")).to_contain_text(text)
+
   def test_from_the_runs_page(self):
     """Of a code, of a run group, of a code on the machines of one of several: named by title, the link to it."""
     for study, unit, said, other in (

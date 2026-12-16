@@ -1,14 +1,14 @@
 // The form's Summary: what runs, with what, the values not used, what changed
 import {app} from '../app.js';
 import {udiffBox} from '../history.js';
-import {cT, msgT, tT} from '../lib/names.js';
+import {buildT, cT, msgT, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {$, asBtn, esc, fmtH, itemsHtml, mdBlock, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
-import {axisValues, errHtml, formRuns, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
+import {axisValues, errHtml, formRuns, formUnits, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
 import {jobMachines, jobProfiles, jobsOf, onScriptWide, profOf} from './jobs.js';
 import {countHtml, jobScripts, programSpots} from './marks.js';
 import {USE_KIND, useNames, useText} from './model.js';
@@ -184,19 +184,24 @@ export function summaryHtml(f = readStudyForm()) {
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const warns = !missing.length && p && (p.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(p.warnings, errHtml)}</div>` : '';
   const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (${esc(fmtH(p.node_hours, '≤ '))} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(tT(p.pick.target))}</span>` : '<span class="meta">see the preview</span>';
-  const sb = n.script.split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, ''));
+  const sbOf = s => (xs => xs.length ? xs.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>')(
+    String(s || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, '')));
+  const own = jobScripts(f).filter(j => j.k === undefined);  // (several: one per code and run group)
+  const of = c => `<code>${esc(cT(c))}</code>, variant${(xs => `${xs.length !== 1 ? 's' : ''} ${list(xs)}`)(n.variants_of[c] || n.variants)}`;
+  const groups = formUnits(f).filter(u => u.group !== undefined).map(u => `<code>${u.builds.map(b => esc(buildT(b))).join(' + ')}</code>`), alone = formUnits(f).some(u => u.group === undefined);
+  const each = groups.length ? `<br>in one run: ${groups.join('; ')}${alone ? '; the others a run of each' : ''}` : n.codes.length > 1 ? '<br>a run of each' : '';
   const study = `<table class="kv">
     ${row('name', 'where', n.title.trim() ? esc(n.title.trim()) + (n.name ? ` <span class="meta">(id <code>${esc(n.name)}</code>)</span>` : '') : n.name ? `<code>${esc(n.name)}</code>` : none)}
     ${n.description ? row('description', 'where', mdBlock(n.description)) : ''}
     ${app.runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === app.runLoc) || {}).dir || '')}/</code><i>the next number</i>, given when it is created`) : ''}
-    ${row('program', 'where', n.code ? `<code>${esc(cT(n.code))}</code>, variant${n.variants.length !== 1 ? 's' : ''} ${list(n.variants)} · ${n.commit === 'follow' ? 'follows the code' : 'commit pinned when first submitted'}` : none)}
+    ${row(n.codes.length > 1 ? 'programs' : 'program', 'where', n.code ? `${n.codes.map(of).join('; ')}${each} · ${n.commit === 'follow' ? 'follows the code' : 'commit pinned when first submitted'}` : none)}
     ${row('machines', 'where', list(n.targets.map(tT)))}
     ${row('scaling', 'varies', esc(scalingText(n.scaling)))}
     ${row('other values', 'varies', n.axes.length ? n.axes.map(a => `<code>${esc(axisText(a))}</code>`).join('<br>') : none)}
     ${row('used as', 'varies', n.uses.length ? n.uses.map(u => `<code>${esc(useText(u))}</code>${USE_KIND[u.as] && USE_KIND[u.as][1] === 'build' ? ' <span class="pill build">a build per value</span>' : ''}`).join('<br>') : '<span class="meta">only as placeholders</span>')}
     ${row('runs', 'varies', countHtml(f, ['varies', 'repeats']) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
     ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a role="button" tabindex="0" data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (app.runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(app.runBuilds.out))}
-    ${row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${sb.length ? sb.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">no #SBATCH lines</span>'}<div>${res}</div>`)}
+    ${row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${own.length > 1 ? own.map(j => `<div>${esc(j.label.replace('the job script ', ''))}: ${sbOf(j.text)}</div>`).join('') : sbOf(f.script)}<div>${res}</div>`)}
     ${n.profile.tool ? row(jobsOf(n).length ? 'profiling 1' : 'profiling', 'script', `<code>${esc(profText(n.profile))}</code>${profOf(0).out && profOf(0).out.results ? ' · ' + profOf(0).out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(tT(r.target))}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${jobsOf(n).map((j, i) => row(`job script ${i + 2}`, 'script', `for ${(j.machines || []).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ${(j.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => `<code>${esc(l.replace(/^#SBATCH\s+/, ''))}</code>`).join(' ') || '<span class="meta">no #SBATCH lines</span>'}${j.tasks ? ` · tasks <code>${esc(j.tasks)}</code>` : ''}${j.profile.tool ? ` · profiled: <code>${esc(profText(j.profile))}</code>` : ''}`)).join('')}
     ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
