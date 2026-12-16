@@ -513,14 +513,15 @@ class HiddenTitleTest(PageTest):
     self.assertEqual((pg.title(), pg.evaluate(self.LOOK)), (title, was))
     self.assertEqual(len(pg.errors), 2, pg.errors)  # (the browser's own: the two that failed)
     pg.errors.clear()
-    held = []
+    held, gone = [], []
     pg.route("**/api/counts*", lambda r: held.append(r))
+    pg.on("requestfailed", lambda r: gone.append(r.url))
     self.minute(pg, 3)
-    self.assertEqual((len(held), len(asked)), (1, 3))
+    self.assertEqual((len(held), len(gone), len(asked)), (3, 2, 5))  # (one that gets none: dropped before the next)
     pg.evaluate(self.HIDE, False)
     expect(pg.locator("#nav-builds .nact")).to_have_text("▶ 1")
     old = {"activity": {"builds": {"running": 7}, "studies": {}}, "ended": {}}
-    held[0].fulfill(json=old)
+    held[-1].fulfill(json=old)
     pg.wait_for_timeout(200)
     self.assertEqual(pg.title(), title)
     pg.unroute("**/api/counts*")

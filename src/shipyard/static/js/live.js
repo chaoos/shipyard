@@ -76,12 +76,13 @@ export function refreshSoon() {
 // nothing else is drawn. No answer, signed out: the title as it is, asked again a minute later
 let counting = null;  // (under way: aborted by the state asked for, e.g. shown again)
 async function countHidden() {
-  if (refreshing || counting) return;
+  if (refreshing) return;
+  if (counting) counting.abort();  // (no answer in a minute, a server that hangs: asked anew)
   lastRefresh = Date.now();
   const c = counting = new AbortController();
   seenAnew();
   const a = await api('/api/counts?' + q({seen: JSON.stringify(rseen || {})}), undefined, {signal: c.signal}).catch(() => null);
-  counting = null;
+  if (counting === c) counting = null;
   if (a && !c.signal.aborted) countTitle(a.activity, a.ended);
 }
 function listen() {
