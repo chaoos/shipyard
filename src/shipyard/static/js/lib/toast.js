@@ -50,3 +50,5 @@ export function toast(msg, opts = 3500) {
 }
 // An error (an ApiError, an Error, a text): stays until closed
 export const toastError = (e, prefix = '') => toast(prefix + buildMsgT(msgT(e && e.message || String(e))), {kind: 'error'});
+// The errors that begin so, no longer true: gone
+export const toastGone = prefix => shown.filter(r => r.kind === 'error' && r.msg.startsWith(prefix)).forEach(close);

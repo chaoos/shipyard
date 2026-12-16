@@ -663,7 +663,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
 
   def test_save_error_in_sight(self):
     """A step scrolled to its bottom, Save refused: the reason in sight (in the head, under the file line), and an
-    error toast that stays."""
+    error toast that stays until it is saved."""
     pg = self.edit("#/config/machines/spare")
     pg.set_viewport_size({"width": 1280, "height": 600})
     self.step(pg, "builds")
@@ -685,6 +685,10 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     pg.wait_for_timeout(5000)
     expect(t).to_be_visible()
     self.drop_failed_requests(pg)
+    self.field(pg, "builds", "max_builds").fill("2")
+    save.click()
+    expect(pg.locator("#toasts .toast", has_text="Saved ")).to_be_visible()
+    expect(t).to_have_count(0)  # (no longer so)
 
   def test_save_button_stays_in_sight(self):
     """A code's long step scrolled down: Save still in sight below the header, the Placeholders aside below the

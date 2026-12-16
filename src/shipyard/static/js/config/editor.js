@@ -9,7 +9,7 @@ import {cT, titleOf} from '../lib/names.js';
 import {focusKey, refocus} from '../lib/paint.js';
 import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
-import {toast, toastError} from '../lib/toast.js';
+import {toast, toastError, toastGone} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, asBtn, conflictHtml, esc, fileHtml, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, dirtyHere, focusPicked, go, plainClick, setTitle, syncRoute, view} from '../nav.js';
 import {BS, bsDetect, bsMode, bsOfferNow, preConfCheck} from './buildsys.js';
@@ -283,6 +283,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       const some = xs => xs.slice(0, 5).join(', ') + (xs.length > 5 ? ` and ${xs.length - 5} more` : ''), of = k => (r.also || []).filter(a => a.kind === k).map(a => a.title);
       const also = r.also && r.also.length ? ` Also rewritten: ${[of('codes').length ? 'codes ' + some(of('codes')) : '', of('studies').length ? 'studies ' + some(of('studies')) : ''].filter(Boolean).join('; ')}.` : '';
       const lost = note && !r.version ? ' Nothing changed: no new version, the note is not kept.' : '';
+      toastGone('Not saved: ');  // (of the try before)
       toast(`Saved ${r.title}: ${r.file}.` + stale + moved + also + lost, moved || also ? 8000 : stale || lost ? 6000 : 3000);
       if (!here) { const s = app.cfgSel; if (s && s.kind === kind && s.name === name) cfgMissed = true; else await loadConfig(true); return; }  // (there again: cfgLive)
       if (r.id !== name) { app.cfgSel = cfgSaving.sel = {kind, name: r.id}; if (!app.cfgDirty) app.cfgStep = ''; }  // (added: its id given, in place of the new one; on the tab it was saved from)
