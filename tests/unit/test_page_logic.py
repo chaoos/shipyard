@@ -2,7 +2,7 @@
 Builds filter (lib/filter.js), a selection of runs as text (lib/selection.js, as the server), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
-form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js)."""
+form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js), the browser tab's title (lib/title.js)."""
 
 import json
 import re
@@ -283,6 +283,15 @@ class RouteTest(unittest.TestCase):
   def test_spec_splits(self):
     self.assertEqual(run_js("lib/route.js", "m.specSplits('q@d%gnu:12:dbg')"), [["q", "d%gnu:12:dbg", ""], ["q", "d%gnu", "12:dbg"], ["q", "d%gnu:12", "dbg"]])
     self.assertEqual(run_js("lib/route.js", "m.specSplits('q:dbg@d')"), [["q", "d", "dbg"]])
+
+
+class TitleTest(unittest.TestCase):
+  def test_page_title(self):
+    """The browser tab's title: what runs and failed first, what is open, the view."""
+    need_node(self)
+    got = run_js("lib/title.js", """[{view: 'builds'}, {view: 'run', what: 'sweep', running: 2, failed: 1}, {view: 'config', what: 'code demo'},
+      {view: 'builds', failed: 3}].map(m.pageTitle)""")
+    self.assertEqual(got, ["Builds — Shipyard", "▶2 ✕1 sweep · Runs — Shipyard", "code demo · Configuration — Shipyard", "✕3 Builds — Shipyard"])
 
 
 class RunFactsTest(unittest.TestCase):

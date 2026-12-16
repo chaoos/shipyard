@@ -2,16 +2,18 @@
 import {app} from './app.js';
 import {cellKey} from './builds/actions.js';
 import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
-import {BAD_STATES, isNew, lastDone, mv, renderMatrix, setFilter, stCount, syncSeen} from './builds/matrix.js';
+import {BAD_STATES, isNew, lastDone, mv, renderMatrix, setFilter, syncSeen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
-import {cleanLoad, loadConfig} from './config/list.js';
+import {KINDS, cleanLoad, loadConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
 import {focusIn, openedElsehow} from './lib/keys.js';
 import {isFailed} from './lib/load.js';
+import {cT, tT, titleOf} from './lib/names.js';
 import {reveal} from './lib/reveal.js';
 import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
+import {pageTitle} from './lib/title.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
@@ -58,20 +60,22 @@ function navAct(id, n, tip) {
   const fin = [n.done && `${n.done} done`, n.failed && `${n.failed} failed`].filter(Boolean);
   el.title = [parts.join(', '), fin.length && `finished since you last looked: ${fin.join(', ')} (${tip})`].filter(Boolean).join('\n');
 }
+let titleRunning = 0, titleFailed = 0;  // (of both tabs: what the title counts)
 // the tabs Builds and Runs: what is running, queued, and finished since it was looked at
 export function renderNav() {
   const a = state.activity || {builds: {}, studies: {}}, b = a.builds;
   syncSeen(); syncRunSeen();
   const fresh = (state.rows || []).flatMap(r => Object.values(r.cells)).filter(isNew);
   const bad = c => { const j = [c.ok, c.last, c.partial].find(x => x && x.id === lastDone(c)); return !!j && BAD_STATES.includes(j.state); };
-  navAct('builds', {running: (b.running || 0) + (b.starting || 0), queued: b.queued || 0,
-                    done: fresh.filter(c => !bad(c)).length, failed: fresh.filter(bad).length},
-         'the cells with a yellow border; click one');
+  const bn = {running: (b.running || 0) + (b.starting || 0), queued: b.queued || 0,
+              done: fresh.filter(c => !bad(c)).length, failed: fresh.filter(bad).length};
+  navAct('builds', bn, 'the cells with a yellow border; click one');
   const ss = Object.values(a.studies), act = k => ss.reduce((n, s) => n + (s.active[k] || 0), 0);
   const nw = ss.reduce((o, s) => { for (const [k, v] of Object.entries(s.new || {})) o[k === 'completed' ? 'done' : 'failed'] += v; return o; }, {done: 0, failed: 0});
-  navAct('run', {running: act('running'), queued: act('waiting') + act('submitting') + act('pending'), ...nw},
-         'the studies marked in the list; open one');
-  pageTitle();
+  const rn = {running: act('running'), queued: act('waiting') + act('submitting') + act('pending'), ...nw};
+  navAct('run', rn, 'the studies marked in the list; open one');
+  titleRunning = bn.running + rn.running; titleFailed = bn.failed + rn.failed;
+  setTitle();
 }
 // the header in every view: the configuration's file (~ for the home, cut to fit: whole in its title), and a chip
 // when serve runs without a token (as its log says)
@@ -137,6 +141,7 @@ export function go(r, {push = true, merge = false, apply = true, load = true} = 
   const url = h === '#' ? location.pathname + location.search : h;
   if (push) history.pushState({n: ++app.histN}, '', url); else history.replaceState({...history.state, n: app.histN}, '', url);
   app.lastHash = location.hash;
+  if (!apply) setTitle();
   if (!apply && view === 'builds') $('#nav-builds').setAttribute('href', h);  // (back to Builds: as it was left)
   if (apply) { app.cfgDirty = false; applyRoute(parseRoute(h), {load}); }  // (discarded: not asked again before it is drawn anew)
   return true;
@@ -245,18 +250,26 @@ function applyRoute(r, {load = true} = {}) {
   if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
     reveal($('#run-view'), {block: 'start'});
   if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
-  if (state) renderNav(); else pageTitle();
+  if (state) renderNav(); else setTitle();
   if (!load) return;
   if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
 }
 export const fromHash = () => applyRoute(parseRoute(location.hash), {load: false});
 
-// the tab's title: where, and on Builds what runs and what failed
-function pageTitle() {
-  const s = app.cfgSel, where = view === 'run' ? [app.runNew ? 'New study' : app.runSel, 'Runs']
-    : view === 'config' ? [s && `${s.kind}/${s.name || 'new'}`, 'Configuration'] : ['Builds'];
-  const n = view === 'builds' ? [['▶', stCount('running')], ['✗', stCount('failed')]].filter(([, k]) => k).map(([x, k]) => x + k).join(' ') : '';
-  document.title = [n, ...where, 'Shipyard'].filter(Boolean).join(' · ');
+// What is open, for the browser tab's title: the cell (and its build, another than the one it opens on), the study (and
+// its run), the machine or code, by their titles; called when one of these changes or its title comes, not only by a poll
+const cellWhat = () => {
+  const {code, machine, variant} = app.sel, def = defaultBuild(app.cellData);
+  return `${cT(code)}${variant !== 'default' ? ':' + variant : ''}@${tT(machine)}${app.shownBuild !== null && !(def && def.id === app.shownBuild) ? ` build ${app.shownBuild}` : ''}`;
+};
+const studyWhat = () => ((Array.isArray(runList) && runList.find(s => s.name === app.runSel)) || {}).title || app.runSel;
+export function setTitle() {
+  const s = app.cfgSel, kind = s && KINDS[s.kind].toLowerCase();
+  const what = view === 'builds' ? app.sel && cellWhat()
+    : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat() + (app.runTab === 'runs' && app.runPick !== null ? ` run ${app.runPick}` : '')
+    : s && (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`);
+  const t = pageTitle({view, what: what || '', running: titleRunning, failed: titleFailed});
+  if (document.title !== t) document.title = t;
 }
 
 export let view = 'builds';

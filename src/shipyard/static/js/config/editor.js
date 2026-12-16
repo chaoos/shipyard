@@ -10,7 +10,7 @@ import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, fileHtml, ico, pulse, sortedJson} from '../lib/util.js';
-import {canLeave, dirtyHere, focusPicked, go, plainClick, syncRoute, view} from '../nav.js';
+import {canLeave, dirtyHere, focusPicked, go, plainClick, setTitle, syncRoute, view} from '../nav.js';
 import {BS, bsDetect, bsMode, bsOfferNow, preConfCheck} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
@@ -21,6 +21,7 @@ import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarks
 import {staleNote} from './summary.js';
 import {cfgRootIs, cfgTest} from './test.js';
 export function renderCfgEditor() {
+  setTitle();
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? noneHtml() : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }

@@ -296,10 +296,10 @@ class RoutesTest(Runs, PageTest):
     pg.locator('#run-list a.item[href="#/runs/demo"]').click()
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     self.assertEqual(where(pg)[:2], ["#/runs/demo", 1])
-    self.assertEqual(pg.title(), "demo · Runs · Shipyard")
+    self.assertEqual(pg.title(), "demo · Runs — Shipyard")
     pg.locator("#nav-config").click()
     self.assertEqual(where(pg)[:2], ["#/config", 2])
-    self.assertEqual(pg.title(), "Configuration · Shipyard")
+    self.assertEqual(pg.title(), "Configuration — Shipyard")
 
 
 if __name__ == "__main__":

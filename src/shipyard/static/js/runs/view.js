@@ -18,7 +18,7 @@ import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
 import {DATA_TABS, formatRoute} from '../lib/route.js';
 import {$, agoT, api, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, itemsHtml, mdBlock, pathCopy, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
-import {canLeave, go, runsNew, view} from '../nav.js';
+import {canLeave, go, runsNew, setTitle, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
@@ -105,6 +105,7 @@ export function prereqHtml(meta, head = '') {
 }
 const prereqNow = () => Array.isArray(runList) ? prereqHtml(runMeta) : '';  // (the studies in: runMeta is the configuration's)
 export function renderRunList({poll = false} = {}) {
+  setTitle();  // (the study's, once it is listed)
   const ph = placeholder(runList, {isEmpty: l => !l.length, empty: prereqNow() ? 'No studies yet.' : 'No studies yet: <b>+ New</b>.', retry: 'studies'});  // (loading, failed, none; none and nothing to make one of: the panel says what first)
   const rn = $('#run-list [data-rnew]');
   if (rn) rn.title = Array.isArray(runList) && !Object.keys(runMeta.codes || {}).length ? 'A study runs a code shipyard builds: add a machine and a code first (Configuration)' : 'Create a study: a directory with a study.toml';

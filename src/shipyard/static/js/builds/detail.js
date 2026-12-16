@@ -13,7 +13,7 @@ import {parseRoute} from '../lib/route.js';
 import {reveal, revealSel} from '../lib/reveal.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
 import {state} from '../live.js';
-import {shownHash, syncRoute, view} from '../nav.js';
+import {setTitle, shownHash, syncRoute, view} from '../nav.js';
 import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
 import {lastDone, matrixCell, remoteDetail, renderMatrix} from './matrix.js';
@@ -244,6 +244,7 @@ export function applyReveal() {
 
 const paneTabs = (items, pane, more = '') => tabsHtml(items, pane, 'pane', {cls: 'segs' + more, label: 'The part'});  // (of the log, of the warnings)
 export function renderDetail({poll = false} = {}) {
+  setTitle();
   if (!app.sel) { paint($('#detail'), ''); return; }
   // loading; failed: could not load it (404: no such cell, and no builds); gone: what it was asked for is not in the
   // configuration (its builds are shown); dead: either, why nothing can be done with it
