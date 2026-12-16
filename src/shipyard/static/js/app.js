@@ -23,6 +23,7 @@ export const app = {
   cfgStep: '',
   cfgBase: null,  // (the machine's or code's base as shown: Save sends it, a 409 when it changed since)
   cmdData: null,
+  cmdPicked: false,  // (the build of 'Values of' and Commands chosen by hand: it no longer follows the block being edited, until another code)
   cfgDraftRes: null,  // (the draft check's last answer, of the form or TOML: config/draft.js)
   cfgDraftSteps: new Map(),  // (the steps with what that answer says fails or Save refuses: their '!', step → its first message)
   cfgPrefill: null,  // (a new machine's first fields, from the first run's Add this computer: {title, focus}, config/editor.js)

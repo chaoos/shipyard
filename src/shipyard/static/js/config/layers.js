@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {cT, inOrder, tT} from '../lib/names.js';
 import {$, esc, mdPrev} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
-import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, buildSystemFld} from './buildsys.js';
+import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, bsPairs, buildSystemFld} from './buildsys.js';
 import {gatherLayer} from './editor.js';
 import {cfgData, envChecks, envsOf, machineChecks, machineIds, targetsOf} from './list.js';
 import {FLAGS_HINT, RUN_NAMES, isSet} from './steps.js';
@@ -173,25 +173,31 @@ export function syncSource(fields) {
 export const subOpen = new Set();
 export const subKey = (layer, n) => `${app.cfgSel ? app.cfgSel.kind + '/' + app.cfgSel.name : ''}/${layer}/${n}`;
 const subCls = (layer, n) => `sub coll${n && !subOpen.has(subKey(layer, n)) ? ' closed' : ''}`;
-// A closed block's line: its description, then what it sets (the names of its fields that have something; an
-// environment's build block not its run settings, its run block only those)
+// A closed block's line: its description, then what it sets (its fields that have something, with the first line of
+// each, a value over 40 characters cut; an environment's build block not its run settings, its run block only those);
+// full: one per line, nothing cut (the line's title)
 const SUB_NAMES = () => ({...Object.fromEntries(LAYER_FIELDS), ...RUN_NAMES, machines: 'machines', envs: 'environments', jobs: 'jobs',
   flags: 'flags', build_system: 'build system', current: 'the current state', max_builds: 'builds at once'});
-export function subSumOf(l, layer) {
-  const names = SUB_NAMES(), desc = (l.description || '').trim().split('\n')[0];
+const cut40 = v => v.length > 40 ? v.slice(0, 39) + '…' : v;
+function subSumOf(l, layer, full = false) {
+  const names = SUB_NAMES(), desc = (l.description || '').trim(), first = t => t.split('\n')[0];
+  const says = v => full ? v : cut40(first(v)) + (v.includes('\n') && first(v).length <= 40 ? ' …' : '');
   const sets = Object.entries(l).filter(([k, v]) => k !== 'description' && isSet(v) && (layer === 'runenvs' ? RUN_NAMES[k] : !RUN_NAMES[k]))
-    .map(([k, v]) => k === 'branch' ? 'branch ' + v : BS[k] ? bsSetsOf(k, v) : names[k] || k.replace(/_/g, ' '));
-  const s = sets.length ? 'sets ' + sets.join(', ') : layer === 'runenvs' ? 'as in Runs' : 'sets nothing yet';
-  return desc ? `${desc} · ${s}` : s;
+    .map(([k, v]) => BS[k] ? bsSetsOf(k, v, full) : (names[k] || k.replace(/_/g, ' '))
+      + (typeof v === 'boolean' ? '' : ': ' + (Array.isArray(v) ? (k === 'machines' ? v.map(tT) : v).join(', ') : says(v.trim()))));
+  return [...desc ? [full ? desc : first(desc)] : [], ...sets.length ? sets : [layer === 'runenvs' ? 'as in Runs' : 'sets nothing yet']].join(full ? '\n' : ' · ');
 }
-function bsSetsOf(sys, json) {  // (CMake (options, compilers): the build system's settings a block has)
-  let c; try { c = JSON.parse(json); } catch { return BS[sys].label; }
-  const F = Object.fromEntries(BS[sys].fields.map(x => [x[0], x[2]])), ks = Object.keys(c || {});
-  return ks.length ? `${BS[sys].label} (${ks.map(k => k === 'dirs' ? 'directories' : (F[k] || k).toLowerCase()).join(', ')})` : BS[sys].label;
+function bsSetsOf(sys, json, full) {  // (CMake: options A=1 B=2; compilers C=gcc; a Makefile's: DIR: targets lib)
+  let c; try { c = JSON.parse(json) || {}; } catch { return BS[sys].label; }
+  const says = x => bsPairs(sys, x, full ? undefined : cut40).map(([n, v]) => v ? `${n} ${v}` : n);
+  const all = [...says(c), ...Object.entries(c.dirs || {}).map(([d, dc]) => `${d}: ${says(dc).join(', ') || 'as above'}`)];
+  return BS[sys].label + (all.length ? ': ' + all.join('; ') : '');
 }
-export const subSumAll = root => root.querySelectorAll('.sub.coll').forEach(s => {  // (from the fields as they are)
-  const e = s.querySelector(':scope > .row .subsum'); if (e) e.textContent = subSumOf(gatherLayer(s), s.dataset.layer);
-});
+export function subSumSet(s) {  // (from the fields as they are)
+  const e = s.querySelector(':scope > .row .subsum'), l = e && gatherLayer(s);
+  if (e) { e.textContent = subSumOf(l, s.dataset.layer); e.title = subSumOf(l, s.dataset.layer, true); }
+}
+export const subSumAll = root => root.querySelectorAll('.sub.coll').forEach(subSumSet);
 const subName = (n, ph, orig = n) => `<input type="text" data-key data-orig="${esc(orig)}" value="${esc(n)}" size="${Math.max(14, n.length + 1)}" class="subname" placeholder="${ph}"`;
 const subHead = l => `<a class="subtog" data-subtog title="open / close">▸</a>`;
 export const variantBlock = (v, l) => `<div class="${subCls('variants', v)}" data-layer="variants"><div class="row">${subHead(l)}<b>variant</b>${subName(v, 'debug')} title="letters, digits, _, -, ., : and / (e.g. feature/x)"><span class="meta subsum"></span>
@@ -224,13 +230,14 @@ export const runEnvBlock = (n, l, id) => `<div class="${subCls('runenvs', n)}" d
   <div class="fields">${runFields(l, 'of the machine (Runs)', true)}</div></div>`;
 // "By machine property": a table for the machines whose var has a value ([codes.C.by.VAR.VALUE]; VALUE
 // default: for the others). The machines' vars from their forms (name = value lines), for suggestions.
-function byMatchText(v, val, {targets, siblings}) {  // (targets: those the code is built on)
-  if (!v || !val) return '';
+function byMatchText(v, val, {targets, siblings}) {  // ([html, title]; targets: those the code is built on)
+  if (!v || !val) return ['', ''];
   const ms = cfgData.machines, ts = byMatches(ms, targets, v, val, siblings);
-  if (ts.length) return `for ${ts.map(t => esc(tT(t))).join(', ')}`;
+  if (ts.length) return [`for ${ts.map(t => esc(tT(t))).join(', ')}`, `for\n${ts.map(tT).join('\n')}`];
   const some = byMatches(ms, whereTargets(ms, {}), v, val, siblings).length;  // (on a machine it is not built on)
-  return `<span class="cellerr">${val === 'unset' ? (some ? `every build of it sets ${esc(v)}` : `every machine sets ${esc(v)}`) : val === 'default' ? 'no other machine'
-    : some ? `no build of it has ${esc(v)} = ${esc(val)}` : `no machine has ${esc(v)} = ${esc(val)}`}</span>`;
+  const none = val === 'unset' ? (some ? `every build of it sets ${v}` : `every machine sets ${v}`) : val === 'default' ? 'no other machine'
+    : some ? `no build of it has ${v} = ${val}` : `no machine has ${v} = ${val}`;
+  return [`<span class="cellerr">${esc(none)}</span>`, none];
 }
 // The Where step and the variants' machines and environments as they are in the form
 function whereOfForm() {
@@ -251,6 +258,8 @@ function whereCountAll() {
     b.querySelector('.wherecount').innerHTML = own ? countText(whereTargets(ms, w, l)) : `builds: ${ts.length} (as for the code)`;
   });
 }
+const byKey = b => [b.querySelector('[data-key]').value.trim(), b.querySelector('[data-key2]').value.trim()];
+const bySiblings = b => new Set([...document.querySelectorAll('#cfg-by .sub[data-layer=by]')].filter(o => o !== b && byKey(o)[0] === byKey(b)[0]).map(o => byKey(o)[1]));
 // Each by table's 'for …': the builds of the code (Where, variants) it applies to, beside the other tables of its var
 // (and the counts of Where and the variants: the same moments)
 export function byMatchAll() {
@@ -258,11 +267,22 @@ export function byMatchAll() {
   const subs = [...document.querySelectorAll('#cfg-by .sub[data-layer=by]')];
   if (!subs.length || !cfgData) return;
   const targets = inOrd(codeTargets(cfgData.machines, whereOfForm()));
-  const kv = b => [b.querySelector('[data-key]').value.trim(), b.querySelector('[data-key2]').value.trim()];
   for (const b of subs) {
-    const [v, val] = kv(b), siblings = new Set(subs.filter(o => o !== b && kv(o)[0] === v).map(o => kv(o)[1]));
-    b.querySelector('.bymatch').innerHTML = byMatchText(v, val, {targets, siblings});
+    const e = b.querySelector('.bymatch');
+    [e.innerHTML, e.title] = byMatchText(...byKey(b), {targets, siblings: bySiblings(b)});
   }
+}
+// The build a by, on or variant block is about, with the form as it is: [target, variant]; null: none. now ({machine,
+// variant}: the one shown): its variant, in a variant block its machine where that has it
+export function blockBuild(b, now) {
+  const ms = cfgData.machines, w = whereOfForm(), k = b.querySelector('[data-key]').value.trim();
+  if (b.dataset.layer === 'variants') {
+    const ts = inOrd(whereTargets(ms, w, gatherLayer(b)));
+    return k && ts.length ? [ts.includes(now.machine) ? now.machine : ts[0], k] : null;
+  }
+  const all = inOrd(codeTargets(ms, w));
+  const t = b.dataset.layer === 'by' ? byMatches(ms, all, ...byKey(b), bySiblings(b))[0] : all.includes(k) ? k : all.find(x => x.split('%')[0] === k);
+  return t ? [t, now.variant] : null;
 }
 function machineVarMap() {  // {var: Set of its values} of all machines (and their environments)
   const vars = {}, ms = (cfgData || {}).machines || {};

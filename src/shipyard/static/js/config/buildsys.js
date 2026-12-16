@@ -50,6 +50,14 @@ export const BS = {
     ['backend', 'text', 'backend', {ph: 'ninja'}],
     ['install', 'tri', 'install step', {what: 'meson install'}], ['tests', 'tri', 'tests', {what: 'meson test'}]]},
 };
+// A build system's settings (c) as [what, value] pairs: [options, 'A=1 B=true'], [install step: no, '']; cut: each value's
+export function bsPairs(sys, c, cut = x => x) {
+  const F = Object.fromEntries(BS[sys].fields.map(x => [x[0], x[2]]));
+  return Object.entries(c).filter(([k]) => k !== 'dirs').map(([k, v]) => k === 'reset' ? [`reset ${v.join(', ')}`, ''] : k === 'skip' ? ['skipped here', '']
+    : Array.isArray(v) ? [F[k] || k, v.map(cut).join(' ')]
+    : typeof v === 'object' ? [F[k] || k, Object.entries(v).map(([n, x]) => `${n}=${cut(typeof x === 'string' ? x : JSON.stringify(x))}`).join(' ')]
+    : typeof v === 'boolean' ? [`${F[k] || k}: ${v ? 'yes' : 'no'}`, ''] : [F[k] || k, cut(String(v))]);
+}
 const cmShowVal = v => typeof v === 'boolean' || typeof v === 'number' ? String(v)
   : /^(true|false|-?\d+(\.\d+)?)$/.test(v) || /^\s|\s$|^"/.test(v) || v === '' ? JSON.stringify(v) : v;
 const cmShowList = a => (a || []).map(x => /\s|^$/.test(x) ? JSON.stringify(x) : x).join(' ');

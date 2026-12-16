@@ -5,15 +5,16 @@ import {toast} from '../lib/toast.js';
 import {$, api, closeBtn, esc} from '../lib/util.js';
 import {bsMode} from './buildsys.js';
 import {draftFailing} from './draft.js';
-import {gatherForm, gatherLayer} from './editor.js';
+import {gatherForm} from './editor.js';
 import {explainHtml} from './explain.js';
-import {EMPTY_LAYER, onBlock, subKey, subOpen, subSumOf} from './layers.js';
+import {EMPTY_LAYER, blockBuild, onBlock, subKey, subOpen, subSumSet} from './layers.js';
 import {cfgFlowsRender, cfgGoStep, cfgPhRender} from './steps.js';
 import {buildChange} from './summary.js';
 // The code form's command panel: how the commands of one of its builds come about with the form as it is (not
 // saved), updated as you type.
 export let cmdOpen = false;
 let cmdWant = {machine: null, variant: null}, cmdTimer = null, cmdSeq = 0;
+let cmdHand = cmdWant, cmdFor = null, cmdSub = null;  // (the build chosen by hand last, also in the next code; the code cmdWant is of; the block with the focus)
 export function cmdPanelHtml() {
   return `<div id="cmdpanel"><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
       `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
@@ -49,6 +50,7 @@ export function cmdTargetsMark() {
 }
 export async function cmdRefresh() {
   if (!app.cfgSel || app.cfgSel.kind !== 'codes' || app.cfgTab === 'history' || !($('#cmdpanel') || $('#cfg-ph'))) return;  // (Commands, or the placeholders' values)
+  if (cmdFor !== app.cfgSel.name) { cmdFor = app.cfgSel.name; app.cmdPicked = false; cmdWant = {...cmdHand}; cmdSub = null; }  // (another code)
   const seq = ++cmdSeq, st = $('#cmd-state');
   let body;
   try {
@@ -63,6 +65,16 @@ export async function cmdRefresh() {
   } catch (e) { if (seq === cmdSeq) { app.cmdData = {...(app.cmdData || {}), explain: null, error: e.message}; cmdPanelRender(); cfgPhRender(); } }
   const st2 = $('#cmd-state'); if (st2 && seq === cmdSeq) st2.textContent = '';
 }
+// The build shown follows the block (by, on, variant) the user opens or edits, unless one was chosen by hand; later: with
+// the refresh that follows the typing
+function cmdFollow(sub, later = false) {
+  if (app.cmdPicked || !sub.matches('#cfg-by .sub, #cfg-on .sub, #cfg-variants .sub')) return;
+  const d = app.cmdData || {}, m = (d.targets || []).some(t => t[0] === cmdWant.machine) ? cmdWant.machine : d.machine;  // (asked for, maybe not shown yet)
+  const b = blockBuild(sub, {machine: m, variant: cmdWant.variant || d.variant || 'default'});
+  if (!b || (b[0] === cmdWant.machine && b[1] === cmdWant.variant)) return;
+  cmdWant = {machine: b[0], variant: b[1]};
+  if (!later) cmdRefresh();
+}
 const cmdLater = () => { clearTimeout(cmdTimer); cmdTimer = setTimeout(cmdRefresh, 500); };
 // The command panel opens or closes without losing what is being typed: the editor keeps its fields.
 function toggleCmdPanel() {
@@ -76,10 +88,7 @@ function toggleCmdPanel() {
 }
 export function subToggle(sub, open) {
   if (open === !sub.classList.contains('closed')) return;
-  if (!open) {  // (its line: what it says now)
-    const s = sub.querySelector(':scope > .row .subsum');
-    if (s) s.textContent = subSumOf(gatherLayer(sub), sub.dataset.layer);
-  }
+  if (!open) subSumSet(sub);  // (its line: what it says now)
   sub.classList.toggle('closed', !open);
   const k = sub.querySelector(':scope > .row [data-key]'), k2 = sub.querySelector(':scope > .row [data-key2]');
   const key = subKey(sub.dataset.layer, sub.dataset.layer === 'runenvs' ? sub.dataset.subname : (k ? k.dataset.orig || k.value : '') + (k2 ? '=' + k2.value : ''));
@@ -124,7 +133,12 @@ function xcustomise(cmd) {
 export function closeCmd() { cmdOpen = false; toggleCmdPanel(); }
 export function wireCommands() {
   for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
-    if (ev.target.id === 'cmd-target' || ev.target.id === 'cph-target') { [cmdWant.machine, cmdWant.variant] = JSON.parse(ev.target.value); return cmdRefresh(); }
+    if (ev.target.id === 'cmd-target' || ev.target.id === 'cph-target') {
+      const [machine, variant] = JSON.parse(ev.target.value);
+      cmdWant = {machine, variant}; cmdHand = cmdWant; app.cmdPicked = true;
+      return cmdRefresh();
+    }
+    if (ev.target.matches('#cfg-editor .sub > .row :is([data-key], [data-key2])')) cmdFollow(ev.target.closest('.sub'), true);  // (what it is for, changed: a new one's too)
     if ((cmdOpen || $('#cfg-ph')) && ev.target.closest('#cfg-editor') && !ev.target.closest('#cmdpanel, #cfg-ph')) cmdLater();
     if (ev.target.closest('#cfg-editor [data-cpanel]')) cfgFlowsRender();
   });
@@ -148,7 +162,14 @@ export function wireCommands() {
   document.addEventListener('click', ev => {
     const row = ev.target.closest('.sub.coll > .row');
     if (!row || (ev.target.closest('input, button, select, label, textarea') && !ev.target.closest('[data-subtog]'))) return;
-    const sub = row.parentElement;
-    subToggle(sub, sub.classList.contains('closed'));
+    const sub = row.parentElement, open = sub.classList.contains('closed');
+    subToggle(sub, open);
+    if (open) cmdFollow(sub);  // (not in subToggle: the marks open blocks too)
+  });
+  document.addEventListener('focusin', ev => {  // (once per block, until the focus is elsewhere)
+    const sub = ev.target.closest('#cfg-editor .sub');
+    if (sub === cmdSub || ev.target.closest('[data-cfg-rm]')) return;
+    cmdSub = sub;
+    if (sub) cmdFollow(sub);
   });
 }

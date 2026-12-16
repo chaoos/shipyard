@@ -6,7 +6,7 @@ import {cT, mT, tT} from '../lib/names.js';
 import {cellHash, formatRoute} from '../lib/route.js';
 import {$, esc, fileHtml, mdBlock, sortedJson} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
-import {BS, bsMode} from './buildsys.js';
+import {BS, bsMode, bsPairs} from './buildsys.js';
 import {cmdTargetsMark, subToggle} from './commands.js';
 import {cfgDraft, draftFailing, draftWorse, errStep} from './draft.js';
 import {cfgChanged, gatherForm} from './editor.js';
@@ -102,13 +102,8 @@ const sumVal = (v, lines = 6) => { const t = String(v ?? '').trim(); if (!t) ret
 export const isSet = v => Array.isArray(v) ? v.length > 0 : typeof v === 'boolean' ? v : !!(v && String(v).trim());
 function bsSummary(sys, json) {  // (a build system's settings in a line: options A=1 B; preset x; directory main: …)
   let c; try { c = JSON.parse(json); } catch { return ''; }
-  const F = Object.fromEntries(BS[sys].fields.map(x => [x[0], x[2]]));
-  const one = (k, v) => k === 'reset' ? `reset ${esc(v.join(', '))}` : k === 'skip' ? 'skipped here'
-    : Array.isArray(v) ? `${F[k] || k} <code>${esc(v.join(' '))}</code>`
-    : typeof v === 'object' ? `${F[k] || k} <code>${esc(Object.entries(v).map(([n, x]) => `${n}=${typeof x === 'string' ? x : JSON.stringify(x)}`).join(' '))}</code>`
-    : typeof v === 'boolean' ? `${F[k] || k}: ${v ? 'yes' : 'no'}` : `${F[k] || k} <code>${esc(v)}</code>`;
-  return [Object.entries(c).filter(([k]) => k !== 'dirs').map(([k, v]) => one(k, v)).join('; '),
-    ...Object.entries(c.dirs || {}).map(([d, dc]) => `<div>directory <code>${esc(d)}</code>: ${Object.entries(dc).map(([k, v]) => one(k, v)).join('; ') || 'as above'}</div>`)].filter(Boolean).join('');
+  const says = x => bsPairs(sys, x).map(([n, v]) => esc(n) + (v ? ` <code>${esc(v)}</code>` : '')).join('; ');
+  return [says(c), ...Object.entries(c.dirs || {}).map(([d, dc]) => `<div>directory <code>${esc(d)}</code>: ${says(dc) || 'as above'}</div>`)].filter(Boolean).join('');
 }
 export const RUN_NAMES = {run_launcher: 'scheduler', run_srun: 'launcher', run_env: 'run env', run_rank_wrapper: 'rank wrapper', run_sbatch: 'sbatch options', run_requires_run_env: 'requires', run_parallel: 'runs at once', run_vars: 'run vars'};
 function layerSummary(l) {  // (what a layer (by, on, variant, environment) sets)

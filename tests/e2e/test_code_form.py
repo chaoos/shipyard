@@ -421,6 +421,88 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(pg.locator(f'{EDITOR} [data-cpanel="tunnel"] details.tunmore')).to_have_attribute("open", "")
     self.assertNoPageErrors(pg)
 
+  def test_values_follow_the_open_block(self):
+    """Opening a by, on or variant block: the values shown are of a build it is for (not with its Remove
+    focused), also once what it is for changes; a build chosen by hand stays, until another code is opened."""
+    pg = self.edit("#/config/codes/bycode")
+    shown = pg.locator("#cph-target")
+    expect(shown).to_have_value('["gpua%default","default"]')
+    self.step(pg, "by")
+    row = lambda i: self.by(pg, i).locator(":scope > .row .subtog")
+    row(1).click()
+    expect(shown).to_have_value('["gpun%default","default"]')
+    row(0).click()
+    expect(shown).to_have_value('["gpua%default","default"]')
+    self.by(pg, 0).locator("[data-key2]").fill("nvidia")  # (as typed)
+    expect(shown).to_have_value('["gpun%default","default"]')
+    self.by(pg, 0).locator("[data-key2]").fill("amd")
+    expect(shown).to_have_value('["gpua%default","default"]')
+    self.by(pg, 1).locator("[data-cfg-rm]").focus()
+    pg.wait_for_timeout(300)
+    expect(shown).to_have_value('["gpua%default","default"]')
+    self.by(pg, 1).locator('[data-sys="cmake"] [data-c="options"]').focus()  # (into a block already open)
+    expect(shown).to_have_value('["gpun%default","default"]')
+    # on a machine: in its first environment; in one of them: that one
+    self.step(pg, "on")
+    pg.locator("#cfg-add-on").select_option("gpua")
+    pg.locator(f'{EDITOR} [data-cfg-add="on"]').click()
+    on = pg.locator("#cfg-on .sub").last
+    on.locator("[data-key]").focus()
+    expect(shown).to_have_value('["gpua%default","default"]')
+    on.locator("[data-key]").select_option("gpun%cuda")
+    expect(shown).to_have_value('["gpun%cuda","default"]')
+    # a variant: on the machine shown where it is built there, else on its first; its name as typed
+    self.step(pg, "variants")
+    pg.locator(f'{EDITOR} [data-cfg-add="variants"]').click()
+    v = pg.locator("#cfg-variants .sub").last
+    v.locator("[data-key]").fill("dbg")
+    expect(shown).to_have_value('["gpun%cuda","dbg"]')
+    # chosen by hand: it stays
+    shown.select_option('["gpun%cuda","default"]')
+    self.step(pg, "by")
+    row(0).click()
+    with pg.expect_response(lambda r: r.url.endswith("/api/config/explain")):
+      row(0).click()
+      self.by(pg, 0).locator('[data-sys="cmake"] [data-c="options"]').fill("HIP = OFF")
+    expect(shown).to_have_value('["gpun%cuda","default"]')
+    # another code: it follows again
+    pg.once("dialog", lambda d: d.accept())
+    pg.locator('#cfg-list a[href="#/config/codes/stalecode"]').click()
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id stalecode")
+    self.step(pg, "by")
+    expect(shown).to_have_value('["gpun%cuda","default"]')  # (the one chosen last)
+    row(0).click()
+    expect(shown).to_have_value('["gpua%default","default"]')
+    self.assertNoPageErrors(pg)
+
+  def test_values_not_moved_by_marks(self):
+    """A block the marks open (an error in it) does not change the build shown."""
+    pg = self.edit("#/config/codes/btcode")
+    expect(pg.locator("#cfg-variants .sub:not(.closed)")).to_have_count(1)
+    expect(pg.locator("#cph-target option")).to_have_count(2)
+    pg.wait_for_timeout(700)
+    expect(pg.locator("#cph-target")).to_have_value('["gpua%default","default"]')
+    self.assertNoPageErrors(pg)
+
+  def test_collapsed_rows_say_what(self):
+    """A closed block's line: the values it sets, long ones cut, all of them in its title; the builds it is for too."""
+    pg = self.edit("#/config/codes/bycode")
+    self.step(pg, "by")
+    amd, default = self.by(pg, 0), self.by(pg, 1)
+    line = amd.locator(":scope > .row .subsum")
+    expect(line).to_have_text("CMake: options HIP=ON")
+    expect(line).to_have_attribute("title", "CMake: options HIP=ON")
+    expect(default.locator(".bymatch")).to_have_attribute("title", "for\ngpun%default\ngpun%cuda")
+    amd.locator(":scope > .row .subtog").click()
+    long = "x" * 60
+    amd.locator('[data-sys="cmake"] [data-c="options"]').fill(f"HIP = true\nLONG = {long}")
+    amd.locator('[data-lfadd="pre_build"]').click()
+    amd.locator('[data-f="pre_build"]').fill("echo one\necho two")
+    amd.locator(":scope > .row .subtog").click()
+    expect(line).to_have_text(f"CMake: options HIP=true LONG={'x' * 39}… · pre build: echo one …")
+    expect(line).to_have_attribute("title", f"CMake: options HIP=true LONG={long}\npre build: echo one\necho two")
+    self.assertNoPageErrors(pg)
+
   def test_save_says_which_builds_go_stale(self):
     pg = self.edit("#/config/codes/savedcode")
     self.amd_option(pg, "A = 3")
