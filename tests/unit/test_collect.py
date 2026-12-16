@@ -209,9 +209,20 @@ class CollectTest(Case):
 
   def test_nothing_to_copy(self):
     self.old()
-    for d in (self.there, self.tmp / "not there"):
-      self.r["run_dir"] = str(d)
-      self.assertEqual(list(self.collect().iterdir()), [])
+    self.assertEqual(list(self.collect().iterdir()), [])
+
+  def test_directory_gone(self):
+    """Nothing to copy is not a directory that is not there (a scratch emptied, not mounted): said, what is here stays."""
+    self.r["run_dir"] = str(self.tmp / "not there")
+    for local in (True, False):
+      with self.assertRaisesRegex(RuntimeError, "its directory is not there: .*/not there"):
+        self.collect(Target(local))
+    self.assertFalse((self.tmp / "runs/m").exists())
+    self.old()
+    with self.assertRaisesRegex(RuntimeError, "its directory is not there"):
+      self.collect()
+    self.assertKept()
+    self.assertIsNone(self.y.copied)
 
   def test_cut_short(self):
     """In the middle of a file, and between two (which tarfile takes for the end): an error, what was there stays."""
@@ -358,8 +369,15 @@ class CopyBackTest(unittest.TestCase):
   """copy_back: why a copy failed, and the files it could not copy, in the run's problems, also once its values are
   taken anew."""
 
+  @staticmethod
+  def timed(sb):
+    """Its study takes the value time."""
+    with open(next(sb.tmp.rglob("demo/study.toml")), "a") as f:
+      f.write("\n[[extract]]\nname = \"time\"\nregex = 'time: (.*)'\n")
+
   def test_problems(self):
     with contextlib.closing(Sandbox()) as sb, sb.patched_env():
+      self.timed(sb)
       y = sb.yard()
       self.addCleanup(y.db.close)
       there = sb.tmp / "there"
@@ -379,6 +397,40 @@ class CopyBackTest(unittest.TestCase):
       with mock.patch.object(m, "sh_stream", side_effect=RuntimeError("local: gone")):
         y.run_finished(m, rid)
       self.assertEqual(probs(), ["collect: local: gone"])
+      self.assertEqual(json.loads(y.one("SELECT metrics FROM runs WHERE id=?", (rid,))["metrics"]), {"time": 0.5})  # (of the files here)
+
+  def test_directory_gone_and_run_deleted(self):
+    """The directory of a run that ended is not there: its copy back failed (not: it wrote nothing); one made again then
+    (shipyard was stopped in between) leaves the files and values there are. A run deleted meanwhile: nothing of it left."""
+    with contextlib.closing(Sandbox()) as sb, sb.patched_env():
+      self.timed(sb)
+      y = sb.yard()
+      self.addCleanup(y.db.close)
+      there, m, s = sb.tmp / "there", y.machine("local%default"), y.study("demo")
+      rid = sb.add_run(y, "demo", "n=1", "completed", run_dir=str(there), copied=None, asked=None, metrics=None)
+      row = lambda: y.one("SELECT * FROM runs WHERE id=?", (rid,))  # noqa: E731
+      local = y.local_run_dir(s, row())
+      shutil.rmtree(local, ignore_errors=True)
+      y.run_finished(m, rid)
+      self.assertEqual(json.loads(row()["problems"]), [f"collect: local: its directory is not there: {there}"])
+      self.assertEqual({x["why"] for x in y.run_states(s)[rid]["missing"]}, {"its copy back failed"})
+      there.mkdir()
+      (there / "stdout").write_text("time: 0.5\n")
+      y.run_finished(m, rid)
+      shutil.rmtree(there)
+      y.x("UPDATE runs SET copying=1 WHERE id=?", (rid,))
+      y.poll_runs()
+      self.assertEqual((json.loads(row()["metrics"]), (local / "stdout").read_text(), row()["copying"]), ({"time": 0.5}, "time: 0.5\n", None))
+      there.mkdir()
+      (there / "stdout").write_text("time: 0.5\n")
+      collect = y.collect_run
+
+      def deleted(*a):
+        y.x("DELETE FROM runs WHERE id=?", (rid,))
+        return collect(*a)
+      with mock.patch.object(y, "collect_run", deleted):
+        y.run_finished(m, rid)
+      self.assertFalse(local.exists())
 
   def test_results_one_at_a_time(self):
     """Two threads writing a study's results (a run copied back, the results anew): the later one has what is there then

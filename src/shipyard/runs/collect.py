@@ -194,12 +194,19 @@ class Collecting:
     except (ValueError, NotFound) as e:
       self.x("UPDATE runs SET problems=? WHERE id=?", (json.dumps([f"collect: {e}"]), run_id))  # (its copy back failed: Fetch, once the study is there)
       return
-    problems, metrics = [], {}
+    problems, metrics, local = [], {}, self.local_run_dir(s, r)
     try:
-      local = self.collect_run(m, s, r, problems)
-      if r["points"]:  # (several points: the values of each, from its files)
+      self.collect_run(m, s, r, problems)
+    except Exception as e:
+      problems.append(f"collect: {e}")
+    if not self.q("SELECT 1 FROM runs WHERE id=?", (run_id,)):  # (deleted meanwhile)
+      self.remove_local(local)
+      return
+    try:  # (its copy back failed, but it has files here: that was made again (shipyard was stopped in between), the values of those)
+      here = local.is_dir()
+      if here and r["points"]:  # (several points: the values of each, from its files)
         self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(point_metrics(s, local, r)), run_id))
-      else:
+      elif here:
         metrics, more = extract_metrics(s, local, json.loads(r["point"]))
         problems += more
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"]:  # (why: from its output)
@@ -261,11 +268,13 @@ class Collecting:
   def collect_run(self, m, s: Study, r, problems: list | None = None) -> Path:
     """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/ID/, unpacked as they
     come into a directory of its own beside it (.ID.copying-…), in its place once all are there: a copy that fails
-    leaves what was there. problems: the files that could not be read or unpacked are added to it."""
+    leaves what was there, as does one of a run whose directory is gone (a scratch emptied, a file system not mounted). problems:
+    the files that could not be read or unpacked are added to it."""
     pats = " ".join(shlex.quote(p) for p in ALWAYS_COLLECT + s.collect)  # (expanded once, below: a name with spaces stays one)
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
     # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
-    script = (f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || exit 0\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n"
+    no_dir = shlex.quote(f"its directory is not there: {r['run_dir']}")
+    script = (f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || {{ echo {no_dir} >&2; exit 1; }}\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n"
               f"for x in {skip}; do seen[$x]=1; done\n"
               f"IFS=\nadd() {{ [ -z \"${{seen[$1]}}\" ] && seen[$1]=1 && f+=(\"$1\"); }}\n"
               f"for p in {pats}; do for x in $p; do if [ -f \"$x\" ]; then add \"$x\"; elif [ -d \"$x\" ]; then "
