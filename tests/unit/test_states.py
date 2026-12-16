@@ -6,6 +6,7 @@ import contextlib
 import json
 import sqlite3
 import unittest
+from unittest import mock
 
 from tests.support import Sandbox
 from tests.unit.test_migrate import BEFORE, NEWER
@@ -344,6 +345,23 @@ class OpeningTest(unittest.TestCase):
     y.study_plan("demo")  # (its results: written anew, once)
     self.assertIsNone(y.setting("results:demo"))
     self.assertTrue(s.results.is_file())
+
+  def test_results_cut_short(self):
+    """Killed while they are written anew, or no room for them: not taken for written; again when shipyard starts again."""
+    self.before("demo").close()
+    y = self.yard()
+    with mock.patch.object(y, "write_results", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+      y.results_anew()
+    self.assertIsNotNone(y.setting("results:demo"))
+    y = self.yard()
+    with mock.patch.object(y, "write_results", side_effect=OSError("No space left on device")) as write, self.assertLogs("shipyard", "WARNING"):
+      y.results_anew()
+      y.results_anew("demo")  # (not at every look)
+    self.assertEqual(write.call_count, 1)
+    y = self.yard()
+    y.results_anew()
+    self.assertIsNone(y.setting("results:demo"))
+    self.assertTrue(y.study("demo").results.is_file())
 
   def test_where_its_files_are_now(self):
     """A path of before (a note has it): of a run, a file in it, all below one; a trial kept since was at the trial's place."""

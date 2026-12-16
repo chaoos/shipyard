@@ -85,15 +85,22 @@ class Catalog:
 
   def results_anew(self, name=None):
     """The results of the studies (name: of this one) whose runs were put into one pool, written anew: once, when their
-    files are in their place."""
+    files are in their place (cut short, or they cannot be written: again when shipyard starts again)."""
+    busy = self.__dict__.setdefault("_results_anew", set())
     for k in [r["key"] for r in self.q("SELECT key FROM settings WHERE substr(key, 1, ?)=?", (len(ANEW), ANEW))]:
       n = k[len(ANEW):]
       s = self.studies().get(n) if name in (None, n) else None
-      if isinstance(s, Study) and n not in self.pool_left and self.x("DELETE FROM settings WHERE key=?", (k,))[1]:
-        try:
-          self.write_results(s)
-        except Exception as e:
-          log.warning(f"study {n}: results not rewritten: {e}")
+      with self.lock:
+        if not isinstance(s, Study) or n in self.pool_left or n in busy:
+          continue
+        busy.add(n)
+      try:
+        self.write_results(s)
+      except Exception as e:
+        log.warning(f"study {n}: results not rewritten: {e}")
+        continue
+      self.x("DELETE FROM settings WHERE key=?", (k,))
+      busy.discard(n)
 
   # creating and editing studies (the page)
   def study_locations(self) -> list[dict]:
