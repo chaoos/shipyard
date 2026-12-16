@@ -42,6 +42,7 @@ pre.log .lci { display: block; }  /* (its counter-reset: inside the block, which
 pre.log.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre.log.wrap .lc { width: auto; }
 pre.log .ll { counter-increment: ln; }
+pre.log .ll.hit { background: color-mix(in srgb, var(--warn) 28%, transparent); outline: 1px solid var(--warn); }  /* (the line gone to) */
 pre.log.lnum .ll::before { content: counter(ln); display: inline-block; min-width: var(--lnw, 3ch); text-align: right; margin-right: 1.5ch; color: var(--muted); opacity: .75; user-select: none; }  /* (drawn too: not copied) */
 .logbox { background: var(--code); border-radius: 6px; }
 .logbox > pre.log { border-radius: 0 0 6px 6px; padding-top: 4px; }
@@ -85,6 +86,8 @@ h2 .hsub { font-weight: 400; color: var(--muted); font-size: 13px; }
 button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer; white-space: nowrap; }
 h2 button { font-size: 13px; font-weight: 400; }
 button:hover { border-color: var(--muted); }
+button.lnk { border: 0; padding: 0; border-radius: 2px; background: none; color: var(--accent); font: inherit; text-align: left; white-space: inherit; }  /* (a link that does something) */
+button.lnk:hover { text-decoration: underline; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 dialog.ask { max-width: min(560px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
 dialog.ask::backdrop { background: rgba(0,0,0,.3); }

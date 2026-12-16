@@ -474,6 +474,41 @@ class FinishedBuildsTest(PageTest):
     expect(pg.locator("#logpre")).to_contain_text("this_is_not_defined")
     expect(pg.locator("#logpre")).to_contain_text("error:")
 
+  def test_error_row_opens_log_line(self):
+    """A row of Warnings & errors: its line in the log, marked, in sight; '✖ first error' of the part does the same."""
+    pg = self.open(f"#/build/{self.f1['id']}", setup=lambda p: p.set_viewport_size({"width": 1200, "height": 320}))
+    hit = pg.locator("#logpre .ll.hit")
+    expect(pane(pg, "build")).to_have_class(ON)
+    expect(hit).to_have_count(0)
+    pg.locator('#detail [data-tab="warn"]').click()
+    pg.locator("#detail .diag tr.error .loc button").first.click()
+    expect(pg.locator('#detail [data-tab="log"]')).to_have_class(ON)
+    self.hit_shown(pg, "error:")
+    pg.locator('#detail [data-tab="warn"]').click()
+    pg.locator('#detail [data-tab="log"]').click()
+    pane(pg, "prep").click()
+    expect(hit).to_have_count(0)
+    expect(pg.locator("#detail .segs + [data-logat]")).to_have_count(0)  # (no error in it)
+    pane(pg, "build").click()
+    pg.locator("#detail .segs + [data-logat]").click()
+    self.hit_shown(pg, "error:")
+
+  def hit_shown(self, pg, text):
+    """One line marked, with this text, in sight in the log and on the page; the next refresh leaves the log where it is
+    scrolled to."""
+    hit = pg.locator("#logpre .ll.hit")
+    expect(hit).to_have_count(1)
+    expect(hit).to_contain_text(text)
+    pg.wait_for_function("""() => { const h = document.querySelector('#logpre .ll.hit').getBoundingClientRect(), p = document.querySelector('#logpre').getBoundingClientRect();
+      return h.top >= p.top && h.bottom <= p.bottom && h.top >= document.querySelector('header').offsetHeight && h.bottom <= innerHeight; }""")
+    settled = "() => new Promise(r => { let n = 8; const f = () => n-- ? requestAnimationFrame(f) : r(); f(); })"
+    pg.evaluate(settled)
+    page_modules(pg)
+    pg.evaluate("async () => { document.querySelector('#logpre').scrollTop = 0; shipyard.refreshSoon(); await shipyard.loadCell(); shipyard.renderDetail(); }")
+    pg.evaluate(settled)
+    self.assertEqual(pg.locator("#logpre").evaluate("e => e.scrollTop"), 0)
+    expect(hit).to_have_count(1)  # (still marked)
+
   def test_log_stamps(self):
     """Each part's first line with its date, the next with the time alone (the date in its title); a part of another
     job too."""
@@ -692,6 +727,75 @@ class FinishedBuildsTest(PageTest):
     self.assertEqual(len(self.sb.get("/api/state?limit=2")["builds"]), 2)
     self.assertEqual(len(self.sb.get("/api/state?limit=0")["builds"]), 1)
     self.assertEqual(len(self.sb.get("/api/state")["builds"]), 3)
+
+
+class LongLogTest(PageTest):
+  """Warnings and errors in a long log: the line a row goes to is the one the server found, also in a log read in pieces
+  (a line cut where one ends) and in a part another job ran; with lines wrapped and autoscroll on too."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    (sb.state / "logs").mkdir(parents=True, exist_ok=True)
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        add = lambda state: y.x("INSERT INTO builds (code, machine, variant, state, kind, queued, started, finished) VALUES ('demo', 'local%default', 'default', ?, 'build', ?, ?, ?)",
+                                (state, time.time() - 60, time.time() - 50, time.time() - 40))[0]
+        cls.b1, cls.b2 = add("failed"), add("failed")
+        noise = [f"[{i}/2000] cc {'x' * (i % 400)}\rcompiling {i}" for i in range(2000)]
+        (y.logs / f"{cls.b1}.log").write_text("\n".join(
+          ["prep", "[shipyard] configure (first)", *noise[:700], "conf.c:5:1: error: in configure", *noise[:700],
+           "[shipyard] build", *noise[:1200], "a.c:7:3: error: the first", *noise[:900], "a.c:9:3: error: the second", ""]))
+        (y.logs / f"{cls.b2}.log").write_text("\n".join(
+          ["prep", "[shipyard] build", *noise[:800], "b.c:1:1: error: only one", *noise[:100], "/usr/bin/ld: error: no file", ""]))
+      finally:
+        y.db.close()
+
+  def hit(self, pg, text):
+    expect(pg.locator("#logpre .ll.hit")).to_have_count(1)
+    expect(pg.locator("#logpre .ll.hit")).to_have_text(text)
+    pg.wait_for_function("""() => { const h = document.querySelector('#logpre .ll.hit').getBoundingClientRect(), p = document.querySelector('#logpre').getBoundingClientRect();
+      return h.top >= p.top && h.bottom <= p.bottom && h.bottom <= innerHeight; }""")
+
+  def pieces(self, n):
+    """The log read n characters at a time."""
+    def setup(pg):
+      def answer(route):
+        u = urllib.parse.urlsplit(route.request.url)
+        arg = dict(urllib.parse.parse_qsl(u.query))
+        at = int(arg.pop("offset"))
+        d = self.sb.get(f"{u.path}?{urllib.parse.urlencode({**arg, 'offset': 0})}")
+        route.fulfill(json={**d, "text": d["text"][at:at + n], "offset": min(at + n, d["size"])})
+      pg.route("**/api/build/*/log?*", answer)
+    return setup
+
+  def test_rows_and_first_error(self):
+    for name, setup in (("whole", None), ("in pieces", self.pieces(50021))):
+      with self.subTest(name):
+        pg = self.open(f"#/build/{self.b1}", setup=setup)
+        pg.locator("#detail .segs + [data-logat]").click()
+        self.hit(pg, "a.c:7:3: error: the first")
+        pg.locator('#detail [data-tab="warn"]').click()
+        pg.get_by_role("button", name="a.c:9:3").click()
+        self.hit(pg, "a.c:9:3: error: the second")
+        # a part another job ran: loaded then
+        pg.goto(f"{self.url}/#/build/{self.b2}")
+        expect(pg.locator(f'#detail .hist [data-b="{self.b2}"]')).to_have_class(ON)
+        pg.locator('#detail [data-tab="warn"]').click()
+        pane(pg, "configure").click()
+        pg.get_by_role("button", name="conf.c:5:1").click()
+        expect(pane(pg, "configure")).to_have_class(ON)
+        self.hit(pg, "conf.c:5:1: error: in configure")
+
+  def test_wrapped_and_autoscroll(self):
+    pg = self.open(f"#/build/{self.b2}", setup=lambda p: p.set_viewport_size({"width": 800, "height": 600}))
+    for o in ("wrap", "as"):
+      pg.locator(f'#detail [data-logopt="{o}"]').check()
+    pg.locator('#detail [data-tab="warn"]').click()
+    pane(pg, "build").click()
+    pg.get_by_role("button", name="b.c:1:1").click()
+    self.hit(pg, "b.c:1:1: error: only one")
 
 
 class StaleShownTest(PageTest):

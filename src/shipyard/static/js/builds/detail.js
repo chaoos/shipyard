@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
 import {autoScroll, lnWidth, logAppend, logChunks, logFollow, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
-import {ANSI, fmtLog} from '../lib/logline.js';
+import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
@@ -28,7 +28,7 @@ export let logPhase = 'prep';
 let logLoading = {size: null};
 // Each part of the log has versions of its own: a part the shown job did not run (Build alone: no configure)
 // shows the last job before it that ran it, and older versions can be chosen (partVer). otherLogs: those parts,
-// loaded from the server ({html, offset, size, busy, ansi, day}, by "id:part").
+// loaded from the server ({html, pending, offset, size, busy, ansi, day}, by "id:part").
 export let partVer = {};
 let otherLogs = {};
 function partSource(p) {
@@ -82,29 +82,55 @@ function stageLabel(name, label, part) {
 }
 const partVersions = p => (app.cellData ? app.cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === app.shownBuild && logHtml[p].trim()));
 async function loadOther(id, p) {
-  const k = id + ':' + p, o = otherLogs[k] = otherLogs[k] || {html: '', offset: 0, size: null, busy: false, ansi: {}, day: {}};
+  const k = id + ':' + p, o = otherLogs[k] = otherLogs[k] || {html: '', pending: '', offset: 0, size: null, busy: false, ansi: {}, day: {}};
   if (o.busy || (o.size !== null && o.offset >= o.size)) return;
   o.busy = true;
-  try {
-    while (o.size === null || o.offset < o.size) {
-      const r = await api(`/api/build/${id}/log?offset=${o.offset}&part=${p}`);
-      const keep = [app.ansiState, app.tsDays]; app.ansiState = o.ansi; app.tsDays = o.day;  // (its colors, its days: over its own lines only)
-      if (r.text) o.html += fmtLog(r.text.replace(/\n$/, '')) + '\n';
-      o.ansi = app.ansiState; [app.ansiState, app.tsDays] = keep;
-      o.offset = r.offset; o.size = r.size;
-      if (!r.text) break;
-    }
-  } catch (e) { o.error = e.message; }
+  try { await readPart(o, `/api/build/${id}/log?part=${p}`); } catch (e) { o.error = e.message; }
   o.busy = false;
   renderDetail();
 }
 
 export function resetLog() {
   logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; app.logPane = null; logNote = ''; app.ansiState = {}; app.tsDays = {};
-  partVer = {};
+  partVer = {}; logHit = null;
   const pre = $('#logpre'); if (pre) pre.innerHTML = '';
 }
 const paneNow = () => app.logPane || logPhase;
+// The line of the log gone to (a row of Warnings & errors, '✖ first error'): {build, part, src: the job it is of, at: its
+// number in the part, from 0, top: where the log was scrolled to for it (null: not yet)}; marked as long as that part is shown,
+// scrolled to once (again where the log is drawn anew and nobody scrolled it: its blocks' heights are estimates then)
+let logHit = null;
+export function showLogLine(part, at) {
+  app.tab = 'log'; app.logPane = part;
+  logHit = {build: app.shownBuild, part, src: partSource(part), at, top: null, page: false};
+  renderDetail();
+}
+function logGoto(pre, hit) {
+  const lc = [...pre.querySelectorAll('.lc')].find(e => +e.dataset.from <= hit.at && hit.at < +e.dataset.from + +e.dataset.n);
+  const el = lc && lc.querySelectorAll('.lci > .ll')[hit.at - lc.dataset.from];
+  if (!el) return;  // (not loaded yet: at the next draw)
+  for (const e of pre.querySelectorAll('.ll.hit')) if (e !== el) e.classList.remove('hit');
+  el.classList.add('hit');
+  if (hit.top !== null) return;
+  if (!hit.page) { hit.page = true; pre.scrollIntoView({block: 'nearest'}); }  // (the page, once; first: only the blocks in sight are drawn)
+  let still = 0, left = 40;
+  const go = () => {  // (until it stays a third down the log: for 3 frames)
+    if (logHit !== hit || hit.top !== null || !el.isConnected) return;
+    const top = pre.scrollTop;
+    pre.scrollTop += el.getBoundingClientRect().top - pre.getBoundingClientRect().top - pre.clientHeight / 3;
+    still = Math.abs(pre.scrollTop - top) > 1 ? 0 : still + 1;
+    if (still < 3 && left--) requestAnimationFrame(go); else hit.top = pre.scrollTop;
+  };
+  go();
+}
+const hitShown = pane => !!logHit && app.tab === 'log' && logHit.build === app.shownBuild && logHit.part === pane && logHit.src === partSource(pane);
+// '✖ first error' of a part shown in the Log tab (src: the finished job it is of)
+function firstErrorBtn(src, part) {
+  const n = partCounts(part);
+  if (!src || ACTIVE.includes(src.state) || (n && !n[1])) return '';
+  const at = ((diagOf(src.id) || {}).items || []).filter(x => x.kind === 'error' && (x.phase || 'build') === part && x.at != null).map(x => x.at);
+  return at.length ? ` <button class="small" data-logat="${Math.min(...at)}" data-part="${part}" title="go to the first error of this part (all of them: Warnings & errors)">✖ first error</button>` : '';
+}
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)
 // memory of a running build's processes (with the machine's: free of total, red when little is left)
@@ -269,7 +295,7 @@ export function renderDetail({poll = false} = {}) {
           <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
-    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${failed}${verSel}${oldNote}
+    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${firstErrorBtn(srcJob, pane)}${failed}${verSel}${oldNote}
       <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
@@ -348,10 +374,12 @@ export function renderDetail({poll = false} = {}) {
     if (combo) comboRender();  // (an open list stays open)
     const pre = $('#logpre');
     lnWidth(pre);
-    if (pre && keepScroll === null && autoScroll) logFollow($('#detail'));
+    if (pre && keepScroll === null && autoScroll && !hitShown(pane)) logFollow($('#detail'));
     else if (pre) pre.scrollTop = keepScroll || 0;
     shownPane = app.tab === 'log' ? pane : null;
+    if (hitShown(pane) && keepScroll !== null && logHit.top === keepScroll) logHit.top = null;
   }
+  if (hitShown(pane) && shownPane === pane && $('#logpre')) logGoto($('#logpre'), logHit);
   if (app.tab === 'log' && b) pollLog();
 }
 
@@ -450,8 +478,13 @@ function diagView(b, part) {
     <div class="flags">${diagFlag ? '<a data-dflag="">all</a>' : ''}${ne ? chip('error', 'errors', ne) : ''}${nn ? chip('new', 'new', nn) : ''}
       ${Object.entries(flags).sort((a, c) => c[1] - a[1]).map(([f, n]) => chip(f, f, n)).join('')}</div>
     <table><tr><th></th><th>where · message</th></tr>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
-      <td><div class="loc">${esc(x.file)}${x.line ? ':' + x.line : ''}${x.col ? ':' + x.col : ''}${x.n > 1 ? ` · ×${x.n}` : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
+      <td><div class="loc">${diagLoc(x, part)}${x.n > 1 ? ` · ×${x.n}` : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>
     ${items.length > 500 ? `<p class="meta">… and ${items.length - 500} more (shipyard warnings ${b.id} -p ${part})</p>` : ''}</div>`;
+}
+// where a warning or error is in the sources: a button that shows its line in the log (no file: the linker's, the driver's)
+function diagLoc(x, part) {
+  const where = esc(x.file) + (x.line ? ':' + x.line : '') + (x.col ? ':' + x.col : '');
+  return x.at == null ? where : `<button type="button" class="lnk" data-logat="${x.at}" data-part="${part}" title="show it in the log">${where || 'in the log'}</button>`;
 }
 export function wireDiagFlags() {
   document.addEventListener('click', ev => {
@@ -546,11 +579,9 @@ export async function pollLog() {
     const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
     if (id === app.shownBuild && (r.text || (logPending && !ACTIVE.includes(r.state)))) {
       const paneBefore = paneNow(), phaseBefore = logPhase, noteBefore = logNote, srcBefore = partSource(paneBefore);
-      // complete lines go to the part of the phase they are in (a running log's last line waits for its end)
-      const lines = (logPending + r.text).split('\n');
-      logPending = ACTIVE.includes(r.state) ? lines.pop() : '';
-      if (!ACTIVE.includes(r.state) && lines.length && lines[lines.length - 1] === '') lines.pop();  // (the newline that ends the log: no empty line after it)
-      logOffset = r.offset;
+      // complete lines go to the part of the phase they are in (the last one, of a running log or cut off here, waits for its end)
+      const [lines, rest] = wholeLines(logPending + r.text, !ACTIVE.includes(r.state) && !(r.offset < r.size));
+      logPending = rest; logOffset = r.offset;
       const added = emptyLog();
       for (const line of lines) {
         const plain = line.replace(ANSI, '').replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d /, '');

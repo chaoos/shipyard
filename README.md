@@ -325,7 +325,8 @@ of the build. Without an install step, studies run the build directory (`{build}
   end, why configure stopped in red), for a build whose configure was skipped the last one before it.
 - **Warnings and errors** (gcc, clang, gfortran, nvcc, the linker, CMake) are counted per part,
   distinct and new ones (against the last successful job), in badges and the *Warnings & errors*
-  tab; `shipyard warnings quda@daint [-p build] [--new]`.
+  tab, each with its line in the log (a click; *first error* in the log itself);
+  `shipyard warnings quda@daint [-p build] [--new]`.
 - **Progress:** from cmake's `[ 48%]` or ninja's `[123/456]`, with the time remaining, plus the
   build's memory (and its peak) and the machine's free memory; not when it builds on another node.
 

@@ -261,18 +261,35 @@ COUNT_SH = (r"""awk '{gsub(/\033\[[0-9;]*[A-Za-z]/, ""); if ($0 ~ /[^ ]: [Ww]arn
 MAX_DIAGNOSTICS = 2000  # distinct ones kept per build
 
 
+def part_begun(plain: str) -> str | None:
+  """The part of a log that a line (no colors, no timestamp) begins, if any: as the page splits it (pollLog)."""
+  if plain.startswith("[shipyard] configure ("):
+    return "configure"
+  return plain.split()[1] if plain in ("[shipyard] build", "[shipyard] install", "[shipyard] test") else None
+
+
+def part_lines(data: bytes):
+  """(part, number of the line in its part from 0, text) of a log, the lines numbered as the page shows them: from \\n to
+  \\n; a line with a \\r in it (progress) gives its pieces, each with the number of the line."""
+  lines, phase, count = data.decode("utf-8", "replace").split("\n"), "prep", {}
+  if lines[-1] == "":
+    lines.pop()  # (the end of the last line, not a line)
+  for line in lines:
+    phase = part_begun(STAMP_RE.sub("", ANSI_RE.sub("", line))) or phase
+    at = count.get(phase, 0)
+    count[phase] = at + 1
+    for piece in line.splitlines():
+      yield phase, at, piece
+
+
 def scan_diagnostics(data: bytes) -> dict:
   """Warnings and errors in a build log: {warnings (distinct), warnings_total, errors (distinct),
-  cmake_warnings, items: [{kind, file, line, col, msg, flag, n, phase}]} (distinct: file, line, message, part of the log;
-  phase: the part, prep, configure, build, install or test)."""
-  items, phase, total, cmake = {}, "prep", 0, 0
-  for raw in data.decode("utf-8", "replace").splitlines():
+  cmake_warnings, items: [{kind, file, line, col, msg, flag, n, phase, at}]} (distinct: file, line, message, part of the
+  log; phase: the part, prep, configure, build, install or test; at: the line of its first one in that part, from 0)."""
+  items, total, cmake = {}, 0, 0
+  for phase, at, raw in part_lines(data):
     line = STAMP_RE.sub("", ANSI_RE.sub("", raw)).strip()
     if line.startswith("[shipyard]"):
-      if line.startswith("[shipyard] configure ("):
-        phase = "configure"
-      elif line in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
-        phase = line.split()[1]
       continue
     if CMAKE_WARNING_RE.match(line):
       cmake += 1
@@ -293,7 +310,8 @@ def scan_diagnostics(data: bytes) -> dict:
         elif len(items) < MAX_DIAGNOSTICS:
           items[key] = {"kind": kind, "file": file, "line": int(m.groupdict().get("line") or 0) or None,
                         "col": int(m.groupdict().get("col") or 0) or None, "msg": msg[:500],
-                        "flag": flag[1] if flag else (f"#{code}" if code else None), "n": 1, "phase": phase}
+                        "flag": flag[1] if flag else (f"#{code}" if code else None), "n": 1, "phase": phase,
+                        "at": at}
         break
   vals = list(items.values())
   parts = {}
@@ -381,10 +399,7 @@ class PhaseFilter:
     out = []
     for line in lines:
       plain = STAMP_RE.sub("", ANSI_RE.sub("", line))
-      if plain.startswith("[shipyard] configure ("):
-        self.phase = "configure"
-      elif plain in ("[shipyard] build", "[shipyard] install", "[shipyard] test"):
-        self.phase = plain.split()[1]
+      self.phase = part_begun(plain) or self.phase
       if self.phase == self.want or (self.want == "configure" and re.match(r"\[shipyard\] configure: (skipped|none)", plain)):
         out.append(line + "\n")
     return "".join(out)

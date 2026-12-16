@@ -626,6 +626,22 @@ class LogLineTest(unittest.TestCase):
     got = self.stamps("""['prep', 'build', 'prep', 'build'].map((p, i) => m.fmtLog(`2026-10-04 10:00:0${i} x`, p)).join('')""")
     self.assertEqual([t for t, _ in got], ["2026-10-04 10:00:00 ", "2026-10-04 10:00:01 ", "10:00:02 ", "10:00:03 "])
 
+  def test_part_read_in_pieces(self):
+    """A line cut where a piece ends is one line (the server's line numbers count on it); its end without a newline too."""
+    def lines(*texts):
+      html, asked = run_js("lib/logline.js", f"""(async texts => {{
+        const size = texts.join('').length, asked = []; let offset = 0;
+        globalThis.fetch = async url => {{ asked.push(url); const text = texts.shift(); offset += text.length; return {{ok: true, status: 200, json: async () => ({{text, offset, size}})}}; }};
+        const o = {{html: '', pending: '', offset: 0, size: null, ansi: {{}}, day: {{}}}};
+        await m.readPart(o, '/log?part=build');
+        return [o.html, asked]; }})({json.dumps(texts)})""")
+      self.assertEqual(asked, [f"/log?part=build&offset={len(''.join(texts[:i]))}" for i in range(len(texts))])
+      return re.sub("<.*?>", "|", html)
+    self.assertEqual(lines("a\nbb", "b\nc\n"), "|a|\n|bbb|\n|c|\n")
+    self.assertEqual(lines("a\n", "\nb", "b"), "|a|\n||\n|bb|\n")
+    self.assertEqual(lines("a", "b", "c\n\n"), "|abc|\n||\n")
+    self.assertEqual(lines(""), "")
+
 
 class ErrSpotTest(unittest.TestCase):
   """The field of a problem, from the server's messages (the form's, and the study's with 'STUDY: ' before them)."""

@@ -277,13 +277,26 @@ class DiagnosticsTest(unittest.TestCase):
     [it] = d["items"]
     self.assertEqual(it, {"kind": "warning", "file": "src/a.cpp", "line": 10, "col": 5,
                           "msg": "unused variable 'x' [-Wunused-variable]", "flag": "-Wunused-variable", "n": 2,
-                          "phase": "build"})
+                          "phase": "build", "at": 1})
 
   def test_same_warning_in_two_parts_is_two(self):
     w = b"a.c:1:1: warning: w\n"
     d = scan_diagnostics(b"[shipyard] configure (cmake)\n" + w + b"[shipyard] build\n" + w)
     self.assertEqual([i["phase"] for i in d["items"]], ["configure", "build"])
     self.assertEqual(d["parts"], {"configure": [1, 0], "build": [1, 0]})
+
+  def test_line_in_its_part(self):
+    """at: the line of the first one in its part, from 0, as the page splits the log (the marker its first line)."""
+    d = scan_diagnostics(b"prep\n[shipyard] configure (cmake)\nx\n[shipyard] build\nok\na.c:1:2: error: bad\na.c:1:2: error: bad\n")
+    self.assertEqual([(i["kind"], i["phase"], i["at"], i["n"]) for i in d["items"]], [("error", "build", 2, 2)])
+    # (a line with \r in it, progress, is one; shipyard's other lines count; a timestamp before the marker)
+    log = (b"a: error: in prep\n2026-01-01 10:00:00 [shipyard] build\n[shipyard] note\n\n"
+           b"progress\ra.c:3:1: warning: w [-Wall]\n\x0cb.c:1:1: error: e\n")
+    self.assertEqual([(i["file"], i["phase"], i["at"]) for i in scan_diagnostics(log)["items"]],
+                     [("a", "prep", 0), ("a.c", "build", 3), ("b.c", "build", 4)])
+    # (no marker for the page, so none here: what comes after it on its line, spaces before it)
+    log = b"one\n[shipyard] build now\n  [shipyard] build\nprogress\r[shipyard] build\na.c:1:1: error: e\n"
+    self.assertEqual([(i["phase"], i["at"]) for i in scan_diagnostics(log)["items"]], [("prep", 4)])
 
   def test_compiler_forms(self):
     log = (b"[shipyard] build\n"

@@ -5,7 +5,7 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, api, esc, pulse} from '../lib/util.js';
 import {refresh, state} from '../live.js';
 import {syncRoute, view} from '../nav.js';
-import {loadCell, logPhase, openCell, renderDetail, resetLog, targetText, testText} from './detail.js';
+import {loadCell, logPhase, openCell, renderDetail, resetLog, showLogLine, targetText, testText} from './detail.js';
 import {markUnread, mv, renderMatrix, renderPop, saveMv} from './matrix.js';
 // --- actions ------------------------------------------------------------------------------------------
 // Actions under way: the button that started one pulses and takes no second click, and the buttons it
@@ -111,6 +111,8 @@ export function wireActions() {
     if (hb) { app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; renderDetail(); return syncRoute({push: true}); }  // (another build: #/build/ID, or the cell's own for the one it opens on)
     const tb = t.closest('[data-tab]');
     if (tb && tb.dataset.tab) { app.tab = tb.dataset.tab; renderDetail(); return syncRoute(); }
+    const la = t.closest('[data-logat]');
+    if (la) { showLogLine(la.dataset.part, +la.dataset.logat); return syncRoute(); }
     const pn = t.closest('[data-pane]');
     if (pn) { app.logPane = pn.dataset.pane === logPhase && app.cellData && app.cellData.builds.some(x => x.id === app.shownBuild && ACTIVE.includes(x.state)) ? null : pn.dataset.pane; return renderDetail(); }
     const rc = t.closest('[data-rcheck], [data-rfetch]');

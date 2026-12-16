@@ -500,6 +500,25 @@ class QueueTest(unittest.TestCase):
     self.assertEqual(self.started, [a, b])
     self.assertEqual(state(self.y, a)["state"], "cancelled")
 
+  def test_diagnostics_of_before_get_their_line(self):
+    """Warnings and errors kept before they had their line in the log: added when asked for, all else as it was."""
+    warn, err = "a.c:1:1: warning: w", "b.c:2:2: error: e"
+    bid = self.y.x("INSERT INTO builds (code, machine, variant, state, kind, finished) VALUES ('lib', ?, 'default', 'failed', 'build', 1)", (T,))[0]
+    f = self.y.logs / f"{bid}.log"
+    f.write_text(f"prep\n[shipyard] build\nx\n{warn}\n{err}\n")
+    items = self.y.diagnostics(bid)["items"]
+    self.assertEqual([x["at"] for x in items], [2, 3])
+    old = [{k: v for k, v in x.items() if k != "at"} for x in items]
+    old[0]["new"] = True  # (compared then with the job before it: kept)
+    self.y.x("UPDATE builds SET diagnostics=?, warnings_new=1 WHERE id=?", (json.dumps(old), bid))
+    d = self.y.diagnostics(bid)
+    self.assertEqual(d["items"], [dict(x, at=n) for x, n in zip(old, [2, 3])])
+    self.assertEqual((d["warnings"], d["errors"], d["warnings_new"], d["parts"]), (1, 1, 1, {"build": [1, 1]}))
+    f.unlink()
+    self.assertEqual(self.y.diagnostics(bid), d)  # (kept)
+    self.y.x("UPDATE builds SET diagnostics=? WHERE id=?", (json.dumps(old), bid))
+    self.assertEqual(self.y.diagnostics(bid)["items"], old)  # (without its log: as they are)
+
   def test_stage_jobs_and_the_cells_queue(self):
     """One stage: after the jobs under way for the codes it needs, refused while an update of the cell does it,
     a clean after an update of the cell runs after it."""

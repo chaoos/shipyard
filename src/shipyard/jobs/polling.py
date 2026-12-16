@@ -240,8 +240,17 @@ class Polling:
              "diag_parts=? WHERE id=?", (d["warnings"], d["warnings_total"], new, d["errors"], d["cmake_warnings"],
                                          json.dumps(d["items"]), json.dumps(d["parts"]), build_id))
       return dict(d, warnings_new=new)
+    items = json.loads(b["diagnostics"] or "[]")
+    if items and "at" not in items[0] and f.exists():  # (scanned before they had their line in the log: only that added)
+      def key(x):
+        return x["kind"], x["file"], x["line"], x["msg"], x.get("phase", "build")
+      at = {}
+      for x in scan_diagnostics(f.read_bytes())["items"]:
+        at.setdefault(key(x), x["at"])
+      items = [dict(x, at=at.get(key(x))) for x in items]
+      self.x("UPDATE builds SET diagnostics=? WHERE id=?", (json.dumps(items), build_id))
     return {"warnings": b["warnings"], "warnings_total": b["warnings_total"], "warnings_new": b["warnings_new"],
-            "errors": b["errors"], "cmake_warnings": b["cmake_warnings"], "items": json.loads(b["diagnostics"] or "[]"),
+            "errors": b["errors"], "cmake_warnings": b["cmake_warnings"], "items": items,
             "parts": json.loads(b["diag_parts"] or "{}")}
 
   def cancel(self, build_id):

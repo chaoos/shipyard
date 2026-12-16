@@ -1,6 +1,6 @@
-// The lines of a log as HTML: ANSI colours, timestamps, shipyard's own lines and errors marked
+// The lines of a log as HTML: ANSI colours, timestamps, shipyard's own lines and errors marked; a log read in pieces
 import {app} from '../app.js';
-import {esc} from './util.js';
+import {api, esc} from './util.js';
 // ANSI escape sequences: SGR (colors, bold, ...) as spans, everything else (erase line, cursor, OSC) dropped.
 // The state carries over lines and chunks of the same log (ansiState, reset with the log).
 export const ANSI = /\x1b\[([0-9;:?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[()][A-Za-z0-9]|\x1b[=>78DEHMc]/g;
@@ -63,4 +63,21 @@ export function fmtLog(text, dayKey = 'log') {
       return ll(head + `<span class="e">${esc(rest)}</span>`);  // (uncolored output: errors in red)
     return ll(head + ansiLine(rest));
   }).join('\n');
+}
+// text of a log read in pieces, as [its whole lines, the rest: a line whose end is not there yet]; end: no more comes
+export function wholeLines(text, end) {
+  const lines = text.split('\n'), rest = end ? '' : lines.pop();
+  if (end && lines[lines.length - 1] === '') lines.pop();  // (the newline that ends the log: no empty line after it)
+  return [lines, rest];
+}
+// a part of a finished job's log read to its end (url: …?part=), in pieces: o = {html, pending, offset, size, ansi, day}
+export async function readPart(o, url) {
+  while (o.size === null || o.offset < o.size) {
+    const r = await api(`${url}&offset=${o.offset}`), [lines, rest] = wholeLines(o.pending + r.text, !r.text || r.offset >= r.size);
+    const keep = [app.ansiState, app.tsDays]; app.ansiState = o.ansi; app.tsDays = o.day;  // (its colors, its days: over its own lines only)
+    if (lines.length) o.html += fmtLog(lines.join('\n')) + '\n';
+    o.ansi = app.ansiState; [app.ansiState, app.tsDays] = keep;
+    o.pending = rest; o.offset = r.offset; o.size = r.size;
+    if (!r.text) break;
+  }
 }
