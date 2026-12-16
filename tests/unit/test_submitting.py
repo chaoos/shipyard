@@ -15,6 +15,7 @@ from tests.unit.test_states import T, Case
 
 from shipyard.hub import NoAnswer
 from shipyard.machines import Machine
+from shipyard.runs.arrays import not_warm
 from shipyard.runs.helpers import waiting_arrays
 
 JOB = "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\necho run {run_dir}\n"  # (no program of the build: none is there)
@@ -150,6 +151,22 @@ class FillTest(SubmitCase):
     (self.slurm / "gate").unlink()
     self.end(ids)
     self.assertEqual(self.state(*ids), ["failed", "failed", "completed", "completed", "completed"])
+
+  def test_not_run_as_slurm_says_it(self):
+    """Slurm cancels what waits for a warm-up run that failed; its accounting has the moment it did as its start too."""
+    (self.slurm / "pend").touch()
+    self.study("repeats = 2\nwarmup = 1", axes="n = [1]", script=JOB)
+    a, b = self.submit()
+    self.go()
+    ja, jb = self.row(a)["job"], self.row(b)["job"]
+    self.assertEqual(self.deps()[jb.split("_")[0]], f"afterok:{ja}")
+    for f in self.slurm.glob("run_*"):
+      f.unlink()
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    (self.slurm / f"done_{ja}").write_text(f"{ja}|FAILED|1:0|{now}|{now}|1|n1|1\n")
+    (self.slurm / f"done_{jb}").write_text(f"{jb}|CANCELLED|0:0|{now}|{now}|0|None assigned|1\n")
+    self.end()
+    self.assertEqual((self.state(a, b), self.row(b)["error"]), (["failed", "cancelled"], not_warm(a)))
 
   def test_a_failed_warm_up_takes_only_its_own_points(self):
     self.study("repeats = 3\nwarmup = 1", script=FAILS_FIRST)

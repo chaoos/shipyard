@@ -134,7 +134,7 @@ class Collecting:
           a = SLURM_STATES.get(e["state"], "failed")
           if a == "completed" and mk["exit"] not in ("", "0"):
             a = "failed"
-          if a == "cancelled" and not e["start"] and not mk["cancel"]:  # (Slurm: what it waited for did not complete)
+          if a == "cancelled" and not (e["start"] and (e["elapsed"] or started)) and not mk["cancel"]:  # (it never began (its start: none, or when it was cancelled): what it waited for did not complete)
             after = json.loads(r["after"] or "[]")
             bad = self.q(f"SELECT id FROM runs WHERE id IN ({','.join('?' * len(after))}) AND state IN ({','.join('?' * len(FAILED))}) ORDER BY id", (*after, *FAILED))
             if bad or after and (r["reason"] or "").startswith("Dependency"):
