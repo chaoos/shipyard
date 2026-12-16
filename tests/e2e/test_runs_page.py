@@ -486,7 +486,10 @@ class RunsPageTest(Runs, PageTest):
     """Used, nothing to run; a run's share of a second not as 0.00."""
     pg = self.open("#/runs/rp", wait="#run-view td.rc")
     head = pg.locator("#run-view .detail .meta", has_text="commit:")
-    expect(head).to_contain_text(re.compile(r"node-hours: used (0|<0\.01|\d+\.\d+) on local"))
+    if any(r["run"] and r["run"]["node_hours"] for r in self.sb.get("/api/study/rp")["runs"]):  # (runs of less than a second: none used, not "used 0")
+      expect(head).to_contain_text(re.compile(r"node-hours: used (<0\.01|\d+\.\d+) on local"))
+    else:
+      expect(head).not_to_contain_text("node-hours")
     expect(head).not_to_contain_text("–")
     expect(head).not_to_contain_text("to run")
     self.assertFalse([x for x in pg.locator("#run-view td.rc").all_inner_texts() if "0.00 nh" in x])
@@ -634,7 +637,8 @@ class RunsPageTest(Runs, PageTest):
     line = pg.locator("#run-view .pathline").first
     path = line.locator(".mono").first
     expect(line.locator(".mono").last).to_have_text("results/")
-    expect(line.locator(".mono").last).to_have_attribute("title", d + "/results")
+    self.assertRegex(line.text_content(), r"[^/] *→ results/$")  # (once)
+    expect(line.locator(".mono").last).to_have_attribute("title", f"the results directory: {d}/results")
 
     def shown(loc, p, n):  # (p, or shortened: its first part, its last ones)
       expect(loc).to_have_attribute("title", p)
@@ -820,6 +824,26 @@ class RunsTwoTargetsTest(PageTest):
     expect(pg.locator("#run-view select[data-onfilter]")).to_have_value(TARGET)
     expect(pg.locator("#run-view .onchip")).to_contain_text("on Box%default only")
     expect(pg.locator("#run-on")).to_have_count(0)
+
+  def test_scope_of_a_batch_without_the_machine(self):
+    """One machine chosen, then a Try shown that has no run there: still that one, in the select and beside the buttons;
+    the table says there is none, and shows every machine's again."""
+    self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})
+    b = self.sb.get("/api/study/rp3")["batches"][0]["id"]
+    pg = self.open("#/runs/rp3", wait="#run-view select[data-onfilter]")
+    table, chip = pg.locator("#run-view select[data-onfilter]"), pg.locator("#run-view .onchip")
+    table.select_option(self.OTHER)
+    pg.select_option("#run-batch", str(b))
+    expect(table).to_have_value(self.OTHER)
+    expect(table.locator("option:checked")).to_have_text("Box%other (0)")
+    expect(chip).to_contain_text("on Box%other only")
+    expect(pg.locator("#run-on")).to_have_count(0)
+    none = pg.locator("#run-view table.runs td", has_text="No runs of Try")
+    expect(none).to_contain_text(f"No runs of Try #{b} on Box%other")
+    none.locator('[data-run="clearon"]').click()
+    expect(chip).to_have_count(0)
+    expect(pg.locator("#run-view td.rc")).to_have_count(1)
+    self.assertIn(f"batch={b}", pg.url)
 
   def test_node_hours_to_run(self):
     """Nothing ran: the estimate alone, marked so (24 runs of 5 min.), in the header and in a cell (its point's 2 runs)."""

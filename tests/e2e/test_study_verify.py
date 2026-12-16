@@ -172,6 +172,8 @@ class VerifyPlaceTest(PageTest):
     tab.click()
     expect(self.row(pg, "Box one%default")).to_be_visible()
     self.assertEqual(pg.evaluate("location.hash"), "#/runs/vtab/verify")
+    box, text, btn = (pg.locator(x).bounding_box() for x in ("#run-view .wrap", "#run-view .wrap > .row > .meta", '#run-view [data-verify="all"]'))
+    self.assertGreaterEqual(min(text["x"] - box["x"], text["y"] - box["y"], box["x"] + box["width"] - btn["x"] - btn["width"]), 8)  # (not at the frame)
     pg.reload()
     expect(tab).to_have_class(ON)
     expect(self.row(pg, "Box one%default")).to_be_visible()

@@ -228,7 +228,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
     <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.map(cT).join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(d.code))} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${studyRuns(d)} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)}${hoursHtml(d)}</div>
-    <div class="meta pathline">${pathCopy(d.dir, 'the study\'s directory', 60)} → results ${d.results === d.dir + '/results' ? `<span class="mono" title="${esc(d.results)}">results/</span>` : pathCopy(d.results, 'the results directory', 60)}</div>
+    <div class="meta pathline">${pathCopy(d.dir, 'the study\'s directory', 60)} → ${d.results === d.dir + '/results' ? `<span class="mono" title="the results directory: ${esc(d.results)}">results/</span>` : 'results ' + pathCopy(d.results, 'the results directory', 60)}</div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
     ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings, errHtml)}</div>` : ''}
     <div class="tabbar">${tabsHtml([['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']], app.runTab, 'rtab', {label: 'The study'})}
@@ -275,10 +275,11 @@ function hoursHtml(d) {
 export function onFilter(items, what) {
   const counts = {};
   for (const x of items) counts[x.target] = (counts[x.target] || 0) + 1;
+  if (app.runOn && !counts[app.runOn]) counts[app.runOn] = 0;  // (the machine chosen has none of those shown: still the one chosen)
   return targetFilter(`data-onfilter title="show the ${what} of one machine only; Build, Cancel and Delete… then act on it only (said beside them)"`, counts, app.runOn, 'machine');
 }
 // (whether the tab's table has that select: none in the study's header then)
-const scopeInTable = d => new Set((app.runTab === 'runs' ? ofBatch(d, batchShown(d)).runs : app.runTab === 'builds' ? d.builds : []).map(x => x.target)).size > 1;
+const scopeInTable = d => (ts => ts.size > 0 && (app.runOn ? ts.add(app.runOn) : ts).size > 1)(new Set((app.runTab === 'runs' ? ofBatch(d, batchShown(d)).runs : app.runTab === 'builds' ? d.builds : []).map(x => x.target)));
 // a target column's header: a select of the targets (with how many runs each), showing only the runs of one
 export function targetFilter(attr, counts, cur, label) {
   const ts = Object.keys(counts), all = ts.reduce((a, t) => a + counts[t], 0);

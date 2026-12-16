@@ -430,7 +430,7 @@ export function wireRunView() {
     if (!b) return;
     if (b.dataset.run === 'clearpts') { ev.preventDefault(); runPoints.clear(); app.runPtLast = null; return renderRun(); }
     if (b.dataset.run === 'clearbuilds') { ev.preventDefault(); runBuildSel.clear(); return renderRun(); }
-    if (b.dataset.run === 'clearon') { app.runOn = ''; renderRun(); const s = $('#run-view [data-onfilter]'); if (s) s.focus({preventScroll: true}); return; }
+    if (b.dataset.run === 'clearon') { ev.preventDefault(); app.runOn = ''; renderRun(); const s = $('#run-view [data-onfilter]'); if (s) s.focus({preventScroll: true}); return; }
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
     if (act === 'closelog') return closeRun();

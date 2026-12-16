@@ -110,7 +110,7 @@ export function verifyHtml(d) {
   if (ph) return ph;
   const us = v.data.units, multi = (d.codes || []).length > 1;
   const busyAll = v.busy.has('all');
-  return `<div class="row" style="margin-bottom:8px"><span class="meta">Each machine's job script, with what is built: on a login node (in the run's uenv, if it has one), the build's env.sh and the run environment are loaded,
+  return `<div class="row" style="padding:10px 12px"><span class="meta">Each machine's job script, with what is built: on a login node (in the run's uenv, if it has one), the build's env.sh and the run environment are loaded,
       the variables it must set checked, the launcher (<code>srun</code>, <code>mpirun</code> …) and each program it launches (the word after <code>{launcher}</code>, or a line beginning with <code>{prefix}/…</code>) found and <code>ldd</code> run on it;
       Slurm asked whether it accepts the job array (<code>sbatch --test-only</code>), and each build's environment compared with the one it was built with (a change: a warning).
       Remembered until the job script, the environment or the build changes; Run… and Try… ask first while a machine is not verified. Click a state for all of it.</span>

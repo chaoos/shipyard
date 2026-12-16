@@ -51,7 +51,7 @@ export function nodeHours(d) {
   const used = {};
   for (const r of [...d.runs, ...(d.gone || [])]) {
     const h = (r.run || {}).node_hours, m = r.target.split('%')[0];
-    if (typeof h === 'number') used[m] = (used[m] || 0) + h;
+    if (h > 0) used[m] = (used[m] || 0) + h;
   }
   return {toRun: d.node_hours || {}, used};
 }

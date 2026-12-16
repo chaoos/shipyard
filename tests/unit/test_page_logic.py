@@ -375,9 +375,10 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(got, [{"n": 2, "of": 3, "warm": 1, "each": []}, {"n": 1, "of": 2, "warm": 0, "each": [["x", 3], ["y", 1]]}, 6])
 
   def test_node_hours(self):
-    """By machine: the estimate of what Run would submit, and what the runs there are used (those no longer in the study too)."""
+    """By machine: the estimate of what Run would submit, and what the runs there are used (those no longer in the study
+    too); none of a machine whose runs used none."""
     got = run_js("runs/facts.js", """[m.nodeHours({node_hours: {a: 1}, runs: [{target: 'a%x', run: {node_hours: 0.25}}, {target: 'a%y', run: {node_hours: 0.5}}, {target: 'a%x', run: {node_hours: null}},
-      {target: 'a%x', run: null, node_hours: 1}], gone: [{target: 'b%x', run: {node_hours: 2}, node_hours: 2}]}), m.nodeHours({node_hours: {}, runs: []})]""")
+      {target: 'a%x', run: null, node_hours: 1}], gone: [{target: 'b%x', run: {node_hours: 2}, node_hours: 2}, {target: 'c%x', run: {node_hours: 0}}]}), m.nodeHours({node_hours: {}, runs: []})]""")
     self.assertEqual(got, [{"toRun": {"a": 1}, "used": {"a": 0.75, "b": 2}}, {"toRun": {}, "used": {}}])
 
   def test_node_hours_text(self):
