@@ -219,7 +219,7 @@ class Resolving:
   def run_settings(self, s: Study, target, builds: list[tuple]) -> dict:
     """What the configuration gives a run of builds ([(code, variant)]: one, or a run group's) on target, for the plan:
     {values (the first build's placeholders), vars (the run vars, with those filled in), run (merge_run of the first), env (the env lines of
-    all), options (the sbatch options of all, as written)} (group_run)."""
+    all), options (the sbatch options of all, as written), layers (the run tables they are of)} (group_run)."""
     cfg, its = self.config(), []
     values = {k: text_of(x) for k, x in cfg.targets[target].get("vars", {}).items()}
     for i, (c, v) in enumerate(builds):
@@ -235,10 +235,10 @@ class Resolving:
     try:
       g = group_run(cfg, target, its, {*RUN_NAMES, *s.value_names()})
     except ValueError:
-      return {"values": values, "vars": {}, "run": merge_run([]), "options": [], "env": []}
+      return {"values": values, "vars": {}, "run": merge_run([]), "options": [], "env": [], "layers": []}
     values.update({**g["values"], "study": s.name, "target": target})
     return {"values": values, "vars": self.fill_vars(g["vars"], values), "run": g["runs"][0], "options": [o for *_, o in g["options"]],
-            "env": list(dict.fromkeys(rename_ph(x, names) for r, names in zip(g["runs"], g["names"]) for x in r["env"]))}
+            "env": list(dict.fromkeys(rename_ph(x, names) for r, names in zip(g["runs"], g["names"]) for x in r["env"])), "layers": g["layers"]}
 
   @staticmethod
   def build_vars(r: dict) -> dict:
@@ -296,6 +296,61 @@ class Resolving:
     own = {"sbatch:" + option_key(o).lstrip("-").replace("-", "_") for o in sbatch_templates("".join(lines[:script_header_end(lines)]))}  # (the script's win: that option is not the job's)
     k = next((k for k, v in options.items() if launcher == "slurm" and k not in own and uses(v)), None)
     return f"the sbatch option --{k[7:].replace('_', '-')}={plain(options[k])} on {target}" if k else None
+
+  def config_uses(self, s: Study) -> dict[str, list[dict]]:
+    """Where the run settings of the configuration use the study's values (and computed ones), in what its runs get: {name:
+    [{label, line, kind (machines, codes), id, step (its form's)}]}: an env line, an sbatch option (not one the job script
+    sets too), the launch command (if the job script has it), a run var something uses."""
+    cfg, out = self.config(), {}
+    for unit in s.units:
+      group = isinstance(unit, int)
+      g = s.group_view(unit) if group else s.view(unit[0])
+      bs = g.unit if group else [unit]
+      for t in dict.fromkeys(x for c, v in bs for x in s.targets_of[c][v]):
+        here, settings = g.for_target(t), self.run_settings(g, t, bs)
+        for name, x in self.layer_uses(here, settings, group):
+          where = x.pop("where")
+          kind, id = where.split(".")[:2]
+          x = {"label": f"{x['label']} of {run_layer_name(cfg, where)}", "line": x["line"], "kind": kind, "id": id,
+               "step": "runenvs" if kind == "machines" and ".envs." in where else "run"}
+          if x not in out.setdefault(name, []):
+            out[name].append(x)
+    return out
+
+  @staticmethod
+  def layer_uses(s: Study, settings: dict, group: bool) -> list[tuple[str, dict]]:
+    """config_uses of the runs of one build or run group (s: its view of the study) on a target (settings: run_settings)."""
+    launcher = s.launcher or settings["run"]["launcher"] or "slurm"
+    env, options, launch, rv = [], {}, {}, {}  # (each text with its layer; of one set again the last; the builds of a run group: each its run vars)
+    for where, layer in settings["layers"]:
+      tbl = run_table(layer, where)
+      env += [(x, where) for x in as_lines(tbl.get("env"))]
+      options.update({k: (f"--{k[7:].replace('_', '-')}={v}", where) for k, v in option_values(tbl.get("sbatch", [])).items()})
+      launch.update({k: (str(tbl[k] or ""), where) for k in ("srun", "rank_wrapper") if k in tbl})
+      rv.update({(k, where if group else ""): (text_of(x), where) for k, x in tbl.get("vars", {}).items()})
+    script = s.script_text if isinstance(getattr(s, "script_text", None), str) else ""
+    lines = script.splitlines(keepends=True)
+    own = {option_key(o) for o in sbatch_templates("".join(lines[:script_header_end(lines)]))}  # (the script's win: that option is not the job's)
+    gets = [] if launcher != "slurm" else [k for k in options if "--" + k[7:].replace("_", "-") not in own]
+    texts = [script, *(x for x, _ in env), *(options[k][0] for k in gets), *(u.get("text") or "" for u in s.uses), *(o.get("there") or "" for o in s.outputs)]
+    if s.profile:
+      texts += [s.profile["command"], *s.profile["setup"]]
+    for x in s.files:
+      try:
+        texts += [(s.dir / x["source"]).read_text()] if x["fill"] else []
+      except OSError:  # (said where the run is worked out)
+        pass
+    names, todo = set(), set(s.tasks_names()).union(*(ph_names(x) for x in texts), *(calc_names(x) for x in s.computed.values()))
+    while todo:
+      names |= todo
+      more = [x for (k, _), (x, _) in rv.items() if k in todo] + [options[k][0] for k in options if k in todo]
+      more += [x for x, _ in launch.values()] if todo & {"launcher", "srun"} else []
+      todo = set().union(*(ph_names(x) for x in more)) - names
+    used = [("run env", x, w) for x, w in env] + [("sbatch option", *options[k]) for k in options if k in gets or k in names]
+    used += [({"srun": "launch command"}.get(k, "rank wrapper"), *x) for k, x in launch.items() if names & {"launcher", "srun"}]
+    used += [("run var", f"{k} = {x}", w) for (k, _), (x, w) in rv.items() if k in names]
+    mine = {*s.value_names(), *s.computed}
+    return [(n, {"label": what, "line": text, "where": w}) for what, text, w in used for n in sorted(ph_names(text) & mine)]
 
   @classmethod
   def run_resources(cls, s: Study, target, values, settings: dict) -> dict:

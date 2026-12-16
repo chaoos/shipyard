@@ -65,7 +65,7 @@ class StudyFormTest(PageTest):
       [machines.local.envs.default]
       [machines.local.envs.other]
       [machines.local.envs.big]
-      run = {{ sbatch = ["--ntasks-per-node=4", "-c 8"] }}
+      run = {{ sbatch = ["--ntasks-per-node=4", "-c 8"], vars = {{ size = "{{q}}x1", idle = "{{r}}" }} }}
       """)
     sb.add_study("options", """\
       name = "options"
@@ -180,6 +180,16 @@ class StudyFormTest(PageTest):
       as = "flag"
       text = "--n {n * k}"
       """, DEMO_JOB.replace("--n {n}", "{args}"))
+    sb.add_study("sumconf", """\
+      name = "sumconf"
+      code = "demo"
+      targets = ["local%big"]
+      script = "job.sh"
+
+      [axes]
+      q = [1]
+      r = [1]
+      """, DEMO_JOB.replace("{n}", "{size}"))
     sb.add_study("sumuse", """\
       name = "sumuse"
       code = "demo"
@@ -388,16 +398,6 @@ class StudyFormTest(PageTest):
     expect(row.locator('[data-r="one_run"]')).to_be_checked()
     expect(row.locator('[data-r="name"]')).to_have_value("len")
 
-  def test_values_have_room(self):
-    """What varies at the widths of a laptop: the field of the values is wide enough to type in, Remove within the form."""
-    pg = self.settings("edit", "varies")
-    for w in (720, 820, 1150, 1300, 1440, 1600):
-      pg.set_viewport_size({"width": w, "height": 900})
-      field, row = self.axis_values(pg).bounding_box(), pg.locator('#study-form .vrow[data-srow="axes"]').first
-      table, rm = pg.locator("#study-form .vtab").first.bounding_box(), row.locator("[data-srm]").bounding_box()
-      self.assertGreater(field["width"], 120, w)
-      self.assertLessEqual(rm["x"] + rm["width"], table["x"] + table["width"] + 1, w)
-
   def test_buttons_clicked_from_the_field_typed_in(self):
     """The first click counts, however long the mouse is held: what the server answers meanwhile, the checks and the
     form's drawing wait for it; the button stays where it was pressed."""
@@ -428,6 +428,16 @@ class StudyFormTest(PageTest):
           expect(rows.last.locator(f'[data-r="{field}"]')).to_have_value("typed")
           pg.close()
           self.pages.remove(pg)
+
+  def test_values_have_room(self):
+    """What varies at the widths of a laptop: the field of the values is wide enough to type in, Remove within the form."""
+    pg = self.settings("edit", "varies")
+    for w in (720, 820, 1150, 1300, 1440, 1600):
+      pg.set_viewport_size({"width": w, "height": 900})
+      field, row = self.axis_values(pg).bounding_box(), pg.locator('#study-form .vrow[data-srow="axes"]').first
+      table, rm = pg.locator("#study-form .vtab").first.bounding_box(), row.locator("[data-srm]").bounding_box()
+      self.assertGreater(field["width"], 120, w)
+      self.assertLessEqual(rm["x"] + rm["width"], table["x"] + table["width"] + 1, w)
 
   def test_revert_restores_the_saved_values(self):
     """A value added, then Revert: the form as saved again, nothing changed, the file untouched."""
@@ -930,6 +940,26 @@ class StudyFormTest(PageTest):
       expect(row(n)).to_have_text("not used anywhere")
     expect(box).not_to_contain_text("Only partly used")  # ({prod(g)}: the whole grid, beside {g[0]})
     expect(box).not_to_contain_text("never named")  # (input.txt: in job script 2)
+
+  def test_summary_a_value_the_configuration_uses(self):
+    """Only in a run var that the job script uses: used there, with a link to it; in one nothing uses: not used. Not said
+    before the server has answered."""
+    held, go = [], []
+    pg = self.open("#/runs/sumconf/settings/summary", wait="#sf-summary", setup=lambda p: p.route("**/api/studies/preview", lambda r: r.continue_() if go else held.append(r)))
+    box = pg.locator("#sf-summary")
+    row = lambda n: box.locator("table.vplaces tr", has_text="{%s}" % n).locator("td")  # noqa: E731
+    expect(row("q")).to_have_text("looking…")
+    expect(box).not_to_contain_text("ot used anywhere")
+    while not held:
+      pg.wait_for_timeout(20)
+    go.append(True)
+    for r in held:
+      r.continue_()
+    expect(box.locator(".banner.warn", has_text="Not used anywhere").locator("a[title]")).to_have_text(["{r}"])
+    expect(row("q")).to_have_text("run var of environment big of machine local: size = {q}x1")
+    expect(row("r")).to_have_text("not used anywhere")
+    row("q").locator("a").click()
+    expect(pg.locator('#cfg-editor [data-cpanel="runenvs"]')).to_be_visible()
 
   def test_summary_only_a_computed_value_unused(self):
     """Only a computed value not used: what it is then, not that the runs differ only in their names; a value in one

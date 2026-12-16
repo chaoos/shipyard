@@ -59,6 +59,10 @@ class Previews:
     with self.draft_study(dr) as s:
       out = {"runs": [], "problems": []}
       try:
+        out["config_uses"] = self.config_uses(s)  # (the Summary's: where each value is used)
+      except ValueError:  # (said below)
+        pass
+      try:
         run, rr, a, out["runs"], out["problems"] = self.preview_run(s, pick)
       except ValueError as e:
         out["error"] = str(e)

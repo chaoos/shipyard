@@ -14,7 +14,7 @@ class RunSettingsTest(unittest.TestCase):
       [machines.local]
       title = "My Local"
       root = "{sb.root}"
-      run = {{ scheduler = "slurm", launch = "srun", sbatch = ["--cpus-per-task=8"] }}
+      run = {{ scheduler = "slurm", launch = "srun", sbatch = ["--cpus-per-task=8"], vars = {{ over = "{{o}}" }} }}
       [machines.local.envs.default]
       [machines.local.envs.opt]
       run = {{ sbatch = ["--ntasks-per-node={{cv}}"], vars = {{ rv = "{{cv}}", threads = "{{sbatch:cpus_per_task}}" }} }}
@@ -22,6 +22,8 @@ class RunSettingsTest(unittest.TestCase):
       run = {{ sbatch = ["--wckey={{args}}", "--comment=x{{profile}}"], vars = {{ half = "{{64 / n}}", same = "{{n}} {{n * 2}}", val = "<{{t}}>", braces = "{{point-1,point-2}} {{{{n}}}}", loop = "{{ntasks * 2}}", per = "{{128 // ntasks}}", flags = "{{args}}", more = "{{extra * 2}}" }} }}
       [machines.local.envs.guess]
       run = {{ sbatch = ["--ntasks-per-node={{min(ntasks, 4)}}"] }}
+      [machines.local.envs.uses]
+      run = {{ env = ["export A={{n * 2}}"], sbatch = ["--time={{t}}", "--wckey={{w}}"], launch = "srun -n {{l}}", vars = {{ used = "<{{via}}>", via = "{{c}}", idle = "{{i}}", over = "fixed" }} }}
       """)
     code = """\
       [codes.{id}]
@@ -176,6 +178,33 @@ class RunSettingsTest(unittest.TestCase):
         self.assertEqual([x["text"] for x in rr["explain"]["env"]], rr["run_env"])  # (the preview's: of each code)
         self.assertEqual(rr["script"].count("/bin/demo ab-bb\n"), 2)
         self.assertNotIn("_b1_", str({k: rr[k] for k in ("script", "values", "groups", "explain")}))
+
+  def uses(self, name):
+    with self.sb.patched_env():
+      return {k: [(x["label"], x["line"], x["kind"], x["id"], x["step"]) for x in xs]
+              for k, xs in self.y.study_preview(name, self.y.study_form(name)["form"])["config_uses"].items()}
+
+  def test_where_the_configuration_uses_the_values(self):
+    """(The form's Summary.) In what the runs get: not an option the script sets too, a run var nothing uses or one set
+    again, the launch command of a script without it; said also while the runs do not work out."""
+    axes, names = "n = [3]\nt = [5]\nw = [1]\nl = [2]\nu = [1]\ni = [1]\no = [1]", "environment uses of machine My Local"
+    at = ("machines", "local", "runenvs")
+    toml = '|[computed]\nc = "u * 2"\n'
+    _, rr = self.both("cuses", "--wckey=mine", "{used} {over}", toml, env="uses", code='"plain"', axes=axes)
+    self.assertIn("/bin/demo <2> fixed\n", rr["script"])
+    want = {"n": [(f"run env of {names}", "export A={n * 2}", *at)], "t": [(f"sbatch option of {names}", "--time={t}", *at)],
+            "l": [(f"launch command of {names}", "srun -n {l}", *at)], "c": [(f"run var of {names}", "via = {c}", *at)]}
+    self.assertEqual(self.uses("cuses"), want)
+    self.both("cuses2", toml=toml, env="uses", code='"plain"', axes=axes,
+              script="#!/bin/bash\n#SBATCH --wckey=mine\n#SBATCH --time=5\n{env}\n{prefix}/bin/demo\n")
+    self.assertEqual(self.uses("cuses2"), {"n": want["n"]})
+    self.both("cuses3", "--wckey=mine", "{used} {nope}", toml, env="uses", code='"plain"', axes=axes)
+    self.assertEqual(self.uses("cuses3"), want)
+
+  def test_where_the_codes_of_a_run_group_use_the_values(self):
+    self.both("cgroup", code='["aa", "bb"]', toml='run_groups = [["aa:default", "bb:default"]]\n|', script="#!/bin/bash\n#SBATCH --nodes=1\n"
+              + "".join(f"(\n  {{{c}.env}}\n  {{launcher}} {{{c}.prefix}}/bin/demo\n)\n" for c in ("aa", "bb")))
+    self.assertEqual(self.uses("cgroup"), {"n": [(f"run var of code {c}", "both = {rv}{n}", "codes", c, "run") for c in ("aa", "bb")]})
 
   def test_the_options_of_a_run_group_keep_their_order(self):
     """As the runs so far were submitted: the order is in what says whether a run is outdated."""

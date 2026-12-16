@@ -2,12 +2,13 @@
 import {app} from '../app.js';
 import {udiffBox} from '../history.js';
 import {cT, msgT, tT} from '../lib/names.js';
+import {formatRoute} from '../lib/route.js';
 import {$, esc, fmtH, itemsHtml, mdBlock, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
-import {axisValues, errHtml, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
+import {axisValues, errHtml, formRuns, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
 import {jobMachines, jobProfiles, jobsOf, onScriptWide, profOf} from './jobs.js';
 import {countHtml, jobScripts, programSpots} from './marks.js';
 import {USE_KIND, useNames, useText} from './model.js';
@@ -83,7 +84,10 @@ const afterRuns = (f, n) => [...(f.extract || []).filter(e => has(phUses(e.where
   ...(f.derive || []).filter(d => has([...calcUses(d.expr), ...phUses(d.expr)], n)).map(d => `derived column ${d.name} (Post-process)`),
   ...(f.plots || []).filter(p => Object.values(p).flat().some(x => x === n || (typeof x === 'string' && has(phUses(x), n))) || n in (p.fixed || {})).map(p => `plot ${p.name || p.title || ''}`.trim())]
   .map(label => ({tab: '', label, line: ''}));
-// where each of them and each computed value is used: [{name, what, computed, places: [{tab, label, line}], used}]
+// where the run settings of the configuration use the values, as the last preview says ({name: [{label, line, kind, id,
+// step}]}); null: not said yet
+const configUses = () => (app.runPrev && app.runPrev.config_uses) || null;
+// where each of them and each computed value is used: [{name, what, computed, places: [{tab (or href), label, line}], used}]
 function valuePlaces(f) {
   const spots = phSpots(f), k = n => n.replace(/\W/g, '');
   const computed = (f.computed || []).filter(c => c.name.trim()).map(c => ({name: c.name.trim(), what: (c.about || '').trim() || 'computed', computed: true}));
@@ -96,16 +100,18 @@ function valuePlaces(f) {
     if (!v.computed) for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (has(patchUses(l), n)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
     for (const {uses, ...x} of spots) if (has(uses, n)) places.push(x);
     if (new RegExp(`["']${k(n)}["']`).test(String(f.hooks || ''))) places.push({tab: 'where', label: 'hooks', line: ''});
+    places.push(...((configUses() || {})[n] || []).map(x => ({href: formatRoute({view: 'config', kind: x.kind, name: x.id, tab: 'form', step: x.step}), label: x.label, line: x.line})));
     if (v.computed) places.push(...afterRuns(f, n));
     return {...v, places, used: places.some(x => !x.warn)};
   });
 }
+const asking = f => app.runPrev ? runPrevBusy && !configUses() : !!formRuns(f);  // (whether the configuration uses them: on its way, so none said unused yet)
 function valuePlacesHtml(f, vs) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
   const partner = {[over]: over + '_grid', [over + '_grid']: over, size: 'local_size', local_size: 'size'};
   const via = v => sc.kind && partner[v.name] && (vs.find(w => w.name === partner[v.name]) || {}).used ? partner[v.name] : '';
   if (!vs.length) return '<p class="meta">No values yet (What varies).</p>';
-  return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : v.what === 'computed' ? 'a computed value' : esc(v.what)}</div></th><td>${(v.used ? '' : via(v) ? `<div class="meta">not itself: {${esc(via(v))}} is used (the same, another way)</div>` : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}>${x.tab ? `<a data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>` : esc(x.label)}${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
+  return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : v.what === 'computed' ? 'a computed value' : esc(v.what)}</div></th><td>${(v.used ? '' : via(v) ? `<div class="meta">not itself: {${esc(via(v))}} is used (the same, another way)</div>` : asking(f) ? '<div class="meta pulse">looking…</div>' : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}>${x.tab ? `<a data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>` : x.href ? `<a href="${esc(x.href)}" title="Go to it, in the configuration">${esc(x.label)}</a>` : esc(x.label)}${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
 }
 // the values (and computed values) that nothing uses: runs that differ only in name (vs: valuePlaces)
 function unusedValues(f, vs) {
@@ -121,7 +127,7 @@ function unusedValues(f, vs) {
 function partlyUsedValues(f) {
   const textual = u => ['flag', 'file', 'cmake', 'make'].includes(u.as) || (u.as === 'script' && u.src === 'repo');
   const uses = [...phSpots(f).flatMap(x => x.uses), ...(f.uses || []).filter(textual).flatMap(u => phUses(u.text)),
-    ...(f.patches || []).flatMap(p => ptAdded(p.diff)).flatMap(patchUses)];
+    ...(f.patches || []).flatMap(p => ptAdded(p.diff)).flatMap(patchUses), ...Object.values(configUses() || {}).flat().flatMap(x => phUses(x.line))];
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
     const vals = ax ? axisValues(ax) : ((app.runPrev && app.runPrev.runs) || []).map(r => r.values && r.values[n]).filter(v => v !== undefined && v !== null).map(valText);
@@ -203,7 +209,7 @@ export function summaryHtml(f = readStudyForm()) {
   const changes = app.runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
     : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${app.runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
-  const vs = valuePlaces(f), unused = unusedValues(f, vs);
+  const vs = valuePlaces(f), unused = asking(f) ? [] : unusedValues(f, vs);
   const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>`).join(', ')}.
 ${unused.every(x => x.computed) ? '' : `Each value should change something in the runs, else they differ only in their names. Use it in <a data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a data-sftab="script">job script</a>, an <a data-sftab="files">input file</a> or a build parameter.`}${unused.some(x => x.computed) ? ' A computed value not used is only a column of the results.' : ''}</div>` : '';
   const notInUse = (f.uses || []).map(u => [u, useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n))]).filter(([, m]) => m.length);
