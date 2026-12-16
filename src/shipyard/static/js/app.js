@@ -4,6 +4,7 @@ export const app = {
   sel: null, tab: 'log', shownBuild: null, cellData: null, popFor: null,
   logPane: null,  // logPane: the part chosen (null: the current one)
   ansiState: {},  // The state carries over lines and chunks of the same log (ansiState, reset with the log).
+  tsDays: {},  // (and the last day of its timestamps, by part: lib/logline.js fmtLog)
   staleShown: [],  // (the stale cells the matrix shows: what its 'Update stale shown' takes)
   // What to bring into sight once the opened cell's detail is drawn (builds/detail.js applyReveal): {key, block, cell}, key
   // the cellKey of the cell it was asked for, block the detail's ('start', 'nearest'), cell: the matrix's box to it too

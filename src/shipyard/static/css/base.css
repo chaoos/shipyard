@@ -39,6 +39,8 @@ pre.log { counter-reset: ln; }
    toggle their line numbers and timestamps fast; each block counts its lines on from those before it */
 pre.log .lc { display: block; content-visibility: auto; contain-intrinsic-block-size: auto calc(var(--n) * 1.45em); width: max-content; min-width: 100%; }
 pre.log .lci { display: block; }  /* (its counter-reset: inside the block, which counts in a counter of its own) */
+pre.log.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.log.wrap .lc { width: auto; }
 pre.log .ll { counter-increment: ln; }
 pre.log.lnum .ll::before { content: counter(ln); display: inline-block; min-width: var(--lnw, 3ch); text-align: right; margin-right: 1.5ch; color: var(--muted); opacity: .75; user-select: none; }  /* (drawn too: not copied) */
 .logbox { background: var(--code); border-radius: 6px; }

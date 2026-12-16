@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
-import {ANSI, autoScroll, fmtLog, lnWidth, logAppend, logChunks, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
+import {autoScroll, lnWidth, logAppend, logChunks, logFollow, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
+import {ANSI, fmtLog} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
@@ -27,7 +28,7 @@ export let logPhase = 'prep';
 let logLoading = {size: null};
 // Each part of the log has versions of its own: a part the shown job did not run (Build alone: no configure)
 // shows the last job before it that ran it, and older versions can be chosen (partVer). otherLogs: those parts,
-// loaded from the server ({html, offset, size, busy, ansi}, by "id:part").
+// loaded from the server ({html, offset, size, busy, ansi, day}, by "id:part").
 export let partVer = {};
 let otherLogs = {};
 function partSource(p) {
@@ -81,15 +82,15 @@ function stageLabel(name, label, part) {
 }
 const partVersions = p => (app.cellData ? app.cellData.builds : []).filter(x => (x.sections && x.sections.includes(p)) || (x.id === app.shownBuild && logHtml[p].trim()));
 async function loadOther(id, p) {
-  const k = id + ':' + p, o = otherLogs[k] = otherLogs[k] || {html: '', offset: 0, size: null, busy: false, ansi: {}};
+  const k = id + ':' + p, o = otherLogs[k] = otherLogs[k] || {html: '', offset: 0, size: null, busy: false, ansi: {}, day: {}};
   if (o.busy || (o.size !== null && o.offset >= o.size)) return;
   o.busy = true;
   try {
     while (o.size === null || o.offset < o.size) {
       const r = await api(`/api/build/${id}/log?offset=${o.offset}&part=${p}`);
-      const keep = app.ansiState; app.ansiState = o.ansi;  // (its colors carry over its own lines only)
+      const keep = [app.ansiState, app.tsDays]; app.ansiState = o.ansi; app.tsDays = o.day;  // (its colors, its days: over its own lines only)
       if (r.text) o.html += fmtLog(r.text.replace(/\n$/, '')) + '\n';
-      o.ansi = app.ansiState; app.ansiState = keep;
+      o.ansi = app.ansiState; [app.ansiState, app.tsDays] = keep;
       o.offset = r.offset; o.size = r.size;
       if (!r.text) break;
     }
@@ -99,7 +100,7 @@ async function loadOther(id, p) {
 }
 
 export function resetLog() {
-  logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; app.logPane = null; logNote = ''; app.ansiState = {};
+  logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; app.logPane = null; logNote = ''; app.ansiState = {}; app.tsDays = {};
   partVer = {};
   const pre = $('#logpre'); if (pre) pre.innerHTML = '';
 }
@@ -347,7 +348,8 @@ export function renderDetail({poll = false} = {}) {
     if (combo) comboRender();  // (an open list stays open)
     const pre = $('#logpre');
     lnWidth(pre);
-    if (pre) pre.scrollTop = keepScroll !== null ? keepScroll : autoScroll ? pre.scrollHeight : 0;
+    if (pre && keepScroll === null && autoScroll) logFollow($('#detail'));
+    else if (pre) pre.scrollTop = keepScroll || 0;
     shownPane = app.tab === 'log' ? pane : null;
   }
   if (app.tab === 'log' && b) pollLog();
@@ -555,7 +557,7 @@ export async function pollLog() {
         if (plain.startsWith('[shipyard] configure (')) logPhase = 'configure';
         else if (['[shipyard] build', '[shipyard] install', '[shipyard] test'].includes(plain)) logPhase = plain.split(' ')[1];
         else if (/^\[shipyard\] configure: (skipped|none)/.test(plain)) logNote = plain.includes('none') ? 'none' : 'skipped';
-        added[logPhase] += fmtLog(line) + '\n';
+        added[logPhase] += fmtLog(line, logPhase) + '\n';
       }
       for (const p in added) logHtml[p] += added[p];
       if (logLoading) { /* (shown when caught up) */ }

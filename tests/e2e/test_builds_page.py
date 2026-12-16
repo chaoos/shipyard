@@ -474,6 +474,41 @@ class FinishedBuildsTest(PageTest):
     expect(pg.locator("#logpre")).to_contain_text("this_is_not_defined")
     expect(pg.locator("#logpre")).to_contain_text("error:")
 
+  def test_log_stamps(self):
+    """Each part's first line with its date, the next with the time alone (the date in its title); a part of another
+    job too."""
+    full, short = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d $"), re.compile(r"^\d\d:\d\d:\d\d $")
+    for b, parts in ((self.d1, ("prep", "build")), (self.d2, ("configure",))):
+      pg = self.open(f"#/build/{b['id']}")
+      for p in parts:
+        with self.subTest(build=b["id"], part=p):
+          pane(pg, p).click()
+          expect(pane(pg, p)).to_have_class(ON)
+          ts = pg.locator("#logpre .ts")
+          expect(ts.first).to_have_attribute("data-ts", full)
+          expect(ts.nth(1)).to_have_attribute("data-ts", short)
+          expect(ts.nth(1)).to_have_attribute("title", re.compile(r"^\d{4}-\d\d-\d\d$"))
+
+  def test_log_wrap(self):
+    """Long lines wrapped, when chosen: nothing to scroll sideways; remembered. With autoscroll, its end stays in view."""
+    pg = self.open(f"#/build/{self.f1['id']}", setup=lambda p: p.set_viewport_size({"width": 700, "height": 700}))
+    log, box = pg.locator("#logpre"), pg.locator('#detail [data-logopt="wrap"]')
+    wide = "() => { const e = document.querySelector('#logpre'); e.scrollIntoView(); return e.scrollWidth > e.clientWidth; }"  # (out of view: not drawn, no width)
+    expect(log).to_contain_text("error:")
+    expect(box).not_to_be_checked()
+    pg.wait_for_function(wide)
+    pg.locator('#detail [data-logopt="as"]').check()
+    box.check()
+    expect(log).to_have_class(re.compile(r"\bwrap\b"))
+    self.assertEqual(log.evaluate("e => getComputedStyle(e).whiteSpace"), "pre-wrap")
+    pg.wait_for_function("() => { const e = document.querySelector('#logpre'); return e.scrollHeight - e.clientHeight - e.scrollTop <= 1 && e.scrollWidth <= e.clientWidth; }")
+    pg.reload()
+    expect(box).to_be_checked()
+    expect(log).to_have_class(re.compile(r"\bwrap\b"))
+    box.uncheck()
+    expect(log).not_to_have_class(re.compile(r"\bwrap\b"))
+    pg.wait_for_function(wide)
+
   def test_recent_row_opens_its_build(self):
     pg = self.open("")
     pg.locator(f'#recent tr[data-id="{self.d1["id"]}"] td').first.click()

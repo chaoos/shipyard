@@ -2,7 +2,7 @@
 Builds filter (lib/filter.js), a selection of runs as text (lib/selection.js, as the server), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
-form (form/spots.js), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js)."""
+form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js)."""
 
 import json
 import re
@@ -607,6 +607,24 @@ class AgoTest(unittest.TestCase):
     self.assertEqual(tip, f"{a} ({st})")
     self.assertEqual(a, "3d ago")
     self.assertRegex(st, r"\d\d:\d\d:\d\d")  # (the seconds: a build matched to a Slurm job)
+
+
+class LogLineTest(unittest.TestCase):
+  def setUp(self):
+    need_node(self)
+
+  def stamps(self, expr):
+    return re.findall(r'data-ts="([^"]*)"(?: title="([^"]*)")?', run_js("lib/logline.js", expr))
+
+  def test_stamps(self):
+    """The date where the day changes, else the time (the date in its title)."""
+    got = self.stamps("m.fmtLog('2026-10-04 23:59:58 a\\nno stamp\\n2026-10-04 23:59:59 b\\n2026-10-05 00:00:01 \\x1b[31mc')")
+    self.assertEqual(got, [("2026-10-04 23:59:58 ", ""), ("23:59:59 ", "2026-10-04"), ("2026-10-05 00:00:01 ", "")])
+
+  def test_stamps_by_part(self):
+    """Each part of a log begins with the date, and goes on where it was (a log read in pieces)."""
+    got = self.stamps("""['prep', 'build', 'prep', 'build'].map((p, i) => m.fmtLog(`2026-10-04 10:00:0${i} x`, p)).join('')""")
+    self.assertEqual([t for t, _ in got], ["2026-10-04 10:00:00 ", "2026-10-04 10:00:01 ", "10:00:02 ", "10:00:03 "])
 
 
 class ErrSpotTest(unittest.TestCase):
