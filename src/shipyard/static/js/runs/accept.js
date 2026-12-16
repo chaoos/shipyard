@@ -6,6 +6,7 @@ import {outdatedItems, versionRef} from '../history.js';
 import {tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, asBtn, closeBtn, esc, fmtWhen} from '../lib/util.js';
+import {openDialog} from '../lib/widgets.js';
 import {acceptedOf, batchOf, batchText, isShort, outdatedOf, repSay, runsN} from './facts.js';
 import {loadRun, resultsAnew} from './study.js';
 const COUNTS_TIP = 'it counts as the study is now; another change makes it outdated again';
@@ -20,16 +21,7 @@ export function acceptBtns(rows, of = '') {
   return (old.length ? `<button type="button" class="small" data-accept="${old.join(',')}" title="What changed since ${runsN(old.length)} ran, and to accept what does not matter (a comment, an echo): they count then as the study is now; any further change makes them outdated again">Accept${of} as current… (${runsN(old.length)})</button>` : '')
     + (acc.length ? `<button type="button" class="small" data-accept="${acc.join(',')}" data-undo title="What was accepted of them, and Undo">Accepted… (${runsN(acc.length)})</button>` : '');
 }
-function dialog(title) {
-  const old = $('#old-dlg'); if (old) old.remove();
-  const dl = document.createElement('dialog');
-  dl.id = 'old-dlg'; dl.className = 'ask wide';
-  dl.innerHTML = `<div class="row"><h4 style="margin:0" data-oldtitle>${esc(title)}</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
-  document.body.appendChild(dl);
-  dl.addEventListener('close', () => dl.remove());
-  dl.showModal();
-  return dl;
-}
+const dialog = title => openDialog(`<div class="row"><h4 style="margin:0" data-oldtitle>${esc(title)}</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`, {id: 'old-dlg', cls: 'ask wide'});
 const body = (dl, html) => { const b = dl.querySelector('.oldbody'); if (b) b.innerHTML = html; };
 // the changes ({run: the change as shown}) accepted, or (undo) those of the runs (ids) not any more; whether all were
 async function accept(name, arg, undo) {

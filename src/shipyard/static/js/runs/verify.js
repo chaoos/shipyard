@@ -8,6 +8,7 @@ import {isFailed, placeholder} from '../lib/load.js';
 import {buildT, cT, instT, mT, msgT, specWord, tT, targetHtml} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, asBtn, cls, esc} from '../lib/util.js';
+import {openDialog} from '../lib/widgets.js';
 import {connLost, outage} from '../live.js';
 import {view} from '../nav.js';
 import {showRunTab} from './events.js';
@@ -99,14 +100,9 @@ function verifyShow(u) {  // (a state clicked: all of it, in a modal)
     : u.result ? `${u.state === 'outdated' ? '<p class="meta">The job script, the environment or the build changed since this check: Verify again.</p>' : ''}${verifyResultHtml(u.result)}`
     : `<p>${esc(VERIFY_TIP[u.state] || '')}${u.not_built.length ? ` It is not built yet (${esc(u.not_built.map(buildT).join(', '))}): build it first (tab Builds).` : ''}</p>
       ${u.programs.length ? `<p>What it would check: ${u.programs.map(p => `<code>${esc(p.word)}</code> (line ${p.line}${p.why ? ': ' + esc(msgT(p.why)) : ''})`).join(', ')}</p>` : `<p class="cellerr">${esc(msgT(u.problem || 'no program found').replace(/\*([^*]+)\*/g, '$1'))}</p>`}`;
-  const dl = document.createElement('dialog');
-  dl.className = 'ask wide';
-  dl.innerHTML = `<form method="dialog"><h4>${targetHtml(u.target)} <span class="mono meta">${esc(instT(u.instance))}</span> <span class="badge ${cls(st)}">${esc(st)}</span> ${last}</h4>
+  openDialog(`<form method="dialog"><h4>${targetHtml(u.target)} <span class="mono meta">${esc(instT(u.instance))}</span> <span class="badge ${cls(st)}">${esc(st)}</span> ${last}</h4>
     <div style="max-height:70vh;overflow:auto">${body}</div>
-    <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="close" class="primary">Close</button></div></form>`;
-  dl.addEventListener('close', () => dl.remove());
-  document.body.append(dl);
-  dl.showModal();
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="close" class="primary">Close</button></div></form>`, {cls: 'ask wide'});
 }
 export function verifyHtml(d) {
   const v = shownVerify();
@@ -138,15 +134,11 @@ export async function verifyGate(on) {  // (before runs go in: true to go on; th
   const bad = st.units.filter(u => u.state !== 'verified');
   if (!bad.length) return true;
   const go = await new Promise(res => {
-    const dl = document.createElement('dialog');
-    dl.className = 'ask';
-    dl.innerHTML = `<form method="dialog"><h4>Not verified</h4>
+    const dl = openDialog(`<form method="dialog"><h4>Not verified</h4>
       <p>The job script is not verified on ${bad.length === 1 ? 'this machine' : `these ${bad.length}`} (tab Verify: the run environment loads, the programs are there, <code>ldd</code> finds their libraries):</p>
       <ul>${bad.map(u => `<li><b>${targetHtml(u.target)}</b> <span class="mono">${esc(instT(u.instance))}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">Run anyway</button><button value="verify" class="primary">Verify first</button></div></form>`;
-    dl.addEventListener('close', () => { res(dl.returnValue); dl.remove(); });
-    document.body.append(dl);
-    dl.showModal();
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">Run anyway</button><button value="verify" class="primary">Verify first</button></div></form>`);
+    dl.addEventListener('close', () => res(dl.returnValue));
   });
   if (app.runSel !== name) return false;
   if (go === 'verify' && await showRunTab('verify') && app.runSel === name) {

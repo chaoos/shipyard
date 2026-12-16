@@ -8,6 +8,7 @@ import {paint} from '../lib/paint.js';
 import {isSpec, parseSel, rangesOf, selText} from '../lib/selection.js';
 import {toastError} from '../lib/toast.js';
 import {$, api, closeBtn, esc, itemsHtml} from '../lib/util.js';
+import {openDialog} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {plotChosen} from '../plot/data.js';
 import {loadPlotData} from '../plot/tab.js';
@@ -110,11 +111,9 @@ function setData(text) {
 // its name asked: null, or the name
 function askName(d, was) {
   return new Promise(res => {
-    const dl = document.createElement('dialog');
-    dl.className = 'ask';
-    dl.innerHTML = `<form method="dialog"><h4>Save the data chosen</h4><p class="meta"><code>${esc(selText(chosenNow(d).sel))}</code>: worked out anew each time, with the runs there are then.</p>
+    const dl = openDialog(`<form method="dialog"><h4>Save the data chosen</h4><p class="meta"><code>${esc(selText(chosenNow(d).sel))}</code>: worked out anew each time, with the runs there are then.</p>
       <p><label>Name <input type="text" data-dname maxlength="80" value="${esc(was || '')}" placeholder="e.g. before the OpenMP fix" spellcheck="false" autofocus></label></p><p class="meta" data-dnsay></p>
-      <div class="row" style="justify-content:flex-end"><button type="button" value="no" data-dnno>Cancel</button><button value="ok" class="primary">Save</button></div></form>`;
+      <div class="row" style="justify-content:flex-end"><button type="button" value="no" data-dnno>Cancel</button><button value="ok" class="primary">Save</button></div></form>`);
     const inp = dl.querySelector('[data-dname]'), ok = dl.querySelector('button.primary'), named = () => inp.value.trim().replace(/\s+/g, ' ');
     const upd = () => {
       const n = named(), there = (d.selections || []).some(x => x.name === n), spec = isSpec(n);
@@ -123,9 +122,8 @@ function askName(d, was) {
     };
     dl.addEventListener('input', upd);
     dl.querySelector('[data-dnno]').addEventListener('click', () => dl.close('no'));
-    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? named() : null); dl.remove(); });
-    document.body.append(dl);
-    dl.showModal(); upd();
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? named() : null); });
+    upd();
   });
 }
 async function saveData(d, body, then) {

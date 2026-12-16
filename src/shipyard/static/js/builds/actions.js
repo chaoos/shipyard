@@ -5,6 +5,7 @@ import {cT, tT} from '../lib/names.js';
 import {cellHash} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, api, esc, pulse} from '../lib/util.js';
+import {openDialog} from '../lib/widgets.js';
 import {refresh, state} from '../live.js';
 import {plainClick, syncRoute, view} from '../nav.js';
 import {loadCell, logPhase, openCell, renderDetail, resetLog, showLogLine, targetText, testText} from './detail.js';
@@ -57,18 +58,14 @@ function askClean(s) {
   const name = `${cT(s.code)}@${tT(s.machine)}${s.variant !== 'default' ? ':' + s.variant : ''}`;
   const pre = (((app.cellData || {}).preview || {}).explain || {}).placeholders, prefix = pre && pre.prefix ? pre.prefix.value : '';
   return new Promise(res => {
-    const d = document.createElement('dialog');
-    d.className = 'ask';
-    d.innerHTML = `<form method="dialog"><h4>Clean ${esc(name)}</h4>
+    const d = openDialog(`<form method="dialog"><h4>Clean ${esc(name)}</h4>
       <p>Removes its build directory (and untracked files in shipyard's checkout) on ${esc(tT(s.machine))}: the next Update configures and builds from scratch.</p>
       <label class="askopt"><input type="checkbox" data-inst> <span>Also the install directory${prefix ? ` <code>${esc(prefix)}</code>` : ' (the install prefix)'}
         <span class="meta">What an earlier install left there stays otherwise, and a configure may find it again instead of building it
         (<code>find_package</code> searches the install prefix: e.g. a dependency FetchContent would build). Codes built against this one
         do not find it there until it is installed again.</span></span></label>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="ok" class="primary danger">Clean</button></div></form>`;
-    document.body.append(d);
-    d.addEventListener('close', () => { res(d.returnValue === 'ok' ? {install: d.querySelector('[data-inst]').checked} : null); d.remove(); });
-    d.showModal();
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="ok" class="primary danger">Clean</button></div></form>`);
+    d.addEventListener('close', () => { res(d.returnValue === 'ok' ? {install: d.querySelector('[data-inst]').checked} : null); });
   });
 }
 async function queueJobs(specs, btn, url, extra, label) {

@@ -446,7 +446,7 @@ function brPanelHtml(x) {  // (the tab Files)
       <span class="brpath">${path}</span>${B.busy ? ' <span class="meta pulse">…</span>' : ''}
       <span style="margin-left:auto" class="row"><input type="text" id="br-q" value="${esc(B.q)}" placeholder="filter names" spellcheck="false" style="width:180px" title="the names of this directory that have this in them (below too: of all below it)">
       <label class="meta" title="search the directories below too (the first ${500} names found)"><input type="checkbox" id="br-deep" ${B.deep ? 'checked' : ''}> below too</label>
-      <button class="small" data-brref title="List it anew">⟳</button></span></div>
+      <button class="small" data-brref title="List it anew" aria-label="List it anew">⟳</button></span></div>
     <div class="brfull">${pathCopy(d.root.replace(/\/+$/, '') + (d.dir ? '/' + d.dir : ''), `the directory (${BR_WHERE[d.where]}${d.where === 'local' ? ', on this computer' : ''})`)}</div>
     ${B.err ? `<div class="banner err" style="margin:4px 0">${esc(B.err)}</div>` : ''}<div class="brlist" id="br-list" data-keep="br:${B.run}:${esc(d.where)}:${esc(d.dir)}">${brListHtml()}</div></div>`;  // (where it was scrolled to: kept as it is listed anew)
 }
@@ -502,7 +502,7 @@ function runLogFilesHtml(x, L) {
       ...opened.map(k => { const o = brOf(k);
         return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])); }),
       tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, `Browse the run's files${own ? ` (${nAll}: ${nAll - own} it wrote, ${own} shipyard's: stdout, stderr, job.sh, shipyard.*)` : ''}: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own`)], tab, 'logtab',
-      {label: 'The output of the run', extra: k => opened.includes(k) ? `<span class="brx"${asBtn()} data-brclose="${esc(k)}" title="Close this tab" aria-label="Close ${esc(brOf(k).path)}">✕</span>` : ''})}
+      {label: 'The output of the run', extra: k => opened.includes(k) ? closeBtn(`data-brclose="${esc(k)}"`, `Close ${brOf(k).path}`, 'brx', 'Close this tab') : ''})}
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) && !copyingBack(x) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
     ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : stdView(tab, L) || (text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>')}`;
 }

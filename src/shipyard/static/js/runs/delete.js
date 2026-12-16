@@ -5,6 +5,7 @@ import {oldBadge} from '../history.js';
 import {tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, esc, fmtBytes, fmtMem, fmtWhen, itemsHtml} from '../lib/util.js';
+import {openDialog} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {accBadge} from './accept.js';
 import {batchLabel} from './chips.js';
@@ -22,7 +23,7 @@ const isOld = r => !!r.gone || outdatedOf(r).length > 0;
 // their directories on the machines too}, or null
 function askDelete(d, rows, what, on = []) {
   return new Promise(res => {
-    const dl = document.createElement('dialog'), one = rows.length === 1, ticked = new Set(on), open = new Set();
+    const one = rows.length === 1, ticked = new Set(on), open = new Set();
     const can = rows.filter(r => !keptNow(r.run)), size = new Map();  // (size: {kb, remote_kb} by run, once looked up)
     let answer = null, chosen = [], days = DAYS;
     const groups = new Map();  // ({batch: its runs})
@@ -48,15 +49,14 @@ function askDelete(d, rows, what, on = []) {
       ${[...groups].sort(([a, x], [b, y]) => both(y) - both(x) || b - a).map(([k, rs]) => { const b = batchOf(d, {batch: k}), cs = rs.filter(r => !keptNow(r.run)), n = cs.filter(r => ticked.has(r.run.id)).length, sorted = [...rs].sort((x, y) => both([y]) - both([x]) || y.run.id - x.run.id);
         return `<tr class="dbatch"><td><input type="checkbox" data-dbatch="${k}" ${n && n === cs.length ? 'checked' : ''} ${n && n < cs.length ? 'data-some' : ''} ${cs.length ? '' : 'disabled'} aria-label="${esc(`all its runs: ${b ? batchText(b) : 'no Try or Run'}`)}"></td><td data-sort="${k}"><a href="#" data-dopen="${k}" aria-expanded="${open.has(k)}" title="its runs, ${open.has(k) ? 'hidden' : 'shown'}">${open.has(k) ? '▾' : '▸'} ${esc(b ? batchLabel(b) : k === '' ? 'of no Try or Run' : `#${k}`)}</a></td>
           <td data-sort="${rs.length}">${n ? `<b>${n}</b> of ` : ''}${rs.length}${cs.length < rs.length ? ` <span class="meta">(${rs.length - cs.length} under way)</span>` : ''}</td>${cell(rs, 'kb')}${cell(rs, 'remote_kb')}</tr>${open.has(k) ? sorted.map(runRow).join('') : ''}`; }).join('')}</table>`;
-    dl.className = 'ask wide';
-    dl.innerHTML = `<form method="dialog"><h4>Delete ${what}</h4>
+    const dl = openDialog(`<form method="dialog"><h4>Delete ${what}</h4>
       <p class="meta">${one ? 'It goes' : 'Each ticked run goes'}, and it cannot be undone: its files copied back (here), its row in the results, its output and state. The shared directory stays. A point then short of its runs: <b>Run…</b> runs it anew.</p>
       <div data-dsaid><p class="meta pulse">what they take: looking here and on the machines…</p></div>
       ${one ? '' : `<div class="dkinds" data-dkinds>${kindsHtml()}</div>`}
       <div class="wrap" data-dlist style="max-height:44vh;overflow:auto">${listHtml()}</div>
       <label class="askopt" style="margin-top:10px"><input type="checkbox" data-dthere><span>${one ? `also its directory on ${esc(tT(rows[0].target))}` : 'also their directories on the machines'} <b data-dtheren></b><span class="meta">not ticked: ${one ? 'it stays' : 'they stay'} there, with all ${one ? 'it' : 'they'} wrote; shipyard then no longer knows of ${one ? 'it' : 'them'}</span></span></label>
       <div class="banner warn" data-dmiss style="margin:8px 0 0" hidden></div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-dsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary danger" data-ddel disabled>Delete</button></div></form>`;
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-dsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary danger" data-ddel disabled>Delete</button></div></form>`, {cls: 'ask wide'});
     const at = s => dl.querySelector(s), sel = () => rows.filter(r => ticked.has(r.run.id)), known = k => [...size.values()].some(x => x[k] != null);
     const upd = () => {
       const rs = sel(), n = rs.filter(r => (size.get(r.run.id) || r.run).fetchable).length, there = at('[data-dthere]').checked, w = at('[data-dmiss]');
@@ -92,9 +92,7 @@ function askDelete(d, rows, what, on = []) {
       if (kind) tick(kind[2](), true);
       draw();
     });
-    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' && ticked.size ? {ids: [...ticked], there: at('[data-dthere]').checked} : null); dl.remove(); });
-    document.body.append(dl);
-    dl.showModal();
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' && ticked.size ? {ids: [...ticked], there: at('[data-dthere]').checked} : null); });
     upd();
     api(`/api/study/${encodeURIComponent(d.name)}/runs`, {runs: can.map(r => r.run.id), ...(one || isCurrent() ? {} : {data: dataNow()})}).then(o => {
       if (!dl.isConnected) return;

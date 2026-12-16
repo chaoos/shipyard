@@ -515,3 +515,133 @@ class SidebarTest(PageTest):
     expect(gone).to_be_focused()
     pg.keyboard.press("Enter")
     expect(pg.locator("#vhist-dlg h4")).to_contain_text("gone1")
+
+
+# What has no name a screen reader could say: its label, else its text (with a letter or a digit), else its title
+UNNAMED = """() => [...document.querySelectorAll('button, [role=button], [role=tab], a[href]')].filter(e => e.checkVisibility()).filter(e => {
+  const by = e.getAttribute('aria-labelledby'), l = by && document.getElementById(by), t = e.textContent.trim();
+  return !/[A-Za-z0-9]/.test(e.getAttribute('aria-label') || (l && l.textContent) || (/[A-Za-z0-9]/.test(t) && t) || e.title || ''); }).map(e => e.outerHTML.slice(0, 160))"""
+
+
+class NamesTest(PageTest):
+  """Every button, tab and link has a name; each dialog the one of its heading, the focus back on what opened it."""
+
+  @classmethod
+  def prepare(cls, sb):
+    d = sb.add_study("old")
+    rd = sb.tmp / "rd"
+    rd.mkdir()
+    for n in ("stdout", "made.txt"):
+      (rd / n).write_text("hello\n")
+    y = sb.yard()
+    try:
+      cls.run_id = sb.add_run(y, "old", "n=1", run_dir=str(rd))
+    finally:
+      y.db.close()
+    with open(d / "job.sh", "a") as f:  # (outdated)
+      f.write("# changed\n")
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.build(cls)
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def named(self, pg, where):
+    self.assertEqual(pg.evaluate(UNNAMED), [], f"no name: {where}")
+
+  def dialog(self, pg, says):
+    """The dialog open, by its name: that of its heading."""
+    dl = pg.get_by_role("dialog", name=re.compile(says))
+    expect(dl).to_be_visible()
+    self.assertTrue(dl.evaluate("e => e.matches('dialog[open]') && e.getAttribute('aria-labelledby') === e.querySelector('h4').id"))
+    self.named(pg, says)
+    return dl
+
+  def test_every_button_named(self):
+    pg = self.open("", wait="#matrix td.cell")
+    self.named(pg, "Builds")
+    pg.locator('[data-mcompact="1"]').click()
+    self.named(pg, "Builds, compact")
+    for at, strip in (("#demo@local%25default", "#detail [data-tab]"), ("#/runs/old", "#run-view [data-rtab]"),
+                      ("#/runs/old/settings", "#study-form .stabs [data-sftab]"), ("#/config/codes/demo", "#cfg-editor .csteps [data-cstep]"),
+                      ("#/config/codes/demo", "#cfg-editor [data-ctab]"), ("#/config/machines/local", "#cfg-editor .csteps [data-cstep]")):
+      pg = self.open(at, wait=strip)
+      tabs = pg.locator(strip)
+      for i in range(tabs.count()):
+        tabs.nth(i).click()
+        expect(tabs.nth(i)).to_have_attribute("aria-selected", "true")
+        pg.wait_for_timeout(150)  # (what comes after it)
+        self.named(pg, f"{at} {strip} {i}")
+
+  def test_file_tab_closed(self):
+    """A file of the run opened: the ✕ of its tab a button, its file said; Enter: closed, the focus on the tab shown."""
+    pg = self.open(f"#/runs/old/run/{self.run_id}", wait="#run-detail [data-logtab='@files']")
+    pg.locator("#run-detail [data-logtab='@files']").click()
+    pg.locator("#br-table tr[data-bropen='made.txt']").click()
+    x = pg.locator("#run-detail .tabs button.brx[data-brclose]")
+    expect(x).to_have_attribute("aria-label", "Close made.txt")
+    self.named(pg, "a run's file")
+    x.focus()
+    pg.keyboard.press("Enter")
+    expect(x).to_have_count(0)
+    expect(pg.locator('#run-detail [role="tab"][aria-selected="true"]')).to_be_focused()
+
+  def test_clean(self):
+    """Clean's dialog: Escape closes it alone, the focus on its button again."""
+    pg = self.open("#demo@local%25default", wait="#detail [data-do=clean]")
+    b = pg.locator("#detail [data-do=clean]")
+    b.focus()
+    pg.keyboard.press("Enter")
+    self.dialog(pg, "^Clean demo@local")
+    pg.keyboard.press("Escape")
+    expect(pg.locator("dialog")).to_have_count(0)
+    expect(pg.locator("#detail .detail")).to_be_visible()
+    expect(b).to_be_focused()
+
+  def test_opener_drawn_anew(self):
+    """What opened it drawn anew while it is open: the focus on that as it is now. One opened in another, in its place:
+    on what opened the first."""
+    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    page_modules(pg)
+    b = pg.locator(f'#run-view span[data-outdated="{self.run_id}"]').first
+    for inner in (False, True):
+      b.focus()
+      pg.keyboard.press("Enter")
+      dl = self.dialog(pg, f"^Run {self.run_id}: why it is outdated")
+      if inner:
+        dl.locator("[data-oldclose]").focus()
+        pg.evaluate("void shipyard.openDialog('<h4>Another</h4><button>OK</button>', {id: 'old-dlg'})")
+        self.dialog(pg, "^Another")
+        expect(pg.locator("dialog")).to_have_count(1)
+      b.evaluate("e => { e.replaceWith(e.cloneNode(true)); }")
+      pg.keyboard.press("Escape")
+      expect(pg.locator("dialog")).to_have_count(0)
+      expect(b).to_be_focused()
+
+  def test_dialogs_named(self):
+    """The dialogs of a study, of its runs and of the tab Verify, a version's, each by its heading."""
+    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    def closed():
+      pg.keyboard.press("Escape")
+      expect(pg.locator("dialog")).to_have_count(0)
+    for sel, says in (('[data-run="delruns"]', "^Delete runs of old"), ('[data-run="run"]', "^Run old")):
+      b = pg.locator(f"#run-view {sel}").first
+      b.focus()
+      pg.keyboard.press("Enter")
+      self.dialog(pg, says)
+      closed()
+      expect(b).to_be_focused()
+    pg.locator('#run-view [data-run="try"]').click()
+    dl = self.dialog(pg, "^Try old")
+    for box in ("tpt", "ton"):
+      dl.locator(f"[data-{box}]").first.check()
+    dl.locator("[data-tgo]").click()
+    self.dialog(pg, "^Not verified")
+    closed()
+    pg.locator('#run-view [data-rtab="verify"]').click()
+    pg.locator("#run-view [data-vshow]").first.click()
+    self.dialog(pg, "local")

@@ -1,5 +1,6 @@
 // Widgets of every view: the combo box, code editors and views (highlighted), sortable tables
 import {lnOptsHtml, logOpt} from './log.js';
+import {findByKey, focusKey} from './paint.js';
 import {$, esc} from './util.js';
 // A combo box: a text field (any text) with a list of suggestions [[name, group], ...] that opens with ▾, ↓ or
 // typing, filters by what is typed (multi: by the last word, and picking replaces that word), and is picked with
@@ -12,7 +13,7 @@ export let combo = null;  // {id, hi}: the open list
 export function comboHtml(id, val, opts, ph, multi = false, o = {}) {
   comboOpts[id] = {opts, multi, pick: o.pick, none: o.none, paths: o.paths};
   return `<span class="combo${o.full ? ' full' : ''}"><input type="text" id="${id}" ${o.attrs || ''} class="${o.cls || 'mono'}" value="${esc(val)}" placeholder="${esc(ph)}" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false"${o.title ? ` title="${esc(o.title)}"` : ''}${o.width ? ` style="width:${o.width}"` : ''}>`
-    + (n => `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${n} suggestions" ${n ? '' : 'disabled'}>▾</button>`)(typeof opts === 'function' ? 1 : opts.length)
+    + (n => `<button class="combo-btn" data-combo-btn="${id}" tabindex="-1" title="${n} suggestions" aria-label="${n} suggestions" ${n ? '' : 'disabled'}>▾</button>`)(typeof opts === 'function' ? 1 : opts.length)
     + `<div class="combo-pop" data-combo-pop="${id}" hidden></div></span>`;
 }
 function comboWord(id) {  // the text the list filters by
@@ -369,6 +370,31 @@ export function wireEditors() {
     ta.selectionStart = ta.selectionEnd = a + 2;
     ta.dispatchEvent(new Event('input', {bubbles: true}));
   });
+}
+// A modal dialog of this HTML, shown: named by its first h4 (id: the one there of it goes, cls: its class). Closed it is
+// gone (a 'close' of the caller's reads it all the same), the focus back on what opened it; drawn anew meanwhile (a poll),
+// or the browser did not: on that as it is now. One that takes the place of the one it was opened in: on what opened that
+let dlgSeq = 0;
+const dlgFrom = new WeakMap();  // (dialog → {el, key}: what had the focus when it was opened)
+export function openDialog(html, {id = '', cls = 'ask'} = {}) {
+  const old = id && document.getElementById(id), ae = document.activeElement, key = focusKey(ae, document.body);
+  const from = old && old.contains(ae) ? dlgFrom.get(old) : {el: key && ae, key: key && key.sel.includes('[') ? key : null};
+  if (old) old.remove();
+  const dl = document.createElement('dialog');
+  if (id) dl.id = id;
+  dl.className = cls; dl.innerHTML = html;
+  const h = dl.querySelector('h4');
+  if (h) { h.id = `dlg-${++dlgSeq}`; dl.setAttribute('aria-labelledby', h.id); }
+  dlgFrom.set(dl, from);
+  dl.addEventListener('close', () => {
+    dl.remove();
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const to = [from.el, findByKey(document.body, from.key)].find(e => e && e.isConnected && e.checkVisibility());
+    if (to) to.focus({preventScroll: true});
+  });
+  document.body.append(dl);
+  dl.showModal();
+  return dl;
 }
 // Long help: its first sentence (lead), the rest folded (more…); the ones opened stay open (key, in this browser)
 const HELP_KEY = 'shipyard.helpOpen';

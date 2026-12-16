@@ -6,6 +6,7 @@ import {tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ago, api, esc, valText} from '../lib/util.js';
+import {openDialog} from '../lib/widgets.js';
 import {batchShown} from './batches.js';
 import {batchOf, batchText, isShort, ofBatch, repSay} from './facts.js';
 import {loadRun, resultsAnew, runIn} from './study.js';
@@ -31,16 +32,15 @@ function askAssume(d, rows, one = false) {
     const own = [...new Set(runs.flatMap(r => Object.keys(r.values || {})))].filter(n => !names.includes(n));
     // (ticks by what tells the runs apart: the machine, each value of their own)
     const kinds = [['machine', r => tT(r.target)], ...own.map(n => [n, r => valText((r.values || {})[n] ?? '')])].map(([k, f]) => [k, f, [...new Set(runs.map(f))]]).filter(([, , vs]) => vs.length > 1 && vs.length <= SHOWN);
-    const valsOf = n => ((d.axes || {})[n] || []).map(valText), dl = document.createElement('dialog');
-    dl.className = 'ask wide';
-    dl.innerHTML = `<form method="dialog"><h4>${one ? 'Give the run a value' : 'Give runs a value'}</h4>
+    const valsOf = n => ((d.axes || {})[n] || []).map(valText);
+    const dl = openDialog(`<form method="dialog"><h4>${one ? 'Give the run a value' : 'Give runs a value'}</h4>
       <p class="meta">${one ? 'It' : 'They'} ran before the study varied ${names.map(n => `<code>${esc(n)}</code>`).join(', ')}. What did ${one ? 'it' : 'they'} have? ${one ? 'It is' : 'They are'} then ${one ? 'a run of its point' : 'runs of its points'} with that value: current, or outdated if something else changed. ${one ? 'Its' : 'Their'} own values, job script${one ? '' : 's'} and files stay as they ran; it can be changed later.</p>
       <div class="agive">${names.map(n => `<label class="mono" for="av-${esc(n)}">${esc(n)}</label><div><input type="text" id="av-${esc(n)}" data-av="${esc(n)}" class="mono" spellcheck="false" placeholder="${any ? 'as it is' : 'not known'}"><span class="meta">${valsOf(n).slice(0, SHOWN).map(v => `<a href="#" data-aval="${esc(n)}" data-v="${esc(v)}" title="one of the study's values">${esc(v)}</a>`).join(' · ')}${valsOf(n).length > SHOWN ? ' …' : ''}</span>${any ? `<label class="meta" title="take back what was given: not in the study then"><input type="checkbox" data-anone="${esc(n)}"> not known</label>` : ''}</div>`).join('')}</div>
       ${one ? '' : `<div class="row" style="gap:4px 12px">Runs: <span><a href="#" data-atick="all">all (${runs.length})</a> · <a href="#" data-atick="">none</a></span>${kinds.map(([k, f, vs], i) => `<span><span class="meta">${esc(k)}</span> ${vs.map((v, j) => `<a href="#" data-atick="${i},${j}" title="tick these too">${esc(v || '–')} (${runs.filter(r => f(r) === v).length})</a>`).join(' · ')}</span>`).join('')}</div>
       <div class="wrap" style="max-height:44vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th></th><th>run</th><th>machine</th><th>point</th><th>of</th><th>state</th><th>when</th>${any ? '<th>given</th>' : ''}</tr>
       ${runs.map(r => { const x = r.run, b = batchOf(d, x), t = x.finished || x.started || x.submitted || x.queued; return `<tr><td><input type="checkbox" data-arun="${x.id}" aria-label="run ${x.id}"></td><td data-sort="${x.id}"><a href="${esc(formatRoute({view: 'runs', study: d.name, run: x.id}))}" target="_blank" title="its output, files and values (a new tab)">${repSay(r)}</a></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}</td><td title="${esc(b ? b.note || '' : '')}">${batchText(b)}${b && b.note ? ` <span class="meta">“${esc(b.note)}”</span>` : ''}</td><td>${runBadge(x.state)}</td><td data-sort="${t || ''}">${t ? ago(t) : ''}</td>${any ? `<td class="mono">${esc(givenText(r))}</td>` : ''}</tr>`; }).join('')}</table></div>`}
       <p><b data-asum></b> <span class="meta" data-awarn></span></p>
-      <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-ago disabled>Give</button></div></form>`;
+      <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-ago disabled>Give</button></div></form>`, {cls: 'ask wide'});
     const all = sel => [...dl.querySelectorAll(sel)];
     const pick = () => {
       const none = new Set(all('[data-anone]:checked').map(x => x.dataset.anone));
@@ -72,9 +72,7 @@ function askAssume(d, rows, one = false) {
       upd();
     });
     dl.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); const b = dl.querySelector('[data-ago]'); if (ev.target.type === 'text' && !b.disabled) b.click(); } });  // (not a submit: the Cancel button)
-    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? pick() : null); dl.remove(); });
-    document.body.append(dl);
-    dl.showModal();
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? pick() : null); });
     upd();
   });
 }

@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {buildT, buildsT, mT, msgT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {api, esc, fmtH, valText} from '../lib/util.js';
+import {openDialog} from '../lib/widgets.js';
 import {machinesSaid} from './batches.js';
 import {kbText} from './delete.js';
 import {machineBadge} from './chips.js';
@@ -13,15 +14,13 @@ import {runPoints} from './study.js';
 // {points, on, values}
 export function askTry(d) {
   return new Promise(res => {
-    const dl = document.createElement('dialog');
-    dl.className = 'ask wide';
     const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {}), J = v => JSON.stringify(v);
     const oneRun = d.one_run || [], CVG = (d.run_groups || []).length ? ['code', 'variant'] : [];
     const vary = Object.entries(d.axes || {}).filter(([, vs]) => (vs || []).length > 1);  // (the values to choose of)
     const builds = buildsByPoint(d);
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
     const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !oneRun.includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(shownVal(n, p.values[n]))}`).join('  ');
-    dl.innerHTML = `<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
+    const dl = openDialog(`<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
       <p class="meta">One run of each, to check that the study runs and its values come back. They are runs of the study like any other${d.warmup ? ', the first of a point its warm-up' : ''}: <b>Run…</b> adds what is missing.</p>
       ${vary.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
       <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(n)}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
@@ -31,7 +30,7 @@ export function askTry(d) {
       <b>Machines</b>
       <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(tT(t))}</span></label>`).join('')}</div>
       <p><b data-tsum></b> <span class="meta" data-thours></span></p>
-      <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`;
+      <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`, {cls: 'ask wide'});
     const chosen = () => {  // ({name: [values ticked]} of the names not all ticked; null: all)
       const out = {};
       for (const [n, vs] of vary) {
@@ -74,9 +73,7 @@ export function askTry(d) {
       dl.querySelectorAll('[data-tpt]:not(:disabled)').forEach(x => { if (!x.closest('label').hidden) x.checked = !!a.dataset.tall; }); upd();
     });
     dl.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.preventDefault(); });  // (not a submit: the Cancel button)
-    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? pick() : null); dl.remove(); });
-    document.body.append(dl);
-    dl.showModal();
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? pick() : null); });
     upd();
   });
 }
@@ -98,19 +95,13 @@ const commitsPicked = dl => [...dl.querySelectorAll('[data-repin]:checked')].map
 // or null (cancelled)
 export function askBuildCommits(d) {
   return new Promise(res => {
-    const dl = document.createElement('dialog');
-    dl.className = 'ask wide';
-    dl.innerHTML = `<form method="dialog"><h4>Build ${esc(d.title || d.name)}</h4>${commitsHtml(d)}
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary">Build</button></div></form>`;
-    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? commitsPicked(dl) : null); dl.remove(); });
-    document.body.append(dl);
-    dl.showModal();
+    const dl = openDialog(`<form method="dialog"><h4>Build ${esc(d.title || d.name)}</h4>${commitsHtml(d)}
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary">Build</button></div></form>`, {cls: 'ask wide'});
+    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? commitsPicked(dl) : null); });
   });
 }
 export function askRun(d, how, toBuild) {
   return new Promise(res => {
-    const dl = document.createElement('dialog');
-    dl.className = 'ask wide';
     const R = Math.max(1, (d.repeats || 1) - (d.warmup || 0)), targets = [...new Set(d.runs.map(r => r.target))], machines = [...new Set(targets.map(t => t.split('%')[0]))];
     const builds = buildsByPoint(d), slots = new Map(), pts = new Map(), one = d.one_run || [], axes = Object.keys(d.axes || {});
     for (const r of d.runs) {
@@ -124,7 +115,7 @@ export function askRun(d, how, toBuild) {
     const low = x => anew(x) ? 0 : Math.min(...Object.values(x.have));
     const warm = d.warmup || 0, cold = (x, k) => Math.max(0, warm - (anew(x) ? 0 : x.warmed[k] || 0));  // (the warm-up runs a point has not yet)
     const ptOn = runPoints.size ? new Set(runPoints) : new Set(pts.keys()), tOn = new Set(app.runOn ? [app.runOn] : targets);
-    dl.innerHTML = `<form method="dialog"><h4>Run ${esc(d.title || d.name)}</h4>
+    const dl = openDialog(`<form method="dialog"><h4>Run ${esc(d.title || d.name)}</h4>
       <p class="meta">The runs there are stay as they ran: a new one is the next repeat of its point. A cell: the runs of the point that count (under way, or completed and not outdated; warm-up runs not) of the study's ${R}${one.length ? `; a run of several points (${esc(one.join(', '))}): the fewest of its points (hover: each), the runs only of those short of them` : ''}.</p>
       ${machinesSaid(d)}
       <div class="nums"><label><input type="radio" name="rhow" value="fill" ${how === 'fill' ? 'checked' : ''}> up to the study's ${R} run${R > 1 ? 's' : ''}</label>
@@ -136,7 +127,7 @@ export function askRun(d, how, toBuild) {
       ${commitsHtml(d)}
       <b>Shared data</b> <span class="meta">(<code>{shared_dir}</code>: what runs leave there for later runs, e.g. a tune cache)</span>
       <div data-shbox><p class="meta pulse">looking on ${machines.map(m => esc(mT(m))).join(', ')}…</p></div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-rgo>Run</button></div></form>`;
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-rgo>Run</button></div></form>`, {cls: 'ask wide'});
     const pick = () => {
       const P = [...dl.querySelectorAll('[data-rpt]:checked')].map(x => x.dataset.rpt), T = [...dl.querySelectorAll('[data-ron]:checked')].map(x => x.dataset.ron);
       const nv = dl.querySelector('[data-rn]').value.trim(), wv = dl.querySelector('[data-rw]').value.trim();
@@ -199,10 +190,7 @@ export function askRun(d, how, toBuild) {
       const c = pick();
       res(dl.returnValue === 'ok' ? {mode: c.how === 'more' ? 'again' : 'fill', points: c.points.length === pts.size ? [] : c.points, on: c.on.length === targets.length ? null : c.on,
         batch: c.how === 'more' ? {warmup: c.w, runs: c.n} : null, repin: [...repin]} : null);
-      dl.remove();
     });
-    document.body.append(dl);
-    dl.showModal();
     upd();
     look();
   });

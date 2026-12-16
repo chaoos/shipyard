@@ -8,6 +8,7 @@ import {cT, reasonText, tT} from './lib/names.js';
 import {paint} from './lib/paint.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, ROW_TAB, agoT, agoTip, api, asBtn, badge, closeBtn, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
+import {openDialog} from './lib/widgets.js';
 import {canLeave, go, syncRoute, view} from './nav.js';
 import {openOutdated} from './runs/accept.js';
 import {loadRun, runToml} from './runs/study.js';
@@ -230,13 +231,8 @@ export function outdatedItems(items) {
   return items.map(item).join('');
 }
 async function openStale(code, machine, variant) {  // (why a build is stale: each reason, what changed)
-  const old = $('#old-dlg'); if (old) old.remove();
-  const dl = document.createElement('dialog'), name = `${cT(code)}@${tT(machine)}${variant !== 'default' ? ':' + variant : ''}`;
-  dl.id = 'old-dlg'; dl.className = 'ask wide';
-  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(name)}: why it is stale</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
-  document.body.appendChild(dl);
-  dl.addEventListener('close', () => dl.remove());
-  dl.showModal();
+  const name = `${cT(code)}@${tT(machine)}${variant !== 'default' ? ':' + variant : ''}`;
+  const dl = openDialog(`<div class="row"><h4 style="margin:0">${esc(name)}: why it is stale</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`, {id: 'old-dlg', cls: 'ask wide'});
   let d;
   try { d = await api('/api/stale?' + q({code, machine, variant})); } catch (e) { dl.querySelector('.oldbody').innerHTML = `<div class="err-inline">${esc(e.message)}</div>`; return; }
   const body = dl.querySelector('.oldbody');
@@ -271,14 +267,8 @@ function staleHtml(d) {
   return head + d.items.map(item).join('');
 }
 function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's history; or a version a build or run was made from: sel, against now)
-  const old = $('#vhist-dlg'); if (old) old.remove();
-  const dl = document.createElement('dialog');
-  dl.id = 'vhist-dlg'; dl.className = 'ask wide';
-  dl.innerHTML = `<div class="row"><h4 style="margin:0">${esc(label)}</h4><span style="margin-left:auto">${closeBtn('data-hclose', 'Close', '', 'Close (Esc)')}</span></div>
-    <p class="help" data-hhelp></p><div class="vhist"></div>`;
-  document.body.appendChild(dl);
-  dl.addEventListener('close', () => dl.remove());
-  dl.showModal();
+  openDialog(`<div class="row"><h4 style="margin:0">${esc(label)}</h4><span style="margin-left:auto">${closeBtn('data-hclose', 'Close', '', 'Close (Esc)')}</span></div>
+    <p class="help" data-hhelp></p><div class="vhist"></div>`, {id: 'vhist-dlg', cls: 'ask wide'});
   if (sel) vhist = {kind, name: key, sel: +sel, against: against || 'prev', data: null, diff: null};  // (vhistLoad keeps them)
   vhistLoad(kind, key, '#vhist-dlg .vhist');
 }
