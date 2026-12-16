@@ -200,6 +200,13 @@ class SelectPageTest(PageTest):
     pg = self.open(f"#/runs/{NAME}/plot?data=latest", wait="#pl .plotcard")  # (by its URL)
     expect(pg.locator("#data-use")).to_have_value("latest")
 
+  def test_no_paths_of_kept_outputs(self):
+    """The columns of All are those of Current: what the study takes (a file's text too), not where the outputs kept are."""
+    pg = self.open(f"#/runs/{NAME}/results?data=all", wait="#run-view table.runs")
+    expect(pg.locator("#run-view table.runs th", has_text="version")).to_have_count(1)
+    th = pg.locator("#run-view table.runs th").all_inner_texts()
+    self.assertEqual([x for x in th if x.split("\n")[0] in ("t", "f", "stdout", "stderr")], ["t", "f"], th)
+
   def test_data_filtered(self):
     """Conditions: begun with nothing ticked, one with its boxes, gone with the last of them or ✕; in what is shown."""
     pg = self.open(f"#/runs/{NAME}/results?data=all", wait="#run-view a[download]")
