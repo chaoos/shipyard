@@ -129,13 +129,17 @@ export function wireKeys() {
 const openers = new Map();  // (a panel's id → {el: what had the focus when it was opened, sel: a link: it as drawn anew})
 export const openedElsehow = id => openers.delete(id);  // (what it shows now was opened by a route: not from there)
 export const headOf = panel => panel && panel.querySelector('h3, b[tabindex]');
-// A panel opened (by opener: what has the focus): the focus on its heading; show: brought into sight too
-export function focusIn(panel, {opener = document.activeElement, show = false} = {}) {
+// (a link as drawn anew: by its box and its URL; asked before what opens the panel draws it anew)
+export const linkSel = a => {
+  const box = a && a.matches('a[href]') && a.parentElement && a.parentElement.closest('[id]');
+  return box && `#${CSS.escape(box.id)} a[href="${CSS.escape(a.getAttribute('href'))}"]`;
+};
+// A panel opened (by opener: what has the focus; sel: its linkSel): the focus on its heading; show: brought into sight too
+export function focusIn(panel, {opener = document.activeElement, sel = linkSel(opener), show = false} = {}) {
   const h = headOf(panel);
   if (!h) return;
-  const box = opener && opener.matches('a[href]') && opener.parentElement && opener.parentElement.closest('[id]');
   if (opener && opener !== document.body && !panel.contains(opener))
-    openers.set(panel.id, {el: opener, sel: box && `#${CSS.escape(box.id)} a[href="${CSS.escape(opener.getAttribute('href'))}"]`});
+    openers.set(panel.id, {el: opener, sel});
   else openers.delete(panel.id);
   if (!h.hasAttribute('tabindex')) h.tabIndex = -1;
   h.focus({preventScroll: true});

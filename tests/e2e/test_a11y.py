@@ -95,6 +95,13 @@ class OpenersTest(PageTest):
     pg.keyboard.press("Enter")
     self.shown(pg, self.old)
     self.assertEqual(self.at(pg)[0], f"#/build/{self.old}")
+    pg.keyboard.press("Escape")
+    link = pg.locator(f'#recent a[href="#/build/{self.old}"]')
+    expect(link).to_be_focused()
+    link.evaluate("e => { const now = Date.now; Date.now = () => now() + 7200e3; e.click(); }")  # (the rows drawn anew as it opens: another 'ago')
+    expect(pg.locator("#detail h3")).to_be_focused()
+    pg.keyboard.press("Escape")
+    expect(link).to_be_focused()
 
   def test_update_button_named(self):
     """The Update of a cell says of what (a folded group's: test_builds_page.py)."""

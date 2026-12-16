@@ -1,6 +1,6 @@
 // What the Builds page asks the server to do: build, stages, tests, clean, check remotes, update stale
 import {app} from '../app.js';
-import {focusBack, focusIn} from '../lib/keys.js';
+import {focusBack, focusIn, linkSel} from '../lib/keys.js';
 import {cT, tT} from '../lib/names.js';
 import {cellHash} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
@@ -119,10 +119,10 @@ export function wireActions() {
     }
     const cell = t.closest('td.cell, .recent tr[data-id]');
     if (cell) {
-      const lk = cell.querySelector('a.cl');
+      const lk = cell.querySelector('a.cl'), sel = linkSel(lk);
       if (t.closest('a.cl')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (in another tab: the browser's)
       const opened = openCell({code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant}, cell.dataset.id ? +cell.dataset.id : null);
-      focusIn($('#detail'), {opener: lk});  // (in sight once loaded: applyReveal)
+      focusIn($('#detail'), {opener: lk, sel});  // (in sight once loaded: applyReveal)
       return opened;
     }
     const hb = t.closest('.hist [data-b]');
