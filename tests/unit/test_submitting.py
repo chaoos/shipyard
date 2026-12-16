@@ -221,7 +221,8 @@ class EarlierWarmUpTest(SubmitCase):
     (self.slurm / "gate").unlink()
     self.end()
     self.assertEqual(self.state(a, b, *ids), ["completed"] * 6)
-    self.assertEqual([r["started"] for r in self.rows()], sorted(r["started"] for r in self.rows()))
+    for i, warm in zip(ids, (a, a, b, b)):  # (in seconds; those of two tasks at once in either order)
+      self.assertGreaterEqual(self.row(i)["started"], self.row(warm)["started"])
 
   def test_fails(self):
     """It fails while they wait: they are not run, the other point's are."""
