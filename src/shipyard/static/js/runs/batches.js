@@ -8,7 +8,7 @@ import {$, api, esc} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {acceptBtns} from './accept.js';
 import {giveBtn} from './assume.js';
-import {batchLabel, machineBadge} from './chips.js';
+import {batchLabel, machineBadge, machineText} from './chips.js';
 import {batchOf, batchText, isShort, ofBatch} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints} from './study.js';
@@ -34,11 +34,11 @@ export function batchBarHtml(d) {
 export function machinesHtml(d) {
   const ms = Object.entries(d.machines || {});
   if (!d.runs.some(r => r.run) && !(d.gone || []).length) return '';
-  return `<div class="mstates">${ms.map(([t, m]) => (x => m.run ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, run: m.run}))}" title="${esc(m.text + '\nopen that run')}">${x}</a>` : `<span title="${esc(m.text)}">${x}</span>`)(`${esc(tT(t))} ${machineBadge(m)}`)).join('')}</div>`;
+  return `<div class="mstates">${ms.map(([t, m]) => (x => m.run ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, run: m.run}))}" title="${esc(machineText(m) + '\nopen that run')}">${x}</a>` : `<span title="${esc(machineText(m))}">${x}</span>`)(`${esc(tT(t))} ${machineBadge(m)}`)).join('')}</div>`;
 }
 // what the Run dialog says of the machines whose newest runs failed or gave no values (the badges there: of each)
 export const machinesSaid = d => Object.entries(d.machines || {}).filter(([, m]) => ['failed', 'no values'].includes(m.state))
-  .map(([t, m]) => `<div class="meta">${esc(tT(t))} ${machineBadge(m)} ${esc(m.text)}</div>`).join('');
+  .map(([t, m]) => `<div class="meta">${esc(tT(t))} ${machineBadge(m)} ${esc(machineText(m))}</div>`).join('');
 async function setBatch(name, id, change, opts = {}) {
   try { await api(`/api/study/${encodeURIComponent(name)}/batches`, {id, ...change}, opts); if ('counts' in change && app.runSel === name) resultsAnew(); }
   catch (e) { toastError(e); return false; }

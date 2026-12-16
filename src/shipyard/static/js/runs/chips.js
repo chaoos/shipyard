@@ -1,5 +1,5 @@
 // A study's counts as chips, read the same in the list of studies and its header (no DOM: the node harness tests it)
-import {reasonText, tT} from '../lib/names.js';
+import {buildMsgT, msgT, reasonText, tT} from '../lib/names.js';
 import {cls, esc, fmtWhen} from '../lib/util.js';
 import {RUN_FAILED, countEntries, runStateLabel} from './facts.js';
 // a study with all the data it asks for (the server's study_done): marked so in the list and its header
@@ -25,11 +25,12 @@ export function countChips(counts, {title = '', small = false, done = false} = {
 export function buildMark(rel, all, building, chosen) {
   const bad = all.filter(b => b.state === 'error' || b.error);
   return building ? `<span class="badge s-running" title="Builds are under way (tab Builds)">building ${building}</span>`
-    : bad.length ? `<span class="badge s-failed" title="${esc(bad.map(b => `${tT(b.target)}: ${b.error || (b.reasons || []).map(reasonText).join(', ') || 'config error'}`).join('\n'))}">${bad.length} with a config error</span>`
+    : bad.length ? `<span class="badge s-failed" title="${esc(bad.map(b => `${tT(b.target)}: ${(b.error && buildMsgT(b.error)) || (b.reasons || []).map(reasonText).join(', ') || 'config error'}`).join('\n'))}">${bad.length} with a config error</span>`
     : rel.length ? `<span class="badge s-up-to-date" title="${chosen ? 'The chosen builds are built' : 'Everything the runs need is built'}">✓ built</span>` : '';
 }
 // A Try or Run in a line: #12 · Try · P=2 · Beverin mi300 · 1 run ✓ · 15 Dec 14:02 · “its note” · does not count
 export const batchLabel = b => [`#${b.id}`, b.kind === 'try' ? 'Try' : 'Run', b.what, fmtWhen(b.created), b.note ? `“${b.note}”` : '', b.counts ? '' : 'does not count'].filter(Boolean).join(' · ');
 // how the study went on a machine (d.machines: the server's machine_states), by the newest run of each of its points there
 const MACHINE_STATE = {ok: ['done', '✓ ok'], outdated: ['outdated', 'outdated'], failed: ['failed', 'failed'], 'no values': ['failed', 'no values'], 'under way': ['running', 'under way'], none: ['new', 'not run']};
-export const machineBadge = m => (([c, l]) => `<span class="badge ${cls(c)}${c === 'new' ? ' hollow' : ''}" title="${esc(m.text)}">${esc(l)}</span>`)(MACHINE_STATE[m.state] || ['new', m.state]);
+export const machineText = m => buildMsgT(msgT(m.text));  // (what is said of it, by titles)
+export const machineBadge = m => (([c, l]) => `<span class="badge ${cls(c)}${c === 'new' ? ' hollow' : ''}" title="${esc(machineText(m))}">${esc(l)}</span>`)(MACHINE_STATE[m.state] || ['new', m.state]);

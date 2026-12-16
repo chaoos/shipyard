@@ -11,7 +11,7 @@ import {formDirty, updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, versionRef} from '../history.js';
 import {tabsHtml} from '../lib/keys.js';
 import {capsOf, captureHead, captureView, logFollow, logPlaces, logView, logsTo} from '../lib/log.js';
-import {buildT, cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
+import {buildMsgT, buildT, cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
@@ -387,7 +387,7 @@ function runLogHtml(d) {
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
     ${x.run_dir ? `<div class="meta pathline">${pathCopy(x.run_dir, 'the run\'s directory on the machine', 70)}${r.instance ? ` <span class="mono" title="the build it ran with: ${esc(instT(r.instance))}">${esc(instT(r.instance))}</span>` : ''}</div>` : ''}
     ${never ? '' : runSourceHtml(r, L.source, L)}
-    ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(msgT(x.error))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
+    ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(buildMsgT(msgT(x.error)))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
     ${!never && RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
     ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : L.error ? `<div class="banner err">${esc(L.error)}</div>` : app.runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
 }

@@ -172,6 +172,25 @@ class StatesTest(Case):
     self.assertEqual([(r["run"] and r["run"]["id"], r["have"]) for r in p["runs"]], [(a, {"n=1": 1, "n=2": 0}), (None, {"n=1": 1, "n=2": 0}), (None, {"n=1": 1, "n=2": 0})])
     self.assertEqual([(x["id"], x["kind"], x["counts"]) for x in p["batches"]], [(b, "try", True)])
 
+  def test_what_one_waits_for(self):
+    """A run waiting for its build: the one under way; done, it goes in next; failed, it says so (the run fails next), not
+    that the one built before it is done."""
+    self.study()
+    self.run_(state="waiting", run_env=None)
+    build = lambda state: self.y.x("INSERT INTO builds (code, machine, variant, state, finished, install_sh) VALUES ('demo', ?, 'default', ?, 1, 'x')", (T, state))[0]
+    waits = lambda: [(w["id"], w["state"]) for r in self.y.study_plan(self.name)["runs"] if r["run"] for w in r["run"]["waits"]]
+    try:
+      self.assertEqual(waits(), [(None, "none")])
+      done = build("done")
+      self.assertEqual(waits(), [(done, "done")])
+      new = build("queued")
+      self.assertEqual(waits(), [(new, "queued")])
+      self.y.x("UPDATE builds SET state='failed' WHERE id=?", (new,))
+      self.assertEqual(waits(), [(new, "failed")])
+      self.assertEqual([w[1] for _ in [build("done")] for w in waits()], ["done"])
+    finally:
+      self.y.x("DELETE FROM builds")
+
   def test_a_point_by_its_name_now(self):
     """A run with the name its point had before a value was added: the plan gives the study's, by which Cancel finds it."""
     self.study()

@@ -7,7 +7,7 @@ import re
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from ..common import ACTIVE, log
+from ..common import ACTIVE, BAD, log
 from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..render import recipe_text
@@ -402,8 +402,8 @@ class Planning:
 
   def run_waits(self, row, code, memo: dict) -> list[dict]:
     """The builds a run waiting for them waits for: [{code, variant, id, state (queued, starting, running; done:
-    built, the run goes in next; none: not requested yet, it will be), progress, after (the builds it waits for in
-    turn: of the codes it needs)}]. memo: {(code, target, variant): that} of the runs before."""
+    built, the run goes in next; none: not requested yet, it will be; failed, cancelled …: the run fails next),
+    progress, after (the builds it waits for in turn: of the codes it needs)}]. memo: {(code, target, variant): that} of the runs before."""
     out = []
     for k in cells_of(code, row["target"], row["variant"]):
       if k not in memo:
@@ -412,8 +412,9 @@ class Planning:
           w = {"id": b["id"], "state": b["state"], "progress": self.progress_of(b) if b["state"] == "running" else None,
                "after": [x for x in json.loads(b["after"] or "[]") if (self.one("SELECT state FROM builds WHERE id=?", (x,)) or {}).get("state") in ACTIVE]}
         else:
-          o = self.output(*k)
-          w = {"id": o["id"] if o else None, "state": "done" if o else "none"}
+          o, last = self.output(*k), self.last(*k, kind=None)
+          bad = last and last["state"] in BAD and (not o or last["id"] > o["id"])  # (as advance_studies)
+          w = {"id": last["id"], "state": last["state"]} if bad else {"id": o["id"] if o else None, "state": "done" if o else "none"}
         memo[k] = {"code": k[0], "variant": k[2], **w}
       out.append(memo[k])
     return out

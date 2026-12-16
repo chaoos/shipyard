@@ -830,6 +830,24 @@ class RunsTwoTargetsTest(PageTest):
           expect(pg.locator("#run-on")).to_have_count(0 if tab in ("builds", "runs") else 1)
           self.assertEqual(at(), first)
 
+  def test_why_it_failed_by_title(self):
+    """A run whose build failed: why, with the machine by its title as around it, in its cell, its view and the machine's badge."""
+    self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})
+
+    def plan(route):
+      d = route.fetch().json()
+      for r in d["runs"]:
+        if r["run"]:
+          r["run"].update(state="failed", error=f"build 7 of demo@{TARGET}:default failed: exit code 1", run_dir=None, job=None)
+      d["machines"][TARGET].update(state="failed", text=f"n=1: build 7 of demo@{TARGET}:default failed: exit code 1 (Try #1)")
+      route.fulfill(json=d)
+    pg = self.open("#/runs/rp3", wait="#run-view td.rc", setup=lambda p: p.route(re.compile(r"/api/study/rp3(\?|$)"), plan))
+    bad = pg.locator("#run-view td.rc .bad").first
+    expect(bad).to_have_text("build 7 of demo@Box%default:default failed: exit code 1")
+    expect(pg.locator("#run-view .mstates .badge").first).to_have_attribute("title", "n=1: build 7 of demo@Box%default:default failed: exit code 1 (Try #1)")
+    pg.locator("#run-view td.rc .badge.s-failed").first.click()
+    expect(pg.locator("#run-detail .banner.err")).to_have_text("build 7 of demo@Box%default:default failed: exit code 1")
+
   def test_scope_of_a_batch_on_one_machine(self):
     """A Try of one machine shown: its table has no select, the header does; all runs again: the table's."""
     self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})

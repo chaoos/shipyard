@@ -4,7 +4,7 @@ import {app} from '../app.js';
 import {progText} from '../builds/detail.js';
 import {errHtml} from '../form/fields.js';
 import {oldBadge} from '../history.js';
-import {buildsT, cT, instT, msgT, shownVal, tT} from '../lib/names.js';
+import {buildMsgT, buildsT, cT, instT, msgT, shownVal, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
@@ -127,7 +127,7 @@ function infoHtml(r) {
     : x.state === 'submitting' ? submitStep(x)
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours >= 0.005 ? ` · ${fmtH(x.node_hours)} nh` : '')
-    : msgT(x.error) || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
+    : buildMsgT(msgT(x.error)) || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
   return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : ['completed', 'running'].includes(x.state) ? 'why inl' : 'why'}" title="${esc(info)}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
 }
 // the values a run gave, and those that could not be taken
