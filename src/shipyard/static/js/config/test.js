@@ -14,7 +14,7 @@ const ofShown = ({sel}) => { const s = app.cfgSel; return !!s && (sel === s || (
 // the Test button: 'as edited' while not saved; a new machine's once it has a title (on the TOML tab, its id is there)
 export function cfgTestMark() {
   const b = $('#cfg-editor .ehead [data-cfg="test"]');
-  if (!b) return;
+  if (!b || !app.cfgSel) return;  // (left, e.g. deleted: its editor drawn until the list is in)
   const {name} = app.cfgSel, t = $('#cfg-editor .editor [data-f="title"]');
   b.hidden = !name && app.cfgTab === 'form' && !(t && t.value.trim());
   b.title = TEST_TIP + (!name || cfgChanged() ? ', as edited (not saved)' : '');
