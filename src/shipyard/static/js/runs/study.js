@@ -18,6 +18,7 @@ import {$, MEANWHILE, agoT, api, badge, conflictHtml, esc, fmtWhen, ico, same} f
 import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
+import {loadDataTab, loadResults} from './data.js';
 import {RUN_FAILED, pointOf} from './facts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
@@ -120,12 +121,14 @@ export async function loadRun(now) {
   if (app.runSel && listed && (app.runTab === 'settings' || (app.runData && app.runData.error)) && !isFailed(app.runData) && app.runFormFor !== app.runSel) await loadStudyForm();
   if (app.runSel && listed && app.runTab === 'verify' && !isFailed(app.runData)) await loadVerify(false);  // (built since, the job script changed: outdated)
   if (moved()) return;
+  if (app.runSel && listed && app.runTab === 'results' && !isFailed(app.runData)) await loadResults();  // (of the runs chosen: Data)
+  if (moved()) return;
   if (app.runPick && app.runTab === 'runs') await loadRunLog();
   if (app.runPick && app.runTab === 'runs' && app.runBr && app.runBr.run === app.runPick) await brRefresh();
   if (moved()) return;
   // a refresh redraws the study only when something changed (or runs are running: their times), and never
   // its form or while one is in a text field, a list or the editor
-  const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
+  const ae = document.activeElement, key = JSON.stringify([runList, app.runData, app.runLog, app.runVerify, app.runRes, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
   renderRunList({poll: !now});  // (now: asked for, not a poll's)
@@ -138,6 +141,7 @@ export async function loadRun(now) {
   // (asked for, or an action's end: the form as it is, maybe being filled in; one loaded again with a field of it in
   // focus, nothing typed: drawn now, typed into the one before it would be lost)
   if (!now || !renderRunAround()) renderRunInnerKeep({poll: !now && !(reload && typing)});
+  if (now && (app.runTab === 'process' || app.runTab === 'plot')) loadDataTab();  // (another choice of the runs, by its URL)
 }
 // (sent: {form} or {raw}, just saved: what is typed since stays, not saved)
 export async function loadStudyForm(sent = {}) {

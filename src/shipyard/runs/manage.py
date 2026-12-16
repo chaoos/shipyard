@@ -6,13 +6,18 @@ import shlex
 import time
 from collections import defaultdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..common import ACTIVE, log
+from ..hub import NotFound
 from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..studies import ENV_FILE, uenv_start
 from .helpers import UNDER_WAY, dir_kb, on_target
 from .states import fetchable, run_order
+
+if TYPE_CHECKING:
+  from ..studies import Study
 
 
 class Managing:
@@ -57,13 +62,15 @@ class Managing:
       out.append(e)
     return {"machines": out}
 
-  def runs_kept(self, name, delete=None) -> dict:
+  def runs_kept(self, name, delete=None, there=True, data=None, ids=None) -> dict:
     """The study's runs that are not under way, with what each takes: {runs: [{id, target, slug, rep (its place; None: it
     does not count), state, warm, outdated: why it is not as it would run now, accepted: (run_states), npoints, kb: its files copied back,
     remote_kb: its directory on the machine, fetchable: it misses files that Fetch could copy back}], machines: [{machine, error}]}. delete: [run ids]: those deleted first, each as reset_run (its
     directory on the machine, its files copied back, its row in the results and its state; the shared directory
     stays), one command per machine, the results written anew once; deleted: how many. A machine not reached keeps
-    their directories (said)."""
+    their directories (said); there false: they all do, and no machine is asked. A Try or Run none of whose runs is left
+    goes with the last of them. data: which of the runs this selection (runs/select.py) takes: chosen [ids].
+    ids: only these runs listed."""
     s = self.study(name)
     q = shlex.quote
     errors = {}
@@ -73,13 +80,13 @@ class Managing:
       return sorted(rs, key=lambda r: (r["target"], r["slug"], run_order(r)))
     n = 0
     if delete:
-      ids = {int(x) for x in delete}
-      rows = [r for r in rows_of() if r["id"] in ids]
-      if len(rows) < len(ids):
-        raise ValueError(f"{len(ids) - len(rows)} of the runs: not runs of {name}, or under way (cancel them first)")
+      gone = {int(x) for x in delete}
+      rows = [r for r in rows_of() if r["id"] in gone]
+      if len(rows) < len(gone):
+        raise ValueError(f"{len(gone) - len(rows)} of the runs: not runs of {name}, or under way (cancel them first)")
       self.settled(rows)
-      for t in dict.fromkeys(r["target"] for r in rows):
-        dirs = [d for r in rows if r["target"] == t and (d := self.own_dir(r, ids))]
+      for t in dict.fromkeys(r["target"] for r in rows if there):
+        dirs = [d for r in rows if r["target"] == t and (d := self.own_dir(r, gone))]
         if not dirs:
           continue
         try:
@@ -99,16 +106,17 @@ class Managing:
         self.x(f"DELETE FROM runs WHERE id IN ({','.join('?' * len(rows))}) AND state NOT IN ({','.join('?' * len(UNDER_WAY))})",
                (*[r["id"] for r in rows], *UNDER_WAY))
         self.x("DELETE FROM accepted WHERE run NOT IN (SELECT id FROM runs)")
+        self.batches_gone(s, [r["batch"] for r in rows])
       n = len(rows)
       try:
         self.write_results(s)
       except Exception as e:
         log.warning(f"study {s.name}: results not rewritten: {e}")
-      log.info(f"study {name}: {n} run(s) deleted" + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
+      log.info(f"study {name}: {n} run(s) deleted" + ("" if there else ", their directories on the machines kept") + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
       self.changed()
-    rows, states = rows_of(), self.run_states(s)
-    there = {}
-    for t in dict.fromkeys(r["target"] for r in rows):
+    rows, states = [r for r in rows_of() if ids is None or r["id"] in ids], self.run_states(s)
+    sizes = {}
+    for t in dict.fromkeys(r["target"] for r in rows if there):
       dirs = [r["run_dir"] for r in rows if r["target"] == t and r["run_dir"] and not r["dir_gone"]]
       try:
         m = self.machine(t)
@@ -117,13 +125,22 @@ class Managing:
           for line in text.splitlines():
             kb, _, d = line.partition("\t")
             if kb.strip().isdigit():
-              there[(t, d)] = int(kb)
+              sizes[(t, d)] = int(kb)
       except Exception as e:
         errors.setdefault(base_of(t), str(e))
     out = [{"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": states[r["id"]]["rep"], "state": r["state"], "warm": states[r["id"]]["warm"],
             "outdated": states[r["id"]]["why"], "accepted": states[r["id"]]["accepted"], "fetchable": fetchable(states[r["id"]]["missing"]), "npoints": len(json.loads(r["points"])) if r["points"] else None,
-            "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": None if r["dir_gone"] else there.get((r["target"], r["run_dir"]))} for r in rows]
-    return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()]}
+            "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": None if r["dir_gone"] else sizes.get((r["target"], r["run_dir"]))} for r in rows]
+    try:
+      chosen = {"chosen": sorted(self.chosen_runs(s, self.selection(s, data)["sel"]))} if data else {}
+    except (ValueError, NotFound):  # (it does not read, or is saved no more: none of them)
+      chosen = {"chosen": []}
+    return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()], **chosen}
+
+  def batches_gone(self, s: Study, bids) -> None:
+    """Of these Tries and Runs, whose runs were deleted: those that have none left, gone."""
+    for b in {b for b in bids if b is not None}:
+      self.x("DELETE FROM batches WHERE id=? AND study=? AND NOT EXISTS (SELECT 1 FROM runs WHERE batch=?)", (b, s.name, b))
 
   def settled(self, rows) -> None:
     """Raises ValueError: of these runs one was cancelled while it went in, and its job is still looked for."""
@@ -215,6 +232,7 @@ class Managing:
     self.remove_local(self.local_run_dir(s, r))
     self.x("DELETE FROM runs WHERE id=? AND state NOT IN (" + ",".join("?" * len(UNDER_WAY)) + ")", (r["id"], *UNDER_WAY))
     self.x("DELETE FROM accepted WHERE run NOT IN (SELECT id FROM runs)")
+    self.batches_gone(s, [r["batch"]])
     try:
       self.write_results(s)
     except Exception as e:

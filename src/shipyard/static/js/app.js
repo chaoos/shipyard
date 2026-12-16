@@ -45,9 +45,8 @@ export const app = {
   runOlderFor: null,  // (the run opened last whose row was shown among them)
   runPtLast: null,  // (the point whose box was clicked last: a shift-click chooses the boxes from it)
   runReps: null,  // (as ticked, not saved yet; null: as saved)
-  // The real runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
-  // study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
-  runOld: false,
+  dataOf: {},  // (which runs Results, Post-process and Plot take, by study: a selection's text or the name of a saved one; none: the current ones. runs/data.js)
+  runRes: null,  // (the results of that choice, other than the current ones: {name, data, out, failed}; runs/data.js loadResults)
   runResTarget: '',  // (the results table: the runs of this target only; '' all)
   runHistOpen: null,  // (a study whose Settings → History opens when its form is loaded)
   runPost: null,  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, timer, seq, error}

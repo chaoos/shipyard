@@ -226,7 +226,7 @@ class Selecting:
   def selection_results(self, name, data=None) -> dict:
     """The results of a selection: {data: it as text, name, said (selection), rows (results_of, the values taken anew), warm:
     how many of them are warm-up runs, csv, summary (the repeats combined; None: the study does not), files: {its place
-    in the results folder: the file here}}. Nothing is written. Kept while neither the study nor its runs change."""
+    in the results folder: the file here}, downloads: which of results.csv, summary.csv and results.zip there are}. Nothing is written. Kept while neither the study nor its runs change."""
     s = self.study(name)
     got = self.selection(s, data)
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
@@ -244,7 +244,8 @@ class Selecting:
           files[path] = f
       out = self.results_of(s, got["sel"], put, anew=True)
       hit = (sig, time.time(), {"rows": out, "warm": sum(bool(r["warm"]) for r in out), "csv": results_csv(s, out),
-                                "summary": summary_csv(s, out, s.combine) if s.combine else None, "files": files})
+                                "summary": summary_csv(s, out, s.combine) if s.combine else None, "files": files,
+                                "downloads": ["results.csv", *(["summary.csv"] if s.combine else []), *(["results.zip"] if files else [])]})
       for k in [*memo][:max(0, len(memo) - 7)]:  # (the last few)
         memo.pop(k, None)
       memo[(s.name, got["data"])] = hit

@@ -125,6 +125,34 @@ class BatchesTest(Case):
     self.assertEqual([r["id"] for r in self.y.q("SELECT id FROM runs WHERE study=?", (self.name,))], [c])
     self.assertEqual(self.y.q("SELECT id FROM batches WHERE id=?", (b,)), [])
 
+  def test_deleted_without_their_directories(self):
+    """Only here, unless asked for (there): no machine is called; a Try or Run goes with the last of its runs."""
+    self.study("repeats = 3")
+    b, n = self.batch(), self.batch()
+    x, z, other = self.run_(batch=b), self.run_(queued=2, batch=b), self.run_(queued=3, batch=n)
+    here = self.local(x, **{"o.txt": "x"})
+    self.y.x("UPDATE runs SET run_dir='/nowhere/r' || id WHERE study=?", (self.name,))
+    with mock.patch.object(type(self.y.machine("local")), "sh", side_effect=AssertionError("called")):
+      out = self.y.runs_kept(self.name, [x], there=False)
+      self.assertEqual((out["deleted"], out["machines"], [r["id"] for r in out["runs"]]), (1, [], [z, other]))
+      self.assertFalse(here.exists())
+      self.assertEqual([r["id"] for r in self.y.q("SELECT id FROM batches WHERE study=?", (self.name,))], [b, n])
+      self.y.runs_kept(self.name, [z], there=False)
+    self.assertEqual([r["id"] for r in self.y.q("SELECT id FROM batches WHERE study=?", (self.name,))], [n])
+    self.y.x("UPDATE runs SET run_dir=NULL WHERE id=?", (other,))
+    self.y.reset_run(other)
+    self.assertEqual(self.y.q("SELECT id FROM batches WHERE study=?", (self.name,)), [])
+
+  def test_listed_of_some(self):
+    """Of these runs only; which of the study's a selection takes: chosen."""
+    self.study("repeats = 3")
+    b = self.batch()
+    x, z = self.run_(batch=b), self.run_(queued=2, batch=self.batch())
+    out = self.y.runs_kept(self.name, ids=[z], data=f"batches:{b}")
+    self.assertEqual(([r["id"] for r in out["runs"]], out["chosen"]), ([z], [x]))
+    self.assertEqual(self.y.runs_kept(self.name, data="not saved")["chosen"], [])
+    self.assertNotIn("chosen", self.y.runs_kept(self.name))
+
 
 class MachineStatesTest(Case):
   def state(self):

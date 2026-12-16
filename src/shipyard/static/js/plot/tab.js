@@ -1,12 +1,12 @@
 // The Plot tab: its plots' cards and figures, the data loaded for them, editing them
 import {app} from '../app.js';
-import {oldHtml} from '../history.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, badge, closeBtn, esc, itemsHtml} from '../lib/util.js';
-import {oldRunCount, runsN} from '../runs/facts.js';
+import {dataNow, paintDataBar} from '../runs/data.js';
+import {runsN} from '../runs/facts.js';
 import {dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotOwn, plotRuns, plotShown} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown} from './data.js';
 import {plotDownload} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
 // --- the tab ---
@@ -39,8 +39,8 @@ export function plotTabHtml() {
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
     <span class="meta">${dirty ? 'not saved yet: saving writes the plots into study.toml' : app.runPlot.plots.length ? 'as saved' : ''}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-    ${oldHtml(oldRunCount((o && o.runs) || []))}${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
-    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: the completed runs in the results${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
+    ${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
+    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: ${plotCurrent() ? 'the completed runs in the results' : 'the runs chosen (Data above)'}${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
   if (!o) return head + `<p class="meta${app.runPlot.busy ? ' pulse' : ''}" style="padding:8px">${app.runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
   app.runPlot.cache = [];
@@ -68,7 +68,7 @@ function plotCardHtml(p, i) {
       <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
   if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
   const runs = plotRuns(p), o = app.runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
-  const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version: to fix too)
+  const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version, batch: to fix too)
   const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l ?? v)}</option>`;
   const sel = (k, cur, opts, title, w) => `<select data-pk="${k}" style="width:auto${w ? ';max-width:' + w : ''}" title="${esc(title || '')}">${opts.map(o2 => Array.isArray(o2) ? opt(o2[0], cur, o2[1]) : opt(o2, cur)).join('')}${opts.some(o2 => String(Array.isArray(o2) ? o2[0] : o2) === String(cur ?? '')) ? '' : opt(cur, cur, `${cur} (not in the runs)`)}</select>`;
   const chk = (k, l, title, def = false) => `<label title="${esc(title)}"><input type="checkbox" data-pk="${k}" ${(p[k] ?? def) ? 'checked' : ''}> ${l}</label>`;
@@ -100,7 +100,7 @@ function plotCardHtml(p, i) {
   const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
-    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td><button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots, no repeat of its point (as unticking it in Post-process)">Leave out</button></td></tr>`).join('')}</table></div>` : '';
+    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td>${plotCurrent(p) ? `<button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots, no repeat of its point (as unticking it in Post-process)">Leave out</button>` : ''}</td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
     ${head}${plotDataHtml(p)}
     <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${plotScaleCtl(p, 'x', d.cat)}
@@ -159,12 +159,16 @@ function updatePlotHead() {
 export async function loadPlotData() {
   if (!app.runPost || !app.runPost.form || !app.runPlot || app.runPlot.name !== app.runSel) return;
   const seq = app.runPlot.seq = (app.runPlot.seq || 0) + 1;
+  const data = dataNow();  // (the runs chosen for all; plots may have data of their own)
+  if (data !== app.runPlot.data) app.runPlot.pick = null;
+  app.runPlot.data = data;
+  if (app.runPlot.out && data !== 'current' && !plotChosen()) { app.runPlot.out = null; app.runPlot.cache = []; }
   app.runPlot.busy = true; if (!app.runPlot.out) rerenderPlot();
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, outdated: true, sets: [...new Set(app.runPlot.plots.map(p => p.data).filter(Boolean))]}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, outdated: true, sets: [...new Set([...app.runPlot.plots.map(p => p.data), data === 'current' ? '' : data].filter(Boolean))]}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
-  app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot();
+  app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot(); paintDataBar();
 }
 // The changes not saved gone (Revert, or leaving them, asked): the plots and the repeats shown as saved
 function discardPlot() {

@@ -44,11 +44,13 @@ export const acceptedOf = x => (x && x.run && x.run.accepted) || (x && x.accepte
 export const runsN = n => `${n} run${n === 1 ? '' : 's'}`;
 // why a run does not count whatever its own tick: its Try or Run is not to count (a trial of before); null
 export const asideOf = x => (x && x.run && x.run.aside) || (x && x.aside) || null;
-// (what keeps it out of the results unless ticked: not as it would run now, or that)
+// (what keeps it out of the current results: not as it would run now, or that)
 export const outWhy = x => [...outdatedOf(x), ...(asideOf(x) ? [asideOf(x)] : [])];
 // The runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
-// study no longer has): kept, but Results, Post-process and Plot leave them out unless ticked (runOld, not saved)
+// study no longer has): kept, but not of the current ones Results, Post-process and Plot take unless others are chosen (runs/data.js)
 export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outWhy(r), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
+// a run that ended and is not to count, by itself or as its Try or Run
+export const setAside = r => !!r.run && (!!r.run.off || !!asideOf(r)) && !['waiting', 'submitting', 'pending', 'running'].includes(r.run.state);
 // how many runs are not as they would run now (why: outWhy, or oldWhy), each once: of the rows of /process (a row
 // per point: id) or of the plan (pointsOf's too: run.id)
 export const oldRunCount = (rows, why = outWhy) => new Set(rows.filter(r => why(r).length).map(r => r.id ?? (r.run && r.run.id))).size;

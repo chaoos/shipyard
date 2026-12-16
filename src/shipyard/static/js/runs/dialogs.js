@@ -1,15 +1,13 @@
-// The dialogs of a study's runs: Try, Run, deleting runs, the builds' commits
+// The dialogs of a study's runs: Try, Run, the builds' commits
 import {app} from '../app.js';
-import {oldBadge} from '../history.js';
 import {buildT, mT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {api, esc, fmtBytes, fmtH, valText} from '../lib/util.js';
-import {accBadge} from './accept.js';
+import {api, esc, fmtH, valText} from '../lib/util.js';
 import {machinesSaid} from './batches.js';
+import {kbText} from './delete.js';
 import {machineBadge} from './chips.js';
-import {RUN_FAILED, isOutdated, outdatedOf, pointOf, repSay} from './facts.js';
-import {runPoints, warmBadge} from './study.js';
-import {runBadge} from './view.js';
+import {pointOf} from './facts.js';
+import {runPoints} from './study.js';
 // --- Try and Run: the dialogs --------------------------------------------------------------------------------------
 // Try: one run of each of the points on each of the machines, asked each time (nothing chosen beforehand): null, or
 // {points, on, values}
@@ -81,55 +79,6 @@ export function askTry(d) {
     upd();
   });
 }
-// Delete runs…: the runs that are not under way, with what each takes (here: its files copied back;
-// there: its directory on the machine), looked up first; ticked by kind (outdated, failed, warm-up) or one by one;
-// then asked. The ids to delete, or null
-export function askDeleteRuns(d) {
-  return new Promise(res => {
-    const dl = document.createElement('dialog');
-    dl.className = 'ask wide';
-    dl.innerHTML = `<form method="dialog"><h4>Delete runs of ${esc(d.title || d.name)}</h4><div data-dlist><p class="meta pulse">looking here and on the machines…</p></div>
-      <div class="banner warn" data-dmiss style="margin:8px 0 0" hidden></div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-dsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-ddel disabled>Delete</button></div></form>`;
-    let runs = [];
-    const chosen = () => [...dl.querySelectorAll('[data-did]:checked')].map(x => +x.dataset.did);
-    const upd = () => {
-      const ids = new Set(chosen()), sel = runs.filter(r => ids.has(r.id)), b = dl.querySelector('[data-ddel]');
-      b.disabled = !sel.length; b.textContent = `Delete ${sel.length || ''}`.trim();
-      const kb = sel.reduce((a, r) => a + (r.kb || 0), 0), rk = sel.reduce((a, r) => a + (r.remote_kb || 0), 0);
-      dl.querySelector('[data-dsum]').textContent = sel.length ? `${sel.length} run${sel.length > 1 ? 's' : ''}: ${kbText(kb) || '0'} here, ${kbText(rk) || '0'} on the machines` : 'tick the runs to delete';
-      const n = sel.filter(r => r.fetchable).length, w = dl.querySelector('[data-dmiss]');
-      w.hidden = !n; w.textContent = n ? `${n} of them still miss${n > 1 ? '' : 'es'} files that Fetch could copy back: gone with their directories then` : '';
-    };
-    const KINDS = [['outdated', 'outdated', isOutdated], ['failed', 'failed', r => RUN_FAILED.includes(r.state)], ['warm', 'warm-up', r => r.warm], ['all', 'all', () => true]];
-    dl.addEventListener('change', upd);
-    dl.addEventListener('click', ev => {
-      const k = ev.target.closest('[data-dkind]');
-      if (!k) return;
-      ev.preventDefault();
-      const f = (KINDS.find(x => x[0] === k.dataset.dkind) || [, , () => false])[2];
-      dl.querySelectorAll('[data-did]').forEach(x => { x.checked = !!f(runs.find(r => r.id === +x.dataset.did)); });
-      upd();
-    });
-    dl.addEventListener('close', () => { res(dl.returnValue === 'ok' ? chosen() : null); dl.remove(); });
-    document.body.append(dl);
-    dl.showModal();
-    api(`/api/study/${encodeURIComponent(d.name)}/runs`, {}).then(o => {
-      const box = dl.querySelector('[data-dlist]');
-      if (!box) return;
-      runs = o.runs;
-      const tot = (f, k) => kbText(runs.filter(f).reduce((a, r) => a + (r[k] || 0), 0)) || '0';
-      box.innerHTML = `<p class="meta">The runs kept (not under way): ${runs.length}, ${tot(() => true, 'kb')} here (their files copied back), ${tot(() => true, 'remote_kb')} on the machines (their directories). Each ticked one goes, and it cannot be undone: its directory on the machine, its files copied back, its row in the results and its state; the shared directory stays. A point then short of its runs: <b>Run…</b> runs it anew.</p>
-        ${(o.machines || []).map(m => `<div class="banner warn" style="margin:4px 0">${esc(tT(m.machine))}: ${esc(m.error)}</div>`).join('')}
-        <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => (n => `<a href="#" data-dkind="${k}">${l} (${n})</a>`)(runs.filter(f).length)).join(' · ')} · <a href="#" data-dkind="none">none</a></div>
-        <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>run</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
-        ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${isOutdated(r) ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep ?? ''}">${repSay(r)}${r.warm ? warmBadge(r) : ''}</td>
-          <td>${runBadge(r.state)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : r.accepted ? ' ' + accBadge(r.id, r.accepted) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
-      upd();
-    }).catch(e => { const box = dl.querySelector('[data-dlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
-  });
-}
-const kbText = k => k == null ? '' : fmtBytes(k * 1024);
 // Run…: the points (of a run of several: each run) and machines, each with how many runs it has that count (current:
 // under way, or completed and not outdated; warm-up runs not), and how many go in: up to the study's repeats and its
 // warm-up (fill: those short of them), or N more of each after W warm-up runs; and the shared data ({shared_dir}) still on them, which can be deleted here first. {mode: fill or
@@ -141,7 +90,7 @@ function commitsHtml(d) {
   const ms = movedPins(d);
   return ms.length ? `<b>Commits</b> <span class="meta">(pinned: the study's builds use these; the clones have moved on since)</span>
     <div class="picklist">${ms.map(([k, p]) => `<label><input type="checkbox" data-repin="${esc(p.key)}"><span>use the clone's newer commit for <code>${esc((d.codes || []).length > 1 ? buildT(k) : k)}</code>: <span class="mono">${esc(p.sha.slice(0, 12))}</span> (pinned) → <span class="mono">${esc(p.now.slice(0, 12))}</span>${p.subject ? ` <span class="meta">“${esc(p.subject)}”</span>` : ''}</span></label>`).join('')}</div>
-    <p class="meta" style="margin-top:-6px">Ticked: pinned anew, its builds of the newer commit; the runs there are of the older one are then outdated (kept: Results, Plot by <code>commit</code>, when ticked).</p>` : '';
+    <p class="meta" style="margin-top:-6px">Ticked: pinned anew, its builds of the newer commit; the runs there are of the older one are then outdated (kept: Data in Results and Plot still has them, e.g. by <code>commit</code>).</p>` : '';
 }
 const commitsPicked = dl => [...dl.querySelectorAll('[data-repin]:checked')].map(x => x.dataset.repin);
 // Build (a study whose clones moved on since its commits were pinned): which to build of the newer commit. [keys],

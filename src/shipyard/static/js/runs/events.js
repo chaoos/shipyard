@@ -12,15 +12,18 @@ import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
 import {mT, tT} from '../lib/names.js';
 import {isTextEntry} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api} from '../lib/util.js';
+import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
 import {go, syncRoute, view} from '../nav.js';
 import {plotDirty} from '../plot/data.js';
 import {leavePlot, loadPlotData, rerenderPlot} from '../plot/tab.js';
-import {askBuildCommits, askDeleteRuns, askRun, askTry, movedPins} from './dialogs.js';
-import {repSay} from './facts.js';
-import {leavePost, loadPost, loadPostPreview, postDirty, scheduleOutMatches, schedulePostPreview} from './post.js';
-import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runMeta, runPoints, studyTitle} from './study.js';
+import {batchShown} from './batches.js';
+import {loadDataTab} from './data.js';
+import {deletable, deleteRuns} from './delete.js';
+import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
+import {ofBatch, repSay} from './facts.js';
+import {leavePost, loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
+import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -62,6 +65,7 @@ export async function showRunTab(tab) {
   if (tab === 'runs' && app.runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
   renderRun();
+  if (tab === 'process' || tab === 'results') await loadDataTab();  // (the runs chosen meanwhile, in another tab)
   return true;
 }
 // The run detail closed (✕, Escape): the focus back on its cell
@@ -126,11 +130,6 @@ export function wireRunView() {
   $('#run-view').addEventListener('change', ev => {
     const t = ev.target;
     if (t.matches('[data-resfilter]')) { app.runResTarget = t.value; return renderRun(); }
-    if (t.matches('[data-runold]')) {  // (the outdated runs too, or not)
-      app.runOld = t.checked;
-      if (app.runTab === 'process') return loadPostPreview();
-      return app.runTab === 'plot' ? rerenderPlot() : renderRun();
-    }
     if (t.matches('[data-reps]')) {  // (warm-up and/or repeat runs: at least one)
       app.runReps = {...repsNow(), [t.dataset.reps]: t.checked};
       if (!app.runReps.warm && !app.runReps.rep) app.runReps[t.dataset.reps === 'warm' ? 'rep' : 'warm'] = true;
@@ -451,17 +450,10 @@ export function wireRunView() {
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
-    if (act === 'reset1') {
-      if (!one || !confirm(`Delete the run ${name1}? It cannot be undone. Deleted: its directory on ${mT(one.target.split('%')[0])} (${one.run.run_dir || 'none'}), its files copied back, its row in the results and its state (log, values). The shared directory stays.${one.run.fetchable ? ` It still misses files that Fetch could copy back: ${one.run.missing.map(m => m.what).join(', ')}.` : ''}`)) return;
-      runBusy.add(act); renderRun();
-      try {
-        const r = await api(`/api/run/${one.run.id}/reset`, {});
-        toast(r.error ? `Deleted, but ${r.error}` : `${tT(one.target)} · ${one.slug}: deleted`, r.error ? 10000 : 3000);
-        app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute();
-        resultsAnew();
-      } catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
+    if (act === 'reset1') return one && deleteRuns(act, [one], {what: `the run ${esc(name1)}`}, runBusy);
+    if (act === 'delbatch') {  // (the Try or Run shown: its runs, of the points and the machine chosen)
+      const d = app.runData, b = batchShown(d), of = ofBatch(d, b), all = !runPoints.size && !app.runOn;
+      return b && deleteRuns(act, [...of.runs.filter(runIn), ...(all ? of.gone : [])], {b}, runBusy);
     }
     if (act === 'try') {
       const x = await askTry(app.runData);
@@ -474,19 +466,7 @@ export function wireRunView() {
       finally { runBusy.delete(act); await loadRun(true); }
       return;
     }
-    if (act === 'delruns') {
-      const ids = await askDeleteRuns(app.runData);
-      if (!ids || !ids.length || !confirm(`Delete ${ids.length} run${ids.length > 1 ? 's' : ''} of ${studyTitle()}? It cannot be undone.`)) return;
-      runBusy.add(act); renderRun();
-      try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/runs`, {delete: ids}), bad = (r.machines || []).filter(m => m.error);
-        toast(`${r.deleted} run${r.deleted !== 1 ? 's' : ''} deleted${bad.length ? `; ${bad.map(m => `${tT(m.machine)}: ${m.error}`).join('; ')}` : ''}`, bad.length ? 10000 : 3000);
-        if (ids.includes(app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; syncRoute(); }
-        resultsAnew();
-      } catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
+    if (act === 'delruns') return deleteRuns(act, deletable(app.runData), {}, runBusy);
     if (act === 'again1' && !(await verifyGate([one.target]))) return;
     const repin = act === 'build' && app.runData && movedPins(app.runData).length ? await askBuildCommits(app.runData) : [];
     if (!repin) return;

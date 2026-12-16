@@ -112,20 +112,25 @@ class FetchPageTest(PageTest):
     expect(pg.locator("#run-detail .badge.pulse")).to_have_count(0)
 
   def test_d_deleting_says_so(self):
-    """Delete of a run, and Delete runs…: how many of those ticked miss files that Fetch could copy back."""
+    """Delete… of a run, and of the study: how many of those ticked miss files that Fetch could copy back."""
     one, two, _ = self.ran("fd")
-    pg, said = self.page(f"/run/{one}"), []
-    pg.on("dialog", lambda d: (said.append(d.message), d.dismiss()))
+    pg = self.page(f"/run/{one}")
+    dl = pg.locator("dialog.ask")
+    miss = dl.locator("[data-dmiss]")
     pg.locator('#run-detail [data-run="reset1"]').click()
-    self.assertRegex(said[0], r"It still misses files that Fetch could copy back: o, log\.$")
+    expect(miss).to_have_text("It still misses files that Fetch could copy back: once deleted, Fetch no longer can")
+    dl.locator("[data-dthere]").check()
+    expect(miss).to_have_text("It still misses files that Fetch could copy back: gone with its directory then")
+    dl.locator('button[value="no"]').click()
+    expect(dl).to_have_count(0)
     self.sb.post(f"/api/study/{self.name}/fetch", {"runs": [two]})
     self.sb.wait_for(lambda: not any(r["run"] and r["run"]["fetching"] for r in self.sb.get(f"/api/study/{self.name}")["runs"]), 30, msg="fetched")
     pg.locator('#run-view [data-run="delruns"]').click()
-    dl = pg.locator("dialog.ask")
-    miss = dl.locator("[data-dmiss]")
     expect(dl.locator("[data-did]")).to_have_count(3)
     expect(miss).to_be_hidden()
     dl.locator('[data-dkind="all"]').click()
+    expect(miss).to_have_text("2 of them still miss files that Fetch could copy back: once deleted, Fetch no longer can")
+    dl.locator("[data-dthere]").check()
     expect(miss).to_have_text("2 of them still miss files that Fetch could copy back: gone with their directories then")
     dl.locator('button[value="no"]').click()
 

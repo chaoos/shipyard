@@ -27,7 +27,6 @@ export function wireOutdatedBadges() {
 export const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
   ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 export const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
-export const oldHtml = n => n ? `<label class="meta" title="the runs not as they would run now (the study, their build or their job script changed since; a point the study no longer has), or of a Try or Run that is not to count: left out of results.csv and, unless ticked, of Results, Post-process and Plot"><input type="checkbox" data-runold ${app.runOld ? 'checked' : ''}> ${n} outdated run${n > 1 ? 's' : ''}</label>` : '';
 // --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
 // vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now), diff, err}
 let vhist = null;
@@ -213,7 +212,7 @@ export function outdatedItems(items) {
     } else if (e.kind === 'unknown') {
       h = '<p class="meta">Its fingerprint (of its job script, run environment and sbatch options) was not recorded when it was submitted: whether it would run the same now is not known. Run it again to have one that is.</p>';
     } else if (e.kind === 'gone') {
-      h = '<p class="meta">Its point, machine or run group is not one of the study\'s now: it stays as it ran (Delete runs… removes it).</p>';
+      h = '<p class="meta">Its point, machine or run group is not one of the study\'s now: it stays as it ran (Delete… removes it).</p>';
     }
     return `<div class="olditem"><div class="oldwhy">${esc(e.why)}</div>${h}</div>`;
   };

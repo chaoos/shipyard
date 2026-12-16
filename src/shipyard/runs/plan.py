@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import json
+import time
 import re
 from collections import defaultdict
 from typing import TYPE_CHECKING
@@ -387,6 +388,7 @@ class Planning:
   def run_shown(self, row, e) -> dict:
     """A run as the page has it: run_brief, and what it is now (run_states)."""
     return {**self.run_brief(self.row_now(row, e)), "warm": e["warm"], "counts": e["counts"], "aside": e["aside"], "off": all(x["off"] for x in e["points"].values()), "current": e["current"], "missing": e["missing"],
+            "day": time.strftime("%Y-%m-%d", time.localtime(at)) if (at := row["queued"] or row["submitted"] or row["finished"]) else None,  # (as at in the results)
             "fetched": self.fetched_said(row), "fetchable": fetchable(e["missing"]),
             "outdated": e["why"] if not e["gone"] else [], "accepted": e["accepted"], "subs_gone": e["subs_gone"],
             **({"lacks": e["lacks"]} if e["lacks"] else {})}

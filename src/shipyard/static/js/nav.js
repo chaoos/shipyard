@@ -10,7 +10,7 @@ import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
 import {isFailed} from './lib/load.js';
 import {reveal} from './lib/reveal.js';
-import {formatRoute, parseRoute} from './lib/route.js';
+import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, api, esc, ico, q, tildePath} from './lib/util.js';
 import {refresh, state} from './live.js';
@@ -87,7 +87,7 @@ function currentRoute() {
   if (view === 'run') {
     const st = app.runSel;
     return {view: 'runs', study: st, isNew: !st && app.runNew, tab: app.runTab, step: app.runTab === 'settings' ? app.runFormTab : null,
-            run: st && app.runTab === 'runs' ? app.runPick : null, batch: st && app.runTab === 'runs' ? app.runBatch : null};
+            run: st && app.runTab === 'runs' ? app.runPick : null, batch: st && app.runTab === 'runs' ? app.runBatch : null, data: st && DATA_TABS.includes(app.runTab) ? app.dataOf[st] : null};
   }
   if (view === 'config') {
     const s = app.cfgSel;
@@ -157,7 +157,7 @@ function applyBuilds(r) {
 }
 function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
-    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runOld = false; app.runPick = null; app.runBatch = null; app.batchNote = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runBatch = null; app.batchNote = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;
@@ -201,6 +201,7 @@ function applyRoute(r, {load = true} = {}) {
     if (r.study) {
       app.runTab = r.run !== null ? 'runs' : r.tab;
       if (app.runTab === 'runs') app.runBatch = r.batch;
+      if (DATA_TABS.includes(app.runTab)) { if (r.data) app.dataOf[r.study] = r.data; else delete app.dataOf[r.study]; }
       if (r.tab === 'settings') app.runFormTab = r.step || 'where';
       if (r.run !== app.runPick) { app.runPick = r.run; app.runLog = null; app.runLogTab = null; app.runReveal = r.run !== null; }
     }

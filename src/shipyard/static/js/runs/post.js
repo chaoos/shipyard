@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {codeSelHtml, formCodes} from '../form/fields.js';
 import {elsewhere} from '../form/preview.js';
 import {matchHtml, matchOf, readStudyForm} from '../form/read.js';
-import {oldBadge, oldHtml} from '../history.js';
+import {oldBadge} from '../history.js';
 import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
@@ -13,6 +13,7 @@ import {comboHtml} from '../lib/widgets.js';
 import {unitOpts} from '../plot/svg.js';
 import {loadPlotData} from '../plot/tab.js';
 import {accBadge} from './accept.js';
+import {dataNow, isCurrent, leftOutText, paintDataBar} from './data.js';
 import {asideOf, isOutdated, outdatedOf, repText} from './facts.js';
 import {loadRun, repsArg, repsHtml, repsText, warmBadge} from './study.js';
 import {renderRunInnerKeep, targetFilter} from './view.js';
@@ -458,7 +459,7 @@ function ppLiveHtml() {
     <select id="pp-run" style="width:auto;max-width:70%">${(app.runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(tT(r.target))} · ${esc(r.slug)}${r.rep === 1 ? '' : r.rep ? ' · r' + r.rep : ' · #' + r.id} (${esc(r.state)})</option>`).join('')}</select>
     ${ppFileSelect(app.runPost.file, 'id="pp-file" style="width:auto"', 'the file shown')}
     ${fs && fs.files && fs.files.length > 1 ? `<select id="pp-rel" class="mono" style="width:auto;max-width:40%" title="${fs.files.length} files match ${esc(fs.pattern)}: the one shown (✓: read by the values of this file)">${fs.files.map(x => `<option value="${esc(x)}" ${x === fs.rel ? 'selected' : ''}>${esc(x)}${(fs.used || []).includes(x) ? ' ✓' : ''}</option>`).join('')}</select><span class="meta">${fs.files.length} files match <code>${esc(fs.pattern)}</code></span>` : ''}</div>`;
-  const sel = r => ppSelected(f, r.name), isIn = r => sel(r) && !r.off && !asideOf(r);
+  const cur = isCurrent(), sel = r => ppSelected(f, r.name), counted = r => !r.off && !asideOf(r), isIn = r => sel(r) && (cur ? counted(r) : r.in !== false);  // (others chosen, Data: those; the tick stays whether it counts)
   const inRuns = runs.filter(isIn), unticked = runs.filter(r => r.off).length;
   const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.k] !== undefined || (r.derived || {})[v.k] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (app.runPost.file || 'stdout')).map(v => {
@@ -478,12 +479,12 @@ function ppLiveHtml() {
   const sameAll = (r, k) => { const g = r.run_slug && inGrp[grp(r)]; return !!g && g.length > 1 && g.every(x => x.metrics[k] !== undefined && JSON.stringify(x.metrics[k]) === JSON.stringify(r.metrics[k])); };
   const sameWhy = (r, n) => { const x = (o.same_file || []).find(y => y.name === n && (!y.code || y.code === (r.values || {}).code)); return x ? `it ${x.why}` : 'do they read the same file?'; };
   const cell = (r, n, k, v, kind) => v !== undefined && !kind && sameAll(r, k) ? `<td class="num mono same" title="${esc(`the same in all ${inGrp[grp(r)].length} points of run ${r.id}: ${sameWhy(r, n)}`)}">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))} ⚠</td>` : v === undefined ? `<td class="num nf" title="${esc((r.problems || []).filter(p => p.startsWith(n + ':')).join('\n') || 'not found')}">—</td>` : `<td class="num mono">${esc(typeof v === 'number' ? String(+v.toPrecision(8)) : Array.isArray(v) ? JSON.stringify(v) : String(v))}</td>`;
-  const allIn = runs.every(r => !sel(r) || asideOf(r) || isIn(r));
-  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''} · <b>${inRuns.length} in the results</b>${unticked ? ` · ${unticked} unticked <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
-    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th><input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="all the runs shown in the results, or none"></th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r), off = asideOf(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${ppRowKey(r)}" ${isIn(r) ? 'checked' : ''} ${s && !off ? '' : 'disabled'} title="${s && off ? esc(off) : s ? 'it counts: a repeat of its point, in the results (untick: not to count, at once; Run… then submits another)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${off ? ` <span class="badge gone" title="${esc(off)}">does not count</span>` : ''}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : r.accepted ? ' ' + accBadge(r.id, r.accepted) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+  const allIn = runs.every(r => !sel(r) || asideOf(r) || counted(r));
+  const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${cur ? '' : ' of those chosen'} · <b>${inRuns.length} ${cur ? 'in the results' : 'taken'}</b>${unticked ? ` · ${unticked} ${cur ? 'unticked' : 'that do not count'} <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
+    <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th><input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="${cur ? 'all the runs shown in the results, or none' : 'all the runs shown count, or none'}"></th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
+    ${runs.map(r => { const s = sel(r), off = asideOf(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${ppRowKey(r)}" ${s && counted(r) ? 'checked' : ''} ${s && !off ? '' : 'disabled'} title="${s && off ? esc(off) : s ? 'it counts: a repeat of its point, in the results (untick: not to count, at once; Run… then submits another)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${off ? ` <span class="badge gone" title="${esc(off)}">does not count</span>` : ''}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : r.accepted ? ' ' + accBadge(r.id, r.accepted) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   // (no runs shown: none finished yet, or outdated ones (or warm-up ones) left out: the boxes, to show them)
-  const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${o.outdated && !app.runOld ? 'current ' : ''}finished runs${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${o.outdated ? ' ' + oldHtml(o.outdated) : ''}${o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
+  const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${cur ? o.outdated ? 'current ' : '' : 'such '}finished runs${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${cur && o.outdated ? `: ${leftOutText(o.outdated)}` : cur ? '' : ' (Data above)'}${!cur || o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
   const sum = o.summary && o.summary.length > 1 ? `<div class="subhead">summary.csv <span class="help">the repeats combined (${esc(f.combine)})</span></div><div class="wrap" style="max-height:30vh;overflow:auto"><table class="runs">${o.summary.map((row, i) => `<tr>${row.map(c => i ? `<td class="mono">${esc(c)}</td>` : `<th>${esc(c)}</th>`).join('')}</tr>`).join('')}</table></div>` : '';
   return errNow + (runs.length ? pick : '') + none + fileView + table + (probs.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(probs, esc, 8)}</div>` : '') + sum;
@@ -513,7 +514,7 @@ export async function dontCount(runs, off) {
   if (app.runTab === 'plot') { app.runPost.out = null; loadPlotData(); } else schedulePostPreview(0);
   return loadRun(true);
 }
-export function schedulePostPreview(ms = 350) { clearTimeout(app.runPost.timer); app.runPost.pending = true; app.runPost.timer = setTimeout(loadPostPreview, ms); }
+function schedulePostPreview(ms = 350) { clearTimeout(app.runPost.timer); app.runPost.pending = true; app.runPost.timer = setTimeout(loadPostPreview, ms); }
 export async function loadPostPreview() {
   if (!app.runPost || !app.runPost.form || app.runPost.name !== app.runSel) return;
   clearTimeout(app.runPost.timer);
@@ -521,17 +522,18 @@ export async function loadPostPreview() {
   if (ppCode() !== app.runPost.sentCode && app.runPost.run) app.runPost.run = String(app.runPost.run).split('.')[0];  // (a value of another code: its point of the run)
   app.runPost.sentCode = ppCode();
   app.runPost.busy = true;
+  const data = app.runPost.data = dataNow();
   const heads = [...new Set(app.runPost.form.extract.filter(e => e.how === 'csv').map(e => e.file || 'stdout'))];  // (their columns: for ▾)
   const post = {...ppPost(app.runPost.form), combine: app.runPost.form.combine, only: app.runPost.form.only || ''};
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post, run: app.runPost.run || null, file: app.runPost.file, code: ppCode(), rel: app.runPost.rel || null, heads, target: app.runPost.target || null, reps: repsArg(), outdated: app.runOld}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post, run: app.runPost.run || null, file: app.runPost.file, code: ppCode(), rel: app.runPost.rel || null, heads, target: app.runPost.target || null, reps: repsArg(), data}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== app.runPost.seq) return;  // (a newer one is under way)
   app.runPost.busy = false; app.runPost.pending = false;
   if (out.error && app.runPost.out && !app.runPost.out.error) app.runPost.err = out.error;  // (the last good result stays, faint)
   else { app.runPost.err = null; app.runPost.out = out; }
   if (out.runs) app.runPost.realRuns = out.runs.map(r => ({id: r.id, sub: r.sub, target: r.target, slug: r.slug, rep: r.rep, state: r.state}));
-  updatePostLive();
+  updatePostLive(); paintDataBar();
 }
 // The file view follows the value being written: to its match (the one used, else the first) when that is out of
 // sight, and otherwise stays where it is (also while the pattern matches nothing, half written).

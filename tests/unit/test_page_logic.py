@@ -1,5 +1,5 @@
 """The page's pure logic, its modules imported in node (tests/jsrun.py): machines and codes by title (lib/names.js), the
-Builds filter (lib/filter.js), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
+Builds filter (lib/filter.js), a selection of runs as text (lib/selection.js, as the server), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
 form (form/spots.js), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js)."""
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from tests import support  # noqa: F401  (src on the path)
 from tests.jsrun import need_node, run_js
 
-from shipyard.studies import Study, calc_names, patch_names, ph_names
+from shipyard.studies import Study, calc_names, is_spec, parse_selection, patch_names, ph_names, selection_text
 
 
 class NamesTest(unittest.TestCase):
@@ -154,6 +154,39 @@ class FilterTest(unittest.TestCase):
         self.assertFalse(self.ok(q, c))
 
 
+class SelectionTest(unittest.TestCase):
+  """A selection of runs as text (lib/selection.js): read and written as the server does (studies/selection.py)."""
+
+  def setUp(self):
+    need_node(self)
+
+  def js(self, f, *args):
+    return run_js("lib/selection.js", f"{json.dumps(args)}.map(x => {{ try {{ return ({f})(x); }} catch (e) {{ return 'wrong'; }} }})")
+
+  def test_as_the_server(self):
+    texts = ["", "current", " LATEST ", "all", "batches:12,14", "batches: #14, 12,12", "Batches : 3", "versions:7,3-5", "versions:v5-v3, 9", "versions:1-2,1-2",
+             "all where state=completed machine=beverin|daint", 'latest where current="files missing" n=1 n=2 n=1', 'all where note="a \\"b\\" | c\\\\" x=',
+             "all where a=b|", 'batches:3 where a=""', "versions:1 WHERE constructor=1", "all where x=a=b",
+             "nope", "latest night", "all where", "batches:", "batches:x", "versions:3-", "all where x", 'all where x="a', "all where 1x=2", "currently"]
+
+    def py(t):
+      try:
+        return parse_selection(t)
+      except ValueError:
+        return "wrong"
+    got = self.js("m.parseSel", *texts)
+    for t, x in zip(texts, got):
+      with self.subTest(t):
+        self.assertEqual(x, py(t))
+    self.assertEqual(self.js("m.isSpec", *texts), [is_spec(t) for t in texts])
+    sels = [x for x in got if x != "wrong"]
+    self.assertEqual(self.js("m.selText", *sels), [selection_text(x) for x in sels])
+    self.assertEqual(self.js("x => m.parseSel(m.selText(x))", *sels), sels)
+
+  def test_ranges(self):
+    self.assertEqual(self.js("m.rangesOf", [5, 3, 4, 9, 3], [], [2]), [[[3, 5], [9, 9]], [], [[2, 2]]])
+
+
 class RouteTest(unittest.TestCase):
   """The page's routes (lib/route.js): a hash read into a route and written back, the same."""
 
@@ -164,7 +197,7 @@ class RouteTest(unittest.TestCase):
     return run_js("lib/route.js", f"m.parseRoute({h!r})")
 
   def test_imports_without_a_dom(self):
-    self.assertEqual(run_js("lib/route.js", "Object.keys(m).sort()"), ["cellHash", "formatRoute", "parseRoute", "specSplits"])
+    self.assertEqual(run_js("lib/route.js", "Object.keys(m).sort()"), ["DATA_TABS", "cellHash", "formatRoute", "parseRoute", "specSplits"])
 
   def test_round_trips(self):
     """Each hash as written is the one its route writes, and its route read again is the same route."""
@@ -172,6 +205,8 @@ class RouteTest(unittest.TestCase):
               "#/runs/demo/run/7", "#/config/codes/demo/where", "#/config/machines/_new",
               "#/runs/+new", "#", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
               "#/runs/demo/verify", "#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12",
+              "#/runs/demo/results?data=batches:12,14", "#/runs/demo/plot?data=latest%20where%20state%3Dcompleted%20n%3D%221%202%22",
+              "#/runs/demo/process?data=before%20the%20fix",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history"):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
@@ -179,12 +214,14 @@ class RouteTest(unittest.TestCase):
 
   def test_routes(self):
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None, "batch": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None, "batch": None, "data": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
     self.assertEqual([(r["tab"], r["run"], r["batch"]) for r in map(self.parse, ("#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12"))],
                      [("runs", None, 12), ("runs", 7, 12)])
+    self.assertEqual([self.parse(h)["data"] for h in ("#/runs/demo/results?data=versions:3-5", "#/runs/demo/plot?data=", "#/runs/demo?data=all", "#/runs/demo/verify?data=all")],
+                     ["versions:3-5", None, None, None])  # (of the tabs with the Data selector)
     self.assertEqual(self.parse("#/config/machines/_new"), {"view": "config", "kind": "machines", "name": None, "isNew": True, "tab": "form",
                                                             "step": None})
     # (an older link code@machine:variant: each reading, the first as its cell)
@@ -196,7 +233,7 @@ class RouteTest(unittest.TestCase):
     """What is so anyway is not written; a value not of the route's left out; a segment more: its base."""
     for h, want in (("#/runs/demo/settings/where", "#/runs/demo/settings"), ("#/config/codes/demo/code", "#/config/codes/demo"),
                     ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#"), ("#?tab=env&q=x", "#?q=x"), ("#/runs/demo/runs", "#/runs/demo"),
-                    ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/config/machines/local/where", "#/config/machines/local"),
+                    ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/runs/demo/plot?data=current", "#/runs/demo/plot"), ("#/runs/demo/verify?data=all", "#/runs/demo/verify"), ("#/config/machines/local/where", "#/config/machines/local"),
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
                     # (links of before one pool of runs: the study)
                     ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7"),
@@ -341,6 +378,11 @@ class CountChipsTest(unittest.TestCase):
 
   def test_gone(self):
     self.assertIn("1 no longer in the study", self.chips("{gone: 1}"))
+
+  def test_set_aside(self):
+    """Ended and not to count, by itself or as its Try or Run: what the number above leaves out of those no longer in the study."""
+    runs = [{"state": "completed", "off": True}, {"state": "failed", "aside": "Try #3 is not to count"}, {"state": "running", "off": True}, {"state": "completed", "off": False, "aside": None}]
+    self.assertEqual(run_js("runs/facts.js", f"{json.dumps(runs)}.map(x => m.setAside({{run: x}}))"), [True, True, False, False])
 
   def test_small(self):
     self.assertIn('class="chips counts small"', self.chips("{new: 1}, {small: true}"))

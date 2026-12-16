@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {cT, tT} from '../lib/names.js';
 import {esc} from '../lib/util.js';
-import {oldRunCount, outWhy} from '../runs/facts.js';
+import {isCurrent, leftOutText} from '../runs/data.js';
+import {batchText, oldRunCount, outWhy} from '../runs/facts.js';
 import {ppPost, ppSelected, splitNames, unitsText} from '../runs/post.js';
 import {JOB_WIDE, RUN_ENDED, repsDirty, repsOk, repsText} from '../runs/study.js';
 import {plotLabelY, unitOf, withUnit} from './svg.js';
@@ -104,26 +105,35 @@ export function plotField(r, k) {
     const v = src[k];  // (a number as text, as a computed value is: a number; 4x4, main: as they are)
     return typeof v === 'string' && /^\s*-?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v) ? +v : v;
   }
-  return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep ?? r.ran_rep, commit: r.commit ?? undefined, version: r.version ? `v${r.version}` : undefined}[k];
+  return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep ?? r.ran_rep, commit: r.commit ?? undefined, version: r.version ? `v${r.version}` : NO_VERSION, batch: r.batch ? `#${r.batch}` : undefined}[k];
 }
 // what the runs are of beside their values, as a value to plot by (x, series, plot series, fixed): the machine, the
-// commit of the build, the study's version (its settings then: History); those that differ between the runs
-const RUN_FIELDS = ['machine', 'commit', 'version'];
-// a value as shown (lines, ticks, titles): a machine or code by its title; the line's key and the CSV keep the id
-export const plotShown = (k, v) => k === 'machine' ? tT(v) : k === 'code' && typeof v === 'string' ? cT(v) : v;
+// commit of the build, the study's version (its settings then: History), the Try or Run; those that differ between the runs
+const NO_VERSION = 'v?';  // (a run of before its study's versions were kept: not left out of a series of them)
+const RUN_FIELDS = ['machine', 'commit', 'version', 'batch'];
+// a value as shown (lines, ticks, titles): a machine or code by its title, a version with its name, a batch as Try #12;
+// the line's key and the CSV keep the id
+export const plotShown = (k, v) => k === 'machine' ? tT(v) : k === 'code' && typeof v === 'string' ? cT(v) : k === 'version' ? versionShown(v) : k === 'batch' ? batchShownAs(v) : v;
+const runsOfStudy = () => app.runData && app.runPlot && app.runData.name === app.runPlot.name ? app.runData : {};  // (its names of them)
+const versionShown = v => v === NO_VERSION ? 'no version' : (n => n ? `${v} “${n}”` : v)(((runsOfStudy().versions || {}).names || {})[String(v).slice(1)]);
+const batchShownAs = v => batchText((runsOfStudy().batches || []).find(b => `#${b.id}` === v)) || v;
 const shownVars = vars => Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, plotShown(k, v)]));
 export const plotRunFields = runs => RUN_FIELDS.filter(k => new Set(runs.map(r => String(plotField(r, k)))).size > 1);
 // a plot's own data as the server read it (/process: sets): {data, name, said, runs: {id: [its points]}}; null: it has none
 export const plotOwn = p => (p && p.data && ((app.runPlot.out || {}).sets || {})[p.data]) || null;
+// the same of the runs chosen for all the plots (runs/data.js); null: the current ones
+export const plotChosen = () => (app.runPlot && app.runPlot.data && app.runPlot.data !== 'current' && ((app.runPlot.out || {}).sets || {})[app.runPlot.data]) || null;
+// whether a plot draws the current runs: of no data of its own, none chosen
+export const plotCurrent = p => !(p && p.data) && isCurrent();
 // The runs plotted: ended (completed, or failed with the values it has: a point without a number is not drawn), in the
 // results (Post-process → Runs, as edited), of the repeats chosen (runReps). Of a plot p with data of its own (a selection,
-// or the name of a saved one): those it takes.
+// or the name of a saved one), or with others chosen than the current ones: those it takes.
 export function plotRuns(p) {
   const o = app.runPlot && app.runPlot.out;
   if (!o || !o.runs || !app.runPost || !app.runPost.form) return [];
-  const own = plotOwn(p);
+  const own = plotOwn(p) || plotChosen();
   if (own) return o.runs.filter(r => (own.runs[r.id] || []).includes(r.slug) && repsOk(r, o.warmup) && ppSelected(app.runPost.form, r.name));
-  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && (app.runOld || !outWhy(r).length) && !r.off && ppSelected(app.runPost.form, r.name));
+  return o.runs.filter(r => RUN_ENDED.includes(r.state) && repsOk(r, o.warmup) && !outWhy(r).length && !r.off && ppSelected(app.runPost.form, r.name));
 }
 export function plotFields(runs) {  // ({values: of the points, numbers: what can be plotted})
   const vals = new Set(), nums = new Set();
@@ -156,9 +166,9 @@ export function plotData(p) {
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
-  if (!all.length) {  // (none: those there outdated, unless ticked; or none ended yet)
-    const n = app.runOld || plotOwn(p) ? 0 : oldRunCount((app.runPlot.out || {}).runs || []);
-    out.none = plotOwn(p) ? `None of its runs (data) ended${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}, or none is in the results (Post-process → Runs).` : n ? `No current runs: the ${n} there ${n > 1 ? 'are' : 'is'} outdated (tick “${n} outdated run${n > 1 ? 's' : ''}” to plot them).`
+  if (!all.length) {  // (none: those there outdated; or none ended yet)
+    const own = plotOwn(p), n = own || plotChosen() ? 0 : oldRunCount((app.runPlot.out || {}).runs || []);
+    out.none = own || plotChosen() ? `None of ${own ? 'its runs (data)' : 'the runs chosen (Data above)'} ended${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}, or none is in the results (Post-process → Runs).` : n ? `No current runs: ${leftOutText(n)}.`
       : `No ended runs in the results yet${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`;
     return out;
   }
@@ -179,7 +189,7 @@ export function plotData(p) {
       groups.get(k).rs.push({r, y: yv});
     }
     let pts = [...groups.values()].sort((a, b) => plotCmp(a.x, b.x)).map(g => {
-      for (const a of axes) if (a !== p.x && a !== ser && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
+      for (const a of axes) if (a !== 'batch' && a !== p.x && a !== ser && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
       return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state}))};
     });
     const name = v => [p.y.length > 1 ? y : '', ser ? (ser === 'machine' ? v : `${ser}=${v}`) : ''].filter(Boolean).join(' · ') || y, label = name(sk);
@@ -229,7 +239,7 @@ export function plotData(p) {
 // the same in all); a line's label also its series value and {y}; {nruns} the number of runs (in a line's label: of the line). Other braces stay as they are.
 function plotVars(runs, all) {
   const names = [...new Set([...plotFields(all).values, ...((app.runPlot.out || {}).axes || []), ...RUN_FIELDS])], out = {};
-  for (const a of names) { const v = plotDistinct(runs, a); if (v.length === 1) out[a] = v[0]; }
+  for (const a of names) { const v = plotDistinct(runs, a); if (v.length === 1 && !(a === 'version' && v[0] === NO_VERSION)) out[a] = v[0]; }
   return out;
 }
 const plotNruns = pts => new Set(pts.flatMap(q => q.runs.map(r => r.id ?? r.name))).size;  // (how many runs these points are of)

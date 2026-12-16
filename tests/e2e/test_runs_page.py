@@ -2,7 +2,7 @@
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
 above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
 repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
-outdated runs counted as runs, their tick per study; a run's detail: when it ran, its values; a run that never ran
+outdated runs counted as runs, the runs chosen (Data) per study; a run's detail: when it ran, its values; a run that never ran
 (its build failed): its build a link, no output asked for; a completed run with nothing on stdout opens on its output
 file; its job.sh a tab."""
 
@@ -466,37 +466,29 @@ class RunsPageTest(Runs, PageTest):
           self.assertIn("2 outdated", head.all_inner_texts())
           self.assertFalse([x for x in head.all_inner_texts() if "completed" in x])
 
-  def old_label(self, pg, tab):
-    pg.locator(f'#run-view [data-rtab="{tab}"]').click()
-    return pg.locator("#run-view label:has([data-runold])")
-
-  def test_outdated_counts_runs(self):
-    """Runs, not points: rpold's 2 runs of 3 points each are 2 outdated runs in Results, Plot and Post-process."""
+  def test_outdated_left_out_said(self):
+    """Runs, not points: rpold's 2 runs of 3 points each are 2 outdated ones in Results, Plot and Post-process, which take
+    them once chosen (Data)."""
     pg = self.open("#/runs/rpold", wait="#run-view td.rc")
     for tab in ("plot", "process", "results"):
       with self.subTest(tab=tab):
-        expect(self.old_label(pg, tab)).to_have_text(re.compile(r"^\s*2 outdated runs\s*$"))
+        pg.locator(f'#run-view [data-rtab="{tab}"]').click()
+        expect(pg.locator("#run-view .detail")).to_contain_text("the 2 there are outdated, or not to count (Data above")
     got = self.sb.post("/api/study/rpold/process", {"post": {"extract": [], "derive": [], "combine": ""}, "outdated": False})
     self.assertEqual(got["outdated"], 2)
 
-  def test_outdated_tick_per_study(self):
-    """Ticked in one study, not in the next one opened."""
-    pg = self.open("#/runs/rpold", wait="#run-view td.rc")
-    page_modules(pg)
-    box = self.old_label(pg, "results").locator("[data-runold]")
-    box.check()
+  def test_data_per_study(self):
+    """Chosen in one study, not in the next one opened; there again on going back to it."""
+    pg = self.open("#/runs/rpold/results", wait="#data-use")
+    pg.select_option("#data-use", "all")
     expect(pg.locator("#run-view table.runs td.num").first).to_be_visible()  # (the outdated runs shown)
-    self.assertTrue(pg.evaluate("shipyard.app.runOld"))
     pg.evaluate("location.hash = '#/runs/rp/results'")
     expect(pg.locator("#run-view .detail h3")).to_contain_text("rp")
     expect(pg.locator("#run-view table.runs td.num").first).to_be_visible()
-    for b in pg.locator("#run-view [data-runold]").all():
-      self.assertFalse(b.is_checked())
-    self.assertFalse(pg.evaluate("shipyard.app.runOld"))
-
-  def test_plot_empty_points_to_tick(self):
-    pg = self.open("#/runs/rpold/plot", wait="#run-view .plotcard")
-    expect(pg.locator("#run-view .plotcard")).to_contain_text("No current runs: the 2 there are outdated")
+    expect(pg.locator("#data-use")).to_have_value("current")
+    pg.evaluate("location.hash = '#/runs/rpold'")
+    pg.locator('#run-view [data-rtab="results"]').click()
+    expect(pg.locator("#data-use")).to_have_value("all")
 
   def run_id(self, slug="n=1", rep=2, study="rp"):
     """The run that is repeat rep of slug (2: the newest of rp's: the one in its cell)."""

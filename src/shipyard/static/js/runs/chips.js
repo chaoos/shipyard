@@ -3,9 +3,9 @@ import {cls, esc, fmtWhen} from '../lib/util.js';
 import {countEntries, runStateLabel} from './facts.js';
 // a study with all the data it asks for (the server's study_done): marked so in the list and its header
 export const DONE_CHIP = '<span class="badge donechip" title="All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated">✓ done</span>';
-const OUTDATED_TIP = 'points none of whose runs count on a machine, their newest one outdated: completed, but not as it would run now (the study, the build or the job script changed); not in results.csv; Results, Post-process and Plot: when ticked';
+const OUTDATED_TIP = 'points none of whose runs count on a machine, their newest one outdated: completed, but not as it would run now (the study, the build or the job script changed); not in results.csv; in Results, Post-process and Plot when chosen there (Data)';
 const MISSING_TIP = 'completed, and they count, but a file the study copies back is not here (the run says which, and why)';
-const GONE_TIP = 'runs kept of a point, a machine or a run group the study no longer has (below the table)';
+const GONE_TIP = 'runs kept of a point, a machine or a run group the study no longer has (below the table; those that ended and are not to count: there only)';
 const chip = ([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="${esc(OUTDATED_TIP)}">${n} outdated</span>`
   : k === 'files missing' ? `<span class="badge s-stale" title="${esc(MISSING_TIP)}">${n} with files missing</span>`
   : k === 'gone' ? `<span class="badge gone" title="${esc(GONE_TIP)}">${n} no longer in the study</span>`

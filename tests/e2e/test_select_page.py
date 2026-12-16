@@ -1,14 +1,16 @@
 """The results of a selection of runs: downloaded (a table, a ZIP with the files), saved selections; a plot that takes
-runs of its own (data); a name for a study's version; warm-up runs Results does not show."""
+runs of its own (data); the Data selector of Results, Post-process and Plot; a name for a study's version; warm-up runs
+Results does not show."""
 
 import csv
 import io
 import json
+import re
 import unittest
 import urllib.error
 import urllib.request
 import zipfile
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from tests.e2e.base import PageTest, expect, page_modules
 
@@ -140,6 +142,136 @@ class SelectPageTest(PageTest):
         expect(card.locator(".plotpick td.num")).to_have_text([t])
     mine.locator(".subtog").first.click()
     expect(mine.locator(".plsum")).to_contain_text("data: tries")
+
+  def rows(self, pg):
+    """Results: (the run's Try or Run, the value t) of each row shown."""
+    return [(b.strip(), t.strip()) for b, t in pg.eval_on_selector_all(
+      "#run-view .detail > .wrap table.runs tr:has(td)", """rs => rs.map(r => { const at = n => [...r.closest('table').rows[0].cells].findIndex(c => c.innerText.trim() === n);
+        return [r.cells[at('of')].innerText, r.cells[at('t')].innerText]; })""")]
+
+  def hash_of(self, pg):
+    return unquote(pg.evaluate("location.hash"))
+
+  def test_data_chosen(self):
+    """Tries and Runs ticked in Results: their rows, its downloads of them; the same in Post-process and Plot, in the URL."""
+    pg = self.open(f"#/runs/{NAME}/results", wait="#run-view a[download]")
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
+    expect(pg.locator("#data-use option")).to_have_text(["Current", "Latest per point", "Tries and Runs…", "Versions…", "All", "tries"])
+    pg.select_option("#data-use", "batches")
+    tri, run = f"Try #{self.tri}", f"Run #{self.run_}"
+    expect(pg.locator("#run-view table.runs a", has_text=tri)).to_have_count(2)  # (the newest at first, its boxes open)
+    self.assertEqual(self.rows(pg), [(tri, "5"), (tri, "6")])
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=batches:{self.tri}")
+    box = pg.locator(f'[data-dv="batches"][value="{self.run_}"]')
+    expect(box).to_be_visible()
+    box.focus()
+    pg.keyboard.press("Space")
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
+    self.assertEqual(self.rows(pg), [(run, "2"), (tri, "5"), (run, "4"), (tri, "6")])  # (without the 2 warm-up ones)
+    expect(pg.locator("#run-view")).to_contain_text("2 warm-up runs not shown")
+    expect(box).to_be_focused()
+    spec = f"batches:{self.run_},{self.tri}"
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data={spec}")
+    self.assertEqual({unquote(a.split("?")[1]) for a in pg.eval_on_selector_all("#run-view a[download]", "xs => xs.map(x => x.href)")}, {f"data={spec}"})
+    pg.keyboard.press("Escape")  # (its boxes closed, nothing else)
+    expect(box).to_be_hidden()
+    pg.locator('#run-view [data-rtab="process"]').click()
+    expect(pg.locator("#pp-live")).to_contain_text("4 runs (without the warm-up runs)")
+    expect(pg.locator("#pp-live")).to_contain_text("of those chosen · 4 taken")
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/process?data={spec}")
+    off = pg.locator("#pp-live tr[data-pprun]", has_text="does not count").locator("[data-ppin]")
+    expect(off).to_have_count(2)
+    expect(off.first).to_be_disabled()
+    pg.locator('#run-view [data-rtab="plot"]').click()
+    pg.wait_for_selector("#pl .plotcard")
+    usual = pg.locator('#pl [data-plot="2"]')
+    usual.locator(".subtog").click()
+    usual.locator("[data-pt]").first.click()
+    expect(usual.locator(".plotpick td.num")).to_have_text(["2", "5"])
+    expect(usual.locator("[data-plout]")).to_have_count(0)  # (what is chosen: not by whether it counts)
+    expect(pg.locator('#pl [data-plot="0"] .plotdata')).to_contain_text("data: tries")  # (its own)
+    pg.select_option("#data-use", "current")
+    expect(usual.locator(".plotpick")).to_have_count(0)
+    usual.locator("[data-pt]").first.click()
+    expect(usual.locator(".plotpick td.num")).to_have_text(["2"])
+    expect(usual.locator("[data-plout]")).to_have_count(1)
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/plot")
+    pg = self.open(f"#/runs/{NAME}/plot?data=latest", wait="#pl .plotcard")  # (by its URL)
+    expect(pg.locator("#data-use")).to_have_value("latest")
+
+  def test_data_filtered(self):
+    """Conditions: begun with nothing ticked, one with its boxes, gone with the last of them or ✕; in what is shown."""
+    pg = self.open(f"#/runs/{NAME}/results?data=all", wait="#run-view a[download]")
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
+    pg.select_option("#data-add", "submitted_as")
+    boxes = pg.locator('[data-dv="w-submitted_as"]')
+    expect(boxes).to_have_count(2)
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=all")
+    pg.locator('[data-dv="w-submitted_as"][value="try"]').check()
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
+    pg.select_option("#data-add", "n")
+    pg.locator('[data-dv="w-n"][value="2"]').check()
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(1)
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=all where submitted_as=try n=2")
+    expect(pg.locator("#databar code")).to_have_text("all where submitted_as=try n=2")
+    pg.locator('[data-dwrm="submitted_as"]').click()
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
+    pg.locator('#data-d-w-n summary').click()
+    pg.locator('[data-dv="w-n"][value="2"]').uncheck()
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=all")
+
+  def test_data_saved(self):
+    """Save as… a name: in the list, in the URL; changed: no longer it; deleted: what it was stays chosen."""
+    pg = self.open(f"#/runs/{NAME}/results?data=versions:1", wait="#run-view a[download]")
+    pg.locator("[data-dsave]").click()
+    dl, ok = pg.locator("dialog.ask"), pg.locator("dialog.ask button.primary")
+    expect(ok).to_be_disabled()
+    dl.locator("input").fill("all")
+    expect(ok).to_be_disabled()  # (a selection itself)
+    dl.locator("input").fill("tries")
+    expect(dl).to_contain_text("It replaces the one saved as “tries”")
+    dl.locator("input").fill("with two values")
+    dl.locator("input").press("Enter")
+    expect(dl).to_have_count(0)
+    expect(pg.locator("#data-use")).to_have_value("=with two values")
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=with two values")
+    self.assertIn({"name": "with two values", "data": "versions:1"}, self.sb.get(f"/api/study/{NAME}/selections")["selections"])
+    pg.once("dialog", lambda d: d.accept())
+    pg.locator("[data-dforget]").click()
+    expect(pg.locator("#data-use")).to_have_value("versions")
+    self.assertEqual(self.sb.get(f"/api/study/{NAME}/selections")["selections"], [{"name": "tries", "data": f"batches:{self.tri}"}])
+
+  def test_data_not_there(self):
+    """What the URL names is not there, or only a part of it: said, another can be chosen."""
+    pg = self.open(f"#/runs/{NAME}/results?data=last%20week", wait="#run-view .banner.err")
+    expect(pg.locator("#run-view .banner.err")).to_contain_text("no selection saved as 'last week'")
+    expect(pg.locator("#data-use option:checked")).to_have_text("last week (not there)")
+    self.assertEqual([e for e in pg.errors if "404" not in e], [])  # (its answer: not found)
+    pg.errors.clear()
+    pg.select_option("#data-use", "all")
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
+    pg = self.open(f"#/runs/{NAME}/results?data=batches:{self.tri},999", wait="#databar .banner.warn")
+    expect(pg.locator("#databar .banner.warn")).to_have_text("no Try or Run #999 (deleted?)")
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
+
+  def test_series_by_version_and_batch(self):
+    """Old and new beside each other: a line per version, or per Try or Run, by the names they have."""
+    pg = self.open(f"#/runs/{NAME}/plot?data=all", wait="#pl .plotcard")
+    usual = pg.locator('#pl [data-plot="2"]')
+    usual.locator(".subtog").click()
+    expect(usual.locator(".banner.warn")).to_have_count(0)  # (a point of several Tries and Runs: as its repeats are)
+    usual.locator('[data-pk="series"]').select_option("batch")
+    expect(usual.locator(".plotfig svg")).to_contain_text(re.compile(rf"batch=Run #{self.run_}.*batch=Try #{self.tri}"))
+    usual.locator("[data-pt]").first.click()
+    expect(usual.locator(".plotpick td.num")).to_have_text(["2"])
+
+  def test_data_phone_width(self):
+    self.viewport = {"width": 420, "height": 900}
+    pg = self.open(f"#/runs/{NAME}/results?data=batches:{self.tri}", wait="#run-view a[download]")
+    pg.locator("#data-d-batches summary").click()
+    expect(pg.locator('[data-dv="batches"]').first).to_be_visible()
+    self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 420)
 
   def test_a_value_renamed_in_the_form(self):
     """A plot's data follows: the name of a condition, not a value of the same text."""

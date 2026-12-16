@@ -430,7 +430,7 @@ class Handler(BaseHandler):
 
   def get_study_results(self, arg, name):  # (the results of a selection, data: its rows as results.csv has them)
     r = self.hub.selection_results(name, arg.get("data"))
-    self.send_json({k: r[k] for k in ("data", "name", "said", "rows", "warm")})
+    self.send_json({k: r[k] for k in ("data", "name", "said", "rows", "warm", "downloads")})
 
   def get_study_selections(self, arg, name):
     self.send_json({"selections": self.hub.selections(self.hub.study(name))})
@@ -481,9 +481,9 @@ class Handler(BaseHandler):
     self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None,
                                                        [int(x) for x in arg.get("ids") or []] or None)})
 
-  def post_study_runs(self, arg, name):
+  def post_study_runs(self, arg, name):  # (delete: [ids], those first; there false: not their directories on the machines; runs: [ids] listed, none: all; data: a selection)
     d = arg.get("delete")
-    self.send_json(self.hub.runs_kept(name, [int(x) for x in d] if isinstance(d, list) else None))
+    self.send_json(self.hub.runs_kept(name, [int(x) for x in d] if isinstance(d, list) else None, there=bool(arg.get("there", True)), data=arg.get("data"), ids=arg.get("runs")))
 
   def post_study_dont_count(self, arg, name):  # (runs: [[id, a point of it or null]]; off: not to count any more)
     self.send_json({"changed": self.hub.dont_count(name, arg.get("runs") or [], bool(arg.get("off", True)))})

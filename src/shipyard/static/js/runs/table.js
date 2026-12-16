@@ -10,7 +10,7 @@ import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, acceptedOf, batchOf, buildLinks, countsOf, fetching, missingText, neverRan, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
+import {RUN_FAILED, acceptedOf, batchOf, buildLinks, countsOf, fetching, missingText, neverRan, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
@@ -70,7 +70,7 @@ function olderHtml(d, target, row, b) {
 function goneHtml(d) {
   const g = d.gone || [];
   if (!g.length) return '';
-  return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}) <span class="help">runs of a point, a machine or a run group the study does not have now (it changed since they ran, e.g. a value was added that they were given none of): not in results.csv (Results, Post-process and Plot: when ticked); click one for its output, its files and Delete. The study as it is now: <b>Run…</b></span>${giveBtn(g)}${fetchBtn(g)}</div>
+  return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}${(n => n ? `, ${n} of them not to count` : '')(g.filter(setAside).length)}) <span class="help">runs of a point, a machine or a run group the study does not have now (it changed since they ran, e.g. a value was added that they were given none of): not in results.csv (Results, Post-process and Plot take them when chosen there: Data); click one for its output, its files and Delete. The study as it is now: <b>Run…</b></span>${giveBtn(g)}${fetchBtn(g)}</div>
     <table class="runs gone"><tr><th>machine</th><th>point</th><th>run</th><th>state</th><th>why it is not in the study now</th></tr>
     ${g.map(r => `<tr class="rc${app.runPick === r.run.id ? ' sel' : ''}" data-rid="${r.run.id}" title="${esc(runTip(r.run))}"><td>${esc(tT(r.target))}</td><td class="mono" title="${esc(Object.entries(r.values || {}).map(([k, v]) => `${k} = ${valText(v)}`).join('\n'))}">${esc(r.slug)}${r.run.points ? ` <span class="meta">(${r.run.points.length} points)</span>` : ''}${String(r.variant || '').includes('|') ? `<div class="meta">${esc(r.variant.split('|').filter(Boolean).map(buildT).join(' + '))}</div>` : ''}</td><td>${runLink(r)}</td><td>${stateHtml(r)}${valuesHtml(r)}</td><td class="meta">${esc(r.gone)}</td></tr>`).join('')}</table>`;
 }
