@@ -978,6 +978,8 @@ class StudyPlanTest(unittest.TestCase):
     self.assertIn("2 runs", r.stdout)
     self.assertIn("n=1", r.stdout)
     self.assertIn("never built", r.stdout)
+    r = self.sb.cli("study", "plan", "group")  # (two builds on one target: it once)
+    self.assertRegex(r.stdout, r"^group: demo:default, dbg on [^,]*, 2 runs \(variant 2 × n 2\)\n")
     r = self.sb.cli("study", "plan", "broken", check=False)
     self.assertNotEqual(r.returncode, 0)
     self.assertIn("repeats", r.stderr + r.stdout)

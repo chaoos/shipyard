@@ -196,6 +196,15 @@ class AssumeTest(Case):
     self.assertEqual(self.y.assume(self.name, {"q": 3}, [a])["now"], {"outdated": 1})
     self.assertIn("q = 3 (given)", self.states()[a]["why"][0])
 
+  def test_status_of_those_not_in_the_study(self):
+    """study status: how many, and how many of them are not to count (the counts above it leave those out)."""
+    a, b = self.two()
+    self.save(q="1, 2")
+    said = lambda: self.sb.cli("study", "status", self.name).stdout.splitlines()[-1]  # noqa: E731
+    self.assertEqual(said(), "no longer in the study: 2 runs (--all)")
+    self.y.x("UPDATE runs SET dont_count=1 WHERE id=?", (a,))
+    self.assertEqual(said(), "no longer in the study: 2 runs, 1 of them not to count (--all)")
+
   def cli(self, *args):
     r = self.sb.cli("study", "assume", self.name, *args, check=False)
     return r.returncode, r.stdout, r.stderr

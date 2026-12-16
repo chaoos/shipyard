@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING
 from ..common import POLL_SECONDS
 from ..names import base_of
 from ..params import value_text
-from ..studies import split_multi
+from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
-from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
+from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -49,7 +49,7 @@ def cmd_study_list(y: Yard, args):
 def cmd_study_plan(y: Yard, args):
   p, titles = y.study_plan(args.study), y.config().titles()
   print(f"{p['name']}: {label(titles, 'codes', p['code'])}:{', '.join(p['variants'])} on "
-        f"{', '.join(label(titles, 'targets', t) for ts in p['targets'].values() for t in ts)}"
+        f"{', '.join(label(titles, 'targets', t) for t in plan_targets(p))}"
         f", {len(p['runs'])} runs ({' × '.join(plan_factors(p))})")
   for v, pin in p["pins"].items():
     ref = f" ({v.partition('@')[2]})" if "@" in v else ""
@@ -272,7 +272,8 @@ def cmd_study_status(y: Yard, args):
   print_runs([dict(rs[-1], slug=k[1]) for k, rs in at.items()], args, titles=titles,
              note=lambda rs: f"  ({min(rs[0]['have'].values())}/{max(1, p['repeats'] - p['warmup'])}" + (f", {n} older" if (n := len(at[(rs[0]['target'], rs[0]['slug'])]) - 1) else "") + ")")
   if gone:
-    print(f"no longer in the study: {len(gone)} run{'s' if len(gone) > 1 else ''} (--all)")
+    off = sum(r["run"]["state"] in FINAL and bool(r["run"]["off"] or r["run"]["aside"]) for r in gone)  # (the line above leaves them out)
+    print(f"no longer in the study: {len(gone)} run{'s' if len(gone) > 1 else ''}" + (f", {off} of them not to count" if off else "") + " (--all)")
   return 0
 
 

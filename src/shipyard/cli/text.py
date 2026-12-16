@@ -333,13 +333,18 @@ def fmt_s(s) -> str:
   return f"{s}s" if s < 90 else f"{s // 60}m" if s < 5400 else f"{s // 3600}h{s % 3600 // 60:02d}"
 
 
+def plan_targets(p) -> list[str]:
+  """The targets of the plan, each once (one where several builds run)."""
+  return list(dict.fromkeys(t for ts in p["targets"].values() for t in ts))
+
+
 def plan_factors(p) -> list[str]:
   """What the runs multiply out of: each axis with its count, each group of paired values once (they go through
   their values together), the targets and the repeats."""
   paired = {k for g in p.get("zip", {}).values() for k in g}
   out = [f"{k} {len(v)}" for k, v in p["axes"].items() if k not in paired]
   out += [f"{', '.join(g)} paired {len(next(iter(g.values())))}" for g in p.get("zip", {}).values() if g]
-  targets = sum(len(ts) for ts in p["targets"].values())
+  targets = len(plan_targets(p))
   if targets > 1:
     out.append(f"{targets} targets")
   if p["repeats"] > 1:
