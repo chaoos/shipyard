@@ -136,6 +136,22 @@ class PageModulesTest(unittest.TestCase):
             self.assertRegex(tag, r'^[^`]*?\bclass="[^"]*\bdanger\b')
     self.assertEqual(seen, set(marks))
 
+  def test_hrefless_links_activatable(self):
+    """Every <a> without href in the page's HTML is reached and pressed by keyboard (asBtn, foldBtn of lib/util.js, as
+    written in a plain string, or a tab); no module that takes these has a local of the name over them."""
+    ok, n = re.compile(r'\bhref=|\$\{(asBtn|foldBtn)\(|role="button" tabindex="0"|role="tab"'), 0
+    for m, t in self.toks.items():
+      src = (JS / m).read_text(encoding="utf-8")
+      for line, tag, quote in jsscan.tags(src, t, "a"):
+        n += 1
+        with self.subTest(module=m, line=line):
+          self.assertRegex(tag, ok)
+          self.assertFalse(quote != "`" and "${" in tag, "a ${…} in a plain string")
+      taken = {"asBtn", "foldBtn", "ROW_TAB"} & {name for name, _, _ in self.imports[m]}
+      with self.subTest(module=m):
+        self.assertEqual(taken & jsscan.declared(t), set())
+    self.assertGreater(n, 100)
+
   def test_no_glyph_buttons(self):
     """No button that is only a ✕ typed in: closeBtn (lib/util.js), an icon with a name."""
     for p in sorted(JS.rglob("*.js")):

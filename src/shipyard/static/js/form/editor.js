@@ -4,7 +4,7 @@ import {tabsHtml} from '../lib/keys.js';
 import {placeholder} from '../lib/load.js';
 import {cT, inOrder, mT, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
-import {closeBtn, esc, ico, pathCopy} from '../lib/util.js';
+import {asBtn, closeBtn, esc, foldBtn, ico, pathCopy} from '../lib/util.js';
 import {comboHtml, helpFold, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
 import {conflictBox, restoreBanner, runList, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
@@ -73,7 +73,7 @@ export function studyEditorHtml(isNew) {
     <span class="vfield"><input type="text" data-r="expr" value="${esc(c.expr)}" placeholder="nodes_grid * node_ranks" spellcheck="false" class="mono" title="how it is worked out: values, numbers, grids (2x2x1), + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max, abs, round, sqrt …"></span>
     <span class="vextra"><span data-cval="${esc(c.name.trim())}">${computedValHtml(c.name.trim())}</span>
     <button class="small" data-srm="computed" data-i="${i}">Remove</button></span></div>`;
-  const fileRow = (x, i) => `<div class="srow fcoll${!x.name || sfFileShown.has(sfFileKey(x.name)) ? '' : ' closed'}" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><a class="subtog" title="open / close: its text">▸</a><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
+  const fileRow = (x, i) => `<div class="srow fcoll${!x.name || sfFileShown.has(sfFileKey(x.name)) ? '' : ' closed'}" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><a${foldBtn(!x.name || sfFileShown.has(sfFileKey(x.name)), x.name)} class="subtog" title="open / close: its text">▸</a><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
     ${codeSelHtml(f, x.code, 'the runs of which code get it (all: every code\'s)', true)}
     <span class="meta fsum">${sfFileSum(x.text)}</span>
@@ -91,7 +91,7 @@ export function studyEditorHtml(isNew) {
       <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${grp('build', 'at compile time: a build per value')}</select>
       ${codeSelHtml(f, u.code, k[1] === 'build' ? 'the code it is compiled into' : 'the runs of which code it is used in (all: every code\'s)', k[1] !== 'build')}
       ${k[0] === 'file' ? comboHtml('sf-usefile-' + i, u.file || '', (f.files || []).filter(x => x.name).map(x => [x.name, 'files of the run (step Input)']), 'input.txt', false, {attrs: 'data-r="file"', width: '150px', title: 'the run\'s file'}) : ''}
-      ${k[0] === 'patch' ? (ps => `<details class="mval" data-upatches><summary class="mono" title="the edits of the code it is filled into (tab Patch)">${esc((u.patches || []).join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the edits it is filled into</div>${ps.length ? ps.map(p => `<label><input type="checkbox" data-upatch value="${esc(p.file)}" ${(u.patches || []).includes(p.file) ? 'checked' : ''}> <code>${esc(p.file)}</code></label>`).join('') : '<div class="meta">no edits yet: tab <a data-sftab="patch">Patch</a></div>'}${(u.patches || []).filter(x => !ps.some(p => p.file === x)).map(x => `<label><input type="checkbox" data-upatch value="${esc(x)}" checked> <code>${esc(x)}</code> (no such edit)</label>`).join('')}</div></details>`)(f.patches || []) : ''}
+      ${k[0] === 'patch' ? (ps => `<details class="mval" data-upatches><summary class="mono" title="the edits of the code it is filled into (tab Patch)">${esc((u.patches || []).join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the edits it is filled into</div>${ps.length ? ps.map(p => `<label><input type="checkbox" data-upatch value="${esc(p.file)}" ${(u.patches || []).includes(p.file) ? 'checked' : ''}> <code>${esc(p.file)}</code></label>`).join('') : '<div class="meta">no edits yet: tab <a role="button" tabindex="0" data-sftab="patch">Patch</a></div>'}${(u.patches || []).filter(x => !ps.some(p => p.file === x)).map(x => `<label><input type="checkbox" data-upatch value="${esc(x)}" checked> <code>${esc(x)}</code> (no such edit)</label>`).join('')}</div></details>`)(f.patches || []) : ''}
       ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
       ${k[0] === 'script' ? `<select data-r="src" title="where the script is">${[['here', 'written here'], ['repo', 'a script of the code (its repository)']].map(([x, l]) => `<option value="${x}" ${x === (u.src || 'here') ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${u.src === 'repo' ? `<span class="meta">path</span><input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="tools/set_size.py" spellcheck="false" class="mono" style="width:190px" title="its path in the code's repository">
@@ -312,9 +312,9 @@ export function phCatalog(f) {
 const phHelp = n => PH_HELP[n] || (m => m ? {env: `the environment of ${m[1]}: its build's env.sh and run settings (a line of its own, before its launch; best in a subshell of its own)`,
   prefix: `where ${m[1]}'s build is installed`, build: `${m[1]}'s build directory`, src: `${m[1]}'s source`,
   variant: `${m[1]}'s variant`}[m[2]] : null)(/^([\w-]+(?::[\w-]+)?)\.(env|prefix|build|src|variant)$/.exec(n)) || 'click: write it where the cursor is';
-export const phChip = n => `<code class="phchip" data-ph="${esc(n)}" title="${esc(phHelp(n))}">{${esc(n)}}</code>`;
+export const phChip = n => `<code class="phchip"${asBtn()} data-ph="${esc(n)}" title="${esc(phHelp(n))}">{${esc(n)}}</code>`;
 export const phFrom = k => k === 'config' ? '<span class="phfrom" title="from the configuration of the machine and code (Configuration → Runs)">⚙</span>'
-  : `<a class="phfrom" data-sftab="${k}" title="defined in ${esc(TAB_NAME[k] || k)}">${TAB_NUM[k] || '?'}</a>`;
+  : `<a${asBtn()} class="phfrom" data-sftab="${k}" title="defined in ${esc(TAB_NAME[k] || k)}">${TAB_NUM[k] || '?'}</a>`;
 export function phFlowHtml(key, f) {
   const cat = phCatalog(f), chips = xs => xs.map(x => phChip(x.name)).join(' ');
   const of = from => cat.filter(x => x.from === from);

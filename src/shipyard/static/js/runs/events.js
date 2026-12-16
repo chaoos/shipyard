@@ -399,16 +399,22 @@ export function wireRunView() {
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
     const bd = t.closest('[data-brdir]');
-    if (bd) { const B = brState(); B.dir = bd.dataset.brdir; if (B.deep && B.q.trim()) B.q = ''; renderRun(); await brList(); return renderRun(); }
+    if (bd) {
+      const B = brState(), had = document.activeElement === bd;
+      B.dir = bd.dataset.brdir; if (B.deep && B.q.trim()) B.q = '';
+      renderRun(); await brList(); renderRun();
+      if (had && document.activeElement === document.body) ($('#br-table tr[tabindex]') || $('#run-view .brpath a:last-of-type'))?.focus({preventScroll: true});  // (opened by keyboard: on in it)
+      return;
+    }
     if (t.closest('[data-brref]')) { renderRun(); await brList(); return renderRun(); }
     const bo = t.closest('[data-bropen]');
     if (bo) {
-      const B = brState(), k = brKey(B.where, bo.dataset.bropen);
-      if (isStd(bo.dataset.bropen) && stdKey(app.runLog, bo.dataset.bropen) === k) { app.runLogTab = bo.dataset.bropen; renderRun(); await brLoadFile(k); return renderRun(); }  // (its own tab)
-      if (!B.tabs.includes(k)) B.tabs.push(k); app.runLogTab = k; renderRun(); await brLoadFile(k); return renderRun();
+      const B = brState(), k = brKey(B.where, bo.dataset.bropen), had = document.activeElement === bo;  // (had, by keyboard: the focus on its tab)
+      if (isStd(bo.dataset.bropen) && stdKey(app.runLog, bo.dataset.bropen) === k) { app.runLogTab = bo.dataset.bropen; renderRun(); tabBack('logtab', had); await brLoadFile(k); return renderRun(); }  // (its own tab)
+      if (!B.tabs.includes(k)) B.tabs.push(k); app.runLogTab = k; renderRun(); tabBack('logtab', had); await brLoadFile(k); return renderRun();
     }
     const bc = t.closest('[data-brclose]');
-    if (bc) { const B = brState(), k = bc.dataset.brclose; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (app.runLogTab === k) app.runLogTab = null; renderRun(); if (!app.runLogTab) { await loadRunLog(); renderRun(); } return; }
+    if (bc) { const B = brState(), k = bc.dataset.brclose, had = document.activeElement === bc; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (app.runLogTab === k) app.runLogTab = null; renderRun(); tabBack('logtab', had); if (!app.runLogTab) { await loadRunLog(); renderRun(); } return; }
     const bf = t.closest('[data-brfrom]'), bm = t.closest('[data-brmore]');
     const fk = (bf || bm) && shownKey();
     if (fk && app.runBr && app.runBr.files[fk]) { const f = app.runBr.files[fk]; await brLoadFile(fk, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000} : {bytes: Math.min(f.bytes * 4, 4000000)}); return renderRun(); }

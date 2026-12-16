@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api, badge, closeBtn, esc, itemsHtml} from '../lib/util.js';
+import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml} from '../lib/util.js';
 import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
 import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
@@ -62,7 +62,7 @@ const plotOpen = i => (app.runPlot.open || [])[i] ?? i === 0;
 function plotOpenSplice(i, del, ...add) { const o = app.runPlot.plots.map((_, j) => plotOpen(j)); o.splice(i, del, ...add); app.runPlot.open = o; }
 function plotCardHtml(p, i) {
   const open = plotOpen(i), what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${p.series ? `, a line per ${p.series}` : ''}${p.panels ? `, a plot per ${p.panels}` : ''}${p.data ? `; data: ${p.data}` : ''}`;
-  const head = `<div class="row"><a class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
+  const head = `<div class="row"><a${foldBtn(open, p.name)} class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
       <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
       <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
       <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button>
@@ -98,7 +98,7 @@ function plotCardHtml(p, i) {
   const vars = d.vars || {}, perLine = [...(p.series ? [p.series] : []), ...('y' in vars ? [] : ['y'])];
   const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(runs).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
     ...(p.panels ? [[p.panels, `${p.panels}: each plot's (of the plot series: in its title, its lines' labels)`]] : [])];
-  const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
+  const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a${asBtn()} class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
   const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>

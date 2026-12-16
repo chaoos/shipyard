@@ -1,7 +1,7 @@
 // The Patch tab: the study's edits of the code's files, its tree of files, an editor of a file
 import {app} from '../app.js';
 import {cT} from '../lib/names.js';
-import {$, api, esc} from '../lib/util.js';
+import {$, api, asBtn, esc, foldBtn} from '../lib/util.js';
 import {formCodes} from './fields.js';
 import {gitDiffHtml} from './preview.js';
 import {readStudyForm, updateFormTabs} from './read.js';
@@ -31,7 +31,7 @@ export function wirePatch() {
     if (!row || ev.target.closest('button, input, label')) return;
     const s = row.parentElement, name = (s.querySelector('[data-r="name"]') || {}).value || '', open = s.classList.contains('closed');
     if (!open) { const t = s.querySelector('textarea[data-r="text"]'), m = s.querySelector('.fsum'); if (m && t) m.textContent = sfFileSum(t.value); }
-    s.classList.toggle('closed', !open); open ? sfFileShown.add(sfFileKey(name)) : sfFileShown.delete(sfFileKey(name));
+    s.classList.toggle('closed', !open); row.querySelector('.subtog').setAttribute('aria-expanded', open); open ? sfFileShown.add(sfFileKey(name)) : sfFileShown.delete(sfFileKey(name));
   });
   $('#run-view').addEventListener('input', ev => {  // (renamed while open: stays open)
     const s = ev.target.matches('[data-r="name"]') && ev.target.closest('.srow.fcoll:not(.closed)');
@@ -42,7 +42,7 @@ export function wirePatch() {
     const row = ev.target.closest('.srcstep.pcoll > .row');
     if (!row || ev.target.closest('button, input, a:not(.subtog)')) return;
     const s = row.parentElement, k = ptShowKey(s.dataset.ptfile), open = s.classList.contains('closed');
-    s.classList.toggle('closed', !open); open ? ptShown.add(k) : ptShown.delete(k);
+    s.classList.toggle('closed', !open); row.querySelector('.subtog').setAttribute('aria-expanded', open); open ? ptShown.add(k) : ptShown.delete(k);
   });
   $('#run-view').addEventListener('input', ev => {
     if (ev.target.id === 'pt-find') { app.runPatch.find = ev.target.value; const l = $('#pt-list'); if (l) l.innerHTML = ptListHtml(); }
@@ -101,10 +101,10 @@ function patchEditsHtml() {
   const names = ptValueNames(app.runForm);
   return ps.map((p, i) => { const [a, r] = ptCount(p.diff), ph = ptPlaceholders(p.diff, ptNamesFor(app.runForm, p.file));
     const phs = (ph.used.length ? `<div class="meta">fills in ${ph.used.map(x => `<code>${esc(x)}</code>`).join(', ')} for each point: compile time, a build per value${ph.used.length > 1 ? ' (combination)' : ''}</div>` : '')
-      + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: a value used as patch of other edits (<a data-sftab="varies">What varies</a>), left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
+      + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: a value used as patch of other edits (<a${asBtn()} data-sftab="varies">What varies</a>), left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
         + (no.length ? `<div class="meta">${no.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${no.length > 1 ? 'they are' : 'it is'}</div>` : ''))(
         [ph.other.filter(x => names.includes(x.replace(/^\{(\w+).*$/, '$1'))), ph.other.filter(x => !names.includes(x.replace(/^\{(\w+).*$/, '$1')))]) : '');
-    return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(p.file)}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
+    return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a${foldBtn(ptShown.has(ptShowKey(p.file)), p.file)} class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(p.file)}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
       <span style="margin-left:auto"></span>${p.code || formCodes(app.runForm).length > 1 ? `<span class="pill${p.code ? '' : ' bad'}" title="the code it edits">${esc(p.code ? cT(p.code) : 'which code?')}</span>` : ''}<button class="small" data-ptopen="${esc(p.file)}" data-ptcode="${esc(p.code || '')}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
       ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), ptNamesFor(app.runForm, p.file))}</pre></div>`; }).join('');
 }
@@ -114,7 +114,7 @@ function ptListHtml() {
   if (P.browse && !q) return '';
   const hits = q ? P.files.filter(f => f.toLowerCase().includes(q)) : P.files.length <= 40 ? P.files : [];
   if (!hits.length) return `<p class="meta">${q ? 'No file of the source has that in its path.' : `${P.files.length} files: type a part of the path.`}</p>`;
-  return `<div class="ptlist">${hits.slice(0, 60).map(f => `<a data-ptopen="${esc(f)}" class="${P.open && P.open.file === f ? 'on' : ''}">${esc(f)}${edited.has(f) ? ' <span class="good">✎ edited</span>' : ''}</a>`).join('')}${hits.length > 60 ? `<p class="meta">… and ${hits.length - 60} more: type more of the path</p>` : ''}</div>`;
+  return `<div class="ptlist">${hits.slice(0, 60).map(f => `<a${asBtn()} data-ptopen="${esc(f)}" class="${P.open && P.open.file === f ? 'on' : ''}">${esc(f)}${edited.has(f) ? ' <span class="good">✎ edited</span>' : ''}</a>`).join('')}${hits.length > 60 ? `<p class="meta">… and ${hits.length - 60} more: type more of the path</p>` : ''}</div>`;
 }
 // The source as a tree (Browse): {dir ('' or 'a/b/'): {dirs: [names], files: [names]}}, made once per file list.
 function ptTree() {
@@ -144,9 +144,9 @@ function ptTreeHtml() {
   const walk = (at, depth) => {
     const d = dirs[at];
     return d.dirs.map(n => { const p = at + n + '/', open = P.dirs.has(p), mark = edited.some(f => f.startsWith(p)) ? ' <span class="good">✎</span>' : '';
-      return row(depth, `<a data-ptdir="${esc(p)}">${open ? '▾' : '▸'} ${esc(n)}/${mark}</a>`) + (open ? walk(p, depth + 1) : ''); }).join('')
+      return row(depth, `<a${asBtn()} aria-expanded="${open}" data-ptdir="${esc(p)}">${open ? '▾' : '▸'} ${esc(n)}/${mark}</a>`) + (open ? walk(p, depth + 1) : ''); }).join('')
       + d.files.map(n => { const p = at + n;
-        return row(depth, `<a data-ptopen="${esc(p)}" class="${P.open && P.open.file === p ? 'on' : ''}">${esc(n)}${edited.includes(p) ? ' <span class="good">✎ edited</span>' : ''}</a>`); }).join('');
+        return row(depth, `<a${asBtn()} data-ptopen="${esc(p)}" class="${P.open && P.open.file === p ? 'on' : ''}">${esc(n)}${edited.includes(p) ? ' <span class="good">✎ edited</span>' : ''}</a>`); }).join('');
   };
   return `<div class="ptlist pttree">${walk('', 0)}</div>`;
 }
@@ -158,7 +158,7 @@ function ptEditorHtml() {
   return `<div class="pteditor"><div class="row" style="margin:6px 0"><b><code>${esc(o.file)}</code></b><span class="meta">at ${esc(o.sha)}</span>
       <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''} title="Save edit (Ctrl+S)">Save edit</button><button data-ptclose>Close</button></div>
     ${o.error ? `<div class="banner warn">${esc(o.error)}</div>` : ''}
-    ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(app.runForm || {}))}
+    ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a${asBtn()} class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(app.runForm || {}))}
     <textarea id="pt-text" class="mono" rows="28" spellcheck="false" wrap="off">${esc(o.text)}</textarea>
     <div class="meta" id="pt-msg">${esc(o.msg || '')}</div></div>`;
 }
@@ -168,7 +168,7 @@ export function patchHtml() {
   const finder = P.err ? `<div class="banner err">${esc(P.err)}</div>` : !P.files ? `<p class="meta${P.busy ? ' pulse' : ''}">${P.busy ? 'the files of the source…' : ''}</p>`
     : `<div class="row"><button data-ptbrowse class="${P.browse ? 'on' : ''}" title="The source as a tree of folders: choose a file in it">${P.browse ? 'Hide the tree' : 'Browse…'}</button>
         <input type="text" id="pt-find" value="${esc(P.find)}" placeholder="or find a file: part of its path (e.g. main.c)" spellcheck="false" class="mono" style="flex:1">
-        ${(fc => fc.length > 1 ? `<span class="segs" style="margin-bottom:0" title="whose source: an edit is of one code">${fc.map(x => `<a class="${x === ptCodeOf() ? 'on' : ''}" data-ptpcode="${esc(x)}">${esc(cT(x))}</a>`).join('')}</span>` : '')(formCodes(app.runForm))}
+        ${(fc => fc.length > 1 ? `<span class="segs" style="margin-bottom:0" title="whose source: an edit is of one code">${fc.map(x => `<a${asBtn(x === ptCodeOf())} class="${x === ptCodeOf() ? 'on' : ''}" data-ptpcode="${esc(x)}">${esc(cT(x))}</a>`).join('')}</span>` : '')(formCodes(app.runForm))}
         <span class="meta">${esc(cT(P.code))}:${esc(P.variant)} at ${esc(P.sha)} · ${P.files.length} files</span></div><div id="pt-tree">${ptTreeHtml()}</div><div id="pt-list">${ptListHtml()}</div>`;
   return `<div class="subhead">Edits <span class="help">applied in this order, each the change of one file (git diff); a build of the code without them, or with others, is a build of its own. A value of the study in a line added or changed (<code>{N}</code>, <code>{size[1]}</code>) is filled in for each point: a build per value, as a value used at compile time</span></div>
     <div id="pt-edits">${patchEditsHtml()}</div>

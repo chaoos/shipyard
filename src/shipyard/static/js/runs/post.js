@@ -8,7 +8,7 @@ import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
 import {paint, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api, esc, fmtBytes, itemsHtml, sortedJson} from '../lib/util.js';
+import {$, ROW_TAB, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml, sortedJson} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {unitOpts} from '../plot/svg.js';
 import {loadPlotData} from '../plot/tab.js';
@@ -257,7 +257,7 @@ export function wirePost() {
     if (tog) {  // (a value taken: opened, its file shown; or closed, its line as it is now)
       const i = +tog.dataset.pptog, r = tog.closest('.srow.ppex'), op = app.runPost.exOpen = app.runPost.exOpen || [];
       op[i] = r.classList.toggle('closed') ? false : true;
-      tog.title = op[i] ? 'Close' : 'Open';
+      tog.title = op[i] ? 'Close' : 'Open'; tog.querySelector('.subtog').setAttribute('aria-expanded', op[i]);
       app.runPost.form = readPost(); tog.querySelector('.ppsum').innerHTML = ppExSum(app.runPost.form.extract[i] || {});
       if (op[i]) { const inp = r.querySelector('[data-r="name"]'); if (inp) ppFocus(inp); }
       return;
@@ -347,7 +347,7 @@ export function postHtml() {
     const fld = (label, html, cls = '') => `<div class="ppf${cls}"><span class="meta">${label}</span>${html}</div>`;
     const open = !!(app.runPost.exOpen || [])[i];
     return `<div class="srow ppex${open ? '' : ' closed'}" data-pprow="extract" data-files="${esc(e.files ?? 'all')}">
-      <div class="pphead" data-pptog="${i}" title="${open ? 'Close' : 'Open'}"><span class="subtog">▸</span><span class="ppsum">${ppExSum(e)}</span><button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>
+      <div class="pphead" data-pptog="${i}" title="${open ? 'Close' : 'Open'}"><span class="subtog"${foldBtn(open, e.name)} data-k="pp:${i}">▸</span><span class="ppsum">${ppExSum(e)}</span><button class="small" data-pprm="extract" data-i="${i}">Remove</button></div>
       <div class="ppline">${fld('name', `<input type="text" data-r="name" value="${esc(e.name)}" placeholder="time" spellcheck="false" class="mono" title="its name: a column of results.csv">`, ' grow')}
       ${(c => c ? fld('of the code', c) : '')(codeSelHtml(f, e.code, 'taken from the runs of which code (all: every code\'s); the same name of each code is one column'))}
       ${fld('type', `<select data-r="type" title="the value's type">${[['float', 'number'], ['int', 'whole number'], ['str', 'text']].map(([k, l]) => opt(k, e.type || 'float', l)).join('')}</select>`)}
@@ -476,7 +476,7 @@ function ppLiveHtml() {
   const allIn = runs.every(r => !sel(r) || asideOf(r) || counted(r));
   const table = runs.length ? `<div class="meta" style="margin-top:8px">${o.total > runs.length ? `the first ${runs.length} of ${o.total} finished runs` : `${runs.length} run${runs.length !== 1 ? 's' : ''}`}${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${cur ? '' : ' of those chosen'} · <b>${inRuns.length} ${cur ? 'in the results' : 'taken'}</b>${unticked ? ` · ${unticked} ${cur ? 'unticked' : 'that do not count'} <button class="small" data-ppall>tick all again</button>` : ''}${counts.length ? ' · found: ' + counts.map(([v, k]) => `<span class="${k < inRuns.length ? 'bad' : ''}"><code>${vLabel(v)}</code> in ${k} of ${inRuns.length}</span>`).join(', ') : ''}</div>
     <div class="wrap" style="max-height:40vh;overflow:auto"><table class="runs"><tr><th><input type="checkbox" data-ppinall ${allIn ? 'checked' : ''} title="${cur ? 'all the runs shown in the results, or none' : 'all the runs shown count, or none'}"></th><th>run</th><th>${targetFilter('data-ppfilter', o.targets || {}, o.target || '', 'machine')}</th><th>point</th><th>rep</th>${cols.map(v => `<th class="num" title="${esc(v.k)}">${vLabel(v)}${showUnit(v.e) ? `<br><span class="meta">${esc(showUnit(v.e))}</span>` : ''}</th>`).join('')}${dcols.map(d => `<th class="num" title="derived: ${esc(d.k)}">${esc(d.x.name)}${showUnit(d.x) ? `<br><span class="meta">${esc(showUnit(d.x))}</span>` : ''}</th>`).join('')}</tr>
-    ${runs.map(r => { const s = sel(r), off = asideOf(r); return `<tr data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${ppRowKey(r)}" ${s && counted(r) ? 'checked' : ''} ${s && !off ? '' : 'disabled'} title="${s && off ? esc(off) : s ? 'it counts: a repeat of its point, in the results (untick: not to count, at once; Run… then submits another)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${off ? ` <span class="badge gone" title="${esc(off)}">does not count</span>` : ''}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : r.accepted ? ' ' + accBadge(r.id, r.accepted) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
+    ${runs.map(r => { const s = sel(r), off = asideOf(r); return `<tr${ROW_TAB} data-pprun="${ppRowKey(r)}" class="${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'sel' : ''}" style="cursor:pointer${isIn(r) ? '' : ';opacity:.45'}" title="${esc((r.problems || []).join('\n'))}"><td><input type="checkbox" data-ppin="${ppRowKey(r)}" ${s && counted(r) ? 'checked' : ''} ${s && !off ? '' : 'disabled'} title="${s && off ? esc(off) : s ? 'it counts: a repeat of its point, in the results (untick: not to count, at once; Run… then submits another)' : 'does not match the runs above: not in the results'}"></td><td>${r.id}</td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}</td><td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${off ? ` <span class="badge gone" title="${esc(off)}">does not count</span>` : ''}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : r.accepted ? ' ' + accBadge(r.id, r.accepted) : ''}</td>${cols.map(v => r.metrics[v.k] === undefined && r.derived && r.derived[v.k] !== undefined ? cell(r, v.n, v.k, r.derived[v.k], 'derived') : cell(r, v.n, v.k, r.metrics[v.k])).join('')}${dcols.map(d => cell(r, d.x.name, d.k, r.derived[d.k], 'derived')).join('')}</tr>`; }).join('')}</table></div>` : '';
   // (no runs shown: none finished yet, or outdated ones (or warm-up ones) left out: the boxes, to show them)
   const none = runs.length || o.error ? '' : `<div class="meta" style="margin:0 0 6px">No ${cur ? o.outdated ? 'current ' : '' : 'such '}finished runs${o.target ? ` on <b>${esc(tT(o.target))}</b>` : ''}${o.warmup ? ` (${repsText()}) ${repsHtml(o.warmup)}` : ''}${cur && o.outdated ? `: ${leftOutText(o.outdated)}` : cur ? '' : ' (Data above)'}${!cur || o.outdated || o.warmup ? '' : ' yet: the values are tried on their copied-back files once runs have finished'}</div>`;
   const probs = [...new Set(runs.flatMap(r => r.problems || []))];
@@ -647,7 +647,7 @@ function ppSameHtml(i) {
   // (the output files whose path has {NAME}: the one whose path is the value's with * for it first, alone if there is one)
   const all = (app.runPost.outputs || []).map(o => o.path.trim()).filter(p => miss && p.includes(`{${miss}}`));
   const like = all.filter(p => p.replace(/\{[^{}]*\}/g, '*') === x.pattern.replace(/\{[^{}]*\}/g, '*')), outs = like.length ? like : all;
-  return `<div class="banner warn" style="margin:0">Each point of a run gets the same value: it ${esc(x.why)}.${outs.length ? `<div style="margin-top:4px">${like.length ? 'Read instead' : `Output files with {${esc(miss)}} in their path`}: ${outs.map(p => `<a class="phchip" data-ppusefile="${esc(p)}" data-i="${i}" title="read each point's own file: ${esc(p)}, {${esc(miss)}} filled in"><code>${esc(p)}</code></a>`).join(' ')}</div>` : ''}</div>`;
+  return `<div class="banner warn" style="margin:0">Each point of a run gets the same value: it ${esc(x.why)}.${outs.length ? `<div style="margin-top:4px">${like.length ? 'Read instead' : `Output files with {${esc(miss)}} in their path`}: ${outs.map(p => `<a${asBtn()} class="phchip" data-ppusefile="${esc(p)}" data-i="${i}" title="read each point's own file: ${esc(p)}, {${esc(miss)}} filled in"><code>${esc(p)}</code></a>`).join(' ')}</div>` : ''}</div>`;
 }
 function rerenderPost() { const p = $('#pp'); if (p) paint(p, postHtml(), {force: true}); }
 function ppFocus(t) {  // (the value whose row is being written: the file view shows its file and follows its match)

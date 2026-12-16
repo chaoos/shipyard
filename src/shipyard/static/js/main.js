@@ -17,7 +17,7 @@ import {wirePhMarks} from './form/phcheck.js';
 import {wireJobView, wireRanges} from './form/preview.js';
 import {wireMatchFields} from './form/read.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
-import {focusBack, headOf, inEditor, shortcut, typing, wireKeys, wireShortcuts} from './lib/keys.js';
+import {focusBack, headOf, inEditor, shortcut, typing, wireActKeys, wireKeys, wireShortcuts} from './lib/keys.js';
 import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
@@ -47,6 +47,7 @@ wireMdPreview();
 wireFilter();
 wireDiagFlags();
 wireCombo();
+wireActKeys();  // (Enter and space on what is clicked but no button; after the combo box: an open list keeps its keys)
 wireShortcuts();  // (after the combo box: an open list keeps its keys)
 wireKeys();  // (the arrows in tabs, lists and the matrix)
 shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $('#mq').select(); });

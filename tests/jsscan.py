@@ -5,7 +5,8 @@ code), each with its line and depth (the brackets open around it). statements(to
 top_names(stmt): the names one declares. declared(toks): every name declared anywhere (const/let/var with
 destructuring, function and class names, parameters of functions, arrows and methods, catch; scopes not told apart).
 imports(toks), exports(toks): what a module takes and gives. refs(toks): the names it uses (not after '.', not a key);
-assigned(toks, i): whether one is assigned there.
+assigned(toks, i): whether one is assigned there. tags(src, toks, name): the HTML tags of that name in its strings and
+templates.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ class Tok:
   text: str
   line: int
   depth: int  # (a bracket: the depth outside it)
+  at: tuple[int, int] = (0, 0)  # (a str: where its text is in the source, without its quotes)
 
 
 class Toks(list):
@@ -55,8 +57,8 @@ class Toks(list):
 def scan(src):
   out, tpl, depth, i, n, line = [], [], 0, 0, len(src), 1
 
-  def add(kind, text, at):
-    out.append(Tok(kind, text, at, depth))
+  def add(kind, text, at, span=(0, 0)):
+    out.append(Tok(kind, text, at, depth, span))
 
   def skip(i, end):  # (i: inside a string or template) → the index of its end (a quote, ` or ${)
     nonlocal line
@@ -69,8 +71,8 @@ def scan(src):
 
   def template(i):  # (after ` or the } of a ${…}): its text, then ${ (code follows) or the closing `
     nonlocal depth
-    at, i = line, skip(i, ("`", "${"))
-    add("str", "`", at)
+    at, start, i = line, i, skip(i, ("`", "${"))
+    add("str", "`", at, (start, i))
     if src.startswith("${", i):
       add("punct", "${", line)
       tpl.append(depth)
@@ -93,7 +95,7 @@ def scan(src):
       i = j
     elif c in "'\"":
       at, j = line, skip(i + 1, (c,)) + 1
-      add("str", src[i:j], at)
+      add("str", src[i:j], at, (i + 1, j - 1))
       i = j
     elif c == "`":
       i = template(i + 1)
@@ -312,3 +314,19 @@ def assigned(toks, i):
   """Whether the name at i is assigned (=, +=, …, ++, --; not one of its properties: ++x.n)."""
   nxt = toks.at(i + 1).text
   return nxt in ASSIGN | {"++", "--"} or (toks.at(i - 1).text in ("++", "--") and nxt not in (".", "?.", "["))
+
+
+def tags(src, toks, name):
+  """The opening tags <name …> in the strings and templates: (line, the tag with its ${…} as written, quote). One a
+  string does not close (a piece of HTML put together, or looked for in some) is none."""
+  for t in toks:
+    if t.kind != "str" or t.at == (0, 0):
+      continue
+    for m in re.finditer(rf"<{name}(?=[\s>]|\$\{{)", src[t.at[0]:t.at[1] + 2]):
+      start, depth = t.at[0] + m.start(), 0
+      for i in range(start, len(src) if t.text == "`" else t.at[1]):
+        c = src[i]
+        depth += (c == "{" and (depth > 0 or src[i - 1] == "$")) - (c == "}" and depth > 0)
+        if c == ">" and not depth:
+          yield src.count("\n", 0, start) + 1, src[start:i + 1], t.text[0]
+          break

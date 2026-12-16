@@ -4,7 +4,7 @@
 import {app} from '../app.js';
 import {drafter} from '../lib/draft.js';
 import {msgT} from '../lib/names.js';
-import {$, esc} from '../lib/util.js';
+import {$, asBtn, esc} from '../lib/util.js';
 import {runToml} from '../runs/study.js';
 import {markFields} from './marks.js';
 import {readStudyForm, updateFormTabs} from './read.js';
@@ -41,7 +41,7 @@ function tomlCheckState() {
   return e ? ['bad', '✗ ' + msgT(e.msg)] : ['ok', '✓ valid'];
 }
 // (an error of a line of it, as TOML reads it: '→ line N' selects that line; not one of the job script's)
-const tomlCheckInner = (c, t) => { const m = c === 'bad' && /\(at line (\d+)/.exec(t); return esc(t) + (m ? ` <a data-stomlline="${m[1]}" title="Select it in the TOML">→ line ${m[1]}</a>` : ''); };
+const tomlCheckInner = (c, t) => { const m = c === 'bad' && /\(at line (\d+)/.exec(t); return esc(t) + (m ? ` <a${asBtn()} data-stomlline="${m[1]}" title="Select it in the TOML">→ line ${m[1]}</a>` : ''); };
 export const tomlCheckHtml = () => { const [c, t] = tomlCheckState(); return `<div id="study-check" data-stomlcheck class="${c}" role="status" aria-live="polite" data-t="${esc(c + ' ' + t)}">${tomlCheckInner(c, t)}</div>`; };
 export function tomlCheckPaint() {
   const [c, t] = tomlCheckState(), e = $('#study-check');

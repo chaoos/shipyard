@@ -3,7 +3,7 @@
 // already (defaultPrevented: #pt-text's own Ctrl+S, Escape on a toast), and any while a dialog is open (its own keys).
 // And moving about by keyboard: the tabs of a strip, the items of a list, the cells of the matrix (one of each the Tab
 // key stops at, the arrows go on from there), the focus into a panel opened and back where it was once closed.
-import {isTextEntry} from './paint.js';
+import {findByKey, focusKey, isTextEntry} from './paint.js';
 import {reveal, revealSel} from './reveal.js';
 import {esc} from './util.js';
 
@@ -87,6 +87,31 @@ function gridKey(ev, link, grid) {
   rove(rows.flat().filter(Boolean), to); to.focus({preventScroll: true});
   const cell = to.closest('td');
   revealSel(cell); cell.scrollIntoView({block: 'nearest', inline: 'nearest'});
+}
+// Enter or space on what is clicked but is neither a link nor a button (asBtn, ROW_TAB: lib/util.js): its click. The
+// focus stays on it while that draws it anew, now or once its answer is in, until the user goes on (a key, the mouse,
+// the focus elsewhere); of a link to a step (data-sftab, data-cstep) now hidden with its own: on that step's tab
+export function wireActKeys() {  // (after wireCombo: an open list keeps its keys)
+  let back = null;
+  const again = new MutationObserver(() => {
+    const e = document.activeElement === document.body && findByKey(document.body, back);
+    if (e && e.checkVisibility()) e.focus({preventScroll: true});
+  });
+  const done = () => { if (back) { back = null; again.disconnect(); } };
+  document.addEventListener('pointerdown', done, true);
+  document.addEventListener('keydown', done, true);
+  document.addEventListener('focusin', ev => { if (back && focusKey(ev.target, document.body).sel !== back.sel) done(); });
+  document.addEventListener('keydown', ev => {
+    const t = ev.target;
+    if (ev.defaultPrevented || !['Enter', ' '].includes(ev.key) || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat) return;
+    if (!t.matches('[role="button"]:not(button, input), tr[tabindex], td[tabindex]') || t.closest('[contenteditable]')) return;
+    ev.preventDefault();
+    back = focusKey(t, document.body);
+    again.observe(document.body, {childList: true, subtree: true});
+    t.click();
+    const step = ['sftab', 'cstep'].find(a => t.dataset[a]);
+    if (step && !t.checkVisibility()) document.querySelector(`[role="tab"][data-${step}="${CSS.escape(t.dataset[step])}"]`)?.focus({preventScroll: true});
+  });
 }
 export function wireKeys() {
   // (bymouse: the last thing done was a click, the focus a panel's heading gets then is not shown: base.css)

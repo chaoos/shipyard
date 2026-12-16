@@ -5,7 +5,7 @@ import {buildBadge} from '../history.js';
 import {shortcut} from '../lib/keys.js';
 import {buildT, cT, reasonText, tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, CHANGED, agoT, api, esc, fmtBytes, itemsHtml} from '../lib/util.js';
+import {$, CHANGED, agoT, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {go, view} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
@@ -69,11 +69,11 @@ export function jobPickHtml(f, k) {  // (the machines of job script k: ticking o
     return `<label><input type="checkbox" data-jm="${esc(t)}" data-job="${k}" ${mine ? 'checked' : ''} ${!k && mine ? 'disabled title="Tick it in another job script to give it one of its own"' : ''}> ${esc(tT(t))}${!mine ? ` <span class="meta">(now job script ${o + 1})</span>` : ''}</label>`; }).join('')}</div></details>`;
 }
 export const jobIsOpen = (f, k) => !jobsOf(f).length || !!app.jobOpen[k];
-export const jobCaret = (f, k) => `<a class="jcaret" data-jtoggle="${k}" title="Open or close job script ${k + 1}">${jobIsOpen(f, k) ? '▾' : '▸'}</a>`;
+export const jobCaret = (f, k) => `<a${foldBtn(jobIsOpen(f, k), `job script ${k + 1}`)} class="jcaret" data-jtoggle="${k}" title="Open or close job script ${k + 1}">${jobIsOpen(f, k) ? '▾' : '▸'}</a>`;
 export function jobToggle(k, open) {  // (without drawing the form anew: its fields stay as they are)
   const b = $(`#study-form [data-jbody="${k}"]`); if (!b) return;
   open = open ?? b.hidden; app.jobOpen[k] = open; b.hidden = !open;
-  const c = $(`#study-form a.jcaret[data-jtoggle="${k}"]`); if (c) c.textContent = open ? '▾' : '▸';
+  const c = $(`#study-form a.jcaret[data-jtoggle="${k}"]`); if (c) { c.textContent = open ? '▾' : '▸'; c.setAttribute('aria-expanded', open); }
 }
 export function jobCardsHtml(f) {  // (the job scripts of some machines: [[job]], each its script, tasks and profiling)
   const cards = jobsOf(f).map((j, i) => { const k = i + 1;
@@ -126,7 +126,7 @@ export function profileHtml(f, k = 0) {  // (of job script k: 0 the first, k the
       <li><code>{profile}</code> is the command in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
       ${tool.startsWith('roc') ? '' : `<li>A report per MPI rank: <code>%p</code> in its name, the process's id, which works with any launcher (<code>srun</code>, <code>mpirun</code>, none). <code>%q{SLURM_PROCID}</code> (the rank) only with <code>srun</code>: <code>mpirun</code> does not set it (Open MPI's own: <code>%q{OMPI_COMM_WORLD_RANK}</code>).</li>`}
       <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
-      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/ID/</code>: open them with ${PROF_OPEN[tool] || 'the tool'} on your computer.</li>` : '<li>Its reports: add them as <a data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
+      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/ID/</code>: open them with ${PROF_OPEN[tool] || 'the tool'} on your computer.</li>` : '<li>Its reports: add them as <a role="button" tabindex="0" data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
       ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
       ${tool === 'rocprofv3' ? '<li>The command ends in <code>--</code> (the program follows). <code>-d rocprof/%h.%p</code>: a directory per host and process, so each MPI rank its own. Less: <code>--kernel-trace --stats</code> alone; more: <code>--sys-trace</code> (HSA too). Before ROCm 6.2: the older <code>rocprof</code> (another tool).</li>' : ''}
@@ -234,9 +234,9 @@ export function autoPrograms() {  // (the job script tab: once its build is done
 export function progsHtml() {
   const pb = pickedBuild(), act = pb && (pb.active || [])[0];
   const wait = !pb ? '' : act ? `<div class="meta pulse" style="margin-top:6px">Waiting for the build of this run (${esc(act.state === 'running' ? progText(act.progress) || 'building' : act.state)}, build ${act.id}): its programs then show here.</div>`
-    : !pb.ok ? `<div class="meta" style="margin-top:6px">The build of this run is not built yet: <a data-sftab="build">Build</a> it to see its programs here.</div>` : '';
+    : !pb.ok ? `<div class="meta" style="margin-top:6px">The build of this run is not built yet: <a${asBtn()} data-sftab="build">Build</a> it to see its programs here.</div>` : '';
   const ids = buildIds(app.runForm || {}), cur = progsBuild();
-  const sw = ids.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px"><span class="meta">the build of</span><span class="segs" style="margin-bottom:0">${ids.map(x => `<a class="${x === cur ? 'on' : ''}" data-sprogb="${esc(x)}" title="the programs of ${esc(buildT(x))}">${esc(buildT(x))}</a>`).join('')}</span></div>` : '';
+  const sw = ids.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px"><span class="meta">the build of</span><span class="segs" style="margin-bottom:0">${ids.map(x => `<a${asBtn(x === cur)} class="${x === cur ? 'on' : ''}" data-sprogb="${esc(x)}" title="the programs of ${esc(buildT(x))}">${esc(buildT(x))}</a>`).join('')}</span></div>` : '';
   if (wait && !app.runProgs.out) return sw + wait;
   const o = app.runProgs.out;
   const head = sw + `<div class="row" style="margin-top:6px"><button class="small${app.runProgs.busy ? ' busy' : ''}" data-sprogs ${app.runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
@@ -251,7 +251,7 @@ export function progsHtml() {
     if (!p.exists) return `<div class="meta">${esc(p.of)}: <code>{${p.ph}}</code> is not there yet (<code>${esc(p.path)}</code>): not built yet</div>`;
     if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(p.path)}</code>). ${p0.ph === 'prefix'
       ? 'The install step puts nothing there, so a study has nothing to run: let it copy into <code>{prefix}</code> (<code>mkdir -p {prefix}/bin; cp app {prefix}/bin/</code>), or leave it out (then studies run <code>{build}</code>): Configuration → the code → install.' : ''}</div>`;
-    return `<div style="margin-top:4px"><span class="meta">${esc(p.of)}, in <code>{${p.ph}}</code>${p.programs.length ? '' : `: ${p.files} files, none executable`}:</span> ${p.programs.map(r => `<code class="phchip" data-ins="{${p.ph}}/${esc(r)}" title="write {${p.ph}}/${esc(r)} into the job script">${esc(r)}</code>`).join(' ')}</div>`;
+    return `<div style="margin-top:4px"><span class="meta">${esc(p.of)}, in <code>{${p.ph}}</code>${p.programs.length ? '' : `: ${p.files} files, none executable`}:</span> ${p.programs.map(r => `<code class="phchip"${asBtn()} data-ins="{${p.ph}}/${esc(r)}" title="write {${p.ph}}/${esc(r)} into the job script">${esc(r)}</code>`).join(' ')}</div>`;
   };
   const built = o.places.filter(p => p.exists), shown = built.length ? [built[0]] : o.places;
   return head + wait + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');

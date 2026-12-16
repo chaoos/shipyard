@@ -1,7 +1,7 @@
 // The fields and blocks of a machine's or a code's form: layers, sources, variants, environments, run settings
 import {app} from '../app.js';
 import {cT, inOrder, tT} from '../lib/names.js';
-import {$, esc, mdPrev} from '../lib/util.js';
+import {$, asBtn, esc, mdPrev} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, bsPairs, buildSystemFld} from './buildsys.js';
 import {gatherLayer} from './editor.js';
@@ -53,7 +53,7 @@ export function layerFields(l, inherit) {
     const key = kids[i + 1].querySelector('[data-f]').dataset.f, has = !!l[key] && String(l[key]).trim() !== '';
     out.push(`<div class="lf${has ? '' : ' off'}" data-lf="${key}">${kids[i].outerHTML}${kids[i + 1].outerHTML}</div>`);
   }
-  const add = ([k, n]) => `<a data-lfadd="${k}" ${k === 'build_type' ? 'class="bt-gen" ' : ''}${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`;
+  const add = ([k, n]) => `<a${asBtn()} data-lfadd="${k}" ${k === 'build_type' ? 'class="bt-gen" ' : ''}${l[k] && String(l[k]).trim() ? 'hidden' : ''}>+ ${n}</a>`;
   return bsAll(l, true) + out.join('') + `<div class="lfadd">${bsLayerLinks(l)}${LAYER_FIELDS.filter(([k]) => !BH_KEYS.includes(k)).map(add).join('')}
     <span class="lfadd-bh"><span class="help">by hand (replaces the generated one):</span> ${LAYER_FIELDS.filter(([k]) => BH_KEYS.includes(k)).map(add).join('')}</span></div>`;
 }
@@ -344,8 +344,9 @@ export function wireLayers() {
     const sub = a.closest('.fields'), f = sub.querySelector(`.lf[data-lf="${a.dataset.lfadd}"]`);
     f.classList.remove('off');
     for (const x of sub.querySelectorAll(`[data-lfadd="${a.dataset.lfadd}"]`)) x.hidden = true;  // (build type: in two rows)
-    const input = f.querySelector('[data-f]'); if (input) input.focus();
+    const input = f.querySelector('[data-f]');
     bsMode();
+    if (input) input.focus();  // (after it: it moves the build type)
   });
   document.addEventListener('click', ev => {
     const a = ev.target.closest('[data-bsadd]');

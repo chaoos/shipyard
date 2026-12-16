@@ -96,7 +96,7 @@ button:is([role="tab"], .chip) { border: 0; border-radius: 0; background: none; 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :focus:not(:focus-visible) { outline: none; }
 .bymouse [tabindex="-1"]:focus { outline: none; }  /* (a heading that got it: opened by a click beside a link, the browser would show it) */
-:is(.seg, .segs, .stages, .list, .hist, #matrix thead) :is(button, a, th):focus-visible, th:focus-visible { outline-offset: -2px; }
+:is(.seg, .segs, .stages, .list, .hist, #matrix thead) :is(button, a, th):focus-visible, :is(th, tr, td):focus-visible { outline-offset: -2px; }
 .segs .on:focus-visible { outline-color: var(--accent-fg); outline-offset: -4px; }
 a.cl { color: inherit; } .cell a.cl:hover { text-decoration: none; }  /* (a cell's link, a build's in Recent) */
 .sqc a.cl { display: block; border-radius: 4px; }

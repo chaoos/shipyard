@@ -5,7 +5,7 @@ import {tabOn, tabsHtml} from '../lib/keys.js';
 import {textView} from '../lib/log.js';
 import {cT, msgT, tT} from '../lib/names.js';
 import {unpressed} from '../lib/paint.js';
-import {$, api, esc, fmtH, ico, itemsHtml, valText} from '../lib/util.js';
+import {$, api, asBtn, esc, fmtH, foldBtn, ico, itemsHtml, valText} from '../lib/util.js';
 import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
@@ -89,8 +89,8 @@ export function placeholdersHtml(f = app.runForm) {
     // (a grid, 2x3x4: its parts too; a value in one run, all its values, 1x2 2x2: each part of each, 1 2 and 2 2)
     const GRID = /^\d+(\.\d+)?(x\d+(\.\d+)?)+$/, vs = x => String(x.value ?? '').split(' ').filter(Boolean);
     const parts = x => { const gs = vs(x).map(v => GRID.test(v) ? v.split('x') : null); return gs.length && gs.every(g => g && g.length === gs[0].length) ? gs[0].map((_, i) => gs.map(g => g[i]).join(' ')) : []; };
-    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc${x.where ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about) ? (PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about).about) + '\n' : '') + (x.where ? (g === 'computed' ? `computed: ${x.name} ${x.where}, for each run\n` : `${g === 'runvars' ? 'a run var' : g === 'machine' ? `the sbatch option --${x.name.slice(7).replaceAll('_', '-')}` : 'a build var'} of ${x.where}\n`) : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span>${x.where ? `<span class="phwhere">${g === 'computed' ? '' : 'from '}${esc(x.where)}</span>` : ''}</div>${phEach(x.name)}`
-      + parts(x).map((v, i) => `<div class="phc part" data-ph="${esc(x.name)}[${i}]" title="part ${i + 1} of ${esc(x.name)} (counted from 0)${vs(x).length > 1 ? `: of each of its values (in one run: in a # shipyard: for ${esc(x.name)} block, that value's)` : ''}">${phFrom(x.from)}<code>{${esc(x.name)}[${i}]}</code><span class="mono">${esc(v)}</span></div>`).join('')).join('')}</div>`;
+    return `<div class="phg"><b>${title}</b>${items.map(x => `<div class="phc${x.where ? ' withsrc' : ''}"${asBtn()} data-ph="${esc(x.name)}" title="${esc((PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about) ? (PH_HELP[x.name] || [...(f.axes || []), ...(f.computed || [])].find(a => a.name.trim() === x.name && a.about).about) + '\n' : '') + (x.where ? (g === 'computed' ? `computed: ${x.name} ${x.where}, for each run\n` : `${g === 'runvars' ? 'a run var' : g === 'machine' ? `the sbatch option --${x.name.slice(7).replaceAll('_', '-')}` : 'a build var'} of ${x.where}\n`) : '') + (x.value ?? ''))}">${phFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : esc(x.value)}</span>${x.where ? `<span class="phwhere">${g === 'computed' ? '' : 'from '}${esc(x.where)}</span>` : ''}</div>${phEach(x.name)}`
+      + parts(x).map((v, i) => `<div class="phc part"${asBtn()} data-ph="${esc(x.name)}[${i}]" title="part ${i + 1} of ${esc(x.name)} (counted from 0)${vs(x).length > 1 ? `: of each of its values (in one run: in a # shipyard: for ${esc(x.name)} block, that value's)` : ''}">${phFrom(x.from)}<code>{${esc(x.name)}[${i}]}</code><span class="mono">${esc(v)}</span></div>`).join('')).join('')}</div>`;
   }).join('') + syntax;
 }
 export function previewHtml() {
@@ -133,7 +133,7 @@ function jobHtml(p) {
     const text = (j.env_files || {})[slot];
     if (text == null) return {caret: '', box: '', wrap: h => h};
     const key = `${slot}#${envN++}`, open = jobEnvOpen.has(key), path = line.replace(/^source\s+/, '').replace(/^'(.*)'$/, '$1');
-    return {caret: `<span class="jcaret" data-jenv="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close' : 'Show'} what it loads: the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)} (as its recipe writes it)"></span>`,
+    return {caret: `<span class="jcaret"${foldBtn(open, 'the env.sh')} data-k="je:${esc(key)}" data-jenv="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close' : 'Show'} what it loads: the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)} (as its recipe writes it)"></span>`,
             box: open ? `<span class="jfile" data-d="${esc(path)}:">${esc(String(text).replace(/\n$/, ''))}</span>` : '',
             wrap: h => `<span class="jenvl" data-jenv="${esc(key)}" title="click: ${open ? 'close' : 'show'} what it loads (the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)})">${h}</span>`};
   };
@@ -158,7 +158,7 @@ function jobHtml(p) {
         return s;
       }).join('');
     }
-    return `<span class="tk ph" data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${body}</span>`;
+    return `<span class="tk ph"${asBtn()} data-xph="${esc(t.ph)}" style="--c:var(${col(x.layer)})" title="${esc(`${t.raw} = ${t.value === '' ? '(empty)' : t.value}\n${x.source || ''}\n(click: where it comes from, under Placeholders)`)}">${body}</span>`;
   }).join('');
   const hist = o => `${o.name}:\n` + o.events.map(e => `  ${e.action === 'set' ? 'set' : e.action === 'same' ? 'again' : 'changed to'} ${e.text} (${e.layer === null ? 'shipyard' : e.layer + ' ' + L[e.layer].name})${e.why ? ': ' + e.why : ''}`).join('\n');
   // (in the script: the badges and notes are drawn, not text: a copy of it is the script)
@@ -181,7 +181,7 @@ function jobHtml(p) {
       if (!x.block) { run.push(x); continue; }
       flush();
       const b = x.block, key = `${path}${b.n}`, open = !jobShut.has(key), n = b.copies.length, ind = (b.head.match(/^[ \t]*/) || [''])[0];
-      const caret = `<span class="jcaret" data-jblk="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close it: the block as written' : `Open it: its ${n} cop${n === 1 ? 'y' : 'ies'}, each with its own values, as job.sh has them`}"></span>`;
+      const caret = `<span class="jcaret"${foldBtn(open, 'the block')} data-k="jb:${esc(key)}" data-jblk="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close it: the block as written' : `Open it: its ${n} cop${n === 1 ? 'y' : 'ies'}, each with its own values, as job.sh has them`}"></span>`;
       if (open) {
         s += `<span class="jbl">${esc(ind)}${caret}<span class="jblkh" data-d="${esc(b.head.trim())}: ${n} cop${n === 1 ? 'y' : 'ies'} in job.sh"></span></span><span class="jcopy">`
           + b.copies.map((c, k) => `<span class="jc">${esc(c.label)}</span>${treeHtml(c.items, `${key}.${k}/`)}`).join('')
@@ -205,7 +205,7 @@ function jobHtml(p) {
     ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab">${rest.map(phRow).join('')}</table></details>` : ''}`;
   const ms = pvMachines(p);
   const isPick = m => m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code));
-  const machines = ms.length > 1 ? `<span class="segs" style="margin-bottom:0">${ms.map(m => `<a class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(msgT(m.launch_error) || `the same point on ${tT(m.target)}`)}">${ico('machine')}${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
+  const machines = ms.length > 1 ? `<span class="segs" style="margin-bottom:0">${ms.map(m => `<a${asBtn(isPick(m))} class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(msgT(m.launch_error) || `the same point on ${tT(m.target)}`)}">${ico('machine')}${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
   return `<div class="xpl">
     <div class="row xhead">${machines}<span class="meta">${slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how)</span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-jfill ${jobFilled ? 'checked' : ''}>placeholders filled in</label></div>
@@ -292,7 +292,7 @@ function buildText(b) {
 export const elsewhere = p => /^\s*[/~$]/.test(p || '');
 export function outCopiesHtml(f) {  // (below the job script: the lines it gets for them)
   const ps = ((f && f.outputs) || []).map(o => (o.path || '').trim()).filter(elsewhere);
-  return ps.length ? `Shipyard adds lines to it: when it ends, ${ps.map(p => `<code>${esc(p)}</code>`).join(', ')} ${ps.length > 1 ? 'are' : 'is'} copied into the run's directory (tab <a data-sftab="outputs">Output</a>). They do not count for whether a run is outdated.` : '';
+  return ps.length ? `Shipyard adds lines to it: when it ends, ${ps.map(p => `<code>${esc(p)}</code>`).join(', ')} ${ps.length > 1 ? 'are' : 'is'} copied into the run's directory (tab <a${asBtn()} data-sftab="outputs">Output</a>). They do not count for whether a run is outdated.` : '';
 }
 export const outName = p => String(p || '').split('/').pop().replace(/\$?\{[^}]*\}|\$\w+|[*?]/g, '').replace(/[._-]+(?=\.|$)/g, '').replace(/\.[^.]*$/, '');
 export function outFileSelect(cur, attr, title) {  // stdout, stderr and the output files (a file of before: as it is)

@@ -8,7 +8,7 @@ import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {isTextEntry, paint} from '../lib/paint.js';
 import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, agoT, api, closeBtn, esc, fileHtml, fmtMem, ico, mdLine, mdPlain, nfmt, setHome, shortPath} from '../lib/util.js';
+import {$, agoT, api, asBtn, closeBtn, esc, fileHtml, fmtMem, ico, mdLine, mdPlain, nfmt, setHome, shortPath} from '../lib/util.js';
 import {connLost, outage} from '../live.js';
 import {go, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
@@ -162,8 +162,8 @@ function cleanHtml(name, st) {
   }
   const items = st.items || [], total = items.reduce((a, i) => a + (i.kb || 0), 0);
   const note = st.state === 'removed' ? `<div class="banner info" style="margin:6px 0">Removed ${(st.removed || []).map(i => esc(cleanName(i))).join(', ')} (${fmtMem((st.removed || []).reduce((a, i) => a + (i.kb || 0), 0))}).</div>`
-    : st.state === 'error' ? `<div class="err-inline" style="margin:6px 0">Removing failed: ${esc(st.error || 'failed')}. Some of it may be gone: <a data-clean="again">look again</a>.</div>`
-    : st.state === 'cancelled' ? `<div class="banner warn" style="margin:6px 0">Cancelled after ${nfmt((st.progress || {}).done)} of ${nfmt((st.progress || {}).files)} files and directories: what was removed by then is gone, the rest is still there. The sizes below are from before: <a data-clean="again">look again</a>.</div>` : '';
+    : st.state === 'error' ? `<div class="err-inline" style="margin:6px 0">Removing failed: ${esc(st.error || 'failed')}. Some of it may be gone: <a${asBtn()} data-clean="again">look again</a>.</div>`
+    : st.state === 'cancelled' ? `<div class="banner warn" style="margin:6px 0">Cancelled after ${nfmt((st.progress || {}).done)} of ${nfmt((st.progress || {}).files)} files and directories: what was removed by then is gone, the rest is still there. The sizes below are from before: <a${asBtn()} data-clean="again">look again</a>.</div>` : '';
   if (!items.length) return head('') + note + `<p class="help">Nothing ${st.state === 'found' ? '' : 'more '}to clean up on ${nameHtml('machines', name)}: every directory there belongs to a code and variant built there.</p>`;
   return head(st.looked ? `looked ${agoT(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
     + `<p class="help">On ${nameHtml('machines', name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>

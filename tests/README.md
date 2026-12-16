@@ -25,8 +25,8 @@ take about 4–5 minutes (without Playwright, about 3: the page tests are skippe
   `js/main.js` wires them up in order and starts the page). `unit/test_page_script.py`: each module parses
   (`node --input-type=module --check`). `unit/test_page_modules.py` (with `jsscan.py`, a small JavaScript
   scanner): imports resolve, every export is used, no name at the top level of two modules, every name
-  declared, no import assigned, side effects only in `main.js` and the modules' wire functions, `index.html`
-  links what is there, the package data takes every file. `unit/test_page_logic.py`: the modules' pure logic in
+  declared, no import assigned, side effects only in `main.js` and the modules' wire functions, a link
+  without href is a button by keyboard, `index.html` links what is there, the package data takes every file. `unit/test_page_logic.py`: the modules' pure logic in
   node (`jsrun.py`: `run_js('lib/names.js', "m.titleOf('machines', '3')")`, no DOM). `unit/test_layout.py`: no source file in `src/`
   over 1000 lines. `e2e/test_static.py`: how the files are served. In the browser tests (`e2e/base.py`)
   `page_modules(pg)` gives a test the modules' exports as `window.shipyard` (`shipyard.readStudyForm()`,

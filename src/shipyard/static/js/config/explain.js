@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {loadCell, renderDetail} from '../builds/detail.js';
 import {cT, tT} from '../lib/names.js';
 import {toastError} from '../lib/toast.js';
-import {agoT, api, esc, pulse} from '../lib/util.js';
+import {agoT, api, asBtn, esc, pulse} from '../lib/util.js';
 import {BS} from './buildsys.js';
 import {cmdPanelRender} from './commands.js';
 // How a build's commands come about (render(explain=True), /api/cell's preview.explain, /api/config/explain): each
@@ -65,7 +65,7 @@ function xph(x, tmpl, text) {
   }
   return esc(tmpl).replace(PH_RE, (all, pre, n) => {
     const p = x.placeholders[n];
-    return p ? `${pre}<span class="tk ph" data-xph="${esc(n)}" style="--c:var(${xcol(p.layer)})" title="${esc(`{${n}} = ${p.value === '' ? '(empty)' : p.value}\n${p.source}\n(click: where it is set, under Placeholders)`)}">${esc(xplFilled ? p.value : `{${n}}`)}</span>` : all;
+    return p ? `${pre}<span class="tk ph"${asBtn()} data-xph="${esc(n)}" style="--c:var(${xcol(p.layer)})" title="${esc(`{${n}} = ${p.value === '' ? '(empty)' : p.value}\n${p.source}\n(click: where it is set, under Placeholders)`)}">${esc(xplFilled ? p.value : `{${n}}`)}</span>` : all;
   });
 }
 export function explainHtml(x, o = {}) {
@@ -107,7 +107,7 @@ export function explainHtml(x, o = {}) {
   return `<div class="xpl">
     <div class="row xhead"><span>build system: <b>${esc(x.build_system)}</b> <span class="meta">${x.build_system !== 'custom' ? `— the commands are generated from the ${esc((BS[x.build_system] || {label: x.build_system}).label)} settings of the layers below; one written by hand in a layer replaces the generated one` : '— the commands are as written in the layers (the most specific one wins)'}</span></span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-xfill ${xplFilled ? 'checked' : ''}>placeholders filled in</label></div>
-    ${envWarn.length ? `<div class="banner warn">The environment: ${envWarn.map(n => `<code>${esc(n.var)}</code>`).join(', ')} ${envWarn.length > 1 ? 'do' : 'does'} not reach the build as written: see <a data-xenv>Environment</a> below.</div>` : ''}
+    ${envWarn.length ? `<div class="banner warn">The environment: ${envWarn.map(n => `<code>${esc(n.var)}</code>`).join(', ')} ${envWarn.length > 1 ? 'do' : 'does'} not reach the build as written: see <a${asBtn()} data-xenv>Environment</a> below.</div>` : ''}
     ${cmds.filter(([k]) => MAIN_CMDS.includes(k)).map(cmdHtml).join('')}
     ${(more => more.length ? `<details class="xmore" ${keepOpen('more')}><summary class="meta">${more.length} more: ${more.map(([k]) => esc(k)).join(', ')}</summary>${more.map(cmdHtml).join('')}</details>` : '')(cmds.filter(([k]) => !MAIN_CMDS.includes(k)))}
     ${envHtml}

@@ -7,7 +7,7 @@ import {lnOptsHtml, logOpt} from './lib/log.js';
 import {cT, reasonText, tT} from './lib/names.js';
 import {paint} from './lib/paint.js';
 import {toast, toastError} from './lib/toast.js';
-import {$, agoT, agoTip, api, badge, closeBtn, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
+import {$, ROW_TAB, agoT, agoTip, api, asBtn, badge, closeBtn, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
 import {canLeave, go, syncRoute, view} from './nav.js';
 import {openOutdated} from './runs/accept.js';
 import {loadRun, runToml} from './runs/study.js';
@@ -25,8 +25,8 @@ export function wireOutdatedBadges() {
 // the outdated badge of a run: click, what changed (openOutdated)
 // a build's state; stale: click, why (what changed: openStale)
 export const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
-  ? `<span class="badge ${cls('stale')} staleb" data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
-export const oldBadge = (id, why) => `<span class="badge s-stale oldb" data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
+  ? `<span class="badge ${cls('stale')} staleb"${asBtn()} data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
+export const oldBadge = (id, why) => `<span class="badge s-stale oldb"${asBtn()} data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
 // --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
 // vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now; n: version n against it), diff, err}
 let vhist = null;
@@ -92,7 +92,7 @@ export function vhistHtml(kind, name) {
   if (!h.data) return '<p class="meta pulse">loading…</p>';
   const vs = h.data.versions, newest = vs.length ? vs[0].n : 0, gone = h.data.deleted;
   const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
-  const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
+  const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr${ROW_TAB} data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
     <td class="vn">${vhistN(v)}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
     <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta vhnote" title="${esc(v.note)}">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
   const v = vs.find(x => x.n === h.sel);
@@ -111,7 +111,7 @@ export function vhistHtml(kind, name) {
   }
   const first = d && d.a === 'nothing';
   return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b>${h.kind === 'studies' && !gone ? `<input type="text" data-hname value="${esc(h.typed && h.typed.n === v.n ? h.typed.text : v.name || '')}" placeholder="a name, e.g. added Q" aria-label="name of version ${v.n}" title="A name for this version, shown where its runs say which they ran with (saved as you leave the field or press Enter; Escape: as it was; empty: none)">` : v.name ? `<b>${esc(v.name)}</b>` : ''}<span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
-      <span class="segs" style="margin:0"><a class="${against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && against === 'prev' ? 'Its files' : 'What it changed'}</a>${gone || isNow ? '' : `<a class="${against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a>`}</span>
+      <span class="segs" style="margin:0"><a${asBtn(against === 'prev')} class="${against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && against === 'prev' ? 'Its files' : 'What it changed'}</a>${gone || isNow ? '' : `<a${asBtn(against === 'now')} class="${against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a>`}</span>
       ${others.length ? `<select data-hagainst-n aria-label="against version" title="Against another version: what this one has that it did not"><option value="">against v…</option>${others.map(x => `<option value="${x.n}" ${String(x.n) === against ? 'selected' : ''}>against v${x.n}${x.name ? ' ' + esc(x.name) : ''}${x.n === newest && !gone ? ' (now)' : ''}</option>`).join('')}</select>` : ''}
       <span style="margin-left:auto">${h.box.startsWith('#vhist-dlg') && !gone ? `<button data-hgoto title="The ${h.kind === 'studies' ? 'study' : h.kind.slice(0, -1)}'s History, this version shown">Open in History →</button>` : isNow ? ''
         : `<button data-hrestore="${v.n}" ${v.origin === 'deleted' ? 'disabled title="The removal: restore the one before it"' : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button>`}</span></div>
@@ -168,7 +168,7 @@ export const deletedHtml = (xs, {kind = true} = {}) => !(xs || []).length ? '' :
   const what = {machines: 'machine', codes: 'code', studies: 'study'}[x.kind];
   const named = x.title && x.title !== x.name;  // (by its title; the id in the tooltip, a study's beside it)
   const pre = kind ? `${what}, removed ` : 'removed ', note = !x.note ? '' : kind ? ' ' + x.note : ` (${x.note})`;
-  return `<a class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="${named ? `id ${esc(x.name)}: ` : ''}Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${named && x.kind === 'studies' ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
+  return `<a${asBtn()} class="item" data-hdel="${x.kind}" data-hkey="${esc(x.key)}" data-hlabel="${esc(`Removed ${what} ${x.title || x.name}`)}" title="${named ? `id ${esc(x.name)}: ` : ''}Its versions until it was removed; restore one">${ico(what)}${esc(x.title || x.name)}${named && x.kind === 'studies' ? ` <span class="meta mono">${esc(x.name)}</span>` : ''}
     <span class="meta" title="${esc(pre + agoTip(x.at) + note)}">${esc(pre)}${agoT(x.at)}${esc(note)}</span></a>`;
 }).join('')}</details>`;
 // A unified diff (its lines, without the file lines), each line with the file's line number: of the new file, a
@@ -283,7 +283,7 @@ function openDeletedHist(kind, key, label, sel, against) {  // (a removed one's 
   vhistLoad(kind, key, '#vhist-dlg .vhist');
 }
 // a version a build or run was made from: vN (now vM), a link to it in its history
-export const versionRef = (v, what) => !v ? '' : `<a data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.title || v.shown}: version ${v.n}`)}" title="${(v.title || v.shown) !== v.shown ? `id ${esc(v.shown)}; ` : ''}${v.deleted ? 'Removed since: its history' : v.n === v.now ? 'As it is now: its history' : `Changed since: now version ${v.now}: its history, this version against now`}">${esc(what || v.title || v.shown)} v${v.n}${v.name ? ` “${esc(v.name)}”` : ''}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
+export const versionRef = (v, what) => !v ? '' : `<a${asBtn()} data-hopen="${v.kind}" data-hkey="${esc(v.key)}" data-hn="${v.n}" data-hlabel="${esc(`${{machines: 'Machine', codes: 'Code', studies: 'Study'}[v.kind]} ${v.title || v.shown}: version ${v.n}`)}" title="${(v.title || v.shown) !== v.shown ? `id ${esc(v.shown)}; ` : ''}${v.deleted ? 'Removed since: its history' : v.n === v.now ? 'As it is now: its history' : `Changed since: now version ${v.now}: its history, this version against now`}">${esc(what || v.title || v.shown)} v${v.n}${v.name ? ` “${esc(v.name)}”` : ''}</a>${v.deleted ? ' <span class="meta">(removed)</span>' : v.n !== v.now ? ` <span class="meta">(now v${v.now})</span>` : ''}`;
 export function wireHistory() {
   const named = ev => ev.target.matches && ev.target.matches('[data-hname]') && vhist;
   document.addEventListener('input', ev => { if (named(ev)) vhist.typed = {n: vhist.sel, text: ev.target.value}; });

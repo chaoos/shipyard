@@ -5,12 +5,12 @@ import {app} from '../app.js';
 import {outdatedItems, versionRef} from '../history.js';
 import {tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, agoT, api, closeBtn, esc, fmtWhen} from '../lib/util.js';
+import {$, agoT, api, asBtn, closeBtn, esc, fmtWhen} from '../lib/util.js';
 import {acceptedOf, batchOf, batchText, isShort, outdatedOf, repSay, runsN} from './facts.js';
 import {loadRun, resultsAnew} from './study.js';
 const COUNTS_TIP = 'it counts as the study is now; another change makes it outdated again';
 // the badge of a run (id) whose change was accepted (a: {at, why}): click, what changed, and Undo
-export const accBadge = (id, a) => `<span class="badge accepted oldb" data-outdated="${id}" title="${esc(`Accepted as current ${fmtWhen(a.at)}, though: ${a.why.join('; ')}: ${COUNTS_TIP} (click: what changed, Undo)`)}">accepted</span>`;
+export const accBadge = (id, a) => `<span class="badge accepted oldb"${asBtn()} data-outdated="${id}" title="${esc(`Accepted as current ${fmtWhen(a.at)}, though: ${a.why.join('; ')}: ${COUNTS_TIP} (click: what changed, Undo)`)}">accepted</span>`;
 // in a run's view: the button of an outdated one
 export const acceptBtn1 = r => outdatedOf(r).length && !isShort(r) ? `<button class="small" data-outdated="${r.run.id}" title="What changed since it ran, and to accept it if it does not matter: ${COUNTS_TIP}">Accept as current…</button>` : '';
 export const undoBtn1 = id => `<button class="small" data-unaccept="${id}" title="Not accepted any more: outdated again">Undo</button>`;

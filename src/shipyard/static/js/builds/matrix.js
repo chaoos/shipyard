@@ -7,7 +7,7 @@ import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
 import {cellHash, formatRoute} from '../lib/route.js';
-import {$, agoT, agoTip, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, partsHtml, pulse, shaText, shortPath} from '../lib/util.js';
+import {$, ROW_TAB, agoT, agoTip, asBtn, badge, closeBtn, cls, dur, esc, fmtMem, foldBtn, ico, kindOf, mdPlain, partsHtml, pulse, shaText, shortPath} from '../lib/util.js';
 import {refreshSoon, state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
@@ -76,7 +76,7 @@ const specT = t => { const i = t.indexOf('%'); return i < 0 ? specWord('machines
 // a name's tooltip: its id (if not its title), its description (only ever shown there), and what a click on it does
 const idLine = (kind, id) => titleOf(kind, id) === id ? '' : `id ${id}\n`;
 const tipOf = (desc, only, idl = '') => esc(idl + (desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
-const tw = g => g.leaves.length > 1 ? `<span class="tw" data-k="tw:${esc(g.kind + ':' + g.key)}" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
+const tw = g => g.leaves.length > 1 ? `<span class="tw"${foldBtn(!isCollapsed(g), g.kind === 'code' ? cT(g.key) : mT(g.key))} data-k="tw:${esc(g.kind + ':' + g.key)}" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
 // the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail;
 // code: while its remote is being asked (Check remotes), checking… instead of what the last check said
@@ -220,8 +220,8 @@ function groupCellHtml(cs, expand, na) {
   const tip = cs.map(c => `${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} (${cT(c.code)}): ${c.state}`).join('\n');
   const specs = esc(JSON.stringify(stale.map(c => ({code: c.code, machine: c.machine, variant: c.variant}))));
   const nw = cs.some(isNew) ? ' new' : '';
-  if (mv.compact) return `<td class="cell sqc sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
-  return `<td class="cell sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip + '\n(click: expand)')}">
+  if (mv.compact) return `<td class="cell sqc sum${nw}"${ROW_TAB} aria-label="${esc(tip)}; expand" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
+  return `<td class="cell sum${nw}"${ROW_TAB} aria-label="${esc(tip)}; expand" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip + '\n(click: expand)')}">
     <div class="row"><span class="dots">${cs.map(c => `<span class="${cls(c.state)}">●</span>`).join('')}</span>
       <span class="badge ${cls(worst.state)}">${n === cs.length && cs.length > 1 ? 'all ' : n + ' '}${esc(worst.state)}</span>
       ${stale.length ? `<span style="margin-left:auto"><button class="small" data-build-many="${specs}" aria-label="Update ${esc(stale.map(cellName).join(', '))}" title="Update the stale ones">Update ${stale.length}</button></span>` : ''}</div>
@@ -287,13 +287,13 @@ export function renderMatrix({poll = false} = {}) {
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this computer')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}${sub(g) ? '' : rowErr(g, g.leaves[0])}`;
+    ? `<a${asBtn()} class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this computer')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    : `<a${asBtn()} class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}${sub(g) ? '' : rowErr(g, g.leaves[0])}`;
   const lName = (g, l) => g.kind === 'machine' ? partsHtml(l.env, ico('env') + '%')
     : partsHtml(l.variant, ico('variant') + (l.variant === 'default' ? '' : ':'));
   const lHead = (g, l) => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>${rowErr(g, l)}`;
+    ? `<a${asBtn()} class="focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>${facts(l.key, l.m)}`
+    : `<a${asBtn()} class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>${rowErr(g, l)}`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(c => isNa(c.leaves) ? '<col class="nacol">' : '<col>').join('')}</colgroup>`;
@@ -310,10 +310,10 @@ export function renderMatrix({poll = false} = {}) {
     let body;
     if (g.kind === 'code') {
       const r = g.vis[0].row;
-      body = `<a class="name focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(r.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>
+      body = `<a${asBtn()} class="name focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(r.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>
         <div class="meta" title="${esc(r.path)}">${esc(shortPath(r.path))}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     } else {
-      body = `<a class="name focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
+      body = `<a${asBtn()} class="name focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
         <div class="meta">${esc(g.m.host || 'this computer')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
     return `<td class="code grp${selIn(g) ? ' selrow' : ''}" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
@@ -328,8 +328,8 @@ export function renderMatrix({poll = false} = {}) {
     return `<div>${facts(l.key, l.m)}</div>`;
   }
   const lCell = (g, l) => `<td class="code leaf${selLeaf(l) ? ' selrow' : ''}" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
-    ? `<a class="variant focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a>`
-    : `<a class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>`}${leafInfo(g, l)}</td>`;
+    ? `<a${asBtn()} class="variant focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a>`
+    : `<a${asBtn()} class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
     const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {
@@ -446,8 +446,8 @@ function renderRecent({poll = false} = {}) {
 
 export function renderConns() {
   const cs = state.connections;
-  $('#conns').innerHTML = Object.entries(cs).map(([n, c]) =>
-    `<span class="conn" data-m="${esc(n)}" title="${esc(idLine('machines', n) + (c.error || c.state))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join('');
+  paint($('#conns'), Object.entries(cs).map(([n, c]) =>
+    `<span class="conn"${asBtn()} data-m="${esc(n)}" title="${esc(idLine('machines', n) + (c.error || c.state))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join(''));
   if (app.popFor) renderPop();
 }
 

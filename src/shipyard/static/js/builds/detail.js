@@ -5,7 +5,7 @@ import {buildBadge, versionRef} from '../history.js';
 import {lnWidth, logAppend, logChunks, logFollow, logLine, logOptsHtml, logPlace, logPreCls, logTo, scriptView, textView} from '../lib/log.js';
 import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
-import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, pathCopy, q, shaText} from '../lib/util.js';
+import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, asBtn, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, pathCopy, q, shaText} from '../lib/util.js';
 import {openedElsehow, tabsHtml} from '../lib/keys.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
@@ -470,9 +470,9 @@ function diagView(b, part) {
   const nw = all.filter(x => x.kind === 'warning').length, ne = all.length - nw, nn = all.filter(x => x.new).length;
   const items = all.filter(x => !diagFlag || (diagFlag === 'error' ? x.kind === 'error' : diagFlag === 'new' ? x.new : (x.flag || '(no flag)') === diagFlag && x.kind === 'warning'))
     .sort((a, c) => (a.kind !== 'error') - (c.kind !== 'error') || !!c.new - !!a.new || (a.file < c.file ? -1 : a.file > c.file) || (a.line || 0) - (c.line || 0));
-  const chip = (k, label, n) => `<a data-dflag="${esc(k)}" class="${diagFlag === k ? 'on' : ''}">${esc(label)} ${n}</a>`;
+  const chip = (k, label, n) => `<a${asBtn(diagFlag === k)} data-dflag="${esc(k)}" class="${diagFlag === k ? 'on' : ''}">${esc(label)} ${n}</a>`;
   return `<div class="diag"><div class="meta">${nw} distinct warnings${nn ? `, ${nn} new since the last successful job that ran this part` : ''}, ${ne} errors${cm}</div>
-    <div class="flags">${diagFlag ? '<a data-dflag="">all</a>' : ''}${ne ? chip('error', 'errors', ne) : ''}${nn ? chip('new', 'new', nn) : ''}
+    <div class="flags">${diagFlag ? '<a role="button" tabindex="0" data-dflag="">all</a>' : ''}${ne ? chip('error', 'errors', ne) : ''}${nn ? chip('new', 'new', nn) : ''}
       ${Object.entries(flags).sort((a, c) => c[1] - a[1]).map(([f, n]) => chip(f, f, n)).join('')}</div>
     <table><tr><th></th><th>where · message</th></tr>${items.slice(0, 500).map(x => `<tr class="${x.kind}"><td>${x.kind === 'error' ? '<span class="wn err">error</span>' : x.new ? '<span class="wn">new</span>' : ''}</td>
       <td><div class="loc">${diagLoc(x, part)}${x.n > 1 ? ` · ×${x.n}` : ''}</div><div class="msg">${esc(x.msg)}</div></td></tr>`).join('')}</table>

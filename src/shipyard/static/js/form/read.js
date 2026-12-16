@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {buildT, cT, tT} from '../lib/names.js';
 import {pressing} from '../lib/paint.js';
-import {$, esc, same} from '../lib/util.js';
+import {$, asBtn, esc, same} from '../lib/util.js';
 import {flushRender} from '../runs/events.js';
 import {runToml} from '../runs/study.js';
 import {NOT_SAVED, SAVE_SAME, actsKey, formActsHtml, phFlowHtml} from './editor.js';
@@ -269,5 +269,5 @@ export function changeHtml([k, a, b]) {
   else if (k === 'code') body = `${qq(a && cT(a))} → ${qq(b && cT(b))}`;
   else body = `${qq(a)} → ${qq(b)}`;
   const label = esc(LABELS[k] || k);
-  return `<tr><th>${FORM_TAB[k] ? `<a data-sftab="${FORM_TAB[k]}" title="Go to it">${label}</a>` : label}</th><td>${body}</td></tr>`;
+  return `<tr><th>${FORM_TAB[k] ? `<a${asBtn()} data-sftab="${FORM_TAB[k]}" title="Go to it">${label}</a>` : label}</th><td>${body}</td></tr>`;
 }

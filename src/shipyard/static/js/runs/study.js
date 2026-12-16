@@ -14,7 +14,7 @@ import {buildT, msgT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {belowHead} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, MEANWHILE, agoT, api, badge, conflictHtml, esc, fmtWhen, ico, same} from '../lib/util.js';
+import {$, MEANWHILE, agoT, api, asBtn, badge, conflictHtml, esc, fmtWhen, ico, same} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, view} from '../nav.js';
 import {loadDataTab, loadResults} from './data.js';
@@ -168,7 +168,7 @@ export const studyTitle = () => (app.runData && app.runData.name === app.runSel 
 // as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file), fromForm
 // (text: the form's changes, as TOML)}
 export let runToml = null;
-export const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${app.runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
+export const studyTomlSeg = mode => `<span class="segs" style="margin:0 0 0 10px"><a${asBtn(mode === 'form')} class="${mode === 'form' ? 'on' : ''}" data-stoml="form" title="${app.runFormInfo.toml_error ? 'The file does not read as TOML: put it right in the TOML first' : 'The study as a form, step by step'}">Form</a><a${asBtn(mode === 'toml')} class="${mode === 'toml' ? 'on' : ''}" data-stoml="toml" title="study.toml as text: its comments stay">TOML</a><a${asBtn(mode === 'history')} class="${mode === 'history' ? 'on' : ''}" data-stoml="history" title="Its versions: each save one, what it changed, restoring one">History</a></span>`;
 export const restoreBanner = () => !app.runRestore ? '' : app.runRestoreOf ? `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the removed study ${esc(app.runRestoreOf.split('~')[0])}, not saved: creating it makes it again, a new study (its history goes on; its id the next one).</div>`
   : `<div class="banner info" style="margin-top:8px">Version ${app.runRestore} of the study, not saved: <b>Save</b> makes it the current one (checked as a whole first); <b>Revert</b> goes back to how it is now.</div>`;
 export const conflictBox = () => `<div id="sf-conflict">${conflictHtml(app.runConflict)}</div>`;  // (changed since the form was loaded)

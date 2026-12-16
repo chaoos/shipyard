@@ -7,7 +7,7 @@ import {errHtml} from '../form/fields.js';
 import {isFailed, placeholder} from '../lib/load.js';
 import {buildT, cT, instT, mT, msgT, specWord, tT, targetHtml} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, agoT, api, cls, esc} from '../lib/util.js';
+import {$, agoT, api, asBtn, cls, esc} from '../lib/util.js';
 import {connLost, outage} from '../live.js';
 import {view} from '../nav.js';
 import {showRunTab} from './events.js';
@@ -124,7 +124,7 @@ export function verifyHtml(d) {
       const busy = verifyBusy(v, u), st = verifyShown(u, busy);
       return `<tr><td>${targetHtml(u.target)}</td>${multi ? `<td class="mono">${esc(cT(u.code))}</td>` : ''}<td class="mono">${esc(instT(u.instance))}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>
         <td class="mono">${u.programs.map(p => `<span title="the job script, line ${p.line}${p.why ? ': ' + esc(msgT(p.why)) : ''}">${esc(p.word)}</span>`).join('<br>') || `<span class="cellerr">${u.problem ? errHtml(u.problem) : 'none found'}</span>`}</td>
-        <td>${busy ? `<span class="badge ${cls(st)}" title="${esc(VERIFY_TIP.checking)}">checking …</span>` : `<a data-vshow="${i}" style="cursor:pointer" title="${esc(VERIFY_TIP[st] || '')}"><span class="badge ${cls(st)}">${esc(st)}</span>${u.result && u.result.warnings && !u.offline ? ` <span class="badge s-not-verified" title="${u.result.warnings} warning(s): click">⚠ ${u.result.warnings}</span>` : ''}</a>`}</td>
+        <td>${busy ? `<span class="badge ${cls(st)}" title="${esc(VERIFY_TIP.checking)}">checking …</span>` : `<a${asBtn()} data-vshow="${i}" style="cursor:pointer" title="${esc(VERIFY_TIP[st] || '')}"><span class="badge ${cls(st)}">${esc(st)}</span>${u.result && u.result.warnings && !u.offline ? ` <span class="badge s-not-verified" title="${u.result.warnings} warning(s): click">⚠ ${u.result.warnings}</span>` : ''}</a>`}</td>
         <td class="meta" data-sort="${u.at || 0}">${agoT(u.at)}</td>
         <td><button class="small${busy ? ' busy' : ''}" data-verify="${i}" ${busy ? 'disabled' : ''} title="Verify on ${esc(tT(u.target))} only">Verify</button></td></tr>`;
     }).join('')}</table>`;

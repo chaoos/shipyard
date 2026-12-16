@@ -9,7 +9,7 @@ import {cT, titleOf} from '../lib/names.js';
 import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, fileHtml, ico, pulse, sortedJson} from '../lib/util.js';
+import {$, CHANGED, MEANWHILE, api, asBtn, conflictHtml, esc, fileHtml, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, dirtyHere, focusPicked, go, plainClick, setTitle, syncRoute, view} from '../nav.js';
 import {BS, bsDetect, bsMode, bsOfferNow, preConfCheck} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
@@ -57,9 +57,9 @@ export function renderCfgEditor() {
   } else if (app.cfgTab === 'toml') {
     const raw = app.cfgRestore ? app.cfgRestore.raw : carry ? carry.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this computer\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`
       : `[codes.${id}]\ntitle = ""  # the name shown\npath = ""   # the local clone, e.g. ~/projects/quda\nbuild = \'\'\'\n\n\'\'\'\n`);
-    body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
-      : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
-      ${carry ? `<div class="banner info" style="margin:8px 0">From the form, not saved${comments ? ': the file\'s comments are not in it' : ''}. <a data-hback>The TOML as saved</a></div>` : ''}
+    body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a${asBtn()} data-hback>Start empty instead</a>`
+      : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a${asBtn()} data-hback>Back to how it is now</a>`}</div>` : ''}
+      ${carry ? `<div class="banner info" style="margin:8px 0">From the form, not saved${comments ? ': the file\'s comments are not in it' : ''}. <a${asBtn()} data-hback>The TOML as saved</a></div>` : ''}
       <p class="help">The ${what} as TOML: comments stay. The tables must all be <code>[${kind}.ID…]</code> of this one ${what}. The id (the table's key) is chosen once and never changes; its title can.</p>
       <textarea class="raw" id="cfg-raw" data-lang="toml" spellcheck="false">${esc(raw)}</textarea>
       <div id="cfg-check" class="meta" role="status" aria-live="polite">checking…</div>
@@ -116,7 +116,7 @@ export function renderCfgEditor() {
     ${file}<div id="cfg-out" role="alert"></div></div>
     ${tabsHtml([['form', 'Form'], ['toml', 'TOML'], ...isNew ? [] : [['history', 'History', 'Its versions: each save one, what it changed, restoring one']]], app.cfgTab, 'ctab', {label: `The ${what}`})}
     ${app.cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
-    ${app.cfgTab === 'form' && carry ? `<div class="banner info" style="margin:8px 0">From the TOML, not saved. <a data-hback>The form as saved</a></div>` : ''}
+    ${app.cfgTab === 'form' && carry ? `<div class="banner info" style="margin:8px 0">From the TOML, not saved. <a${asBtn()} data-hback>The form as saved</a></div>` : ''}
     ${kind === 'codes' && app.cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
     <div id="cfg-clean"></div><div id="cfg-test"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   tabBack('ctab', was);

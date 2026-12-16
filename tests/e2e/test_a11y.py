@@ -1,5 +1,6 @@
 """The page by keyboard and by its names: what opens something is a link with the URL of it (a click, Enter, another tab);
-the browser tab's title says what is open, what runs and what failed."""
+what else is clicked is a button by keyboard (or a row); the browser tab's title says what is open, what runs and what
+failed."""
 
 from tests.e2e.base import PageTest, expect, page_modules
 from tests.e2e.test_builds_page import SLOW_CMAKE, git_code, kill_sleep
@@ -97,6 +98,149 @@ class OpenersTest(PageTest):
     """The Update of a cell says of what (a folded group's: test_builds_page.py)."""
     pg = self.open("", wait="#matrix td.cell")
     expect(pg.get_by_role("button", name="Update demo@local%default", exact=True)).to_have_count(1)
+
+
+# What is clicked besides a control that does the same: the cell of a link (or of a badge that opens what changed), the row
+# of a ▸, a job script's name beside its caret, a plot's summary beside its ▸, the ▾ of a field with a list; and a value
+# that is only shown
+CLICK_DUP = ("td:has(a.cl), :is(td, tr).rc:has(a.rclink), .recent td, .row:has(> .subtog), .pphead:has(.subtog), b.jtitle, .plsum, "
+             ".combo-btn, .phc.part:not([data-ph]), tr[tabindex] td")
+# The elements with a pointer over them (the outermost), seen, that Tab does not reach; and the links without href
+NOT_REACHED = """dup => [...document.querySelectorAll('body *')].filter(e => e.checkVisibility() && (
+    e.matches('a:not([href]):not([tabindex])') || (getComputedStyle(e).cursor === 'pointer' && getComputedStyle(e.parentElement).cursor !== 'pointer'
+      && e.tabIndex < 0 && !e.matches('[role=tab], a.cl, label, summary, input, select, textarea, button:disabled') && !e.matches(dup)
+      && !(e.matches('a.item') && e.closest('[data-roving]'))))).map(e => e.outerHTML.slice(0, 120))"""
+
+
+class ActivatableTest(PageTest):
+  """What is clicked but is neither a link nor a button: reached by Tab, pressed by Enter and space, the focus kept."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("codes/more.toml", f"""\
+      [codes.more]
+      path = "{sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+      [codes.more.variants.a]
+      [codes.more.variants.b]
+      """)
+    d = sb.add_study("old")
+    y = sb.yard()
+    try:
+      cls.run_id = sb.add_run(y, "old", "n=1")
+    finally:
+      y.db.close()
+    with open(d / "job.sh", "a") as f:  # (its job script another since)
+      f.write("# changed\n")
+
+  def reached(self, pg, where):
+    self.assertEqual(pg.evaluate(NOT_REACHED, CLICK_DUP), [], f"clicked, but not by keyboard: {where}")
+
+  def each(self, pg, strip, where):
+    """Each tab of a strip shown in turn: what is in it reached."""
+    tabs = pg.locator(strip)
+    self.assertGreater(tabs.count(), 1, strip)
+    for i in range(tabs.count()):
+      tabs.nth(i).click()
+      expect(tabs.nth(i)).to_have_attribute("aria-selected", "true")
+      pg.wait_for_timeout(150)  # (what comes after it)
+      self.reached(pg, f"{where} {strip} {i}")
+
+  def test_all_reached(self):
+    self.build()
+    pg = self.open("", wait="#matrix td.cell")
+    self.reached(pg, "Builds")
+    pg = self.open("#demo@local%25default", wait="#detail .hist a")
+    self.each(pg, "#detail [data-tab]", "a cell")
+    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    self.each(pg, "#run-view [data-rtab]", "a study")
+    self.each(pg, "#study-form .stabs [data-sftab]", "its settings")
+    for at in ("codes/demo", "codes/more", "machines/local"):
+      pg = self.open(f"#/config/{at}", wait="#cfg-editor .csteps")
+      self.each(pg, "#cfg-editor .csteps [data-cstep]", at)
+      self.each(pg, "#cfg-editor [data-ctab]", at)
+
+  def test_matrix(self):
+    """Tab from the filter gets to a name at its head: Enter, only that; a group closed by space (the page not scrolled)
+    and opened again, the focus where it is."""
+    pg = self.open("", wait="#matrix td.cell")
+    pg.locator("#mq").focus()
+    for _ in range(60):
+      pg.keyboard.press("Tab")
+      if pg.evaluate("document.activeElement.matches('#matrix a.focus[data-focus=\"@local\"]')"):
+        break
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#mq")).to_have_value("@local")
+    pg.locator("#mq").fill("")
+    tw = pg.locator('#matrix .tw[data-toggle="code:more"]')
+    expect(tw).to_have_attribute("aria-expanded", "true")
+    tw.focus()
+    pg.keyboard.press("Space")
+    expect(tw).to_have_attribute("aria-expanded", "false")
+    self.assertEqual(pg.evaluate("scrollY"), 0)
+    expect(tw).to_be_focused()
+    pg.locator("#matrix td[data-expand]").first.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#matrix td[data-expand]")).to_have_count(0)
+    expect(tw).to_be_focused()  # (the cell is gone: what closes them again)
+    name = pg.locator('#matrix a.focus[data-focus="more@"]').first
+    name.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#mq")).to_have_value("more@")
+    expect(name).to_be_focused()
+
+  def test_connection(self):
+    """A machine over ssh in the header: opened by Enter, the focus on it also after the next poll."""
+    state = {**self.sb.get("/api/state"), "connections": {"local": {"state": "ok", "host": "x", "error": "", "ok_at": 1}}}
+    pg = self.open("", wait=".conn", setup=lambda pg: pg.route("**/api/state?*", lambda r: r.fulfill(json=state)))
+    conn = pg.locator(".conn")
+    conn.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#pop .pop")).to_be_visible()
+    page_modules(pg)
+    pg.evaluate("shipyard.refresh(true)")
+    expect(conn).to_be_focused()
+
+  def test_outdated_badge(self):
+    """The badge of an outdated run: Enter, what changed; closed, the focus on it again."""
+    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    b = pg.locator("#run-view span[data-outdated]").first
+    b.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("dialog#old-dlg")).to_be_visible()
+    pg.keyboard.press("Escape")
+    expect(pg.locator("dialog#old-dlg")).to_be_hidden()
+    expect(b).to_be_focused()
+
+  def test_rows_and_jumps(self):
+    """A version's row: what it changed, the focus still on the row once that is in. A link to a step of the form: on the
+    tab of that step."""
+    pg = self.open("#/config/codes/demo/history", wait="#cfg-editor tr[data-hv]")
+    row = pg.locator("#cfg-editor tr[data-hv]").first
+    row.focus()
+    with pg.expect_response("**/api/history/**/diff?*"):
+      pg.keyboard.press("Enter")
+    expect(pg.locator("#cfg-editor .vhfile").first).to_be_visible()
+    expect(row).to_be_focused()
+    pg = self.open("#/runs/old/settings/summary", wait='#study-form [data-sfpanel="summary"] a[data-sftab]')
+    a = pg.locator('#study-form [data-sfpanel="summary"] a[data-sftab="varies"]').first
+    a.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_be_focused()
+    expect(pg.locator('[data-sfpanel="varies"]')).to_be_visible()
+
+  def test_setting_added(self):
+    """A block's '+ build type': its field, the focus in it (with a build system that has one: moved there first)."""
+    pg = self.open("#/config/codes/more/variants", wait="#cfg-editor .csteps")
+    sub = pg.locator('#cfg-editor .sub[data-layer="variants"]').first
+    if "closed" in sub.get_attribute("class"):
+      sub.locator("[data-subtog]").first.focus()
+      pg.keyboard.press("Enter")
+    for k in ("build_type", "env"):
+      sub.locator(f'[data-lfadd="{k}"]:visible').first.focus()
+      pg.keyboard.press("Enter")
+      expect(sub.locator(f'[data-f="{k}"]')).to_be_focused()
 
 
 class TitleTest(PageTest):

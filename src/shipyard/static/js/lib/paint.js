@@ -32,7 +32,7 @@ const attrSel = (n, v) => `[${n}="${CSS.escape(v)}"]`;
 function selOf(e) {
   const n = NAMED.find(a => e.hasAttribute(a));
   if (n) return attrSel(n, e.getAttribute(n)) + (n === 'data-sl' && e.hasAttribute('value') ? attrSel('value', e.getAttribute('value')) : '');
-  return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || a.name.startsWith('data-'))
+  return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || (a.name.startsWith('data-') && a.name !== 'data-sortkey'))  // (that: put there once drawn, lib/widgets.js)
     .map(a => attrSel(a.name, a.value)).sort().join('');
 }
 const cardOf = e => { const c = e.closest('[data-jcard]'); return c ? c.dataset.jcard : null; };

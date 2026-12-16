@@ -1,7 +1,7 @@
 // The build-system blocks of the code form (CMake, make, autotools, meson): their fields, what the project offers
 import {app} from '../app.js';
 import {toast} from '../lib/toast.js';
-import {$, api, esc} from '../lib/util.js';
+import {$, api, asBtn, esc} from '../lib/util.js';
 import {setMark} from './check.js';
 import {BH_KEYS, fld} from './layers.js';
 // The settings of a build system in a layer ([… .cmake], [… .make], [… .autotools], [… .meson]): fields of their own
@@ -102,13 +102,13 @@ function bsFieldsHtml(sys, fields, c, inherit, hide = [], show = null) {  // (sh
   return fields.map(field).join('');
 }
 // In a layer only the settings it has are shown; links add the others (the build system's ones: in its row of links)
-const bsAddLinks = (sys, fields, c, dirs) => (dirs ? `<a data-bsadd="dirs" data-sys="make" ${c.dirs ? 'hidden' : ''}>+ a Makefile's own</a>` : '')
-  + fields.filter(([k]) => !dirs || !MAKE_TOP_ONLY.includes(k)).map(([k, , label]) => `<a data-bsadd="${k}" data-sys="${sys}" ${k in c || (c.reset || []).includes(k) ? 'hidden' : ''}>+ ${label}</a>`).join('');
+const bsAddLinks = (sys, fields, c, dirs) => (dirs ? `<a${asBtn()} data-bsadd="dirs" data-sys="make" ${c.dirs ? 'hidden' : ''}>+ a Makefile's own</a>` : '')
+  + fields.filter(([k]) => !dirs || !MAKE_TOP_ONLY.includes(k)).map(([k, , label]) => `<a${asBtn()} data-bsadd="${k}" data-sys="${sys}" ${k in c || (c.reset || []).includes(k) ? 'hidden' : ''}>+ ${label}</a>`).join('');
 const BT_SYS = ['cmake', 'meson'];  // (the build systems with a build type of their own: -DCMAKE_BUILD_TYPE, --buildtype)
 export function bsLayerLinks(l) {
   return Object.entries(BS).map(([sys, spec]) => {
     let c = {}; try { c = l[sys] ? JSON.parse(l[sys]) : {}; } catch { c = {}; }
-    const bt = BT_SYS.includes(sys) ? `<a data-lfadd="build_type" ${l.build_type && String(l.build_type).trim() ? 'hidden' : ''}>+ build type</a>` : '';
+    const bt = BT_SYS.includes(sys) ? `<a${asBtn()} data-lfadd="build_type" ${l.build_type && String(l.build_type).trim() ? 'hidden' : ''}>+ build type</a>` : '';
     return `<span class="lfadd-sys" data-sys="${sys}"><span class="help">${spec.label}:</span> ${bt}${bsAddLinks(sys, spec.fields, c, sys === 'make')}</span>`;
   }).join('');
 }
@@ -219,7 +219,7 @@ function bsDirInfo(b) {  // (what the clone's Makefile in a directory has: its t
   }
   if (!name) { info.innerHTML = ''; return; }
   info.innerHTML = !d.dirs ? '' : !m ? `<span class="cellerr">no Makefile in ${esc(name)} of the clone</span>`
-    : `${esc(name)}/${esc(m.file)}: ${m.targets.length ? 'targets ' + m.targets.slice(0, 24).map(t => `<code class="phchip" data-dirtarget="${esc(t)}" title="add ${esc(t)} to the targets">${esc(t)}</code>`).join(' ') : 'no targets found'}`;
+    : `${esc(name)}/${esc(m.file)}: ${m.targets.length ? 'targets ' + m.targets.slice(0, 24).map(t => `<code class="phchip"${asBtn()} data-dirtarget="${esc(t)}" title="add ${esc(t)} to the targets">${esc(t)}</code>`).join(' ') : 'no targets found'}`;
 }
 export function bsAddDir(det) {  // (a Makefile: a block with its directory to name, then its settings)
   det.querySelector('.bs-dirsgrp').classList.remove('off'); det.classList.add('shown'); det.open = true;
@@ -340,7 +340,7 @@ export function bsMode() {  // the fields of the build system chosen (and of oth
   for (const f of ed.querySelectorAll('.sub .lf')) f.classList.toggle('bh-set', BH_KEYS.includes(f.dataset.lf) && !f.classList.contains('off'));
   const bar = ed.querySelector('.bh-bar'), all = ed.classList.contains('bh-all');
   if (bar) bar.innerHTML = `<b>Commands written by hand</b> <span class="help">${set.length ? `${set.map(k => `<code>${k}</code>`).join(' ')}: replace${set.length === 1 ? 's' : ''} the generated one${set.length === 1 ? '' : 's'}; the others are generated` : `none: every command is generated from the ${esc((BS[sys] || {label: sys}).label)} settings above`}</span>
-    <a data-bh-all>${all ? 'hide the empty ones' : `write one by hand${['make', 'autotools'].includes(sys) ? ' (or the build type)' : ''}…`}</a>`;
+    <a${asBtn()} data-bh-all>${all ? 'hide the empty ones' : `write one by hand${['make', 'autotools'].includes(sys) ? ' (or the build type)' : ''}…`}</a>`;
   preConfCheck(ed);
 }
 // pre configure where no configure step runs (make or custom, and no configure written by hand, in no layer either): the

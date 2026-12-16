@@ -5,7 +5,7 @@ import {insertPlaceholder} from '../form/jobs.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {cT, mT, tT} from '../lib/names.js';
 import {cellHash, formatRoute} from '../lib/route.js';
-import {$, esc, fileHtml, mdBlock, sortedJson} from '../lib/util.js';
+import {$, asBtn, esc, fileHtml, mdBlock, sortedJson} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {BS, bsMode, bsPairs} from './buildsys.js';
 import {cmdTargetsMark, subToggle} from './commands.js';
@@ -125,7 +125,7 @@ export function cfgSummary(d = null) {
   const {kind, name} = app.cfgSel, isNew = !name;
   let f;
   try { f = gatherForm(); } catch (e) { box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
-  const row = (label, st, v) => `<tr><th><a data-cstep="${st}" title="Go to it">${label}</a></th><td>${v || '<span class="meta">—</span>'}</td></tr>`;
+  const row = (label, st, v) => `<tr><th><a${asBtn()} data-cstep="${st}" title="Go to it">${label}</a></th><td>${v || '<span class="meta">—</span>'}</td></tr>`;
   const missing = [], warn = [];
   if (isNew && !isSet(f.title)) missing.push(['a title', kind === 'machines' ? 'machine' : 'code']);
   const id = name || (cfgData.next_id || {})[kind] || 'ID', titleRow = st => row('title', st, isSet(f.title) ? sumVal(f.title) : `<span class="meta">none: its id, ${esc(id)}</span>`);
@@ -171,14 +171,14 @@ export function cfgSummary(d = null) {
   for (const w of d && !d.fail ? d.warnings || [] : []) warn.push([w, 'code']);  // (the draft's: a path that is no clone here)
   const impact = buildsImpact(d, kind, name || (d && d.id));
   if (impact) rows += kind === 'codes' ? row('builds', 'where', impact) : row('builds there', 'envs', impact);
-  const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';
-  const warns = warn.map(([w, st]) => `<div class="banner warn"><a data-cstep="${st}">${esc(w)}</a></div>`).join('');
+  const head = () => missing.length ? `<div class="banner err">Still missing: ${missing.map(([w, st]) => `<a${asBtn()} data-cstep="${st}">${esc(w)}</a>`).join(', ')}</div>` : '';
+  const warns = warn.map(([w, st]) => `<div class="banner warn"><a${asBtn()} data-cstep="${st}">${esc(w)}</a></div>`).join('');
   const fails = draftFailing(d), worse = new Set(d && !d.fail ? draftWorse(d) : []), works = !missing.length && d && !d.error && !d.fail;
   const files = saveFilesHtml(d, isNew);
   const generic = d && (d.fail || (d.error && ((d.errors || []).length || !worse.size)));  // (what the builds' banners do not say)
   box.innerHTML = head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
     + failBanners(fails, worse, (d && d.targets || []).length, kind, name || (d && d.id), isNew)
-    + (d && !d.fail ? d.notes || [] : []).map(n => `<div class="banner ${n.level === 'err' ? 'err' : n.level}"><a data-cstep="${esc(n.step)}">${esc(n.msg)}</a></div>`).join('')  // (a machine's: what else Save does)
+    + (d && !d.fail ? d.notes || [] : []).map(n => `<div class="banner ${n.level === 'err' ? 'err' : n.level}"><a${asBtn()} data-cstep="${esc(n.step)}">${esc(n.msg)}</a></div>`).join('')  // (a machine's: what else Save does)
     + warns + (works && !fails.length ? nothingChanged(d) ? nothingHtml(d, isNew) : nowhere ? '' : `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
       : works ? `<div class="banner info">✓ ${isNew ? 'Add' : 'Save'} works, but ${fails.length > 1 ? fails.length + ' builds fail' : '1 build fails'} (above).</div>` : '')
     + (files ? files + `<div class="subhead">The ${kind === 'machines' ? 'machine' : 'code'}</div>` : '')
@@ -198,7 +198,7 @@ function failBanners(fails, worse, of, kind, me, isNew) {
   const where = t => {
     const p = (pathOf(t.error) || '').split('.'), go = (k, n) => `<a href="${esc(formatRoute({view: 'config', kind: k, name: n}))}">${k === 'codes' ? 'code ' + esc(cT(n)) : 'machine ' + esc(mT(n))}</a>`;
     const st = kind === 'codes' ? errStep(t.error, me, t) : p[0] === 'machines' && p[1] === me ? (p[2] === 'envs' ? 'envs' : 'builds') : null;
-    if (st) return `<a data-cstep="${st}" title="Go to it">${esc(S[st] || st)}</a>`;
+    if (st) return `<a${asBtn()} data-cstep="${st}" title="Go to it">${esc(S[st] || st)}</a>`;
     return p[0] === 'machines' || p[0] === 'codes' ? go(p[0], p[1]) : kind === 'machines' ? go('codes', t.code) : '';
   };
   return [...groups].map(([k, ts]) => { const old = k.startsWith('warn');
@@ -235,7 +235,7 @@ function cphFrom(k) {
   if (k === 'machine') return '<span class="phfrom" title="from the machine (and its environment): Configuration → Machines">⚙</span>';
   if (k === 'shipyard') return '<span class="phfrom" title="made by shipyard">·</span>';
   const S = CFG_STEPS(!(app.cfgSel && app.cfgSel.name)).codes, i = S.findIndex(x => x[0] === k);
-  return `<a class="phfrom" data-cstep="${k}" title="defined in the step ${esc(i >= 0 ? S[i][1] : k)}">${i + 1}</a>`;
+  return `<a${asBtn()} class="phfrom" data-cstep="${k}" title="defined in the step ${esc(i >= 0 ? S[i][1] : k)}">${i + 1}</a>`;
 }
 export function cfgPhHtml() {
   const d = app.cmdData, items = cphItems(), tg = (d && d.targets) || [], has = !!(d && d.explain);
@@ -247,7 +247,7 @@ export function cfgPhHtml() {
   return head + CPH_GROUPS.map(([g, title]) => {
     const xs = items.filter(x => cphGroupOf(x) === g);
     const where = x => x.group === 'var' ? cphVarWhere(x) : x.group === 'needs' ? (x.source || '').replace(/ this one is built against \(needs\)$/, '') : '';
-    return xs.length ? `<div class="phg"><b>${title}</b>${xs.map(x => `<div class="phc${where(x) ? ' withsrc' : ''}" data-ph="${esc(x.name)}" title="${esc((x.source || CPH_HELP[x.name] || '') + (x.value !== undefined ? '\n' + (x.value || '(empty)') : ''))}">${cphFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : x.value === '' ? '<i class="meta">empty</i>' : esc(x.value)}</span>${where(x) ? `<span class="phwhere">${esc(where(x))}</span>` : ''}</div>`).join('')}</div>` : '';
+    return xs.length ? `<div class="phg"><b>${title}</b>${xs.map(x => `<div class="phc${where(x) ? ' withsrc' : ''}"${asBtn()} data-ph="${esc(x.name)}" title="${esc((x.source || CPH_HELP[x.name] || '') + (x.value !== undefined ? '\n' + (x.value || '(empty)') : ''))}">${cphFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : x.value === '' ? '<i class="meta">empty</i>' : esc(x.value)}</span>${where(x) ? `<span class="phwhere">${esc(where(x))}</span>` : ''}</div>`).join('')}</div>` : '';
   }).join('');
 }
 // where a build var is set: "machine daint, environment gnu", "by gpu=nvidia", "variant debug" (of the explain's source)

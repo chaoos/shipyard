@@ -105,7 +105,13 @@ export function wireActions() {
     const many = t.closest('[data-build-many]');
     if (many) { ev.stopPropagation(); return build(JSON.parse(many.dataset.buildMany), 'cell'); }
     const ex = t.closest('td[data-expand]');
-    if (ex) { for (const k of ex.dataset.expand.split('|')) delete mv.collapsed[k]; saveMv(); return renderMatrix(); }
+    if (ex) {
+      const ks = ex.dataset.expand.split('|'), had = document.activeElement === ex;
+      for (const k of ks) delete mv.collapsed[k];
+      saveMv(); renderMatrix();
+      if (had) $(`#matrix [data-toggle="${CSS.escape(ks[0])}"]`)?.focus({preventScroll: true});  // (by keyboard: the cell is gone, what closes it again)
+      return;
+    }
     if (t.closest('[data-build]')) {
       const td = t.closest('td.cell');
       ev.stopPropagation();

@@ -113,6 +113,12 @@ export function dur(b) {
 }
 const onBranch = b => b.branch && !b.sha.startsWith(b.branch) ? ` on ${esc(b.branch)}` : '';  // (none for a commit hash)
 export const shaText = b => b && b.sha ? `${b.sha.slice(0, 10)}${onBranch(b)}${b.dirty ? ' +changes' : ''}` : '';
+// What is clicked but is neither a link nor a button, by keyboard too (Enter, space: lib/keys.js wireActKeys): on, of a
+// choice, whether it is the one; foldBtn: the ▸ or ▾ of something that opens and closes (what: 'the edit'), ROW_TAB: a
+// row or a cell of a table, which stays one
+export const asBtn = (on = null) => ` role="button" tabindex="0"${on === null ? '' : ` aria-pressed="${!!on}"`}`;
+export const foldBtn = (open, what) => `${asBtn()} aria-expanded="${!!open}" aria-label="open or close ${esc(what || 'it')}"`;
+export const ROW_TAB = ' tabindex="0"';
 // a button that closes something: ✕, named (attrs: its data-… for the handler; title: its key too, 'Close (Esc)')
 export const closeBtn = (attrs, label = 'Close', cls = 'small', title = label) => `<button class="${cls} icon" ${attrs} title="${esc(title)}" aria-label="${esc(label)}">${ico('x')}</button>`;
 // Changed since it was opened (a Save refused: 409; or seen on disk meanwhile): load it, or save it anyway

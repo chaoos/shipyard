@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {buildT, cT, msgT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {$, esc, mdPrev, same} from '../lib/util.js';
+import {$, asBtn, esc, mdPrev, same} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {leavePost} from '../plot/tab.js';
 import {showScriptUnit} from '../runs/events.js';
@@ -23,7 +23,7 @@ export function sfld(label, key, value, o = {}) {
 // The fields a problem names (*tasks per run*): a link to it (only: to it alone, also where what it lacks is named in
 // another; the field marked: form/marks.js)
 const FIELD_LINKS = ['tasks per run'];
-const probHtml = text => esc(msgT(text)).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS.includes(n) ? `<a data-errgo="${esc(JSON.stringify({...errSpot(text), only: true}))}" title="Go to the field">${n}</a>` : m);
+const probHtml = text => esc(msgT(text)).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS.includes(n) ? `<a${asBtn()} data-errgo="${esc(JSON.stringify({...errSpot(text), only: true}))}" title="Go to the field">${n}</a>` : m);
 // What finds an unknown name in a field: {name}, {name[0]}, or the name alone within an expression ({min(n, name)};
 // bare: the field is one, without braces); not ${name} (the shell's) nor {{name}} (as it is)
 function phRe(ph, bare) {
@@ -67,7 +67,7 @@ export function errField(sp) {
   return {el, a, b, tab: (el.closest('[data-sfpanel]') || {dataset: {}}).dataset.sfpanel};
 }
 // A problem's text, with a link to where it is in the form (errSpot)
-export const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp && !sp.soft ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(msgT(sp.label))}</a>` : ''); };
+export const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp && !sp.soft ? ` <a${asBtn()} class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(msgT(sp.label))}</a>` : ''); };
 // The problems of one of several job scripts (or of a code's or run group's) in a preview whose run shown is another's
 // (its runs', its machines' launch_error): not among its problems
 export const oneJob = sp => !!(sp && (sp.job || sp.of));  // (a spot in one of several job scripts)
@@ -232,7 +232,7 @@ function scriptModeHtml(f) {  // (several kinds of runs: one job script for all,
   return `<span class="segs" style="margin-bottom:0" title="the job scripts of the study's runs">${[
     ['one', 'one job script for all', "One job script for every run: each code's lines in a # shipyard: for CODE block, written only into the runs that have a build of the code (study.toml: script = \"job.sbatch\")"],
     ['each', 'a job script per code and run group', "A job script of each code's builds that run alone and of each run group, each its own #SBATCH options and lines (study.toml: script = { CODE = … }, run_groups = [{ builds = […], script = … }])"]]
-    .map(([k, l, tt]) => `<a class="${(k === 'one') === !!f.one_script ? 'on' : ''}" data-sfmode="${k}" title="${esc(tt)}">${l}</a>`).join('')}</span>`;
+    .map(([k, l, tt]) => `<a${asBtn((k === 'one') === !!f.one_script)} class="${(k === 'one') === !!f.one_script ? 'on' : ''}" data-sfmode="${k}" title="${esc(tt)}">${l}</a>`).join('')}</span>`;
 }
 export function scriptCodesHtml(f) {  // (several job scripts: a code's builds that run alone, each run group; one shown)
   const units = formUnits(f), cur = curUnit(f);
@@ -257,7 +257,7 @@ export function scriptCodesHtml(f) {  // (several job scripts: a code's builds t
 # shipyard: end`).join('\n'))}</pre></div>`;
   }
   const same = units.filter(u => u.key !== cur.key && (u.group !== undefined) === (cur.group !== undefined));
-  return `<div class="row" style="margin:4px 0;gap:6px">${oneBox}<span class="segs" style="margin-bottom:0">${units.map(u => `<a class="${u.key === cur.key ? 'on' : ''}" data-sfscode="${esc(u.key)}" title="the job script of ${esc(u.group !== undefined ? u.builds.map(buildT).join(' + ') : u.label + "'s builds that run alone")}">${esc(u.label)}</a>`).join('')}</span>
+  return `<div class="row" style="margin:4px 0;gap:6px">${oneBox}<span class="segs" style="margin-bottom:0">${units.map(u => `<a${asBtn(u.key === cur.key)} class="${u.key === cur.key ? 'on' : ''}" data-sfscode="${esc(u.key)}" title="the job script of ${esc(u.group !== undefined ? u.builds.map(buildT).join(' + ') : u.label + "'s builds that run alone")}">${esc(u.label)}</a>`).join('')}</span>
     <span class="meta">${cur.group !== undefined ? `the job script of the runs of ${cur.builds.map(x => esc(buildT(x))).join(' + ')}` : `the job script of ${esc(cur.label)}'s runs (${cur.builds.map(x => esc(buildT(x))).join(', ')}, each alone)`} (each its own #SBATCH options)</span>
     <span style="margin-left:auto">${same.map(u => `<button class="small" data-sfscopy="${esc(u.key)}" title="Replace this job script with that of ${esc(u.label)}">Copy from ${esc(u.label)}</button>`).join('')}</span></div>${help}`;
 }
