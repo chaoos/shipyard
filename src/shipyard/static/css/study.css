@@ -260,6 +260,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .tunhelp p { margin: 6px 0; }
 .tunhelp ul { margin: 4px 0 8px; padding-left: 20px; }
 .tunhelp li { margin: 3px 0; }
+.tunmore > summary { cursor: pointer; font-size: 13px; color: var(--accent); }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
 @media (max-width: 700px) { .choices { grid-template-columns: minmax(0, 1fr); } }
 .choice { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 13px; }

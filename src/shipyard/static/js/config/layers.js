@@ -40,7 +40,7 @@ export function layerFields(l, inherit) {
       if (key === BH_KEYS[0]) kids[i].insertAdjacentHTML('beforebegin', '<div class="bh-bar"></div>');
       if (key === 'build_type') kids[i].insertAdjacentHTML('beforebegin', '<span data-bt-home hidden></span>');
       if (key === 'list_tests') kids[i + 1].insertAdjacentHTML('afterend',  // (the code's own: what a test run of some tests offers)
-        fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'invert_test\ndslash_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
+        fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'e.g. unit_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
     }
     const take = keys => {  // (label and field of these keys: out of the rest)
       const els = kids.filter((e, i) => keys.includes(kids[i - i % 2 + 1].querySelector('[data-f]').dataset.f));
@@ -66,10 +66,11 @@ function knownTargetOpts(inherit) {
 }
 const tunnelHosts = () => [...new Set(Object.values((cfgData || {}).codes || {}).flatMap(c => [c.form || {}, ...Object.values((c.form || {}).variants || {}), ...Object.values((c.form || {}).on || {})])
   .flatMap(l => (l.tunnel || '').split(/[\s,]+/)).filter(h => h && h !== 'all' && h !== 'none'))];
-export const TUNNEL_HELP = `<div class="tunhelp">
+export const TUNNEL_LEAD = `<div class="tunhelp">
   <p>Some servers answer this computer but not the machines, e.g. a GitLab that turns away a cluster's addresses (git then fails with
   <code>remote-curl: bad line length character: &lt;!do</code>: it got a web page). With a tunnel the build's downloads go out from this computer
-  instead, as if shipyard fetched them itself.</p>
+  instead, as if shipyard fetched them itself.</p></div>`;
+export const TUNNEL_MORE = `<div class="tunhelp">
   <p><b>How.</b> shipyard runs a small proxy here and opens a port to it on the machine, on <code>127.0.0.1</code> there, over the ssh connection it
   has anyway (<code>ssh -O forward -R</code>). The build's environment points to that port:</p>
   <ul>
@@ -94,52 +95,56 @@ export const TUNNEL_HELP = `<div class="tunhelp">
   </ul></div>`;
 function layerFieldsAll(l, inherit) {
   const over = inherit ? ' (empty: as for the code)' : '';
-  return fld('env', 'env', l.env, {area: true, ph: 'module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
-    + [['configure', 'patch -N -p1 < {src}/fix.patch || true'], ['build', 'python3 {src}/scripts/gen_kernels.py'], ['install', 'mkdir -p {prefix}/share'], ['test', 'export OMP_NUM_THREADS=4']].map(([k, ph]) =>
+  return fld('env', 'env', l.env, {area: true, ph: 'e.g. module load …', hint: 'shell lines that set up the environment' + (inherit ? ', added to those of the code' : '')})
+    + [['configure', 'e.g. patch -N -p1 < {src}/fix.patch || true'], ['build', 'e.g. python3 {src}/scripts/gen_kernels.py'], ['install', 'e.g. mkdir -p {prefix}/share'], ['test', 'e.g. export OMP_NUM_THREADS=4']].map(([k, ph]) =>
       fld(`pre ${k}`, `pre_${k}`, l[`pre_${k}`] || '', {area: true, ph: inherit ? '' : ph,
         hint: `shell lines run before the ${k} step, in its script (${k}.sh: in {src}, in the environment${k === 'test' ? ', inside the test wrapper' : ''}), whatever writes the ${k} commands (a build system, or by hand); only when that step runs${k === 'configure' ? '; changing them configures again' : k === 'test' ? '' : '; changing them builds again'}` + over})).join('')
-    + fld('build only these targets', 'targets', l.targets || '', {mono: true, multi: true, ph: inherit ? '* (all of them again), or dslash_test …' : 'dslash_test invert_test', combo: knownTargetOpts(inherit),
+    + fld('build only these targets', 'targets', l.targets || '', {mono: true, multi: true, ph: inherit ? '* (all of them again), or e.g. app_test' : 'e.g. app app_test', combo: knownTargetOpts(inherit),
         hint: 'optional: these targets only, on every update, instead of everything (empty: everything' + (inherit ? ', or as for the code; * alone: all of them again' : '') + '). The build step is the build target command with them ({build_target}; generated: <code>cmake --build … --target …</code>, <code>meson compile … NAME</code>, <code>make … NAME</code>, with several Makefiles each in the directory that lists it); no install step unless install target says one (studies then run {build}). Changing them makes the build stale; a study\'s targets (its step Build) and a Build of some targets replace them'})
-    + fld('configure', 'configure', l.configure, {area: true, ph: inherit ? '' : 'cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}',
+    + fld('configure', 'configure', l.configure, {area: true, ph: inherit ? '' : 'e.g. cmake -S {src} -B {build} -DCMAKE_INSTALL_PREFIX={prefix}',
           hint: 'shell lines, run in {src} before build: the first time, when they, the environment or the wrapper changed, or with Configure; empty: no configure step (e.g. make)' + over})
-    + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'cmake --build {build} -j {jobs}',
+    + fld('build', 'build', l.build, {area: 'big', ph: inherit ? '' : 'e.g. cmake --build {build} -j {jobs}',
           hint: 'shell lines, run in {src} every time' + over})
-    + fld('install', 'install', l.install, {area: true, ph: inherit ? '' : 'cmake --install {build}',
+    + fld('install', 'install', l.install, {area: true, ph: inherit ? '' : 'e.g. cmake --install {build}',
           hint: 'shell lines, run after a successful build: copy into {prefix}, shipyard\'s install directory of this build (cp app {prefix}/bin/, cmake --install {build} --prefix {prefix}, make install PREFIX={prefix}); studies run what is in it. Empty: no install step (studies run the build directory, {build})' + over})
-    + fld('build target', 'build_target', l.build_target, {area: true, ph: inherit ? '' : 'make -j {jobs} {build_target}',
+    + fld('build target', 'build_target', l.build_target, {area: true, ph: inherit ? '' : 'e.g. make -j {jobs} {build_target}',
           hint: 'optional: what a build of only some targets runs instead of build (build only these targets, a study\'s step Build, a Build of some targets), {build_target} the targets (e.g. cmake --build {build} -j {jobs} --target {build_target}); a generated build system has its own' + over})
-    + fld('install target', 'install_target', l.install_target, {area: true, ph: inherit ? '' : 'mkdir -p {prefix}/bin && cp {build_target} {prefix}/bin/',
+    + fld('install target', 'install_target', l.install_target, {area: true, ph: inherit ? '' : 'e.g. mkdir -p {prefix}/bin && cp {build_target} {prefix}/bin/',
           hint: 'optional: the install step of such a build, instead of install (which may need, or build, every target); empty: such a build has no install step' + over})
-    + fld('test', 'test', l.test, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} -j 4 --output-on-failure',
+    + fld('test', 'test', l.test, {area: true, ph: inherit ? '' : 'e.g. ctest --test-dir {build} -j 4 --output-on-failure',
           hint: 'shell lines, run with Test, or after every update (test on build); failing tests do not fail the build. ctest\'s summary gives the counts' + over})
-    + fld('test target', 'test_target', l.test_target, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} --output-on-failure -R {test_target}',
+    + fld('test target', 'test_target', l.test_target, {area: true, ph: inherit ? '' : 'e.g. ctest --test-dir {build} --output-on-failure -R {test_target}',
           hint: 'optional: what a test run of some tests only runs (Builds → a build → test only), {test_target} the test name or regex, shell-quoted' + over})
-    + fld('list targets', 'list_targets', l.list_targets, {area: true, ph: inherit ? '' : 'cmake --build {build} --target help',
+    + fld('list targets', 'list_targets', l.list_targets, {area: true, ph: inherit ? '' : 'e.g. cmake --build {build} --target help',
           hint: 'optional: prints the targets of the build, one per line (make\'s "... name" and ninja\'s "name: phony" too); run in the build directory after every build of all, and with List. The page offers them for build only' + over})
-    + fld('list tests', 'list_tests', l.list_tests, {area: true, ph: inherit ? '' : 'ctest --test-dir {build} -N',
+    + fld('list tests', 'list_tests', l.list_tests, {area: true, ph: inherit ? '' : 'e.g. ctest --test-dir {build} -N',
           hint: 'optional: prints the tests (ctest -N\'s "Test #1: name", or a name per line); the page offers them for test only' + over})
     + fld('test wrapper', 'test_wrapper', l.test_wrapper, {mono: true, ph: 'e.g. srun -N1 -p gpu -t 30 --',
           hint: 'command prefix the tests run inside (e.g. on a node with GPUs)' + over})
     + fld('test on build', 'test_on_build', '', {html: `<div class="checks"><label><input type="checkbox" data-f="test_on_build" ${l.test_on_build ? 'checked' : ''}>run the tests after every build</label></div>`})
     + fld('wrapper', 'wrapper', l.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix the build runs inside' + over})
-    + fld('build vars', 'vars', l.vars, {area: true, ph: 'gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: BUILD_VARS_HINT + (inherit ? ' Added to those of the machine and the code; of the same name: these win (the most specific table)' : ' Over those of the machine of the same name; a table below (by, on, variant) can override them')})
-    + fld('needs', 'needs', l.needs, {mono: true, ph: 'quda, other:debug', multi: true, combo: needCodes()
+    + fld('build vars', 'vars', l.vars, {area: true, ph: 'e.g. gpu_arch = sm_90\nflags = ["-DA=1", "-DB=2"]', hint: BUILD_VARS_HINT + (inherit ? ' Added to those of the machine and the code; of the same name: these win (the most specific table)' : ' Over those of the machine of the same name; a table below (by, on, variant) can override them')})
+    + fld('needs', 'needs', l.needs, {mono: true, ph: needsPh(), multi: true, combo: needCodes()
         .flatMap(([c, x]) => [[c, 'codes', tHint(c)], ...Object.keys((x.form || {}).variants || {}).map(v => [`${c}:${v}`, 'variants of codes', tHint(c)])]), hint: 'codes it is built against: {quda.prefix}, …' + needsIds() + over})
     + fld('tunnel', 'tunnel', l.tunnel || '', {mono: true, ph: inherit ? 'empty: as for the code' : 'empty: none; all; or hosts: gitlab.example.org …',
         combo: [['all', 'every download (http_proxy, https_proxy)'], ...(inherit ? [['none', 'no tunnel (over the code\'s)']] : []), ...tunnelHosts().map(h => [h, 'hosts of the tunnels of codes'])],
         hint: inherit ? 'downloads of the build through shipyard (this computer), as in the step Tunnel: hosts (git to them only), or all; empty: as for the code; none: no tunnel'
           : 'hosts, separated by spaces (git to them only), or all (every download); empty: none'})
-    + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'Release',
+    + fld('build type', 'build_type', l.build_type, {mono: true, ph: inherit ? '' : 'e.g. Release',
         combo: [...((app.cfgSel && app.cfgSel.kind === 'codes' && ((cfgData || {}).codes || {})[app.cfgSel.name] || {}).build_types || []).map(x => [x, 'the project\'s own']),
                 ...((cfgData || {}).standard_build_types || []).map(x => [x, 'CMake'])].filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i),
           hint: 'CMAKE_BUILD_TYPE: {build_type}, and {cmake_build_type} = -DCMAKE_BUILD_TYPE=…' + (inherit ? ' (empty: as for the code)' : ' (empty: none)')
             + '; e.g. Debug, Release, RelWithDebInfo, MinSizeRel, or the project\'s own'})
-    + fld('requires env', 'requires_env', l.requires_env, {mono: true, ph: 'MPI_HOME, MPI_INCLUDE, GCC',
+    + fld('requires env', 'requires_env', l.requires_env, {mono: true, ph: 'e.g. MPI_HOME, MPI_INCLUDE, GCC',
           hint: 'environment variables the environment must set: a build stops before configuring if one is not set' + (inherit ? '; added to those of the code' : '')});
 }
 
 // the codes a code can need (not itself), in the configuration's order; codes by id: those whose title is another
 const needCodes = () => inOrder((cfgData || {}).codes, ((cfgData || {}).order || {}).codes).filter(([c]) => !(app.cfgSel && app.cfgSel.kind === 'codes' && app.cfgSel.name === c));
+const needsPh = () => {  // (an example: the first two of them)
+  const [a, b] = needCodes();
+  return 'e.g. ' + (!a ? 'lib, other:debug' : a[0] + (b ? `, ${b[0]}${((b[1].form || {}).variants || {}).debug ? ':debug' : ''}` : ''));
+};
 const tHint = c => cT(c) !== c ? cT(c) : '';
 const needsIds = () => (ids => ids.length ? `; by id: ${ids.map(([c]) => `${esc(c)} = ${esc(cT(c))}`).join(', ')} (a title typed is saved as the id)` : '')(needCodes().filter(([c]) => tHint(c)));
 // machines and environments (M%E) of a code's on tables: by title, the values ids
@@ -199,11 +204,11 @@ export const envBlock = (n, l, adopt, id = ++app.envSeq, fresh = false) => `<div
   ${adopt ? `<label class="help" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-adopt checked>takes over the builds so far (stale until built again in it)</label>` : ''}
   <span style="margin-left:auto"><button class="small" data-cfg-copy title="a new environment with these settings">Copy</button> <button class="small" data-cfg-rm>Remove</button></span></div>
   <div class="fields">${fld('description', 'description', l.description || '')}
-    ${fld('env', 'env', l.env || '', {area: true, ph: 'module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
+    ${fld('env', 'env', l.env || '', {area: true, ph: 'e.g. module load PrgEnv-gnu', hint: 'shell lines that enter this environment (before those of the codes)'})}
     ${fld('wrapper', 'wrapper', l.wrapper || '', {mono: true, ph: "empty: the machine's", hint: "instead of the machine's wrapper"})}
-    ${fld('build vars', 'vars', l.vars || '', {area: true, ph: 'compiler = gcc', hint: BUILD_VARS_SHORT, more: BUILD_VARS_HINT + ' A code can override them, and choose its settings by them (By property).'})}
+    ${fld('build vars', 'vars', l.vars || '', {area: true, ph: 'e.g. compiler = gcc', hint: BUILD_VARS_SHORT, more: BUILD_VARS_HINT + ' A code can override them, and choose its settings by them (By property).'})}
     ${fld('jobs', 'jobs', l.jobs || '', {mono: true, ph: "empty: the machine's"})}
-    ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'cxx = -Wno-error=unused-parameter', hint: FLAGS_SHORT, more: FLAGS_HINT})}</div></div>`;
+    ${fld('flags', 'flags', l.flags || '', {area: true, lang: 'text', ph: 'e.g. cxx = -Wno-error=unused-parameter', hint: FLAGS_SHORT, more: FLAGS_HINT})}</div></div>`;
 // A saved environment renamed: the codes and studies that name it, which Save rewrites
 function envRenameHelp(b) {
   const inp = b.querySelector('[data-key]'), h = b.querySelector('.envren'), o = inp.dataset.orig, n = inp.value.trim();
@@ -288,14 +293,14 @@ const FLAGS_SHORT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip
 const RUN_VARS_SHORT = '<code>name = value</code> lines, used as <code>{name}</code> in running only, not in the build; over the machine\'s (these win)';
 // How the binaries run (studies): [... .run], layered machine → environment → codes it needs → code → study.
 // short: the run vars' hint folded (an environment's)
-export const runFields = (l, what, short) => fld('run vars', 'run_vars', l.run_vars || '', {area: true, ph: 'ranks_per_gpu = 1\ninput_dir = {root}/inputs',
+export const runFields = (l, what, short) => fld('run vars', 'run_vars', l.run_vars || '', {area: true, ph: 'e.g. ranks_per_gpu = 1\ninput_dir = {root}/inputs',
   ...short ? {hint: RUN_VARS_SHORT, more: RUN_VARS_HINT} : {hint: RUN_VARS_HINT + (what ? ` (these over those ${what})` : '')}})
   + fld('scheduler', 'run_launcher', '', {html: `<select data-f="run_launcher">${[['', what ? 'as set before (default: Slurm)' : 'Slurm (default)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another (a workstation)']].map(([v, n]) => `<option value="${v}" ${v === (l.run_launcher || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>`, hint: 'how the runs are queued; how each is started is the launcher below'})
   + fld('launcher', 'run_srun', l.run_srun || '', {mono: true, ph: what ? 'as set before (default: srun with Slurm, none without)' : 'srun with Slurm, none without', hint: 'the launch command, {launcher} in the job script (the most specific one wins): e.g. <code>srun --cpu-bind=cores</code>, or <code>mpirun -n {ntasks}</code> ({nodes}, {ntasks}: of the job script\'s #SBATCH lines and, with Slurm, the sbatch options below)'})
-  + fld('run env', 'run_env', l.run_env || '', {area: true, ph: 'export MPICH_GPU_SUPPORT_ENABLED=1', hint: `shell lines before each run (after env.sh of the build${what ? ', and those ' + what : ''})`})
+  + fld('run env', 'run_env', l.run_env || '', {area: true, ph: 'e.g. export MPICH_GPU_SUPPORT_ENABLED=1', hint: `shell lines before each run (after env.sh of the build${what ? ', and those ' + what : ''})`})
   + fld('rank wrapper', 'run_rank_wrapper', l.run_rank_wrapper || '', {mono: true, ph: 'e.g. ./select_gpu.sh', hint: 'a command between the launcher and the program'})
-  + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: '--account=s1234\n--partition=normal', hint: 'one per line (they add up). In the job script <code>{sbatch:cpus_per_task}</code> is the value of <code>--cpus-per-task</code> here, and so on (a - is a _). <code>--nodes</code>, <code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--time</code> … count for its <code>{nodes}</code>, <code>{ntasks}</code> and the node-hours where its #SBATCH lines do not set them'})
-  + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
+  + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: 'e.g. --account=s1234\n--partition=normal', hint: 'one per line (they add up). In the job script <code>{sbatch:cpus_per_task}</code> is the value of <code>--cpus-per-task</code> here, and so on (a - is a _). <code>--nodes</code>, <code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--time</code> … count for its <code>{nodes}</code>, <code>{ntasks}</code> and the node-hours where its #SBATCH lines do not set them'})
+  + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'e.g. MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
   + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
 export const EMPTY_LAYER = {env: '', tunnel: '', targets: '', pre_configure: '', pre_build: '', pre_install: '', pre_test: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 export function wireLayers() {

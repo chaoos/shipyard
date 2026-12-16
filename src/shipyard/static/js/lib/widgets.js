@@ -192,6 +192,7 @@ export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data
     const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
     w.className = 'ced'; inner.className = 'ced-in'; hl.className = 'ced-hl'; hl.setAttribute('aria-hidden', 'true');
     ta.classList.add('ced-ta'); ta.setAttribute('wrap', 'soft'); if (!ta.title) ta.title = 'Tab indents; Esc then Tab leaves';
+    if (!ta.placeholder) ta.placeholder = ' ';  // (one with no example looks empty too: :placeholder-shown)
     ta.replaceWith(w); w.append(inner); inner.append(hl, ta);
     cedPaint(ta);
     const h = cedSizes.get(cedKey(ta));

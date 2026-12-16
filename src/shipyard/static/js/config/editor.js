@@ -14,9 +14,9 @@ import {BS, bsDetect, bsMode, bsOfferNow} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
-import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_HELP, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
+import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
-import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary} from './steps.js';
+import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet} from './steps.js';
 import {staleNote} from './summary.js';
 import {cfgTest} from './test.js';
 export function renderCfgEditor() {
@@ -69,11 +69,11 @@ export function renderCfgEditor() {
       ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
       ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
     </div>`, builds: `<div class="fields">
-      ${fld('build vars', 'vars', f.vars, {area: true, ph: 'gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}
-      ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
+      ${fld('build vars', 'vars', f.vars, {area: true, ph: 'e.g. gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}
+      ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
       ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
-      ${fld('flags', 'flags', f.flags || '', {area: true, lang: 'text', ph: 'cxx = -O3 -march=native\nld = -L/opt/lib', hint: FLAGS_HINT + '; an environment adds its own'})}
+      ${fld('flags', 'flags', f.flags || '', {area: true, lang: 'text', ph: 'e.g. cxx = -O3 -march=native\nld = -L/opt/lib', hint: FLAGS_HINT + '; an environment adds its own'})}
     </div>`,
       ...(envs => ({
         envs: `<div id="cfg-envs" data-had="${Object.keys(f.envs || {}).length || isNew ? 1 : 0}">${envs.map(([n, l, id]) => envBlock(n, l, false, id)).join('') || '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>'}</div>`,
@@ -85,7 +85,7 @@ export function renderCfgEditor() {
     body = cfgStepsHtml(kind, isNew, {code: `<div class="fields">
       ${titleFld(kind, id, f.title, isNew)}
       ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
-      ${fld('path', 'path', f.path, {mono: true, ph: '~/projects/quda', hint: 'the local clone the code comes from'})}
+      ${fld('path', 'path', f.path, {mono: true, ph: 'e.g. ~/projects/app', hint: 'the local clone the code comes from'})}
       ${sourceFields(f, false)}</div>`,
       where: Object.keys(cfgData.machines).length ? `<div class="fields">
       ${fld('machines', 'machines', '', {html: machineChecks('machines', f.machines), hint: 'where it is built (a machine: in each of its environments; M%E: in that one only); none checked: everywhere'})}
@@ -93,7 +93,7 @@ export function renderCfgEditor() {
         : `<p class="cellerr">No machine yet: <a href="#/config/machines/_new">add one</a> first; until then nothing is built.</p>${machineChecks('machines', f.machines)}`,
       env: `<div class="fields">${lf.env}</div>`,
       build: `<div class="fields">${lf.build}</div>`,
-      tunnel: TUNNEL_HELP + `<div class="fields">${lf.tunnel}</div>`,
+      tunnel: TUNNEL_LEAD + `<details class="tunmore"${isSet(f.tunnel) ? ' open' : ''}><summary>How it works, good to know</summary>${TUNNEL_MORE}</details><div class="fields">${lf.tunnel}</div>`,
       by: `<div id="cfg-by">${Object.entries(f.by || {}).flatMap(([v, t]) => Object.entries(t).map(([val, l]) => byBlock(v, val, l))).join('')}</div>`,
       on: `<div id="cfg-on">${Object.entries(f.on || {}).map(([m, l]) => onBlock(m, l)).join('')}</div>`,
       variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,

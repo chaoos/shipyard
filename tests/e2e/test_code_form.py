@@ -97,6 +97,7 @@ class CodeFormTest(ConfigHelpers, PageTest):
       requires_env = ["FOO", "BAR"]
       [codes.inhcode.by.gpu.default]
       """)
+    sb.write("codes/tuncode.toml", f'[codes.tuncode]\npath = "{sb.code}"\nmachines = ["gpua"]\ntunnel = "all"\n')
     with sb.patched_env():
       y = sb.yard()
       try:
@@ -366,6 +367,58 @@ class CodeFormTest(ConfigHelpers, PageTest):
     pg.locator('#cfg-editor [data-ctab="form"]').click()
     self.step(pg, "env")
     expect(inh).to_have_attribute("open", "")
+    self.assertNoPageErrors(pg)
+
+  def test_empty_editors_look_empty(self):
+    """An editor with nothing in it: a dashed frame, no line number, until something is typed (also one with no example,
+    in a by block); the examples start with 'e.g.', those of needs other codes than this one."""
+    pg = self.edit("#/config/codes/bycode")
+    look = '''ta => { const b = ta.closest('.ced'), s = getComputedStyle(b), l = b.querySelector('.ced-hl .l');
+      return [s.borderTopStyle, getComputedStyle(l, '::before').content, getComputedStyle(ta, '::placeholder').fontStyle]; }'''
+    empty, typed = ["dashed", "none", "italic"], ["solid", '"1"', "italic"]
+    self.step(pg, "build")
+    ta = self.field(pg, "build", "pre_build")
+    expect(ta).to_have_attribute("placeholder", re.compile(r"^e\.g\. "))
+    self.assertEqual(ta.evaluate(look), empty)
+    ta.fill("x")
+    self.assertEqual(ta.evaluate(look), typed)
+    ta.fill("")
+    self.assertEqual(ta.evaluate(look), empty)
+    expect(self.field(pg, "build", "targets")).to_have_attribute("placeholder", "e.g. app app_test")
+    unset = pg.locator(f'{EDITOR} [data-cpanel="build"] details.bsys[data-sys="cmake"] [data-c="unset"]').first
+    expect(unset).to_have_attribute("placeholder", "e.g. BUILD_OPENMP")
+    self.step(pg, "env")
+    needs = self.field(pg, "env", "needs").get_attribute("placeholder")
+    others = [c for c in self.sb.get("/api/config")["codes"] if c != "bycode"]
+    self.assertRegex(needs, r"^e\.g\. [\w-]+, [\w-]+$")
+    self.assertTrue(set(needs[5:].split(", ")) <= set(others), needs)
+    self.step(pg, "by")
+    by = self.by(pg, 0)
+    by.locator(":scope > .row").click()
+    by.locator('[data-lfadd="pre_build"]').click()
+    ta = by.locator('[data-f="pre_build"]')
+    self.assertEqual(ta.evaluate(look), empty)
+    ta.fill("x")
+    self.assertEqual(ta.evaluate(look), typed)
+    self.assertNoPageErrors(pg)
+
+  def test_tunnel_help_folded(self):
+    """The tunnel's long explanation: folded, the field in sight without scrolling; open where a tunnel is set."""
+    pg = self.edit("#/config/codes/bycode")
+    pg.set_viewport_size({"width": 1280, "height": 800})
+    self.step(pg, "tunnel")
+    more = pg.locator(f'{EDITOR} [data-cpanel="tunnel"] details.tunmore')
+    expect(more).not_to_have_attribute("open", "")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="tunnel"] .tunhelp').first).to_contain_text("With a tunnel the build's downloads go out")
+    expect(more.locator("li").first).to_be_hidden()
+    box = self.field(pg, "tunnel", "tunnel").bounding_box()
+    self.assertLess(box["y"] + box["height"], 800)
+    self.assertEqual(pg.evaluate("scrollY"), 0)
+    more.locator("summary").click()
+    expect(more.locator("li").first).to_be_visible()
+    pg = self.edit("#/config/codes/tuncode")
+    self.step(pg, "tunnel")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="tunnel"] details.tunmore')).to_have_attribute("open", "")
     self.assertNoPageErrors(pg)
 
   def test_save_says_which_builds_go_stale(self):

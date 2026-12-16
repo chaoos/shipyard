@@ -77,13 +77,17 @@ textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fon
 .ced-in > .ced-hl { flex: 1 0 auto; }
 .ced-hl, .ced .ced-ta, pre.cview { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4; letter-spacing: 0; }
 .ced-hl, .ced .ced-ta { margin: 0; padding: 6px 10px 6px 50px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; border: 0; border-radius: 0; }
-.ced-hl { background: linear-gradient(to right, var(--line) 0 40px, transparent 40px); min-height: 3em; overflow: visible; }
+.ced-hl { background: linear-gradient(to right, var(--line) 0 40px, transparent 40px); min-height: calc(3em + 12px); overflow: visible; }
 .ced .ced-ta { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; color: transparent; background: transparent; caret-color: var(--fg); resize: none; overflow: hidden; box-shadow: none; outline: none; }
 .ced .ced-ta::placeholder { color: var(--muted); opacity: .7; }
+.ced .ced-ta::placeholder, input[type=text]::placeholder { font-style: italic; }
+.ced:has(.ced-ta:placeholder-shown) { background: transparent; border-style: dashed; }  /* (empty: no line numbers until something is typed) */
+.ced:has(.ced-ta:placeholder-shown) .ced-hl { background: none; }
 .ced .ced-ta::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
 pre.cview { padding: 6px 10px 6px 50px; background: linear-gradient(to right, var(--line) 0 40px, var(--code) 40px); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ced-hl .l, pre.cview .l { display: block; position: relative; min-height: 1.5em; }
 .ced-hl .l::before, pre.cview .l::before { content: attr(data-n); position: absolute; left: -48px; width: 34px; text-align: right; color: var(--muted); opacity: .75; user-select: none; }
+.ced:has(.ced-ta:placeholder-shown) .ced-hl .l::before { content: none; }
 pre.cview.noln { padding-left: 10px; background: var(--code); }  /* (a script view, line numbers off: the box of the logs) */
 pre.cview.noln .l::before { display: none; }
 .logbox > pre.cview { margin: 0; border-radius: 0 0 6px 6px; }
