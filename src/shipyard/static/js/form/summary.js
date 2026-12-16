@@ -183,7 +183,7 @@ export function summaryHtml(f = readStudyForm()) {
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const warns = !missing.length && p && (p.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(p.warnings, errHtml)}</div>` : '';
-  const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (≤ ${fmtH(p.node_hours)} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(tT(p.pick.target))}</span>` : '<span class="meta">see the preview</span>';
+  const res = p && p.res ? `${p.res.nodes} node${p.res.nodes !== 1 ? 's' : ''}, ${p.res.ntasks} task${p.res.ntasks !== 1 ? 's' : ''}${p.res.time ? ', at most ' + esc(p.res.time) : ''}${p.node_hours != null ? ` (${esc(fmtH(p.node_hours, '≤ '))} node-hours)` : ''} <span class="meta">for ${esc(p.pick.slug)} on ${esc(tT(p.pick.target))}</span>` : '<span class="meta">see the preview</span>';
   const sb = n.script.split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => l.replace(/^#SBATCH\s+/, ''));
   const study = `<table class="kv">
     ${row('name', 'where', n.title.trim() ? esc(n.title.trim()) + (n.name ? ` <span class="meta">(id <code>${esc(n.name)}</code>)</span>` : '') : n.name ? `<code>${esc(n.name)}</code>` : none)}

@@ -4,7 +4,8 @@ above the study; the filter, two lines a study, the deleted ones readable); the 
 repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
 outdated runs counted as runs, the runs chosen (Data) per study; a run's detail: when it ran, its values; a run that never ran
 (its build failed): its build a link, no output asked for; a completed run with nothing on stdout opens on its output
-file; its job.sh a tab."""
+file; its job.sh a tab; the machine
+the buttons act on said once; the node-hours to run and used."""
 
 import json
 import re
@@ -481,6 +482,15 @@ class RunsPageTest(Runs, PageTest):
           self.assertIn("2 outdated", head.all_inner_texts())
           self.assertFalse([x for x in head.all_inner_texts() if "completed" in x])
 
+  def test_node_hours_wording(self):
+    """Used, nothing to run; a run's share of a second not as 0.00."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    head = pg.locator("#run-view .detail .meta", has_text="commit:")
+    expect(head).to_contain_text(re.compile(r"node-hours: used (0|<0\.01|\d+\.\d+) on local"))
+    expect(head).not_to_contain_text("–")
+    expect(head).not_to_contain_text("to run")
+    self.assertFalse([x for x in pg.locator("#run-view td.rc").all_inner_texts() if "0.00 nh" in x])
+
   def test_outdated_left_out_said(self):
     """Runs, not points: rpold's 2 runs of 3 points each are 2 outdated ones in Results, Plot and Post-process, which take
     them once chosen (Data)."""
@@ -657,6 +667,70 @@ class RunsPageTest(Runs, PageTest):
     pg.wait_for_function("""() => { const t = document.querySelector('#run-detail').getBoundingClientRect().top;
       return t >= document.querySelector('header').offsetHeight && t < 760; }""")
     self.assertEqual(pg.evaluate("document.activeElement.id"), "run-head")
+
+
+class RunsTwoTargetsTest(PageTest):
+  """The machine the study's buttons act on, of a study on two: one control (the table's select, else the header's), and
+  where the table has it what it is at beside the buttons. rp2: no run yet; rp3: a run submitted on one of them."""
+  OTHER = "local%other"
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("machines/local.toml", f"""\
+      [machines.local]
+      root = "{sb.root}"
+      jobs = 2
+      run = {{ scheduler = "slurm", launch = "srun" }}
+      [machines.local.envs.default]
+      [machines.local.envs.other]
+      """)
+    sb.set_title("machines", "local", "Box")
+    sb.add_study("rp2", RP.replace('"rp"', '"rp2"').replace(f'["{TARGET}"]', f'["{TARGET}", "{cls.OTHER}"]'))
+    sb.add_study("rp3", RP.replace('"rp"', '"rp3"').replace(f'["{TARGET}"]', f'["{TARGET}", "{cls.OTHER}"]'))
+
+  def test_one_scope(self):
+    pg = self.open("#/runs/rp2", wait="#run-view select[data-onfilter]")
+    head, table, chip = pg.locator("#run-on"), pg.locator("#run-view select[data-onfilter]"), pg.locator("#run-view .onchip")
+    expect(head).to_have_count(0)
+    expect(chip).to_have_count(0)
+    table.select_option(self.OTHER)
+    expect(chip).to_contain_text("on Box%other only")  # (its title)
+    expect(head).to_have_count(0)
+    chip.get_by_role("button", name="Every machine again").click()
+    expect(chip).to_have_count(0)
+    expect(table).to_have_value("")
+    expect(table).to_be_focused()
+    pg.locator('#run-view [data-rtab="builds"]').click()  # (its table has one too)
+    expect(table).to_have_count(1)
+    expect(head).to_have_count(0)
+    table.select_option(TARGET)
+    expect(chip).to_contain_text("on Box%default only")
+    for tab in ("verify", "settings"):
+      with self.subTest(tab=tab):
+        pg.locator(f'#run-view [data-rtab="{tab}"]').click()
+        expect(head).to_have_value(TARGET)
+        expect(chip).to_have_count(0)
+
+  def test_scope_of_a_batch_on_one_machine(self):
+    """A Try of one machine shown: its table has no select, the header does; all runs again: the table's."""
+    self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})
+    b = self.sb.get("/api/study/rp3")["batches"][0]["id"]
+    pg = self.open(f"#/runs/rp3?batch={b}", wait="#run-view td.rc")
+    expect(pg.locator("#run-on")).to_have_count(1)
+    expect(pg.locator("#run-view select[data-onfilter]")).to_have_count(0)
+    pg.select_option("#run-on", TARGET)
+    pg.select_option("#run-batch", "")
+    expect(pg.locator("#run-view select[data-onfilter]")).to_have_value(TARGET)
+    expect(pg.locator("#run-view .onchip")).to_contain_text("on Box%default only")
+    expect(pg.locator("#run-on")).to_have_count(0)
+
+  def test_node_hours_to_run(self):
+    """Nothing ran: the estimate alone, marked so (24 runs of 5 min.), in the header and in a cell (its point's 2 runs)."""
+    pg = self.open("#/runs/rp2", wait="#run-view select[data-onfilter]")
+    head = pg.locator("#run-view .detail .meta", has_text="commit:")
+    expect(head).to_contain_text("node-hours: to run ~2.00 on Box")
+    expect(head).not_to_contain_text("used")
+    expect(pg.locator("#run-view table.runs td .meta", has_text="nh").first).to_have_text("~0.17 nh")
 
 
 class RunsFirstRunTest(PageTest):

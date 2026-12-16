@@ -45,6 +45,16 @@ export function countsOf(r, d) {
 }
 // how many runs the study is, of the points and machines ok(r) says: each its repeats (not the runs there are)
 export const studyRuns = (d, ok = () => true) => new Set(d.runs.filter(ok).map(r => r.target + ' ' + pointOf(r))).size * (d.repeats || 1);
+// A study's node-hours by machine: {toRun (the estimate of the runs Run would submit), used (by the runs there are, those no
+// longer in the study too)}
+export function nodeHours(d) {
+  const used = {};
+  for (const r of [...d.runs, ...(d.gone || [])]) {
+    const h = (r.run || {}).node_hours, m = r.target.split('%')[0];
+    if (typeof h === 'number') used[m] = (used[m] || 0) + h;
+  }
+  return {toRun: d.node_hours || {}, used};
+}
 // the Try or Run a run is of (d.batches: those there, each as the server's batch_list has it): 'Try #12'
 export const batchOf = (d, x) => (d.batches || []).find(b => b.id === x.batch);
 export const batchText = b => b ? `${b.kind === 'try' ? 'Try' : 'Run'} #${b.id}` : '';

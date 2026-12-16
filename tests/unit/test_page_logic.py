@@ -365,6 +365,16 @@ class RunFactsTest(unittest.TestCase):
       m.studyRuns({repeats: 3, runs: [{slug: 'a', target: 'm', run: {}}, {slug: 'a', target: 'm', run: null}, {slug: 'a', target: 'k'}]})]""")
     self.assertEqual(got, [{"n": 2, "of": 3, "warm": 1, "each": []}, {"n": 1, "of": 2, "warm": 0, "each": [["x", 3], ["y", 1]]}, 6])
 
+  def test_node_hours(self):
+    """By machine: the estimate of what Run would submit, and what the runs there are used (those no longer in the study too)."""
+    got = run_js("runs/facts.js", """[m.nodeHours({node_hours: {a: 1}, runs: [{target: 'a%x', run: {node_hours: 0.25}}, {target: 'a%y', run: {node_hours: 0.5}}, {target: 'a%x', run: {node_hours: null}},
+      {target: 'a%x', run: null, node_hours: 1}], gone: [{target: 'b%x', run: {node_hours: 2}, node_hours: 2}]}), m.nodeHours({node_hours: {}, runs: []})]""")
+    self.assertEqual(got, [{"toRun": {"a": 1}, "used": {"a": 0.75, "b": 2}}, {"toRun": {}, "used": {}}])
+
+  def test_node_hours_text(self):
+    self.assertEqual(run_js("lib/util.js", "[0.001, 0.0049, 0.005, 0, 0.5, 12, null].map(h => m.fmtH(h))"), ["<0.01", "<0.01", "0.01", "0", "0.50", "12.0", ""])
+    self.assertEqual(run_js("lib/util.js", "[0.001, 0.5, 0, null].map(h => m.fmtH(h, '~'))"), ["<0.01", "~0.50", "~0", ""])
+
   def test_not_counted(self):
     """Marked: a run that would count but for a tick; not one that failed, is outdated or of no point of the study."""
     got = run_js("runs/facts.js", """[{run: {counts: false, state: 'completed'}}, {run: {counts: false, state: 'failed'}}, {run: {counts: true, state: 'completed'}},

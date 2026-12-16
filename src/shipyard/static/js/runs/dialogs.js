@@ -61,7 +61,7 @@ export function askTry(d) {
       const nh = x.points.reduce((a, p) => a + x.on.reduce((b, t) => b + ((d.per_run || {})[t + ' ' + p] || 0), 0), 0);
       const why = empty ? `${empty[0]}: tick at least one value` : !x.points.length ? 'choose the points' : !x.on.length ? 'choose the machines' : '';
       dl.querySelector('[data-tsum]').textContent = why || `${n} run${n > 1 ? 's' : ''}`;
-      dl.querySelector('[data-thours]').textContent = !why && nh && !sel ? `about ${fmtH(nh)} node-hours (time limits)` : '';
+      dl.querySelector('[data-thours]').textContent = !why && nh && !sel ? `${fmtH(nh, 'about ')} node-hours (time limits)` : '';
       dl.querySelector('[data-tgo]').disabled = !!why;
     };
     dl.addEventListener('change', upd);
@@ -162,7 +162,7 @@ export function askRun(d, how, toBuild) {
       }
       const why = c.how === 'more' && c.n < 1 ? 'how many more?' : c.w < 0 ? 'the warm-up runs: a whole number' : !c.points.length ? 'choose the points' : !c.on.length ? 'choose the machines' : !n ? (c.how === 'fill' ? 'each has its runs: nothing to run (more of each?)' : 'nothing to run') : '';
       dl.querySelector('[data-rsum]').textContent = why || `${n} run${n > 1 ? 's' : ''}`;
-      dl.querySelector('[data-rhours]').textContent = !why && nh ? `about ${fmtH(nh)} node-hours (time limits)` : '';
+      dl.querySelector('[data-rhours]').textContent = !why && nh ? `${fmtH(nh, 'about ')} node-hours (time limits)` : '';
       dl.querySelector('[data-rbuild]').textContent = repin.size ? '; the builds of the newer commit first' : toBuild ? `; ${toBuild} build${toBuild > 1 ? 's' : ''} first (not up to date)` : '';
       const go = dl.querySelector('[data-rgo]');
       go.disabled = !!why; go.textContent = why ? 'Run' : `Run ${n}`;

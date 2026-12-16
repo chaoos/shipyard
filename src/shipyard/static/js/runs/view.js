@@ -22,11 +22,11 @@ import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
 import {givenLine} from './assume.js';
-import {batchBarHtml, batchLink, machinesHtml} from './batches.js';
+import {batchBarHtml, batchLink, batchShown, machinesHtml} from './batches.js';
 import {DONE_CHIP, DONE_MARK, buildMark, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
 import {deletable} from './delete.js';
-import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, buildsOf, fetching, isOutdated, missingText, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch, studyRuns} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, buildsOf, fetching, isOutdated, missingText, neverRan, nodeHours, notCounted, ofBatch, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch, studyRuns} from './facts.js';
 import {fetchBtn1, fetchedText} from './fetch.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
@@ -213,7 +213,8 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   return `<div class="detail">
     <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${done ? DONE_CHIP : ''}${countChips(d.counts, {done})}
       <span style="margin-left:auto" class="row">
-        ${targetsOf.length > 1 ? `<label class="meta" title="What Build and Cancel act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, tT(t)])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+        ${scopeInTable(d) ? app.runOn ? `<span class="onchip">on <b>${esc(tT(app.runOn))}</b> only ${closeBtn('data-run="clearon"', 'Every machine again')}</span>` : ''
+      : targetsOf.length > 1 ? `<label class="meta" title="What Build, Cancel and Delete… act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, tT(t)])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
         ${toBuild || runBusy.has('build') ? btn('build', `Build${toBuild ? ` ${toBuild}` : ''}`, chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`, false) : buildMark(rel, chosenB.length ? chosenB : buildsOf(d, runIn), building, chosenB.length)}
         ${btn('try', 'Try…', 'One run of each of the points on the machines you choose, to check that the study runs and its values come back (asked each time)', !(d.points || []).length)}
         ${btn('run', `Run${nNew ? ` ${nNew}` : ''}…`, `Choose what runs${nNew ? ` (${nNew} the points are short of)` : ''}: the points and machines, each with how many runs it has, and how many go in: up to the study's ${d.repeats - (d.warmup || 0)} run${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of each (runs that count: under way, or completed and not outdated; failed ones and warm-up ones not), or more of each, warm-up runs first. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !d.runs.length, true)}
@@ -223,7 +224,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
     ${machinesHtml(d)}
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
     <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.map(cT).join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(d.code))} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${studyRuns(d)} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
-    <div class="meta">commit: ${pins || esc(d.commit)} · node-hours: ${Object.entries(d.node_hours).map(([m, h]) => `${esc(mT(m))} ${fmtH(h)}`).join(', ') || '–'}</div>
+    <div class="meta">commit: ${pins || esc(d.commit)}${hoursHtml(d)}</div>
     <div class="meta">${pathCopy(d.dir, 'the study\'s directory')} → results <span class="mono">${esc(d.results)}</span></div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
     ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings, errHtml)}</div>` : ''}
@@ -260,12 +261,21 @@ export function wireRunList() {
 
 // a run's state: 'new' (not run yet) a hollow 'to run' (a cancelled one keeps its filled grey)
 export const runBadge = s => `<span class="badge ${cls(s)}${s === 'new' ? ' hollow' : ''}">${esc(runStateLabel(s))}</span>`;
+// the node-hours in the study's header: of what is to run, and used; '' while there are none
+function hoursHtml(d) {
+  const {toRun, used} = nodeHours(d);
+  const of = (what, by, pre) => Object.keys(by).length ? `${what} ${Object.entries(by).map(([m, h]) => `${esc(fmtH(h, pre))} on ${esc(mT(m))}`).join(', ')}` : '';
+  const parts = [of('to run', toRun, '~'), of('used', used)].filter(Boolean);
+  return parts.length ? ` · <span title="to run: the estimate (time limit × nodes) of the runs Run would submit; used: by the runs there are (elapsed × nodes)">node-hours: ${parts.join(' · ')}</span>` : '';
+}
 // the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
 export function onFilter(items, what) {
   const counts = {};
   for (const x of items) counts[x.target] = (counts[x.target] || 0) + 1;
-  return targetFilter(`data-onfilter title="show the ${what} of one machine only; Build, Run and the others then act on it only (as on beside them)"`, counts, app.runOn, 'machine');
+  return targetFilter(`data-onfilter title="show the ${what} of one machine only; Build, Cancel and Delete… then act on it only (said beside them)"`, counts, app.runOn, 'machine');
 }
+// (whether the tab's table has that select: none in the study's header then)
+const scopeInTable = d => new Set((app.runTab === 'runs' ? ofBatch(d, batchShown(d)).runs : app.runTab === 'builds' ? d.builds : []).map(x => x.target)).size > 1;
 // a target column's header: a select of the targets (with how many runs each), showing only the runs of one
 export function targetFilter(attr, counts, cur, label) {
   const ts = Object.keys(counts), all = ts.reduce((a, t) => a + counts[t], 0);

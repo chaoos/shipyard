@@ -147,7 +147,8 @@ export function wireMdPreview() {
 export function pulse(el, on) { if (el) { el.classList.toggle('busy', on); el.disabled = on; } }
 export const nfmt = n => Number(n || 0).toLocaleString('en-US');
 export const fmtWhen = t => t ? new Date(t * 1000).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
-export const fmtH = h => h == null ? '' : h < 10 ? h.toFixed(2) : h.toFixed(1);
+// node-hours; pre: what comes before the number (~, ≤), not before a '<0.01'
+export const fmtH = (h, pre = '') => h == null ? '' : h > 0 && h < 0.005 ? '<0.01' : pre + (h === 0 ? '0' : h < 10 ? h.toFixed(2) : h.toFixed(1));
 export const fmtSecs = s => s == null ? '' : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round(s / 60 % 60)}m`;
 export const valText = v => Array.isArray(v) ? v.join('x') : String(v);
 export const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);

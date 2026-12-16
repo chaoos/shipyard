@@ -54,7 +54,7 @@ function pointCell(d, target, row) {
   for (const o of older) states[o.run.state] = (states[o.run.state] || 0) + 1;
   const count = `<span title="${esc(tip)}">${n}/${of}</span>`;
   const bad = problem ? `${runBadge('problem')}<span class="bad" title="${esc(msgT(problem))}">${errHtml(problem)}</span>` : '';
-  if (!x) return `<td>${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="${todo} run${todo > 1 ? 's' : ''}: by their time limits">${fmtH(hours)} nh</span>` : ''}`}<span class="rcnt">${count}</span></td>`;
+  if (!x) return `<td>${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="estimate${todo > 1 ? ` of ${todo} runs` : ''}: time limit × nodes">${esc(fmtH(hours, '~'))} nh</span>` : ''}`}<span class="rcnt">${count}</span></td>`;
   const sel = c.runs.some(o => o.run.id === app.runPick && (o === x || !open));
   return `<td class="rc${sel ? ' sel' : ''}" data-rid="${x.run.id}" title="${esc(runTip(x.run))}">${stateHtml(x)}${valuesHtml(x)}${bad}
     <span class="rcnt">${runLink(x)} · ${count}${older.length ? ` · <button type="button" data-older="${esc(k)}" aria-expanded="${open}" title="${esc(`${open ? 'Hide' : 'Show'} the runs of this point there, the newest first\nolder: ${Object.entries(states).map(([s, m]) => `${m} ${runStateLabel(s)}`).join(', ')}`)}">${older.length} older${busy.length ? ` (${busy.length} under way)` : ''} ${open ? '▾' : '▸'}</button>` : ''}</span></td>`;
@@ -126,7 +126,7 @@ function infoHtml(r) {
     : x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
     : x.state === 'submitting' ? submitStep(x)
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
-    : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours ? ` · ${fmtH(x.node_hours)} nh` : '')
+    : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours >= 0.005 ? ` · ${fmtH(x.node_hours)} nh` : '')
     : msgT(x.error) || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
   return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : 'why'}" title="${esc(info)}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
 }
