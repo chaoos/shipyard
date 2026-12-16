@@ -271,4 +271,8 @@ class Sandbox:
                   msg="fake Slurm tasks still running")
 
   def close(self):
-    shutil.rmtree(self.tmp, ignore_errors=True)
+    for _ in range(50):  # (a build a test left running writes there until it finds its directory gone)
+      shutil.rmtree(self.tmp, ignore_errors=True)
+      if not self.tmp.exists():
+        break
+      time.sleep(0.2)
