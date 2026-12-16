@@ -222,6 +222,25 @@ class RoutesTest(Runs, PageTest):
     expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
     self.assertEqual(self.hash(pg), "#/runs/demo")
 
+  def test_back_and_tabs_at_once(self):
+    """Back from a run, Forward to it, a tab's link: shown before the study's answer is in (seconds for a large one)."""
+    pg = self.open("#/runs/demo", wait="#run-view td.rc[data-rid]")
+    close, held = pg.locator('#run-view [data-run="closelog"]'), []
+    pg.locator("#run-view td.rc[data-rid]").first.click()
+    expect(close).to_be_visible()
+    pg.route("**/api/study/demo", lambda r: held.append(r))
+    pg.go_back()
+    expect(close).to_have_count(0)
+    pg.go_forward()
+    expect(close).to_be_visible()
+    pg.evaluate("location.hash = '#/runs/demo/results'")
+    expect(pg.locator('[data-rtab="results"]').first).to_have_class(ON)
+    self.assertTrue(held)
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/study/demo")
+    expect(pg.locator('[data-rtab="results"]').first).to_have_class(ON)
+
   def test_escape_closes_the_run(self):
     """Escape closes the run open (its ✕ named): the study's route."""
     rid = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]

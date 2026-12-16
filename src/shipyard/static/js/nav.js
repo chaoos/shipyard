@@ -246,6 +246,8 @@ function applyRoute(r, {load = true} = {}) {
   showView();
   if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
   if (switched && (app.runNew || (runList && !isFailed(runList)))) renderRun();  // (a new one at once: loading till the list is in)
+  // (the same one: its tab, its run at once too, with what is there; the study, seconds for a large one, then anew)
+  else if (load && view === 'run' && app.runSel && !app.runNew && app.runData && !isFailed(app.runData)) renderRunInnerKeep();
   // (another study, its top scrolled away above: brought in under the header, not left off-screen)
   if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
     reveal($('#run-view'), {block: 'start'});
