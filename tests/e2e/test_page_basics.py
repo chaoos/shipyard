@@ -200,7 +200,8 @@ class ConnTest(PageTest):
     pg.errors[:] = [e for e in pg.errors if not re.fullmatch(rf"console: Failed to load resource: .*(net::ERR_FAILED|{what}).*", e)]
 
   def tearDown(self):
-    for pg in self.pages:  # (the events asked for again, and aborted, after a test's last look)
+    for pg in self.pages:  # (the events asked for again, and aborted, after a test's last look, or as the page closes)
+      pg.close()
       self.forget(pg)
     super().tearDown()
 
