@@ -89,6 +89,10 @@ function gridKey(ev, link, grid) {
   revealSel(cell); cell.scrollIntoView({block: 'nearest', inline: 'nearest'});
 }
 export function wireKeys() {
+  // (bymouse: the last thing done was a click, the focus a panel's heading gets then is not shown: base.css)
+  const by = mouse => document.documentElement.classList.toggle('bymouse', mouse);
+  document.addEventListener('pointerdown', () => by(true), true);
+  document.addEventListener('keydown', () => by(false), true);
   document.addEventListener('keydown', ev => {
     if (ev.defaultPrevented || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
     const t = ev.target, grid = t.matches('a.cl') && t.closest('[data-grid]'), list = t.closest('[data-roving]');

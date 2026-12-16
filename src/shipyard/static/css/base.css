@@ -95,6 +95,7 @@ button:is([role="tab"], .chip) { border: 0; border-radius: 0; background: none; 
 /* where the keyboard is (not after a click of the mouse); inside of a box that cuts off what is over its edge */
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :focus:not(:focus-visible) { outline: none; }
+.bymouse [tabindex="-1"]:focus { outline: none; }  /* (a heading that got it: opened by a click beside a link, the browser would show it) */
 :is(.seg, .segs, .stages, .list, .hist, #matrix thead) :is(button, a, th):focus-visible, th:focus-visible { outline-offset: -2px; }
 .segs .on:focus-visible { outline-color: var(--accent-fg); outline-offset: -4px; }
 a.cl { color: inherit; } .cell a.cl:hover { text-decoration: none; }  /* (a cell's link, a build's in Recent) */

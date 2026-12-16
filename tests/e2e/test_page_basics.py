@@ -432,6 +432,16 @@ class KeyboardTest(PageTest):
     pg.keyboard.press("Escape")
     expect(pg.locator("#detail")).to_be_empty()
     expect(link("local%other")).to_be_focused()
+    # by mouse, beside its link: the heading has the focus, not shown; the next key shows it
+    line = "getComputedStyle(document.activeElement).outlineStyle"
+    pg.locator('#matrix td.cell[data-machine="local%other"]').click(position={"x": 3, "y": 3})
+    expect(pg.locator("#detail h3")).to_be_focused()
+    expect(pg.locator("#detail .pulse")).to_have_count(0)
+    self.assertEqual(pg.evaluate(line), "none")
+    pg.keyboard.press("Shift")
+    self.assertEqual(pg.evaluate(line), "solid")
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#detail")).to_be_empty()
     # in another tab, as any link: here nothing opens
     with pg.context.expect_page() as other:
       link("local%other").click(modifiers=["Control"])

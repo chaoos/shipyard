@@ -38,8 +38,8 @@ export function reveal(el, {block = 'nearest', focus = false} = {}) {
   }
 }
 
-// The matrix's selected cell (or another of its cells) into its box's sight: right of the sticky code columns, below the sticky head. Nothing
-// moves when it is in sight already; only the box scrolls, never the page.
+// The matrix's selected cell (or another of its cells) into its box's sight: right of the sticky code columns, below
+// the sticky head. Nothing moves when it is in sight already; only the box scrolls, never the page.
 export function revealSel(cell = document.querySelector('.mwrap td.cell.sel')) {
   const wrap = cell && cell.closest('.mwrap');
   if (!cell) return;
