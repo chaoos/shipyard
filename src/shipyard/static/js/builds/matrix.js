@@ -201,9 +201,10 @@ function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
     ${cellNotes(c).filter(n => !shared.some(x => x.key === n.key)).map(n => `<div class="cellerr" title="${notesTip([n])}">${esc(n.text)}</div>`).join('')}
     ${shared.length ? `<div class="cellerr" title="${notesTip(shared)}">⚠ config</div>` : ''}</td>`;
 }
-// a collapsed group's cell: a dot per cell (the shown ones), the worst state, and an Update of its stale ones
-function groupCellHtml(cs, expand) {
-  if (!cs.length) return `<td class="na">—</td>`;
+// a collapsed group's cell: a dot per cell (the shown ones), the worst state, and an Update of its stale ones (none
+// shown: na says why)
+function groupCellHtml(cs, expand, na) {
+  if (!cs.length) return `<td class="na" title="${na}">—</td>`;
   const worst = cs.reduce((a, c) => rank(c) < rank(a) ? c : a, cs[0]);
   const n = cs.filter(c => c.state === worst.state).length, stale = cs.filter(c => c.state === 'stale' && !noUpdate(c));
   const counts = {};
@@ -255,6 +256,16 @@ export function renderMatrix({poll = false} = {}) {
   const colsOf = g => folded(g) ? [{group: g, leaves: g.vis}] : g.vis.map(l => ({group: g, leaves: [l]}));
   const flatCols = cols.flatMap(colsOf);
   const twoRows = cols.some(g => sub(g) && !folded(g));
+  // the columns of only '—' (no code there, or a code's built nowhere; a filter leaves them out): narrow, the name cut,
+  // in full in the title (naHead: its, or its group's); a '—' says what is not built where
+  const nas = new Set(C.flatMap(g => g.leaves).filter(o => !R.some(g => g.leaves.some(l => get(l, o)))).map(o => o.key));
+  const isNa = ls => ls.every(l => nas.has(l.key));
+  const codeName = l => cT(l.row.code) + (l.variant !== 'default' ? ':' + l.variant : '');
+  const naHead = (g, l) => `title="${esc(g.kind === 'machine' ? `${tT(l ? l.key : g.key)}: no code is built there` : `${l ? codeName(l) : cT(g.key)}: built on no machine`)}"`;
+  const naTitle = (r, c) => {
+    const [cl, ml] = mv.rows === 'machine' ? [c, r] : [r, c];
+    return esc(`${codeName(cl)} is not built on ${tT(ml.key)} (Configuration → ${cT(cl.row.code)}: Where)`);
+  };
   const cellsIn = (rl, cl) => rl.flatMap(r => cl.map(c => get(r, c))).filter(c => c && (!filtering || pass(c)));
   // the selected cell's row and column marked: its variant or code, its environment or machine (a group: when it is one
   // row or column, or folded; a study build's variant: none)
@@ -275,12 +286,12 @@ export function renderMatrix({poll = false} = {}) {
     : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>${rowErr(g, l)}`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
-  const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
+  const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(c => isNa(c.leaves) ? '<col class="nacol">' : '<col>').join('')}</colgroup>`;
   let h = colgroup + `<thead><tr><th ${twoRows ? 'rowspan="2"' : ''} class="corner${twoCols ? ' c2' : ''}" ${twoCols ? 'colspan="2"' : ''}>${ico(corner)}${corner}</th>${cols.map(g => {
-    const n = colsOf(g).length, two = sub(g) && !folded(g);
-    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}${selIn(g) ? ' selcol' : ''}" ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${tw(g)}${gHead(g)}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
+    const n = colsOf(g).length, two = sub(g) && !folded(g), na = isNa(g.vis), name = tw(g) + gHead(g);
+    return `<th class="${two ? 'mgroup' : ''}${folded(g) ? ' collapsed' : ''}${selIn(g) ? ' selcol' : ''}${na ? ' nacol' : ''}" ${na ? naHead(g, !two && !folded(g) ? g.vis[0] : null) : ''} ${two ? `colspan="${n}"` : twoRows ? 'rowspan="2"' : ''}>${two ? `<div class="mglab">${name}</div>` : name}${folded(g) ? `<span class="meta"> · ${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</span>` : ''}</th>`;
   }).join('')}</tr>`;
-  if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh${selLeaf(l) ? ' selcol' : ''}">${lHead(g, l)}</th>`)).join('')}</tr>`;
+  if (twoRows) h += `<tr>${cols.filter(g => sub(g) && !folded(g)).flatMap(g => g.vis.map(l => `<th class="envh${selLeaf(l) ? ' selcol' : ''}${isNa([l]) ? ' nacol' : ''}" ${isNa([l]) ? naHead(g, l) : ''}>${lHead(g, l)}</th>`)).join('')}</tr>`;
   h += '</thead><tbody>';  // (the header rows stay on top, the code and variant columns on the left, as the matrix scrolls)
   // the rows: the group (machine or code) in the first column, spanning the rows of its environments or
   // variants, each of them alike in the second; a group without them, or folded: one row over both columns
@@ -315,9 +326,10 @@ export function renderMatrix({poll = false} = {}) {
       h += `<tr class="${i === leaves.length - 1 ? 'glast' : 'gin'}">` + (i === 0 ? gCell(g, split ? leaves.length : 1, !split) : '') + (split ? lCell(g, l) : '');
       for (const col of flatCols) {
         const rl = l ? [l] : g.vis, collapsedHere = !l || col.leaves.length > 1;
-        if (collapsedHere) { h += groupCellHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`); continue; }
+        if (collapsedHere) { h += groupCellHtml(cellsIn(rl, col.leaves), `${g.kind}:${g.key}|${col.group.kind}:${col.group.key}`,
+          rl.some(r => col.leaves.some(o => get(r, o))) ? 'none of them is shown by the filter' : 'none of them is built here'); continue; }
         const c = get(l, col.leaves[0]);
-        h += c ? cellHtml(c, filtering && !pass(c), shared.get(`${c.code}:${c.variant}`)) : '<td class="na">—</td>';
+        h += c ? cellHtml(c, filtering && !pass(c), shared.get(`${c.code}:${c.variant}`)) : `<td class="na" title="${naTitle(l, col.leaves[0])}">—</td>`;
       }
       h += '</tr>';
     }
@@ -326,7 +338,9 @@ export function renderMatrix({poll = false} = {}) {
   const t = $('#matrix');
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
-  t.style.minWidth = mv.compact ? `${(twoCols ? 250 : 200) + 30 * flatCols.length}px` : `${(twoCols ? 340 : 260) + 190 * flatCols.length}px`;
+  const stick = mv.compact ? (twoCols ? 250 : 200) : twoCols ? 340 : 260, narrow = flatCols.filter(c => isNa(c.leaves)).length;  // (stick: the columns that stay on the left)
+  t.style.setProperty('--stickw', stick + 'px');
+  t.style.minWidth = `${stick + (mv.compact ? 30 * flatCols.length : 190 * (flatCols.length - narrow) + 64 * narrow)}px`;
   fitMatrix();
   app.staleShown = all.filter(c => c.state === 'stale' && !noUpdate(c) && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
   const n = app.staleShown.length;

@@ -218,6 +218,76 @@ class WideMatrixTest(PageTest):
     expect(pg.locator(M09 + " .cellerr")).to_have_text(["not set: ROOT_M09"])
     expect(pg.locator("#matrix .rowerr")).to_have_count(0)
 
+  def test_wide_page(self):
+    """A wide window: Builds as wide, the other pages as they were."""
+    pg = self.open("")
+    pg.set_viewport_size({"width": 1920, "height": 1000})
+    width = "e => e.getBoundingClientRect().width"
+    self.assertGreater(pg.locator("main#v-builds").evaluate(width), 1850)
+    pg.locator("#nav-config").click()
+    expect(pg.locator("main#v-config")).to_be_visible()
+    self.assertEqual(pg.locator("main#v-config").evaluate(width), 1500)
+
+  def test_empty_column_narrow(self):
+    """spare, built on by nothing: its column 64px, its name cut, in full in its title; a '—' says what is not built
+    where; as a row: it says the same; a folded group's '—' too; compact: as wide as the others."""
+    pg = self.open("")
+    expect(pg.locator(M01)).to_have_count(1)
+    expect(pg.locator("#matrix col.nacol")).to_have_count(1)
+    head = pg.locator("#matrix th.envh.nacol")
+    expect(head).to_have_attribute("title", "spare%default: no code is built there")
+    expect(pg.locator("#matrix th.mgroup.nacol")).to_have_attribute("title", "spare: no code is built there")
+    width = "e => e.getBoundingClientRect().width"
+    self.assertAlmostEqual(head.evaluate(width), 64, delta=1)
+    self.assertAlmostEqual(pg.locator(M01).evaluate(width), 190, delta=1)
+    self.assertTrue(pg.evaluate("[...document.querySelectorAll('#matrix th.nacol')].every(e => e.scrollWidth <= e.clientWidth)"))
+    na = pg.locator("#matrix td.na")
+    expect(na).to_have_count(1)
+    expect(na).to_have_attribute("title", "demo is not built on spare%default (Configuration → demo: Where)")
+    pg.locator('[data-mcompact="1"]').click()
+    self.assertAlmostEqual(head.evaluate(width), pg.locator(M01).evaluate(width), delta=1)
+    pg.locator('[data-mcompact="0"]').click()
+    pg.locator('[data-mrows="machine"]').click()
+    expect(na).to_have_attribute("title", "demo is not built on spare%default (Configuration → demo: Where)")
+    expect(pg.locator("#matrix .nacol")).to_have_count(0)  # (demo's: built somewhere)
+
+  def test_folded_group_dash(self):
+    """The '—' of a folded group: none of it is built there, or none of it is shown by the filter."""
+    def state(r):  # (demo failed on m01, solo on m01 only, other failed on multi only)
+      a = r.fetch()
+      s = a.json()
+      demo = s["rows"][0]
+      for code, on, failed in (("solo", "m01", ""), ("other", "multi", "multi"), ("demo", "", "m01%default")):
+        cells = {k: {**c, "code": code, "state": "failed" if failed and k.startswith(failed) else "never built"} for k, c in demo["cells"].items() if k.startswith(on)}
+        s["rows"].append({**demo, "code": code, "cells": cells})
+      del s["rows"][0]
+      r.fulfill(response=a, json=s)
+    pg = self.open("", setup=lambda p: p.route("**/api/state*", state))
+    pg.locator('#matrix [data-toggle="machine:multi"]').click()
+    row = lambda code: pg.locator("#matrix tbody tr").filter(has=pg.locator("td.code .name", has_text=code))
+    expect(row("solo").locator('td.na[title="none of them is built here"]')).to_have_count(1)
+    expect(row("demo").locator("td.cell.sum")).to_have_count(1)
+    expect(pg.locator("#matrix td.na:not([title])")).to_have_count(0)
+    pg.locator('#mchips [data-mst="failed"]').click()
+    expect(row("demo").locator("td.na")).to_have_attribute("title", "none of them is shown by the filter")
+    expect(row("solo")).to_have_count(0)
+
+  def test_group_label_sticks(self):
+    """Scrolled sideways over multi's environments: its name stays beside the code column, in the box."""
+    pg = self.open("")
+    expect(pg.locator(M01)).to_have_count(1)
+    for compact, width in (("0", 900), ("1", 340)):
+      with self.subTest(compact=compact):
+        pg.locator(f'[data-mcompact="{compact}"]').click()
+        pg.set_viewport_size({"width": width, "height": 800})  # (it scrolls past multi's first)
+        got = pg.evaluate("""() => { const w = document.querySelector('.mwrap'), box = e => e.getBoundingClientRect();
+          const l = [...document.querySelectorAll('#matrix .mglab')].find(e => /multi/.test(e.textContent)), th = l.closest('th');
+          const edge = box(document.querySelector('#matrix td.code')).right;
+          w.scrollLeft = 0; w.scrollLeft = box(th).left - edge + 25;
+          const r = box(l), b = box(w);
+          return {under: box(th).left < edge, left: r.left >= edge - 1, inside: r.left >= b.left && r.right <= b.right + 1}; }""")
+        self.assertEqual(got, {"under": True, "left": True, "inside": True})
+
   def test_error_in_detail(self):
     """The cell opened: its error in a banner, with a link to the code."""
     def cell(r):

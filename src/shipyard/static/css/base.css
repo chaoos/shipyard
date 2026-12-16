@@ -82,6 +82,7 @@ header .cfg { color: var(--muted); font-size: 12.5px; flex: 1 1 0; min-width: 0;
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--none); }
 .dot.open { background: var(--ok); } .dot.error { background: var(--err); } .dot.disconnected { background: transparent; border: 1.5px solid var(--none); }
 main { padding: 16px; max-width: 1500px; margin: 0 auto; }
+main#v-builds { max-width: none; }  /* (the matrix: as wide as the window) */
 h2 { font-size: 15px; margin: 22px 0 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 h2 .hsub { font-weight: 400; color: var(--muted); font-size: 13px; }
 button { font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); cursor: pointer; white-space: nowrap; }
@@ -140,6 +141,11 @@ th.sort-desc::after { content: ' ▼'; }
 /* two header columns (like the two header rows): a code or machine spanning its variants or environments */
 #matrix col.cg { width: 150px; } #matrix col.cl { width: 190px; }
 #matrix.compact col.cg { width: 110px; } #matrix.compact col.cl { width: 140px; }
+/* a column of only '—': narrow, its name cut (in full in its title) */
+#matrix:not(.compact) col.nacol { width: 64px; }
+#matrix:not(.compact) th.nacol { overflow: clip; text-overflow: ellipsis; white-space: nowrap; }
+#matrix:not(.compact) th.nacol > .mglab { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+#matrix th.nacol .fact { display: none; } #matrix:not(.compact) th.nacol .rb { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #matrix td.code.grp { border-right: 1px solid var(--line); }
 #matrix td.code.leaf .variant { color: var(--fg); }
 #matrix td.code.leaf .meta { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
