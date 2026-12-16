@@ -20,6 +20,7 @@ export const app = {
   // (raw: the TOML the form gives) or 'toml' (form: the form the TOML gives), renames (of the form: the builds go
   // along), restore, restore_of (a version restored before)}; on the tab they were carried to only
   cfgCarry: null,
+  cfgKeep: null,  // (a Save's editor, drawn anew next: what is typed in it since stays, config/keep.js; key: KIND/NAME/TAB it is drawn as)
   cfgStep: '',
   cfgBase: null,  // (the machine's or code's base as shown: Save sends it, a 409 when it changed since)
   cmdData: null,

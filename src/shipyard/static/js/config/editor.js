@@ -6,6 +6,7 @@ import {vhistHtml, vhistLoad} from '../history.js';
 import {onTab, tabBack, tabsHtml} from '../lib/keys.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
+import {focusKey, refocus} from '../lib/paint.js';
 import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
@@ -15,6 +16,7 @@ import {BS, bsDetect, bsMode, bsOfferNow, preConfCheck} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
+import {keepOf, keepTyped, typedSince} from './keep.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
@@ -102,7 +104,9 @@ export function renderCfgEditor() {
       run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
   }
   const withCmd = cmdOpen && kind === 'codes' && app.cfgTab !== 'history';  // (kept open: back on the form, there again)
-  const was = onTab('ctab');
+  const was = onTab('ctab'), ae = document.activeElement;
+  const keep = app.cfgKeep && app.cfgKeep.key === key && app.cfgKeep.ed === ed.firstElementChild ? app.cfgKeep : null, fk = keep && focusKey(ae, ed);
+  app.cfgKeep = null;
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
     <div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
@@ -130,6 +134,10 @@ export function renderCfgEditor() {
   if (app.cfgRestore || carry) app.cfgDirty = true;
   bsMode();
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
+  if (keep) {  // (just saved: what is typed since stays, not saved; the focus where it was)
+    if (keepTyped(ed.firstElementChild, keep)) { app.cfgDirty = true; ed.querySelectorAll('.fields').forEach(syncSource); bsMode(); }
+    if (fk) ae.isConnected ? refocus(ed, fk, ae) : refocus(ed, fk);
+  }
   if (kind === 'codes' && (name || f && f.path)) bsOfferNow();  // (the TOML tab's carry has no form)
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
   if (app.cfgStep === 'summary' && app.cfgTab === 'form') cfgSummary();
@@ -245,8 +253,16 @@ const eheadAt = headWatcher(), eheadWatch = ed => eheadAt(ed, ed.querySelector('
 // what Save and Delete say: in the head (#cfg-out), in sight (Test's, below the form: config/test.js)
 function cfgShowOut(html) { app.cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
+// A Save on its way, till its answer is drawn ({sel, done}: the other tab waits for it, cfgLive comes after it; once
+// per editor, by whichever of its buttons)
+let cfgSaving = null, cfgMissed = false;
+function cfgSave(force = false) {
+  if (cfgSaving && cfgSaving.sel === app.cfgSel) return cfgSaving.done;
+  const s = cfgSaving = {sel: app.cfgSel};
+  return s.done = cfgAction('save', force).finally(() => { if (cfgSaving === s) cfgSaving = null; if (cfgMissed) { cfgMissed = false; cfgLive(); } });
+}
 async function cfgAction(what, force = false) {  // (force: Save mine anyway, over a change since it was opened)
-  const {kind, name} = app.cfgSel;
+  const sel = app.cfgSel, {kind, name} = sel, tab = app.cfgTab;
   try {
     if (what === 'save') {
       let body;
@@ -256,15 +272,22 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       if (name) Object.assign(body, {base: app.cfgBase, force});
       const note = body.note = $('#cfg-note')?.value.trim() || null;
       const l = cfgDraft.last, stale = l && JSON.stringify(l.body) === JSON.stringify(cfgDraftBody()) ? staleNote(l.result) : '';  // (the draft of what is saved)
+      const keep = keepOf($('#cfg-editor .editor'));
       const r = await api(name ? `/api/config/${kind}/${encodeURIComponent(name)}` : `/api/config/${kind}`, body);
-      app.cfgDirty = false; app.cfgShown = null; app.cfgRestore = null; app.cfgCarry = null;
+      const here = view === 'config' && app.cfgSel === sel && keep.ed.isConnected;  // (else left meanwhile: what is shown instead stays)
+      if (here) {
+        app.cfgDirty = typedSince(keep); app.cfgShown = null; app.cfgRestore = null; app.cfgCarry = null;
+        app.cfgKeep = {...keep, key: `${kind}/${r.id}/${tab}`};
+      }
       const moved = r.moved && r.moved.length ? ` Builds moved along: ${r.moved.join('; ')} (stale until built again; Clean up on the machines removes the old directories).` : '';
       const some = xs => xs.slice(0, 5).join(', ') + (xs.length > 5 ? ` and ${xs.length - 5} more` : ''), of = k => (r.also || []).filter(a => a.kind === k).map(a => a.title);
       const also = r.also && r.also.length ? ` Also rewritten: ${[of('codes').length ? 'codes ' + some(of('codes')) : '', of('studies').length ? 'studies ' + some(of('studies')) : ''].filter(Boolean).join('; ')}.` : '';
       const lost = note && !r.version ? ' Nothing changed: no new version, the note is not kept.' : '';
       toast(`Saved ${r.title}: ${r.file}.` + stale + moved + also + lost, moved || also ? 8000 : stale || lost ? 6000 : 3000);
+      if (!here) { const s = app.cfgSel; if (s && s.kind === kind && s.name === name) cfgMissed = true; else await loadConfig(true); return; }  // (there again: cfgLive)
+      if (r.id !== name) { app.cfgSel = cfgSaving.sel = {kind, name: r.id}; if (!app.cfgDirty) app.cfgStep = ''; }  // (added: its id given, in place of the new one; on the tab it was saved from)
       await loadConfig();
-      if (r.id !== name) go({view: 'config', kind, name: r.id, tab: app.cfgTab}, {push: false});  // (added: its id given, in place of the new one; on the tab it was saved from)
+      if (r.id !== name) syncRoute();
     } else if (what === 'delete') {
       const t = titleOf(kind, name), e = cfgData[kind][name];
       if (e.named_in && e.named_in.length) {  // (refused: not asked first)
@@ -278,6 +301,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; app.cfgCarry = null; go({view: 'config'}, {push: false});
     } else if (what === 'test') await cfgTest();  // (its errors: its own, below the form)
   } catch (e) {
+    if (app.cfgSel !== sel) return toastError(e, `${titleOf(kind, name || '')}${name ? ': ' : ''}not ${what === 'save' ? 'saved' : 'deleted'}: `);  // (left meanwhile: not in what is shown now)
     const err = `<div class="err-inline">${esc(e.message)}</div>`;
     if (what === 'save' && e.status === 409) { cfgShowOut(conflictHtml(CHANGED)); reveal('#cfg-out'); return; }  // (nothing written)
     cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: ');  // (an error toast: until closed)
@@ -302,7 +326,9 @@ export const cfgChanged = () => app.cfgDirty && (!!app.cfgRestore || !!app.cfgCa
 // when it changed and nothing was changed in the editor; else, changed in it, nothing anew: a banner (Save would overwrite it)
 export async function cfgLive() {
   let d;
+  if (cfgSaving) { cfgMissed = true; return; }  // (its own, as a rule; once it is done)
   try { d = await api('/api/config'); } catch { return; }  // (no answer: the banner under the header; the next refresh)
+  if (cfgSaving) { cfgMissed = true; return; }
   const s = app.cfgSel, was = s && s.name && cfgData && !isFailed(cfgData) && (cfgData[s.kind] || {})[s.name];
   const now = was && (d[s.kind] || {})[s.name], moved = was && (!now || now.base !== app.cfgBase);
   if (cfgChanged()) { if (moved && view === 'config' && !$('#cfg-out .conflict')) cfgShowOut(conflictHtml(MEANWHILE)); return; }  // (a Save refused: said so already)
@@ -318,6 +344,7 @@ export function leaveCfg() {  // (discarded: not asked again, as the hash change
 // discard it (no: it stays as it is). History: asked, as leaving
 let cfgCarrying = false;  // (a switch on its way: the clicks meanwhile not)
 async function cfgSwitchTab(to) {
+  if (cfgSaving && cfgSaving.sel === app.cfgSel) await cfgSaving.done;
   const from = app.cfgTab, s = app.cfgSel;
   if (to === from || cfgCarrying || !s) return;
   const go1 = () => {  // (the note typed: on the other tab too)
@@ -425,10 +452,10 @@ export function wireConfigEditor() {
     if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); } return; }
     const cf = t.closest('#cfg-editor [data-conflict]');
     if (cf && cf.dataset.conflict === 'load') { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; loadConfig(); } return; }
-    if (cf) { if (!cf.classList.contains('busy')) { pulse(cf, true); cfgAction('save', true).finally(() => pulse(cf, false)); } return; }
+    if (cf) { if (!cf.classList.contains('busy')) { pulse(cf, true); cfgSave(true).finally(() => pulse(cf, false)); } return; }
     const c = t.closest('[data-cfg]');
     if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)
-    if (c) { if (c.classList.contains('busy')) return; pulse(c, true); cfgAction(c.dataset.cfg).finally(() => pulse(c, false)); return; }
+    if (c) { if (c.classList.contains('busy')) return; pulse(c, true); (c.dataset.cfg === 'save' ? cfgSave() : cfgAction(c.dataset.cfg)).finally(() => pulse(c, false)); return; }
     const cl = t.closest('[data-clean]');
     if (cl && !cl.disabled) { cleanAct(cl.dataset.clean, app.cfgSel && app.cfgSel.name); return; }
     const add = t.closest('[data-cfg-add]');

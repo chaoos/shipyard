@@ -35,6 +35,11 @@ class CarryTest(ConfigHelpers, PageTest):
       root = "{sb.tmp / 'renbox-root'}"
       [machines.renbox.envs.e1]
       """)
+    sb.write("machines/saving.toml", f"""\
+      [machines.saving]
+      root = "{sb.tmp / 'saving-root'}"
+      [machines.saving.envs.e1]
+      """)
     sb.write("codes/formcode.toml", f"""\
       # the file's comment
       [codes.formcode]
@@ -224,6 +229,131 @@ class CarryTest(ConfigHelpers, PageTest):
     self.assertEqual((d["title"], d["description"]), ("Gone box", "Back again"))
     self.assertEqual([v["origin"] for v in self.history("machines", "gonebox")][:2], ["restore", "deleted"])  # (its history goes on)
     self.assertEqual(asked, [])
+
+  def saving(self, pg):
+    """Ctrl+S pressed, its request held: answered(meanwhile) lets it go, and then, once meanwhile() was done, the
+    configuration read anew."""
+    posts, gets, on = [], [], [True]
+    held = lambda r, of, there: of.append(r) if on and there else r.fallback()
+    pg.route(SAVE, lambda r: held(r, posts, r.request.method == "POST"))
+    pg.keyboard.press("Control+s")
+    self.until(pg, lambda: posts, msg="saving")
+    pg.route("**/api/config", lambda r: held(r, gets, r.request.method == "GET"))
+
+    def answered(meanwhile=None):
+      posts.pop().continue_()
+      self.until(pg, lambda: gets, msg="the configuration asked for")
+      if meanwhile:
+        meanwhile()
+      on.clear()
+      for g in gets:
+        g.continue_()
+    return answered
+
+  def test_typed_while_saving(self):
+    """Typed on while a Save is on its way, and till the editor is drawn anew with it: kept, not saved yet, the caret there;
+    what was saved is what Save and the marks compare with, a renamed environment under its new name."""
+    f = self.cfg("machines/saving.toml")
+    pg = self.edit("#/config/machines/saving")
+    asked = self.dialogs(pg)
+    self.step(pg, "envs")
+    name = pg.locator(f'{EDITOR} .sub[data-layer="envs"] [data-key]')
+    if name.is_hidden():
+      pg.locator(f'{EDITOR} .sub[data-layer="envs"] [data-subtog]').click()
+    self.step(pg, "machine")
+    d = self.field(pg, "machine", "description")
+    self.step(pg, "envs")
+    name.fill("e2")
+    name.evaluate("e => { e.mark = 1; }")
+    answered = self.saving(pg)
+    name.press("End")
+    pg.keyboard.type("x")
+    answered(lambda: pg.keyboard.type("y"))
+    expect(pg.locator("#toasts .tmsg")).to_contain_text("Saved")
+    expect(pg.locator("#cfg-unsaved")).to_be_visible()
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="envs"] .chg')).to_be_visible()
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="machine"] .chg')).to_be_hidden()
+    self.assertEqual(name.evaluate("e => [e.value, e.mark, document.activeElement === e, e.selectionStart, e.dataset.orig]"),
+                     ["e2xy", 1, True, 4, "e2"])
+    self.assertEqual(list(tomllib.loads(f.read_text())["machines"]["saving"]["envs"]), ["e2"])
+    with pg.expect_response(lambda r: r.request.method == "POST" and SAVE.search(r.url)) as resp:  # (its base the one saved: no conflict)
+      pg.keyboard.press("Control+s")
+    self.assertTrue(resp.value.ok)
+    self.assertEqual(resp.value.request.post_data_json["form"]["renames"], {"e2": "e2xy"})
+    expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+    self.assertEqual(list(tomllib.loads(f.read_text())["machines"]["saving"]["envs"]), ["e2xy"])
+
+    self.tab(pg, "toml")
+    raw = pg.locator("#cfg-raw")
+    raw.focus()
+    pg.keyboard.press("Control+End")
+    pg.keyboard.type("# a\n")
+    answered = self.saving(pg)
+    pg.keyboard.type("# b\n")
+    answered()
+    expect(pg.locator("#cfg-unsaved")).to_be_visible()
+    expect(raw).to_be_focused()
+    pg.keyboard.type("# c\n")
+    self.assertTrue(raw.input_value().endswith("# a\n# b\n# c\n"), raw.input_value())
+    self.assertTrue(f.read_text().endswith("# a\n"))
+    self.save(pg)
+    expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+    self.assertTrue(f.read_text().endswith("# c\n"))
+
+    self.tab(pg, "form")  # (nothing typed since: as saved, the field in focus the same one)
+    self.step(pg, "machine")
+    d.fill("  said ")
+    self.saving(pg)()
+    expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+    expect(d).to_have_value("said")
+    expect(d).to_be_focused()
+    self.assertEqual(asked, [])
+
+  def test_typed_while_adding(self):
+    """A new machine's Add: what is typed since stays in the editor of the one added, not saved yet, on its step."""
+    pg = self.edit("#/config/machines/_new")
+    asked = self.dialogs(pg)
+    self.field(pg, "machine", "title").fill("Added")
+    self.field(pg, "machine", "root").fill(str(self.sb.tmp / "added-root"))
+    self.step(pg, "builds")
+    jobs = self.field(pg, "builds", "jobs")
+    jobs.fill("2")
+    answered = self.saving(pg)
+    jobs.press("End")
+    pg.keyboard.type("3")
+    answered(lambda: pg.keyboard.type("4"))
+    expect(pg.locator(f"{EDITOR} h3").first).to_have_text("Machine Added")
+    expect(jobs).to_have_value("234")
+    expect(jobs).to_be_focused()
+    expect(pg.locator("#cfg-unsaved")).to_be_visible()
+    id_ = re.search(r"#/config/machines/([\w-]+)/builds$", pg.url)[1]
+    f = self.cfg(f"machines/{id_}.toml")
+    self.assertEqual(tomllib.loads(f.read_text())["machines"][id_]["jobs"], 2)
+    self.save(pg)
+    expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+    self.assertEqual(tomllib.loads(f.read_text())["machines"][id_]["jobs"], 234)
+    self.assertEqual(asked, [])
+
+  def test_left_while_saving(self):
+    """Another machine opened while a Save is on its way: what is typed there stays as it is."""
+    pg = self.edit("#/config/machines/carry3")
+    self.field(pg, "machine", "description").fill("left")
+    asked = self.dialogs(pg, accept=True)
+    posts = []
+    pg.route("**/api/config/machines/carry3", lambda r: posts.append(r))
+    pg.keyboard.press("Control+s")
+    self.until(pg, lambda: posts, msg="saving")
+    pg.locator('#cfg-list a.item[href="#/config/machines/carry2"]').click()
+    expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id carry2")
+    self.assertEqual(asked, ["Discard the changes you have not saved?"])
+    d = self.field(pg, "machine", "description")
+    d.press_sequentially("typed")
+    with pg.expect_response(lambda r: r.url.endswith("/api/config")):
+      posts.pop().continue_()
+    expect(pg.locator("#toasts .tmsg")).to_contain_text("Saved")
+    expect(pg.locator('#cfg-list a.item[href="#/config/machines/carry3"]')).to_contain_text("left")
+    expect(d).to_have_value("typed")
+    expect(d).to_be_focused()
 
 
 if __name__ == "__main__":

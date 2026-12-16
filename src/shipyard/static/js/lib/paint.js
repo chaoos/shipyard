@@ -32,7 +32,7 @@ const attrSel = (n, v) => `[${n}="${CSS.escape(v)}"]`;
 function selOf(e) {
   const n = NAMED.find(a => e.hasAttribute(a) && !(a === 'id' && e.id.startsWith('fl-')));  // (that: another each time it is drawn, lib/widgets.js fieldRow)
   if (n) return attrSel(n, e.getAttribute(n)) + (n === 'data-sl' && e.hasAttribute('value') ? attrSel('value', e.getAttribute('value')) : '');
-  return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || (a.name.startsWith('data-') && a.name !== 'data-sortkey'))  // (that: put there once drawn, lib/widgets.js)
+  return e.tagName.toLowerCase() + [...e.attributes].filter(a => a.name === 'name' || a.name === 'href' || (a.name.startsWith('data-') && !['data-sortkey', 'data-orig'].includes(a.name)))  // (these: put there once drawn, lib/widgets.js; another once saved, config/keep.js)
     .map(a => attrSel(a.name, a.value)).sort().join('');
 }
 const cardOf = e => { const c = e.closest('[data-jcard]'); return c ? c.dataset.jcard : null; };
@@ -57,9 +57,8 @@ export function findByKey(root, k) {
   const m = matches(root, k);
   return m[k.n] || m[m.length - 1] || null;
 }
-// the field focused again, its selection (or, k.end: the caret at its end) and its scroll as they were
-function refocus(root, k) {
-  const e = findByKey(root, k);
+// the field (e: known, moved as it is) focused again, its selection (or, k.end: the caret at its end) and its scroll as they were
+export function refocus(root, k, e = findByKey(root, k)) {
   if (!e) return null;
   if (k.tab !== null && e.tabIndex < 0 && !e.hasAttribute('tabindex')) e.tabIndex = k.tab;
   if (document.activeElement !== e) e.focus({preventScroll: true});
