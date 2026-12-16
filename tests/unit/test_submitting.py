@@ -449,6 +449,24 @@ class CutOffTest(SubmitCase):
     self.assertIn("CANCELLED", (self.slurm / f"done_{self.n + 1}_0").read_text())
     self.y.reset_run(a)
 
+  def test_found_by_two(self):
+    """The server and the CLI look for the job at the same time: adopted by the first, not cancelled by the second."""
+    (self.slurm / "gate").touch()
+    a, b = self.study("repeats = 2", axes="n = [1]", script=JOB) and self.submit()
+    self.n = self.jobs()
+    self.break_("looks")
+    self.go()
+    self.down = False
+    aid = self.row(a)["array"]
+    arr = self.y.one("SELECT * FROM arrays WHERE id=?", (aid,))
+    self.y.recover_array(arr)
+    self.assertEqual(self.state(a, b), ["pending"] * 2)
+    self.y.recover_array(arr)
+    self.assertEqual((self.state(a, b), list(self.slurm.glob("done_" + str(self.n + 1) + "_*"))), (["pending"] * 2, []))
+    (self.slurm / "gate").unlink()
+    self.end()
+    self.assertEqual((self.state(a, b), self.jobs()), (["completed"] * 2, self.n + 1))
+
   def test_shipyard_killed(self):
     """Its process gone at any point of the submission: one that starts later adopts the job, or submits anew."""
     for when, job in (("before", False), ("half", False), ("after", True)):

@@ -251,16 +251,17 @@ echo "shell$!" > "$d/job" """)
 
   def array_in(self, m, study, aid, job, launcher, tasks=None) -> None:
     """An array went in as job: its runs submitting are pending now; the tasks (default: those of its runs) of the others
-    (cancelled while it went in) are cancelled."""
+    (cancelled while it went in) are cancelled, not of those that have this job already (another shipyard, the server or
+    the CLI, found it at the same time)."""
     q, now, pending = shlex.quote, time.time(), {}
     with self.lock:
-      rows = self.q("SELECT id, task, state, run_dir FROM runs WHERE array=?", (aid,))
-      self.db.execute("UPDATE arrays SET job=? WHERE id=?", (job, aid))
+      self.db.execute("UPDATE arrays SET job=? WHERE id=?", (job, aid))  # (first: the database is this one's from here to the commit)
+      rows = self.q("SELECT id, task, job, run_dir FROM runs WHERE array=?", (aid,))
       for r in rows:
-        if r["state"] == "submitting":
+        mine = f"{job}_{r['task']}" if launcher == "slurm" else job
+        if self.db.execute("UPDATE runs SET state='pending', reason=NULL, job=?, submitted=? WHERE id=? AND state='submitting'",
+                           (mine, now, r["id"])).rowcount or r["job"] == mine:
           pending[r["task"]] = r["id"]
-          self.db.execute("UPDATE runs SET state='pending', reason=NULL, job=?, submitted=? WHERE id=?",
-                          (f"{job}_{r['task']}" if launcher == "slurm" else job, now, r["id"]))
       self.db.commit()
     self.changed()
     gone = [i for i in (tasks if tasks is not None else [r["task"] for r in rows]) if i not in pending]
