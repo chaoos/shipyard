@@ -1,6 +1,6 @@
 // The Plot tab: its plots' cards and figures, the data loaded for them, editing them
 import {app} from '../app.js';
-import {unpressed} from '../lib/paint.js';
+import {paint, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml} from '../lib/util.js';
 import {dataNow, paintDataBar} from '../runs/data.js';
@@ -139,7 +139,7 @@ function plotFigHtml(p, i, P) {
   if (P.none) return warn + `<p class="meta" style="padding:8px">${P.none}</p>`;
   return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light');
 }
-export function rerenderPlot() { const el = $('#pl'); if (el) el.innerHTML = plotTabHtml(); }
+export function rerenderPlot() { const el = $('#pl'); if (el) paint(el, plotTabHtml(), {force: true}); }
 function rerenderPlotCard(i) {
   if (rerenderPlotCard.busy) return;  // (a field left while the card is drawn anew: its change is in already)
   rerenderPlotCard.busy = true;

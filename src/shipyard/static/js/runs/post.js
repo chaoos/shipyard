@@ -540,7 +540,7 @@ function updatePostLive() {
   const l = $('#pp-live'); if (!l) return;
   const pre0 = $('#pp-text'), fs = app.runPost.out && app.runPost.out.file, shown = fs ? `${fs.run}|${fs.name}` : '';
   const keep = pre0 && app.runPost.shown === shown ? [pre0.scrollTop, pre0.scrollLeft] : null;
-  l.innerHTML = ppLiveHtml();
+  paint(l, ppLiveHtml(), {force: true});  // (the focus kept: a run's row or its box)
   const pre = $('#pp-text');
   if (pre) {
     app.runPost.shown = shown;

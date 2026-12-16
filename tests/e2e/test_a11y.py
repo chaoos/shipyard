@@ -138,6 +138,9 @@ class ActivatableTest(PageTest):
     y = sb.yard()
     try:
       cls.run_id = sb.add_run(y, "old", "n=1")
+      sb.add_study("fresh")
+      for n in ("n=1", "n=2"):
+        sb.add_run(y, "fresh", n)
     finally:
       y.db.close()
     with open(d / "job.sh", "a") as f:  # (its job script another since)
@@ -238,6 +241,32 @@ class ActivatableTest(PageTest):
     pg.keyboard.press("Enter")
     expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_be_focused()
     expect(pg.locator('[data-sfpanel="varies"]')).to_be_visible()
+
+  def test_kept_as_answers_come(self):
+    """What an answer draws anew (the preview, a check, the builds under way; a run ticked): the focus stays where it is in it."""
+    for at, sel, draw in (("runs/old/settings/script", "#sf-ph .phc[data-ph]", ("updatePreviewParts", "updateFormTabs")),
+                          ("runs/old/settings/summary", "#sf-summary a[data-sftab]", ("updatePreviewParts", "updateFormTabs", "loadBuilds")),
+                          ("config/codes/demo/summary", "#cfg-summary a[data-cstep]", ("cfgSummary",)),
+                          ("config/codes/demo/build", "#cfg-ph .phc[data-ph]", ("cfgPhRender",)),
+                          ("runs/fresh/plot", "#pl select", ("loadPlotData",))):
+      pg = self.open(f"#/{at}", wait=sel)
+      page_modules(pg)
+      pg.wait_for_timeout(300)
+      t = pg.locator(f"{sel}:visible").first
+      t.focus()
+      for fn in draw:
+        with self.subTest(at=at, drawn=fn):
+          t.evaluate("e => { e.was = true; }")
+          pg.evaluate("async fn => { await shipyard[fn](); }", fn)
+          expect(t).to_be_focused()
+          self.assertFalse(t.evaluate("e => !!e.was"))  # (another now)
+    pg = self.open("#/runs/fresh/process", wait="#pp-live [data-ppin]")
+    box = pg.locator("#pp-live [data-ppin]").last
+    box.focus()
+    with pg.expect_response("**/process"):
+      pg.keyboard.press("Space")
+    expect(box).not_to_be_checked()
+    expect(box).to_be_focused()
 
   def test_setting_added(self):
     """A block's '+ build type': its field, the focus in it (with a build system that has one: moved there first)."""

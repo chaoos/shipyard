@@ -4,6 +4,7 @@ import {progText, warnChip} from '../builds/detail.js';
 import {buildBadge} from '../history.js';
 import {shortcut} from '../lib/keys.js';
 import {buildT, cT, reasonText, tT} from '../lib/names.js';
+import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, agoT, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml} from '../lib/util.js';
 import {comboHtml, fieldRow} from '../lib/widgets.js';
@@ -206,9 +207,9 @@ export async function loadBuilds(build = null) {  // build: [[target, instance]]
   if (busy) app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(app.runFormTab)) loadBuilds(); }, 4000);
 }
 function updateBuildParts() {
-  const e = $('#sf-builds'); if (e) e.innerHTML = buildsHtml(readStudyForm());
-  const p = $('#sf-progs'); if (p) p.innerHTML = progsHtml();
-  const s = $('#sf-summary'); if (s && app.runFormTab === 'summary') s.innerHTML = summaryHtml();
+  const e = $('#sf-builds'); if (e) paint(e, buildsHtml(readStudyForm()), {force: true});
+  const p = $('#sf-progs'); if (p) paint(p, progsHtml(), {force: true});
+  const s = $('#sf-summary'); if (s && app.runFormTab === 'summary') paint(s, summaryHtml(), {force: true});
   autoPrograms();
 }
 // several builds (codes, variants): whose programs are shown (the switcher; default the first of the job script shown)
@@ -258,10 +259,10 @@ export function progsHtml() {
 }
 export async function lookPrograms() {
   app.runForm = readStudyForm();
-  app.runProgs.busy = true; const box = $('#sf-progs'); if (box) box.innerHTML = progsHtml();
+  app.runProgs.busy = true; const box = $('#sf-progs'); if (box) paint(box, progsHtml(), {force: true});
   try { app.runProgs.out = await api('/api/studies/programs', {name: app.runNew ? null : app.runSel, location: app.runLoc, form: app.runForm, pick: app.runPrevPick || (app.runPrev && app.runPrev.pick), build: progsBuild()}); }
   catch (e) { app.runProgs.out = {error: e.message}; }
-  app.runProgs.busy = false; const b2 = $('#sf-progs'); if (b2) b2.innerHTML = progsHtml();
+  app.runProgs.busy = false; const b2 = $('#sf-progs'); if (b2) paint(b2, progsHtml(), {force: true});
 }
 export function insertIntoScript(text) {  // (at the cursor of the job script, else at its end)
   const el = $('[data-s=script]');

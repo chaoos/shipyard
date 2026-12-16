@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {focusBack, focusIn} from '../lib/keys.js';
 import {tT} from '../lib/names.js';
+import {paint} from '../lib/paint.js';
 import {listReveal, motion} from '../lib/reveal.js';
 import {toast} from '../lib/toast.js';
 import {$, api, closeBtn, esc} from '../lib/util.js';
@@ -31,10 +32,8 @@ export function cmdPanelRender() {
   if (!d) return;
   const sel = $('#cmd-target');
   if (sel) sel.innerHTML = (d.targets || []).map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('');
-  const keep = b.scrollTop;
-  b.innerHTML = (d.error ? `<div class="err-inline">${esc(d.error)}</div>` : '')
-    + (d.explain ? explainHtml(d.explain, {code: app.cfgSel && app.cfgSel.name || '', form: app.cfgTab === 'form', target: d.machine}) : '');
-  b.scrollTop = keep;
+  paint(b, (d.error ? `<div class="err-inline">${esc(d.error)}</div>` : '')
+    + (d.explain ? explainHtml(d.explain, {code: app.cfgSel && app.cfgSel.name || '', form: app.cfgTab === 'form', target: d.machine}) : ''), {force: true});
   cmdTargetsMark();
 }
 // The builds to choose from (Commands', the placeholders'): ' ✗' after one that fails in the last draft check, its

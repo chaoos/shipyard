@@ -4,6 +4,7 @@ import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {cT, mT, tT} from '../lib/names.js';
+import {paint} from '../lib/paint.js';
 import {cellHash, formatRoute} from '../lib/route.js';
 import {$, asBtn, esc, fileHtml, mdBlock, sortedJson} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
@@ -176,7 +177,7 @@ export function cfgSummary(d = null) {
   const fails = draftFailing(d), worse = new Set(d && !d.fail ? draftWorse(d) : []), works = !missing.length && d && !d.error && !d.fail;
   const files = saveFilesHtml(d, isNew);
   const generic = d && (d.fail || (d.error && ((d.errors || []).length || !worse.size)));  // (what the builds' banners do not say)
-  box.innerHTML = head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
+  paint(box, head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
     + failBanners(fails, worse, (d && d.targets || []).length, kind, name || (d && d.id), isNew)
     + (d && !d.fail ? d.notes || [] : []).map(n => `<div class="banner ${n.level === 'err' ? 'err' : n.level}"><a${asBtn()} data-cstep="${esc(n.step)}">${esc(n.msg)}</a></div>`).join('')  // (a machine's: what else Save does)
     + warns + (works && !fails.length ? nothingChanged(d) ? nothingHtml(d, isNew) : nowhere ? '' : `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
@@ -184,7 +185,7 @@ export function cfgSummary(d = null) {
     + (files ? files + `<div class="subhead">The ${kind === 'machines' ? 'machine' : 'code'}</div>` : '')
     + `<table class="kv">${rows}</table>`
     + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into ${fileHtml(d.file)}` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
-      : !d ? '<p class="meta pulse">checking…</p>' : '');
+      : !d ? '<p class="meta pulse">checking…</p>' : ''), {force: true});  // (the check's answer: the focus kept)
 }
 // The builds that would fail with it, one banner per message: each build (its cell's link, if it is there as saved),
 // the message, where it is (the step of its TOML path; another code's or a machine's: that one); red: Save refuses it
@@ -255,7 +256,7 @@ function cphVarWhere(x) {
   const m = /^var \S+ of (.*?)(?: \(([^()]*)\))?$/.exec(x.source || '');
   return m ? 'from ' + m[1] : '';
 }
-export function cfgPhRender() { const e = $('#cfg-ph'); if (e) e.innerHTML = cfgPhHtml(); cfgFlowsRender(); cmdTargetsMark(); inhRender(); }
+export function cfgPhRender() { const e = $('#cfg-ph'); if (e) paint(e, cfgPhHtml(), {force: true}); cfgFlowsRender(); cmdTargetsMark(); inhRender(); }
 // what a step defines and what it can use (its vars and needs as typed: a code's title as its id, as saved)
 const needId = x => !x || (cfgData && x in cfgData.codes) ? x : (Object.entries((app.titles || {}).codes || {}).find(([, t]) => t.toLowerCase() === x.toLowerCase()) || [x])[0];
 const varNamesOf = text => (text || '').split('\n').map(l => (l.match(/^\s*([A-Za-z_][\w-]*)\s*=/) || [])[1]).filter(Boolean);

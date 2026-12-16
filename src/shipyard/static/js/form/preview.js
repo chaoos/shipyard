@@ -4,7 +4,7 @@ import {keepOpen, xcol} from '../config/explain.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {textView} from '../lib/log.js';
 import {cT, msgT, tT} from '../lib/names.js';
-import {unpressed} from '../lib/paint.js';
+import {paint, unpressed} from '../lib/paint.js';
 import {$, api, asBtn, esc, fmtH, foldBtn, ico, itemsHtml, valText} from '../lib/util.js';
 import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
@@ -321,7 +321,7 @@ export function wireRanges() {
     if (n && n.innerHTML !== h) n.innerHTML = h;
   });
 }
-export function updatePreviewParts() {
+export function updatePreviewParts() {  // (the focus kept: a placeholder, a link)
   document.querySelectorAll('[data-srow="computed"]').forEach(r => { const e = r.querySelector('[data-cval]'), n = r.querySelector('[data-r="name"]'); if (e && n) e.innerHTML = computedValHtml(n.value.trim()); });
   const cps = document.querySelectorAll('[data-callprev]');  // (the values the preview's runs have)
   if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
@@ -330,7 +330,7 @@ export function updatePreviewParts() {
     const inp = e.closest('[data-srow]').querySelector('[data-r=file]');
     e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);
   });
-  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml], ['#sf-profwarn', profWarnHtml], ['#sf-outcopies', () => outCopiesHtml(readStudyForm())]]) { const e = $(id); if (e) e.innerHTML = fn(); }
+  for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml], ['#sf-profwarn', profWarnHtml], ['#sf-outcopies', () => outCopiesHtml(readStudyForm())]]) { const e = $(id); if (e) paint(e, fn(), {force: true}); }
   markFields();
 }
 export function schedulePreview(ms = 700) {

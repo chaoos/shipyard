@@ -1,7 +1,7 @@
 // The form read back from the page, and what changed: the tabs marked, the diffs, the matches of files
 import {app} from '../app.js';
 import {buildT, cT, tT} from '../lib/names.js';
-import {pressing} from '../lib/paint.js';
+import {paint, pressing} from '../lib/paint.js';
 import {$, asBtn, esc, same} from '../lib/util.js';
 import {flushRender} from '../runs/events.js';
 import {runToml} from '../runs/study.js';
@@ -148,8 +148,8 @@ export function updateFormTabs() {  // (the marks of the changed tabs, the head 
   const chs = formChanges(), ch = new Set(chs.map(([k]) => FORM_TAB[k]));
   document.querySelectorAll('#study-form [data-sftab] .chg').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
   const f = readStudyForm();
-  if (app.runFormTab === 'summary') { const e = $('#sf-summary'); if (e) e.innerHTML = summaryHtml(f); }
-  const ph = $('#sf-ph'); if (ph) ph.innerHTML = placeholdersHtml(f);
+  if (app.runFormTab === 'summary') { const e = $('#sf-summary'); if (e) paint(e, summaryHtml(f), {force: true}); }
+  const ph = $('#sf-ph'); if (ph) paint(ph, placeholdersHtml(f), {force: true});
   for (const k of ['varies']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
   updateFormHead(chs);
 }
