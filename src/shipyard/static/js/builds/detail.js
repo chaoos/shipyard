@@ -7,7 +7,7 @@ import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, asBtn, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, pathCopy, q, shaText} from '../lib/util.js';
 import {openedElsehow, tabsHtml} from '../lib/keys.js';
-import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
+import {buildMsgT, cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {parseRoute} from '../lib/route.js';
 import {reveal, revealSel} from '../lib/reveal.js';
@@ -101,18 +101,24 @@ const paneNow = () => app.logPane || logPhase;
 // number in the part, from 0, there: scrolled to it (once), page: the page too}; marked as long as that part is shown
 let logHit = null;
 export function showLogLine(part, at) {
+  if (app.tab !== 'log' && $('#detail').contains(document.activeElement)) document.activeElement.blur();  // (its row is gone: not on '✖ first error', the same line's)
   app.tab = 'log'; app.logPane = part;
   logHit = {build: app.shownBuild, part, src: partSource(part), at, there: false, page: false};
   renderDetail();
 }
-function logGoto(pre, hit) {
+const onLine = el => { el.tabIndex = -1; el.dataset.k = 'hit'; el.focus({preventScroll: true}); };
+function logGoto(pre, hit, held) {  // (held: the focus was on it, before it was drawn anew)
   const el = logLine(pre, hit.at);
   if (!el) return;  // (not loaded yet: at the next draw)
   for (const e of pre.querySelectorAll('.ll.hit')) if (e !== el) e.classList.remove('hit');
   el.classList.add('hit');
+  if (held) onLine(el);
   if (hit.there) return;
   if (!hit.page) { hit.page = true; pre.scrollIntoView({block: 'nearest'}); }  // (the page, once; first: only the blocks in sight are drawn)
-  logTo(pre, {at: hit.at, off: pre.clientHeight / 3}, () => { hit.there = true; });
+  logTo(pre, {at: hit.at, off: pre.clientHeight / 3}, () => {
+    hit.there = true;
+    if (!document.activeElement || document.activeElement === document.body) onLine(el);  // (the row it was opened from is gone: Tab goes on from the line)
+  });
 }
 const hitShown = pane => !!logHit && app.tab === 'log' && logHit.build === app.shownBuild && logHit.part === pane && logHit.src === partSource(pane);
 // '✖ first error' of a part shown in the Log tab (src: the finished job it is of)
@@ -287,7 +293,7 @@ export function renderDetail({poll = false} = {}) {
     if (src !== null && src !== b.id) {
       const o = otherLogs[src + ':' + pane];
       if (!o || o.size === null || o.busy) { loadOther(src, pane); text = `<span class="pulse">Loading the ${pane} part of ${kindOf(srcJob)} ${src}…</span>`; }
-      else text = o.error ? `<span class="cellerr">${esc(o.error)}</span>` : o.html;
+      else text = o.error ? `<span class="cellerr">${esc(buildMsgT(o.error))}</span>` : o.html;
       from = `${kindOf(srcJob)} ${src}, ${agoT(srcJob.finished || srcJob.started)}` + (partVer[pane] ? '' : ` — ${kindOf(b)} ${b.id} did not run this part${pane === 'configure' && b.configured === 'skipped' ? ' (nothing had changed)' : ''}`);  // (HTML)
     }
     const old = outdated(pane, src);
@@ -308,19 +314,19 @@ export function renderDetail({poll = false} = {}) {
     const ran = rec && app.tab === 'configure' && rec.configure_sh ? ({ran: ' It ran in this build.', skipped: ' It was skipped in this build (nothing had changed since the last one).'}[rec.configured] || '') : '';
     body = (rec ? `<p class="meta">as used by build ${rec.id}${rec.wrapper ? `, run inside <code>${esc(rec.wrapper)}</code>` : ''}; written next to the build as <code>${file}</code>.${ran}</p>`
                 : `<p class="meta">as the next build would run it${d.preview && d.preview.wrapper ? `, inside <code>${esc(d.preview.wrapper)}</code>` : ''}</p>`)
-      + (d.error && !rec ? `<div class="banner err">${esc(d.error)}</div>` : '')
+      + (d.error && !rec ? `<div class="banner err">${esc(buildMsgT(d.error))}</div>` : '')
       + (['configure', 'install', 'test'].includes(app.tab) && !text && !(d.error && !rec)
          ? `<p class="meta">${{configure: 'No configure step (a code without one, e.g. plain make, builds right away).', install: 'No install step.',
                               test: rec ? 'This build did not run tests.' : 'No test step.'}[app.tab]}</p>` : scriptView(text || ''));
   } else if (app.tab === 'conflog') {
     body = b ? confLogHtml(b) : '<p class="meta">Never built.</p>';
   } else if (app.tab === 'why') {
-    body = d.error ? `<div class="banner err">${esc(d.error)}</div>`
+    body = d.error ? `<div class="banner err">${esc(buildMsgT(d.error))}</div>`
       : d.preview && d.preview.explain ? `<p class="meta">How the commands of the next build come about, with the configuration as it is now (edit it under Config: the code's <b>Commands</b> shows them as you type)</p>` + explainHtml(d.preview.explain, {code: app.sel.code, cell: true}) : '';
   } else if (app.tab === 'warn') {
     body = b ? diagParts(b) : '<p class="meta">Never built.</p>';
   } else if (app.tab === 'next') {
-    body = d.error ? `<div class="banner err">${esc(d.error)}</div>` : `<p class="meta">env.sh</p>${scriptView(d.preview.env_sh)}${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p>${scriptView(d.preview.configure_sh)}` : ''}<p class="meta">build.sh</p>${scriptView(d.preview.build_sh)}`
+    body = d.error ? `<div class="banner err">${esc(buildMsgT(d.error))}</div>` : `<p class="meta">env.sh</p>${scriptView(d.preview.env_sh)}${d.preview.configure_sh ? `<p class="meta">configure.sh (runs when it, the environment or the wrapper changed since the last one, or with Configure)</p>${scriptView(d.preview.configure_sh)}` : ''}<p class="meta">build.sh</p>${scriptView(d.preview.build_sh)}`
       + (d.preview.install_sh ? `<p class="meta">install.sh</p>${scriptView(d.preview.install_sh)}` : '')
       + (d.preview.test_sh ? `<p class="meta">test.sh (with Test, or on every update with test on build${d.preview.test_wrapper ? `; inside <code>${esc(d.preview.test_wrapper)}</code>` : ''})</p>${scriptView(d.preview.test_sh)}` : '');
   } else if (app.tab === 'fp') {
@@ -337,6 +343,7 @@ export function renderDetail({poll = false} = {}) {
     ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${nameHtml('codes', k)} (build ${v})`).join(', ')}</div>` : '')
     + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
     ? `<div class="meta" title="The settings (configuration) it was made from: each a version in its history">made from ${d.full.settings.map(s => versionRef(s, `${{code: 'code', machine: 'machine', needs: 'needs'}[s.role]} ${s.title || s.shown}`)).join(', ')}</div>` : '');
+  const held = !!document.activeElement && document.activeElement.matches('#logpre .ll.hit');
   const wrote = paint($('#detail'), `<div class="detail">
     <div class="row"><h3>${ico('code', 'code')}${nameHtml('codes', app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${targetHtml(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${gone ? '<span class="badge s-gone">gone</span>' : c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(agoTip(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</span>` : ''}
@@ -346,12 +353,12 @@ export function renderDetail({poll = false} = {}) {
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) || dead || !c ? 'disabled' : ''} title="${esc(dead || (c ? 'Compare the environment on the machine now with the one of the last build' : 'loading'))}">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
         ${closeBtn('data-do="close"', 'Close', '', 'Close (Esc)')}</span></div>
-    ${gone ? `<div class="banner err">${esc(gone)}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
-      : c && c.error ? `<div class="banner err">${esc(c.error)} (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</div>` : ''}
+    ${gone ? `<div class="banner err">${esc(buildMsgT(gone))}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
+      : c && c.error ? `<div class="banner err">${esc(buildMsgT(c.error))} (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</div>` : ''}
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
     ${gone ? '' : remoteDetail(d.remote)}
     ${active.length ? `<div class="queue">jobs: ${active.slice().sort((x, y) => x.id - y.id).map(x => `<span class="kind">${kindOf(x)}</span> ${x.id} (${esc(x.state)})`).join(' → ')}</div>` : ''}
-    ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})${b.target ? ` of <b class="mono">${esc(b.target)}</b> only` : ''}` : b.target ? `${KIND[b.kind || 'build']} ${b.id} of <b class="mono">${esc(b.target)}</b> only` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${agoT(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(b.error) : ''}</div>` : ''}
+    ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})${b.target ? ` of <b class="mono">${esc(b.target)}</b> only` : ''}` : b.target ? `${KIND[b.kind || 'build']} ${b.id} of <b class="mono">${esc(b.target)}</b> only` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${agoT(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(buildMsgT(b.error)) : ''}</div>` : ''}
     ${deps}
     ${instancesHtml(d.instances)}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(app.sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
@@ -376,7 +383,7 @@ export function renderDetail({poll = false} = {}) {
     if (pre && place) logTo(pre, place); else if (pre && !(hitShown(pane) && !logHit.there)) logFollow($('#detail'));  // (shown anew: at its top, or its end)
     shownPane = app.tab === 'log' ? pane : null;
   }
-  if (hitShown(pane) && shownPane === pane && $('#logpre')) logGoto($('#logpre'), logHit);
+  if (hitShown(pane) && shownPane === pane && $('#logpre')) logGoto($('#logpre'), logHit, wrote && held);
   if (app.tab === 'log' && b) pollLog();
 }
 
@@ -397,7 +404,7 @@ function confLogHtml(b) {
       .then(() => { if (app.tab === 'conflog' && app.shownBuild === b.id) { renderDetail(); const p = $('#conflog'); if (p) { p.scrollTop = p.scrollHeight; requestAnimationFrame(() => { p.scrollTop = p.scrollHeight; }); } } });  // (again once drawn: its blocks' heights were estimates)
   }
   if (!c || c.busy) return `<p class="meta pulse">Loading the config.log of ${kindOf(b)} ${b.id}…</p>`;
-  if (c.error) return `<div class="banner err">${esc(c.error)}</div>`;
+  if (c.error) return `<div class="banner err">${esc(buildMsgT(c.error))}</div>`;
   const o = c.out;
   if (!o.build) return `<p class="meta">No config.log: ${kindOf(b)} ${b.id} ${b.configured === 'skipped' ? 'skipped its configure step, and no build before it kept one' : b.configured === 'ran' ? 'ran a configure step that wrote none (not autotools?)' : 'did not run a configure step'}.</p>`;
   // (red: why configure stopped; its other errors are mostly checks that are meant to fail, e.g. gcc -V)
@@ -535,7 +542,7 @@ function listHtml(p, kind) {
     return `<span class="meta">from the sources only; for the ${kind} of the build, give ${esc(cT(app.sel.code))} a <code>${cmd}</code> command (e.g. <code>${kind === 'tests' ? 'ctest --test-dir {build} -N' : 'cmake --build {build} --target help'}</code>; ${edit})</span>`;
   const n = ls && ls[kind] ? ls[kind].length : null;
   return `<button class="small${busy ? ' busy' : ''}" data-do="list-names" ${busy ? 'disabled' : ''} title="Run list_targets and list_tests in the build directory on ${esc(tT(app.sel.machine))} now (they also run after every build and configure)">${busy ? 'Listing…' : 'List'}</button>
-    <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${agoT(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(ls.error)}</span>` : ''}</span>`;
+    <span class="meta">${n !== null ? `${n} ${kind} in the build directory (${agoT(ls.at)})` : ls ? `${cmd} not run yet` : 'not listed yet'}${ls && ls.error ? ` — <span class="cellerr">${esc(buildMsgT(ls.error))}</span>` : ''}</span>`;
 }
 const TARGET_FIELDS = {'bt-target': [targetText, 'compile-target', 'compile'], 'ts-target': [testText, 'test-target', 'test']};
 export function wireTargetFields() {

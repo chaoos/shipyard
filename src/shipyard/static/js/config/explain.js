@@ -1,7 +1,7 @@
 // How a build's commands come about: each part in its layer's colour, the layers, histories, placeholders; CMake's cache
 import {app} from '../app.js';
 import {loadCell, renderDetail} from '../builds/detail.js';
-import {cT, tT} from '../lib/names.js';
+import {buildMsgT, cT, tT} from '../lib/names.js';
 import {toastError} from '../lib/toast.js';
 import {agoT, api, asBtn, esc, pulse} from '../lib/util.js';
 import {BS} from './buildsys.js';
@@ -124,13 +124,13 @@ function xprojectHtml(x) {
   if (p.facts) return `<div class="subhead">The project <span class="help">what its local clone has (<span class="mono">${esc(p.path)}</span>, the working tree): the defaults of the steps come from it</span></div>
     ${!p.found ? `<p class="cellerr">Not found there (${esc(x.build_system)}).</p>` : ''}
     ${p.facts.length ? `<table class="xtab">${p.facts.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="xwrap">${esc(v)}</td></tr>`).join('')}</table>` : ''}
-    ${p.error ? `<div class="cellerr">${esc(p.error)}</div>` : ''}`;
+    ${p.error ? `<div class="cellerr">${esc(buildMsgT(p.error))}</div>` : ''}`;
   return `<div class="subhead">The project <span class="help">what its local clone declares (<span class="mono">${esc(p.path)}</span>, the working tree): the defaults of install and tests come from it</span></div>
     ${!p.found ? '<p class="cellerr">No CMakeLists.txt there.</p>' : `<table class="xtab">
       <tr><td>CMake files</td><td>${p.files} (tracked), ${p.options} options declared (offered in the form's CMake fields)</td></tr>
       <tr><td>install() rules</td><td>${at(p.install)}</td></tr><tr><td>tests</td><td>${at(p.tests)}</td></tr>
       <tr><td>configure presets</td><td>${p.presets.length ? p.presets.map(n => `<code>${esc(n)}</code>`).join(' ') : '<span class="meta">none (CMakePresets.json)</span>'}${p.user_presets.length ? ` <span class="meta">· in CMakeUserPresets.json, not in a checkout: ${p.user_presets.map(esc).join(', ')}</span>` : ''}</td></tr></table>`}
-    ${p.error ? `<div class="cellerr">${esc(p.error)}</div>` : ''}`;
+    ${p.error ? `<div class="cellerr">${esc(buildMsgT(p.error))}</div>` : ''}`;
 }
 // what CMake made of the -D of the configure command (its cache in the build directory, after the last configure)
 let xCacheAll = false, xCacheFilter = '';

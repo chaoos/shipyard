@@ -36,6 +36,14 @@ const namesT = s => s === 'no machine' ? s : s.replace(/[^\s,]+?(?=[:;.)]*(?:[\s
 export const msgT = msg => String(msg ?? '').replace(MSG_NAMES, (all, job, on, group, builds, code, at, where, not, no, tasks, each, point) =>
   job ? job + (on ? ` for ${namesT(on)}` : '') + (group ? ` of ${group} (${builds.split(' + ').map(buildT).join(' + ')})` : code ? ` of ${cT(code)}` : '')
     : tasks ? tasks + each.replace(/[^\s,]+(?=: \d)/g, tT) : (at || not || '') + namesT(where || no || point));
+// A build's message with the titles: the builds it names (CODE@M%E:VARIANT), its machine ('failed on M%E: …', 'M: Connection
+// closed'), its code ('CODE: circular needs …', 'needs CODE:VARIANT'); only what is an id of one (a path, a host: as it is)
+const ID = '([\\w.-]*\\w)', BUILD_NAMES = new RegExp(`(^|[\\s(])${ID}@${ID}|(\\b(?:failed|not set|installed\\)|not built|shipyard) on |^tunnel: )${ID}(?![\\w/])`
+  + `|(\\bneeds )${ID}(?=:\\S)|^${ID}(?=: (?:circular needs|vars\\.)| has no (?:variant|list_)|:\\S+ is not built)|^${ID}(?=: | has no environment)`, 'g');
+export const buildMsgT = msg => String(msg ?? '').replace(BUILD_NAMES, (all, pre, code, at, on, m, needs, dep, c, first) => {
+  const {machines, codes} = app.titles;
+  return code ? (code in codes && at in machines ? `${pre}${cT(code)}@${mT(at)}` : all) : m ? on + mT(m) : dep ? needs + cT(dep) : c ? cT(c) : first in machines ? mT(first) : cT(first);
+});
 // a name as one types it in a spec (the CLI, the filter): its title if that is one word, else its id
 export const specWord = (kind, id) => /^[\w.-]+$/.test(titleOf(kind, id)) ? titleOf(kind, id) : id;
 // a cell's reason by title: "{code} stale|rebuilt|not built" (the server's, by id: the code mapped)

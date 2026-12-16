@@ -5,7 +5,7 @@
 import {app} from '../app.js';
 import {errHtml} from '../form/fields.js';
 import {isFailed, placeholder} from '../lib/load.js';
-import {buildT, cT, instT, mT, msgT, specWord, tT, targetHtml} from '../lib/names.js';
+import {buildMsgT, buildT, cT, instT, mT, msgT, specWord, tT, targetHtml} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, asBtn, cls, esc} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
@@ -73,7 +73,7 @@ async function doVerify(units) {  // (units: [[target, instance]]; none: all)
 const verifyPre = t => t ? `<pre class="log" style="max-height:40vh;overflow:auto;white-space:pre-wrap;margin:4px 0">${esc(t)}</pre>` : '';
 function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
   const env = r.env || {};
-  return `${r.error ? `<div class="banner err">${esc(r.error)}</div>` : ''}
+  return `${r.error ? `<div class="banner err">${esc(buildMsgT(r.error))}</div>` : ''}
     ${r.commands ? `<h5 style="margin:10px 0 2px">What ran</h5>${verifyPre(r.commands)}` : ''}
     ${r.env ? `<h5 style="margin:10px 0 2px">The run environment</h5><div>${env.ok ? '✓ it loads' : `<span class="cellerr">✗ ${env.unset && env.unset.length ? `not set: ${esc(env.unset.join(', '))} (requires_run_env)` : 'it failed'}</span>`}${r.uenv ? ` <span class="meta">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>
       ${env.text ? `<div class="meta">what loading it printed:</div>${verifyPre(env.text)}` : ''}` : ''}
@@ -81,7 +81,7 @@ function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
       : r.launcher.ok === false ? `<span class="cellerr">✗ <code>${esc(r.launcher.command)}</code> is not found in the run environment</span>` : `– <code>${esc(r.launcher.command)}</code> <span class="meta">not checked (the run environment failed)</span>`}</div>` : ''}
     ${r.slurm ? `<h5 style="margin:10px 0 2px">Slurm (sbatch --test-only)</h5><div>${r.slurm.ok ? '✓' : '<span class="cellerr">✗</span>'} ${esc(r.slurm.summary)}</div>${verifyPre(r.slurm.text)}` : ''}
     ${(r.changed || []).length ? `<h5 style="margin:10px 0 2px">⚠ The environment since the build</h5>${r.changed.map(e => `<div style="margin-top:4px"><b class="mono">${esc(buildT(e.build))}</b>
-      ${e.error ? `<span class="cellerr">${esc(e.error)}</span>` : `<span class="meta">changed since build ${esc(String(e.id || ''))} (a module, the uenv, the compiler …: it may not run as built; build it again)</span>`}
+      ${e.error ? `<span class="cellerr">${esc(buildMsgT(e.error))}</span>` : `<span class="meta">changed since build ${esc(String(e.id || ''))} (a module, the uenv, the compiler …: it may not run as built; build it again)</span>`}
       ${(e.missing || []).length ? `<div class="cellerr">not set: ${esc(e.missing.join(', '))} (requires_env)</div>` : ''}${(e.diff || []).length ? verifyPre(e.diff.join('\n')) : ''}</div>`).join('')}` : ''}
     ${(r.programs || []).length ? '<h5 style="margin:10px 0 2px">The programs</h5>' : ''}
     ${(r.programs || []).map(p => `<div style="margin-top:6px">${p.ok ? '✓' : p.ok === null ? '–' : '<span class="cellerr">✗</span>'} <span class="mono">${esc(p.path || p.word)}</span>

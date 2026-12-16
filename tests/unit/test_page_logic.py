@@ -27,7 +27,7 @@ class NamesTest(unittest.TestCase):
 
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
-                     ["JOB_FOR", "JOB_OF", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
+                     ["JOB_FOR", "JOB_OF", "buildMsgT", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
                       "titleOf"])
 
   def test_title_of(self):
@@ -109,6 +109,31 @@ class NamesTest(unittest.TestCase):
         self.assertEqual(said({}, msg), msg)
     self.assertEqual(run_js("lib/names.js", "[m.msgT(undefined), m.msgT(null)]"), ["", ""])
 
+
+  def test_build_messages_by_title(self):
+    """The machine, the code and the builds a build's error names: by title (the environment, the variant as they are); a
+    number or a name that is no id of one, or not said to be, as it is."""
+    msgs = [
+      ("the environment (env.sh) failed on 3%meson: line 6: Ninja (exit code 127: command not found)", "the environment (env.sh) failed on Daint GPU%meson: line 6: Ninja (exit code 127: command not found)"),
+      ("environment variables not set on 3%gnu/12: MPI_HOME, GCC", "environment variables not set on Daint GPU%gnu/12: MPI_HOME, GCC"),
+      ("needs 7:default, which is not built (installed) on 3%gnu", "needs Kokkos:default, which is not built (installed) on Daint GPU%gnu"),
+      ("7@3%gnu:dbg needs 8:default, which was never built there (update with its needs)", "Kokkos@Daint GPU%gnu:dbg needs RAJA:default, which was never built there (update with its needs)"),
+      ("7@3:default: no build command (codes.7.build)", "Kokkos@Daint GPU:default: no build command (codes.7.build)"),
+      ("3: Connection closed by UNKNOWN port 65535", "Daint GPU: Connection closed by UNKNOWN port 65535"), ("7: circular needs (7 -> 8 -> 7)", "Kokkos: circular needs (7 -> 8 -> 7)"),
+      ("7:dbg is not built on 3%gnu", "Kokkos:dbg is not built on Daint GPU%gnu"), ("tunnel: 3 lets shipyard forward no port", "tunnel: Daint GPU lets shipyard forward no port"),
+      ("3 has no environment, so nothing is built there", "Daint GPU has no environment, so nothing is built there"),
+      *[(x, x) for x in ("exit code 3", "3 of 7 tests failed", "build 3 (that it needs) did not succeed", "git@3.example.org: denied", "me@3: denied", "failed on 3.4: x", "failed on 3/x", "9: gone")]]
+    titles = {"machines": {"3": "Daint GPU"}, "codes": {"3": "Other", "7": "Kokkos", "8": "RAJA"}}
+    got = run_js("lib/names.js", f"(m.setTitles({json.dumps(titles)}), {json.dumps([x[0] for x in msgs])}.map(m.buildMsgT))")
+    for (msg, page), g in zip(msgs, got):
+      with self.subTest(msg):
+        self.assertEqual(g, page)
+    self.assertEqual(run_js("lib/names.js", "[m.buildMsgT(undefined), m.buildMsgT('3: x')]"), ["", "3: x"])
+
+  def test_first_line_of_a_description(self):
+    """Its first line with text, without its marks or a list's dot (' · · ' in a list otherwise)."""
+    got = run_js("lib/util.js", """['- **CPU:** 2× EPYC\\n- x', '\\n\\n* a', '| | |\\n|---|---|\\n| a | b |', '# T · x', '- \\n- b', '', null].map(m.mdLine)""")
+    self.assertEqual(got, ["CPU: 2× EPYC", "a", "a · b", "T · x", "b", "", ""])
 
 class FilterTest(unittest.TestCase):
   def setUp(self):

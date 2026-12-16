@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {buildBadge} from '../history.js';
 import {filterFrom, instKey, parseQuery, queryOk} from '../lib/filter.js';
 import {tabsHtml} from '../lib/keys.js';
-import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
+import {buildMsgT, cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
 import {cellHash, formatRoute} from '../lib/route.js';
@@ -171,7 +171,7 @@ const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you
 // are said once, at its row (or column), a short mark in its cells
 function cellNotes(c) {
   const bt = c.build_type, out = [];
-  if (c.error) out.push({key: 'error', text: c.error, tip: c.error});
+  if (c.error) { const text = buildMsgT(c.error); out.push({key: 'error', text, tip: text}); }
   if (bt && bt.unused) { const text = `build_type ${bt.set} not used by any command`; out.push({key: 'build_type', text, tip: text + ': add {cmake_build_type} (or -DCMAKE_BUILD_TYPE={build_type}) to the configure command'}); }
   if (c.missing && c.missing.length) { const text = 'not set: ' + c.missing.join(', '); out.push({key: 'missing', text, tip: text + ' (requires_env: the environment there does not set them)'}); }
   return out;
@@ -214,7 +214,7 @@ function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
     ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${agoT(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
     ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
     ${c.reasons.length ? `<div class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</div>` : ''}
-    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr" title="${esc(c.last.error || c.last.state)}">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(c.last.error || c.last.state)} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
+    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr" title="${esc(buildMsgT(c.last.error || c.last.state))}">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(buildMsgT(c.last.error || c.last.state))} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
     ${cellNotes(c).filter(n => !shared.some(x => x.key === n.key)).map(n => `<div class="cellerr" title="${notesTip([n])}">${esc(n.text)}</div>`).join('')}
     ${shared.length ? `<div class="cellerr" title="${notesTip(shared)}">⚠ config</div>` : ''}</td>`;
 }
@@ -451,7 +451,7 @@ function renderRecent({poll = false} = {}) {
     (shown.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${what(b)}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
       <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${agoT(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
-      <td class="meta">${esc(b.error || '')}</td></tr>`).join('')
+      <td class="meta">${esc(buildMsgT(b.error))}</td></tr>`).join('')
     || `<tr><td class="meta" colspan="7">${n ? `None of the last ${n} builds is shown by the filter.` : 'No builds yet.'}</td></tr>`)
     + (n >= app.recentLimit ? '<tr class="rmore"><td colspan="7"><button class="small" data-rmore>older builds</button></td></tr>' : ''), {poll, again: () => renderRecent()});
 }
@@ -459,7 +459,7 @@ function renderRecent({poll = false} = {}) {
 export function renderConns() {
   const cs = state.connections;
   paint($('#conns'), Object.entries(cs).map(([n, c]) =>
-    `<span class="conn"${asBtn()} data-m="${esc(n)}" title="${esc(idLine('machines', n) + (c.error || c.state))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join(''));
+    `<span class="conn"${asBtn()} data-m="${esc(n)}" title="${esc(idLine('machines', n) + buildMsgT(c.error || c.state))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join(''));
   if (app.popFor) renderPop();
 }
 
@@ -469,7 +469,7 @@ export function renderPop() {
   const cmd = 'shipyard connect ' + specWord('machines', app.popFor);
   $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${nameHtml('machines', app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
     <span style="margin-left:auto">${closeBtn('data-close')}</span></div>
-    ${c.error ? `<pre class="meta">${esc(c.error)}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(c.poll_error)}</pre>` : ''}
+    ${c.error ? `<pre class="meta">${esc(buildMsgT(c.error))}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(buildMsgT(c.poll_error))}</pre>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${agoT(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
     <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">${esc(cmd)}</pre><button class="small" data-copy="${esc(cmd)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
     <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;

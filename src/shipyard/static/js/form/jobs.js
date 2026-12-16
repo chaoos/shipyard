@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {progText, warnChip} from '../builds/detail.js';
 import {buildBadge} from '../history.js';
 import {shortcut} from '../lib/keys.js';
-import {buildT, cT, reasonText, tT} from '../lib/names.js';
+import {buildMsgT, buildT, cT, reasonText, tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, agoT, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml} from '../lib/util.js';
@@ -160,7 +160,7 @@ export function buildInfo(b) {
   return act ? `${act.state === 'running' ? esc(progText(act.progress) || 'building') : esc(act.state)} <span class="meta">build ${act.id}</span>`
     : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
     : ok ? `<span class="meta">build ${ok.id} · ${agoT(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.map(reasonText).join(', '))}</span>` : ''}`
-    : b.error ? `<span class="bad">${esc(b.error)}</span>` : '<span class="meta">not built yet</span>';
+    : b.error ? `<span class="bad">${esc(buildMsgT(b.error))}</span>` : '<span class="meta">not built yet</span>';
 }
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
 export const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build')

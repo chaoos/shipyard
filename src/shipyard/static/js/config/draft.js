@@ -3,6 +3,7 @@
 // value's error at its field (config/check.js) and the Summary
 import {app} from '../app.js';
 import {drafter} from '../lib/draft.js';
+import {buildMsgT} from '../lib/names.js';
 import {$} from '../lib/util.js';
 import {dropSrvMarks, markCfgErrors} from './check.js';
 import {cmdTargetsMark} from './commands.js';
@@ -49,7 +50,7 @@ function cfgDraftApply(d, sent) {
   if (c && sent && 'raw' in sent) {
     c.className = d.fail ? 'meta' : ok ? 'ok' : 'bad';
     c.textContent = d.fail ? `not checked: ${d.fail}` : ok ? '✓ valid' : errs.length ? '✗ ' + errs[0].msg
-      : worse.length ? `✗ ${worse.length} build${worse.length > 1 ? 's' : ''} would not resolve: ${worse[0].error}` : '✗ ' + d.error;
+      : worse.length ? `✗ ${worse.length} build${worse.length > 1 ? 's' : ''} would not resolve: ${buildMsgT(worse[0].error)}` : '✗ ' + buildMsgT(d.error);
     const t = $('#cfg-editor .tabs [data-ctab="toml"]'); if (t) t.classList.toggle('haserr', !d.fail && !ok);
   }
   cmdTargetsMark();

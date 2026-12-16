@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
-import {cT, mT, tT} from '../lib/names.js';
+import {buildMsgT, cT, mT, tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {cellHash, formatRoute} from '../lib/route.js';
 import {$, asBtn, esc, fileHtml, mdBlock, sortedJson} from '../lib/util.js';
@@ -177,7 +177,7 @@ export function cfgSummary(d = null) {
   const fails = draftFailing(d), worse = new Set(d && !d.fail ? draftWorse(d) : []), works = !missing.length && d && !d.error && !d.fail;
   const files = saveFilesHtml(d, isNew);
   const generic = d && (d.fail || (d.error && ((d.errors || []).length || !worse.size)));  // (what the builds' banners do not say)
-  paint(box, head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(d.error)}`}</div>` : '')
+  paint(box, head() + (generic ? `<div class="banner err">${d.fail ? esc(d.fail) : `With it, the configuration would not be valid: ${esc(buildMsgT(d.error))}`}</div>` : '')
     + failBanners(fails, worse, (d && d.targets || []).length, kind, name || (d && d.id), isNew)
     + (d && !d.fail ? d.notes || [] : []).map(n => `<div class="banner ${n.level === 'err' ? 'err' : n.level}"><a${asBtn()} data-cstep="${esc(n.step)}">${esc(n.msg)}</a></div>`).join('')  // (a machine's: what else Save does)
     + warns + (works && !fails.length ? nothingChanged(d) ? nothingHtml(d, isNew) : nowhere ? '' : `<div class="banner info">✓ Ready: <b>${isNew ? 'Add' : 'Save'}</b> writes it, as below.</div>`
@@ -203,7 +203,7 @@ function failBanners(fails, worse, of, kind, me, isNew) {
     return p[0] === 'machines' || p[0] === 'codes' ? go(p[0], p[1]) : kind === 'machines' ? go('codes', t.code) : '';
   };
   return [...groups].map(([k, ts]) => { const old = k.startsWith('warn');
-    return `<div class="banner ${old ? 'warn' : 'err'}">${ts.length} of ${of} build${of > 1 ? 's' : ''} would fail: ${ts.slice(0, 6).map(one).join(', ')}${ts.length > 6 ? `, … ${ts.length - 6} more` : ''}: ${esc(msgOf(ts[0]))}${where(ts[0]) ? ' — ' + where(ts[0]) : ''}${old ? '; already so before this change' : ''}</div>`;
+    return `<div class="banner ${old ? 'warn' : 'err'}">${ts.length} of ${of} build${of > 1 ? 's' : ''} would fail: ${ts.slice(0, 6).map(one).join(', ')}${ts.length > 6 ? `, … ${ts.length - 6} more` : ''}: ${esc(buildMsgT(msgOf(ts[0])))}${where(ts[0]) ? ' — ' + where(ts[0]) : ''}${old ? '; already so before this change' : ''}</div>`;
   }).join('');
 }
 export const FLAGS_HINT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip, ld), for every code built here before its own (a layer of a code drops them with reset): generated build systems put them into <code>-DCMAKE_CXX_FLAGS</code>, make\'s and configure\'s <code>CXXFLAGS=…</code>, meson\'s <code>-Dcpp_args</code>; commands written by hand use <code>{cflags}</code> <code>{cxxflags}</code> <code>{fflags}</code> <code>{cudaflags}</code> <code>{hipflags}</code> <code>{ldflags}</code>. Better than exporting CXXFLAGS in env (which a build system ignores once it is given flags)';

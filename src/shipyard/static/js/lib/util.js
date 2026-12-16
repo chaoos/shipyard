@@ -59,7 +59,7 @@ function mdHtml(text) {
 export const mdPlain = t => String(t || '').replace(/```[^\n]*\n?/g, '').replace(/^[ \t]*\|?[ \t]*:?-{2,}[-|: \t]*\n?/gm, '').replace(/^#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '· ')
   .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1$2').replace(/`([^`]+)`/g, '$1')
   .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (m, x) => x.split('|').map(c => c.trim()).join(' · ')).replace(/\n{3,}/g, '\n\n').trim();
-export const mdLine = t => mdPlain(t).split('\n').find(x => x.trim()) || '';
+export const mdLine = t => mdPlain(t).split('\n').map(x => x.replace(/^[ ·]+|[ ·]+$/g, '')).find(Boolean) || '';  // (the first with text, without its list's dot)
 // one line that Markdown shows as it is (no marks, no link, no list): nothing to preview
 const isPlainLine = t => (s => /^[^\n*_`\[\]|#<>]*$/.test(s) && !/^([-+]|\d+[.)])\s|https?:\/\//.test(s))(String(t ?? '').trim());
 // a description's field: its Markdown as it will look, below it (not of a plain line)

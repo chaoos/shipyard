@@ -489,6 +489,11 @@ class FinishedBuildsTest(PageTest):
     expect(pg.locator('#detail [data-tab="log"]')).to_have_class(ON)
     self.hit_shown(pg, "error:")
     pg.locator('#detail [data-tab="warn"]').click()
+    pg.locator("#detail .diag tr.error .loc button").first.press("Enter")
+    expect(hit).to_be_focused()  # (Tab goes on from there; after a refresh too)
+    self.hit_shown(pg, "error:")
+    expect(hit).to_be_focused()
+    pg.locator('#detail [data-tab="warn"]').click()
     pg.locator('#detail [data-tab="log"]').click()
     pane(pg, "prep").click()
     expect(hit).to_have_count(0)
@@ -803,6 +808,27 @@ class FinishedBuildsTest(PageTest):
     row = pg.locator(f'#recent tr[data-id="{self.d1["id"]}"]')
     expect(row.locator("td:nth-child(3)")).to_have_text(re.compile(r"^demo@local%default"))
     self.assertRegex(row.locator("td:nth-child(5) .when").get_attribute("title"), r"\d{4}")  # (the time, its year too)
+
+  def test_machine_in_an_error_by_title(self):
+    """A build's error names its machine as the rest of the row and the cell do: by title."""
+    def state(route):
+      r = route.fetch()
+      body = json.loads(r.text().replace(json.dumps(self.f1["error"]), json.dumps("the environment (env.sh) failed on local%default: line 6: x")))
+      body["titles"]["machines"]["local"] = "Box one"
+      route.fulfill(response=r, json=body)
+    pg = self.open("", setup=lambda p: p.route("**/api/state?**", state))
+    said = "the environment (env.sh) failed on Box one%default: line 6: x"
+    expect(pg.locator(f'#recent tr[data-id="{self.f1["id"]}"] td:nth-child(7)')).to_have_text(said)
+    expect(cell(pg, "broken").locator(".cellerr").first).to_contain_text(said)
+    expect(cell(pg, "broken").locator(".cellerr").first).to_have_attribute("title", said)
+
+  def test_narrow_detail(self):
+    """A phone's width: the row of stages in two, the page not wider than the screen."""
+    for w in (390, 420):
+      with self.subTest(width=w):
+        pg = self.open("#demo@local%25default", wait="#detail .stages", setup=lambda p: p.set_viewport_size({"width": w, "height": 900}))  # noqa: B023
+        self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), w)
+        self.assertLessEqual(pg.locator('#detail .stages [data-do="clean"], #detail .stages button').last.bounding_box()["x"], w - 40)
 
   def test_recent_study_build(self):
     """A study's build: its variant and a chip, not the key; filtered as its variant's cell."""

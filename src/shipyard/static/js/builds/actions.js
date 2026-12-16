@@ -1,7 +1,7 @@
 // What the Builds page asks the server to do: build, stages, tests, clean, check remotes, update stale
 import {app} from '../app.js';
 import {focusBack, focusIn, linkSel} from '../lib/keys.js';
-import {cT, tT} from '../lib/names.js';
+import {buildMsgT, cT, tT} from '../lib/names.js';
 import {cellHash} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, api, esc, pulse} from '../lib/util.js';
@@ -145,7 +145,7 @@ export function wireActions() {
         if (fetch_) { await api('/api/remote/fetch', {code: s0.code, variant: s0.variant}); toast(`Fetched ${cT(s0.code)}`); }
         else {
           remChecking.add(s0.code); renderDetail(); renderMatrix();
-          try { const r = await api('/api/remotes/check', {codes: [s0.code]}); const bad = r.results.filter(x => x.error); if (bad.length) toast(bad[0].error, 8000); }
+          try { const r = await api('/api/remotes/check', {codes: [s0.code]}); const bad = r.results.filter(x => x.error); if (bad.length) toast(buildMsgT(bad[0].error), 8000); }
           finally { remChecking.delete(s0.code); }
         }
       } catch (e) { toastError(e); }
@@ -165,7 +165,7 @@ export function wireActions() {
       if (what === 'list-names') {
         const key = 'list:' + cellKey(app.sel), s = app.sel;
         pend.set(key, {}); renderDetail();
-        try { const r = await api('/api/list', s); toast(`Listed: ${(r.targets || []).length} targets, ${(r.tests || []).length} tests${r.error ? ' — ' + r.error : ''}`, r.error ? 8000 : 3000); }
+        try { const r = await api('/api/list', s); toast(`Listed: ${(r.targets || []).length} targets, ${(r.tests || []).length} tests${r.error ? ' — ' + buildMsgT(r.error) : ''}`, r.error ? 8000 : 3000); }
         catch (e) { toastError(e); }
         pend.delete(key); return loadCell();
       }
@@ -226,7 +226,7 @@ export function wireActions() {
     remChecking.clear(); remCheckTotal = 0;
     await remRefresh();
     const bad = results.filter(x => x.error), now = new Set(state.rows.filter(x => x.remote && (x.remote.behind || x.remote.moved)).map(x => x.code));
-    toast(bad.length ? `${bad.length} of ${results.length} remote(s) could not be checked: ${bad[0].codes.map(cT).join(', ')}: ${bad[0].error}`
+    toast(bad.length ? `${bad.length} of ${results.length} remote(s) could not be checked: ${bad[0].codes.map(cT).join(', ')}: ${buildMsgT(bad[0].error)}`
       : now.size ? `New commits on the remote of ${[...now].map(cT).join(', ')}` : `${codes.length} code(s) checked: nothing new`, bad.length ? 10000 : 5000);
     if (app.sel) await loadCell();
     pulse(b, false);

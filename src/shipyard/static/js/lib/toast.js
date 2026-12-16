@@ -1,6 +1,6 @@
 // The toasts: a stack at the bottom, newest last, at most 4. An info toast goes after its ms (not while the mouse or the
 // focus is on it); an error stays until closed (✕, or Escape on it). The same text again: that one counts (×2).
-import {msgT} from './names.js';
+import {buildMsgT, msgT} from './names.js';
 import {closeBtn, esc} from './util.js';
 
 const MAX = 4;
@@ -49,4 +49,4 @@ export function toast(msg, opts = 3500) {
   shown.push(r); box.appendChild(el); run(r);
 }
 // An error (an ApiError, an Error, a text): stays until closed
-export const toastError = (e, prefix = '') => toast(prefix + msgT(e && e.message || String(e)), {kind: 'error'});
+export const toastError = (e, prefix = '') => toast(prefix + buildMsgT(msgT(e && e.message || String(e))), {kind: 'error'});

@@ -220,9 +220,8 @@ td.sqc.rbh .sq { box-shadow: 0 0 0 2px var(--info); }
 .rlist .mono { color: var(--muted); margin-right: 6px; }
 details.rfold > summary { cursor: pointer; }
 details.rfold .rlist { max-height: 40vh; overflow: auto; }
-.stages { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
-.stages button { border: 0; border-radius: 0; border-left: 1px solid var(--line); }
-.stages button:first-child { border-left: 0; }
+.stages { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }  /* (a narrow page: in two rows) */
+.stages button { border: 0 solid var(--line); border-radius: 0; border-width: 1px 0 0 1px; margin: -1px 0 0 -1px; }
 .queue { font-size: 12.5px; color: var(--muted); }
 button .ic { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; }
 .nic { width: 1.05em; height: 1.05em; vertical-align: -.16em; margin-right: .32em; flex: none; color: var(--muted); }
