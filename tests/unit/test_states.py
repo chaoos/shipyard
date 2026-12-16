@@ -239,7 +239,6 @@ class StatesTest(Case):
     self.assertEqual([e[x]["missing"] for x in (a, b, c)], [[{"what": "o", "why": w}] for w in ("not known", "not asked for then", "not written")])
     self.assertEqual(self.places(a, b, c), [(1, False), (2, False), (3, False)])
     self.local(a, **{"out.txt": "1"})
-    self.y._missing.clear()
     self.assertEqual(self.states()[a]["current"], "yes")
 
 

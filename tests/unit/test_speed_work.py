@@ -1,17 +1,22 @@
 """How much work an answer is (no times: they are counted; by hand: tests/speed.py): within one_answer (yard.py) the
 configuration is looked at once and each query asked once, until something is written; each build of a study's plan is
-looked at once; and what comes out is the same as without."""
+looked at once; and what comes out is the same as without. A run's files: found by a pattern as by matching it against
+each of them; what is missing looked for again only when a directory of the run changed."""
 
 import json
+import os
 import sqlite3
+import tempfile
 import threading
+import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests.unit.test_states import T, Case
 
 from shipyard.config import Config
-from shipyard.studies import exprs
+from shipyard.studies import dirs_stamp, exprs, extract, glob_re, listing_cache, path_matches, run_files, run_listing
 
 JOB = ("#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\necho {n} {twice} {n * 2} >> {shared_dir}/cache\n"
        "{launcher} {prefix}/bin/demo --n {n}\n")
@@ -172,6 +177,145 @@ class PlanTest(SpeedCase):
         exprs.calc("2 *", {})
       self.assertEqual(exprs.calc_names("2 *"), [])
     self.assertEqual([exprs.calc("g * 2x3", {"g": "4x5"}), exprs.calc("2x3", {}), exprs.calc_names("max(g, sbatch:nodes, 2x3) * g")], [[8, 15], [2, 3], ["g", "sbatch:nodes"]])
+
+
+class FilesTest(unittest.TestCase):
+  """The files of a run's directory a pattern names (studies/extract.py run_files), and when one of its directories changed."""
+  FILES = ["stdout", "job.sh", "shipyard.exit", "a.json", "a.csv", ".hid", "b c.txt", "N=4.txt", "n=1_m=2/out.json", "n=1_m=2/stdout", "n=1_m=2/d/x.csv",
+           "n=1_m=2/d/y.csv", "n=1_m=2x/out.json", "d/1.txt", "d/2.txt", "d/10.txt", "d/.x/1.txt", "d/e/f/1.txt", "d/e/f/2.log", "d.txt", "d-1/a.txt",
+           "x[1].txt", "x1.txt", "x[.txt", "o/shipyard.d/a", ".h/a.txt", "q?.txt", "new\nline.txt", "D/1.txt"]
+  PATS = [*FILES, "d", "d/", "./d", "/d", "d//1.txt", "", ".", "..", "/", "n=1_m=2", "n=1_m=2/d", "d/e", "d/e/f", ".h", "d/.x", "none", "d/none", "1.txt", "*", "**", "**/",
+          "**/*", "*.txt", "**/*.txt", "**/1.txt", "d/*", "d/*.txt", "d/**/*.txt", "d/**/1.txt", "d/*/f", "d/*/f/*.txt", "d/.*", "d/?.txt", "d/[12].txt", "d/[!1].txt", "[ad]*",
+          "x[1].txt", "x[[]1].txt", "x[", "x[.txt", "x]", "n=1_m=?/out.json", "n=1_m=2/*/x.csv", "n=*/out.json", "*/*", "/*", "//*", "/**/1.txt", "none/*.txt", "std*", "*.sh", "job.sh/*",
+          "b c.*", "*=4.txt", "q?.txt", "new*", "new\nline.txt", "d/e/*", "d*/1.txt", "D/1.txt", "D/*", "o/*", "o/shipyard.d"]
+
+  def setUp(self):
+    tmp = tempfile.TemporaryDirectory()
+    self.addCleanup(tmp.cleanup)
+    self.dir = Path(tmp.name) / "run"
+    for f in self.FILES:
+      (self.dir / f).parent.mkdir(parents=True, exist_ok=True)
+      (self.dir / f).write_text(f)
+    os.symlink(self.dir / "a.json", self.dir / "link.json")
+    os.symlink(self.dir / "gone", self.dir / "d" / "dead.txt")
+    os.symlink(self.dir / "d", self.dir / "linked")
+
+  def test_found_as_matched(self):
+    """As by matching the pattern against every file."""
+    files = run_listing(self.dir)
+    self.assertEqual(len(files), len(self.FILES) + 1)
+    found = 0
+    with listing_cache():
+      for pat in [*self.PATS, "link.json", "linked", "linked/*", "d/dead.txt"]:
+        want = [f for f, rel in files if path_matches(glob_re(pat), rel, pat)]
+        with self.subTest(pat=pat):
+          self.assertEqual(run_files(self.dir, pat), want)
+        found += len(want)
+    self.assertGreater(found, 150)
+    self.assertEqual([f.name for f in run_files(self.dir, "d/*.txt")], ["1.txt", "10.txt", "2.txt"])
+    self.assertEqual(run_files(self.dir / "none", "a"), [])
+    with self.assertRaises(extract.re.error):
+      run_files(self.dir, "a[z-a]")
+
+  def test_the_directory_listed_once_no_pattern_made_twice(self):
+    made = []
+    real = extract.re.compile
+    glob_re.cache_clear()
+    with listing_cache(), mock.patch.object(extract.re, "compile", lambda p, *a: made.append(p) or real(p, *a)), mock.patch.object(extract.os, "walk", side_effect=os.walk) as walk:
+      for _ in range(3):
+        for pat in ("a.json", "d", "d/*.txt", "**/1.txt"):
+          run_files(self.dir, pat)
+    self.assertEqual((len(made), walk.call_count), (2, 1))
+
+  def test_a_directory_changed(self):
+    """A file that comes, goes or is renamed, however deep, also where the directory is given its time of before (a copy
+    back does); not one written again in place."""
+    was = dirs_stamp(self.dir)
+    self.assertEqual([os.path.relpath(x[0], self.dir) for x in was], sorted({".", *(os.path.relpath(p, self.dir) for p in self.dir.rglob("*") if p.is_dir() and not p.is_symlink())}))
+    self.assertIs(dirs_stamp(self.dir, was), was)
+    self.assertEqual(dirs_stamp(self.dir), was)
+    (self.dir / "d/e/f/1.txt").write_text("more of it")
+    self.assertIs(dirs_stamp(self.dir, was), was)
+    deep = self.dir / "d/e/f"
+    def kept_time():
+      t = deep.stat()
+      (deep / "8.txt").write_text("")
+      os.utime(deep, ns=(t.st_atime_ns, t.st_mtime_ns))
+    for change in (lambda: (deep / "9.txt").write_text(""), lambda: (deep / "9.txt").unlink(), lambda: (deep / "1.txt").rename(deep / "3.txt"),
+                   lambda: (deep / "g").mkdir(), lambda: (deep / "g/1.txt").write_text(""), kept_time):
+      time.sleep(0.02)  # (the clock of the file system ticks)
+      change()
+      now = dirs_stamp(self.dir, was)
+      self.assertNotEqual(now, was)
+      self.assertEqual(now, dirs_stamp(self.dir))
+      was = now
+    self.assertIsNone(dirs_stamp(self.dir / "none"))
+    self.assertIsNone(dirs_stamp(self.dir / "none", was))
+
+
+class MissingTest(Case):
+  """What is missing of a run, kept until a directory of it changed."""
+  def setUp(self):
+    self.study(tail='[[output]]\nname = "o"\npath = "a/b/c/{n}.txt"\n[[output]]\nname = "w"\npath = "a/*/*/*.csv"')
+    self.a = self.run_(copied='["a/b/c/1.txt", "a/b/c/1.csv"]')
+    self.deep = self.local(self.a) / "a/b/c"
+    self.deep.mkdir(parents=True)
+    for f in ("1.txt", "1.csv"):
+      (self.deep / f).write_text("")
+    self.looked = []
+    real = self.y.lacking
+    p = mock.patch.object(self.y, "lacking", lambda s, r: self.looked.append(r["id"]) or real(s, r))
+    p.start()
+    self.addCleanup(p.stop)
+
+  def missing(self):
+    return [x["what"] for x in self.states()[self.a]["missing"]]
+
+  def old(self):
+    """Its directories as of a while ago (a file's time is not set back: the clock is set on)."""
+    now = time.time()
+    p = mock.patch("shipyard.runs.states.time.time", lambda: now + 60)
+    p.start()
+    self.addCleanup(p.stop)
+
+  def test_kept_until_a_directory_changed(self):
+    self.old()
+    self.assertEqual([self.missing(), self.missing()], [[], []])
+    self.assertEqual(len(self.looked), 1)
+    time.sleep(0.02)
+    (self.deep / "1.txt").unlink()  # (three directories down: said at once)
+    self.assertEqual([self.missing(), self.missing()], [["o"], ["o"]])
+    self.assertEqual(len(self.looked), 2)
+    time.sleep(0.02)
+    (self.deep / "1.txt").write_text("")
+    self.assertEqual(self.missing(), [])
+    self.y._missing.clear()
+    with mock.patch.object(extract.re, "compile", side_effect=AssertionError("made again")):
+      self.y.missing_files(self.y.study(self.name), self.y.one("SELECT * FROM runs WHERE id=?", (self.a,)))
+
+  def test_changed_this_moment(self):
+    """Of a directory that changed just now what is there is not kept: more may come in the same tick of the clock."""
+    same = dirs_stamp(self.deep.parents[2])
+    with mock.patch("shipyard.runs.states.dirs_stamp", lambda *a: same):
+      self.assertEqual(self.missing(), [])
+      (self.deep / "1.txt").unlink()
+      self.old()
+      self.assertEqual([self.missing(), self.missing()], [["o"], ["o"]])
+    self.assertEqual(len(self.looked), 2)
+
+  def test_a_link_to_a_file_that_went(self):
+    """No directory of the run says it: seen when the time is over."""
+    f = self.deep / "1.txt"
+    f.unlink()
+    (to := self.sb.root / "elsewhere.txt").write_text("")
+    f.symlink_to(to)
+    self.old()
+    self.assertEqual(self.missing(), [])
+    to.unlink()
+    self.assertEqual(self.missing(), [])
+    now = time.time()
+    with mock.patch("shipyard.runs.states.time.time", lambda: now + self.y.MISSING_KEPT + 1):
+      self.assertEqual(self.missing(), ["o"])
 
 
 if __name__ == "__main__":

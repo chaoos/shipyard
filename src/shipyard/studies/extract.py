@@ -6,6 +6,7 @@ import contextlib
 import contextvars
 import csv
 import fnmatch
+import functools
 import os
 import json
 import re
@@ -233,6 +234,7 @@ def check_columns(extract: list, derive: list, codes: list, where: str):
   set_columns(cols)
 
 
+@functools.lru_cache(8192)
 def glob_re(pat: str) -> re.Pattern:
   """A path pattern as bash (globstar) matches it: * and ? within a directory (not a name's leading .), **/ any
   directories, [..] a character; e.g. bench_out/*.csv, **/*.log, * (the files in the run's directory)."""
@@ -288,10 +290,15 @@ def listing_cache():
 def run_listing(run_dir: Path) -> list[tuple[Path, str]]:
   """[(file, its path in the run's directory)] of a run's directory, in order of their names (a directory's parts:
   as sorted Paths); once within listing_cache."""
+  return listed(run_dir)[0]
+
+
+def listed(run_dir: Path) -> tuple[list, dict]:
+  """(run_listing, {a file's path, or a directory's: what is listed of it or in it, in the same order})."""
   cache, key = _LISTINGS.get(), str(run_dir)
   if cache is not None and key in cache:
     return cache[key]
-  out = []
+  out, at = [], {}
   for d, _, names in os.walk(key):
     rel = os.path.relpath(d, key)
     for n in names:
@@ -299,16 +306,49 @@ def run_listing(run_dir: Path) -> list[tuple[Path, str]]:
       if os.path.isfile(f):
         out.append((Path(f), n if rel == "." else f"{rel.replace(os.sep, '/')}/{n}"))
   out.sort(key=lambda x: x[1].split("/"))
+  for x in out:
+    p = x[1]
+    while p:
+      at.setdefault(p, []).append(x)
+      p = p.rpartition("/")[0]
   if cache is not None:
-    cache[key] = out
-  return out
+    cache[key] = out, at
+  return out, at
+
+
+def dirs_stamp(run_dir: Path, known: tuple | None = None) -> tuple | None:
+  """When each directory in a run's directory (itself too) last changed, by name; None: it is not there. A file added,
+  removed or renamed in one changes it (one written again does not). known: what it was before, returned while it is
+  still so: only the directories it has are looked at (one more changes the one it is in)."""
+  def look(d):  # (the change time too: a copy back may set the other to the original's)
+    st = os.stat(d)
+    return d, st.st_mtime_ns, st.st_ctime_ns
+  top = str(run_dir)
+  with contextlib.suppress(OSError):
+    if known and known[0][0] == top and all(look(x[0]) == x for x in known):
+      return known
+  out, todo = [], [top]
+  while todo:
+    d = todo.pop()
+    try:
+      out.append(look(d))  # (before what is in it: what comes meanwhile is seen next time)
+      with os.scandir(d) as there:
+        todo += [x.path for x in there if x.is_dir(follow_symlinks=False)]
+    except OSError:
+      continue
+  return tuple(sorted(out)) or None
 
 
 def run_files(run_dir: Path, pat: str) -> list[Path]:
   """The files of a run's directory a pattern (of an output file, filled in) matches, by name: as the run's
-  directory has them (bash's globstar: what is copied back), with the files of a directory it matches."""
-  rx = glob_re(pat)
-  return [f for f, rel in run_listing(run_dir) if path_matches(rx, rel, pat)]
+  directory has them (bash's globstar: what is copied back), with the files of a directory it matches (path_matches;
+  one without * ? [ is looked up, of one with them only the files in the directory it begins with are looked at)."""
+  files, at = listed(run_dir)
+  wild = re.search(r"[*?\[]", pat)
+  if not wild:
+    return [f for f, rel in at.get(pat, ()) if rel == pat or rel not in RESERVED_FILES]
+  rx, first = glob_re(pat), pat[:wild.start()].rpartition("/")[0]
+  return [f for f, rel in (at.get(first, ()) if first else files) if path_matches(rx, rel, pat)]
 
 
 def pick_files(files: list[Path], how) -> list[Path]:

@@ -8,8 +8,8 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from ..params import split_instance, value_text
-from ..studies import (ALWAYS_COLLECT, FINAL, PROFILERS, STD_FILES, build_id, collect_globs, file_pattern, glob_re, listing_cache, path_matches,
-                       point_dir_of, point_rows, run_files, split_multi)
+from ..studies import (ALWAYS_COLLECT, FINAL, PROFILERS, STD_FILES, build_id, collect_globs, dirs_stamp, file_pattern, glob_re, listing_cache,
+                       path_matches, point_dir_of, point_rows, run_files, split_multi)
 from .helpers import UNDER_WAY, code_of
 
 if TYPE_CHECKING:
@@ -182,26 +182,27 @@ class States:
       r["points"] = json.dumps([{**x, "values": now.get(x["slug"], x["values"])} for x in json.loads(r["points"])])
     return r
 
-  MISSING_KEPT = 60  # s what is missing of a run is kept (its directory here is looked through for it)
+  # s what is missing of a run is kept while no directory of it here changed (a link to a file elsewhere may go without);
+  # of one changed this moment: a file that comes in the same tick of the clock would not be seen
+  MISSING_KEPT, SETTLES = 600, 2
 
   def missing_files(self, s: Study, r) -> list[dict]:
     """The files the study copies back that a completed run (row_now) has none of here: [{what: an output file's name,
     or the pattern, why: removed here since, what Fetch said of it, else directory gone (another run's now), not written (it was asked for), not
     asked for then, or not known (a run from before that was kept); points: (of a run of several points) of how many of them, when not all}]."""
-    local, memo = self.local_run_dir(s, r), self.__dict__.setdefault("_missing", {})
-    try:
-      stamp = local.stat().st_mtime_ns
-    except OSError:
-      stamp = None
+    memo = self.__dict__.setdefault("_missing", {})
+    hit = memo.get(r["id"])
+    stamp = dirs_stamp(self.local_run_dir(s, r), hit and hit[0][-1])
     failed = r["copied"] is None and any(map(copy_failed, json.loads(r["problems"] or "[]")))
-    sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["dir_gone"], failed, r["point"], r["points"] and len(r["points"]), stamp)
-    if (hit := memo.get(r["id"])) and hit[0] == sig and time.time() - hit[1] < self.MISSING_KEPT:
+    sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["dir_gone"], failed, r["rep"], r["point"], r["computed"], r["points"] and hash(r["points"]), stamp)
+    now = time.time()
+    if hit and hit[0] == sig and now < hit[1]:
       return hit[2]
     asked, fetched, out = json.loads(r["asked"] or "null"), json.loads(r["fetched"] or "{}"), []
     had = json.loads(r["copied"] or "{}")
     for x, lack, n in self.lacking(s, r):
       said = fetched.get(x["what"]) or {}
-      if had and any(path_matches(glob_re(p), f, p) for p in self.paths_of(x, lack) for f in had):
+      if had and any(path_matches(rx, f, p) for p in self.paths_of(x, lack) for rx in [glob_re(p)] for f in had):
         why = "removed here since"
       elif said and said["what"] != "copied" and said.get("of") == x["of"]:  # (of the path it has now)
         why = said["what"] + (f" ({said['more']})" if said.get("more") else "")
@@ -212,7 +213,8 @@ class States:
       else:
         why = "not written" if any(g in asked for p in x["paths"] for g in collect_globs(p)) else "not asked for then"
       out.append({"what": x["what"], "why": why, **({"points": [len(lack), n]} if len(lack) < n else {})})
-    memo[r["id"]] = (sig, time.time(), out)
+    fresh = stamp and max(x[2] for x in stamp) / 1e9 > now - self.SETTLES
+    memo[r["id"]] = (sig, now + (self.SETTLES if fresh else self.MISSING_KEPT), out)
     return out
 
   def lacking(self, s: Study, r) -> list[tuple]:
