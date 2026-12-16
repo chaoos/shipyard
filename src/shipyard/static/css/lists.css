@@ -135,14 +135,14 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 #matrix .sq.s-never-built, #matrix .sq.s-cleaned, #matrix .sq.s-configured, #matrix .sq.s-checking, #matrix .sq.s-cancelled { background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }
 #matrix .sq.s-never-built span, #matrix .sq.s-cleaned span, #matrix .sq.s-configured span { color: var(--muted); }
 .mbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
-.mbar input { width: 300px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.mbar input { width: 280px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .mbar .chips { display: inline-flex; gap: 5px; flex-wrap: wrap; }
-.mbar .chip { font-size: 11.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
+.mbar .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
 .mbar .chip:hover { text-decoration: none; color: var(--fg); }
 .mbar .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .mbar .chip.zero:not(.on) { border-style: dashed; }
 .mbar.mfilt { flex-direction: column; align-items: stretch; gap: 5px; }
-.mbar .mflabel { font-size: 11.5px; color: var(--muted); min-width: 82px; display: inline-flex; align-items: center; }
+.mbar .mflabel { font-size: 12px; color: var(--muted); min-width: 82px; display: inline-flex; align-items: center; }
 .mbar .chip .nic { width: 11px; height: 11px; margin-right: 3px; color: inherit; }
 .mbar .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
 .mbar .seg a { padding: 2px 10px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; }
@@ -182,5 +182,9 @@ dialog.ask .nums { display: flex; gap: 14px; flex-wrap: wrap; align-items: cente
 dialog.ask .nums input[type=number] { width: 70px; }
 dialog.ask td .ok { color: var(--ok); font-weight: 600; }
 #matrix th.envh { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 12.5px; }
+/* the parts of an environment's or variant's name (util.js partsHtml): never split, one too long cut; compact: the name on one line, cut */
+#matrix .ep { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+#matrix.compact :is(th.envh, td.leaf) a.focus { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#matrix.compact .ep { display: inline; } #matrix.compact .ep + wbr { display: none; }  /* (a wbr breaks in nowrap too) */
 .sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .sub .row b { font-size: 13px; }

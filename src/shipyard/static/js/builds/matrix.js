@@ -5,7 +5,7 @@ import {filterFrom, instKey, parseQuery, queryOk} from '../lib/filter.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
-import {$, agoT, agoTip, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, pulse, shaText, shortPath} from '../lib/util.js';
+import {$, agoT, agoTip, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, partsHtml, pulse, shaText, shortPath} from '../lib/util.js';
 import {refreshSoon, state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
@@ -268,9 +268,11 @@ export function renderMatrix({poll = false} = {}) {
   const gHead = g => g.kind === 'machine'
     ? `<a class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
     : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}${sub(g) ? '' : rowErr(g, g.leaves[0])}`;
+  const lName = (g, l) => g.kind === 'machine' ? partsHtml(l.env, ico('env') + '%')
+    : partsHtml(l.variant, ico('variant') + (l.variant === 'default' ? '' : ':'));
   const lHead = (g, l) => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>${facts(l.key, l.m)}`
-    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>${rowErr(g, l)}`;
+    ? `<a class="focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>${facts(l.key, l.m)}`
+    : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>${rowErr(g, l)}`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(() => '<col>').join('')}</colgroup>`;
@@ -305,8 +307,8 @@ export function renderMatrix({poll = false} = {}) {
     return `<div>${facts(l.key, l.m)}</div>`;
   }
   const lCell = (g, l) => `<td class="code leaf${selLeaf(l) ? ' selrow' : ''}" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
-    ? `<a class="variant focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${ico('variant')}${l.variant === 'default' ? 'default' : ':' + esc(l.variant)}</a>`
-    : `<a class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${ico('env')}%${esc(l.env)}</a>`}${leafInfo(g, l)}</td>`;
+    ? `<a class="variant focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a>`
+    : `<a class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>`}${leafInfo(g, l)}</td>`;
   for (const g of rows) {
     const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {

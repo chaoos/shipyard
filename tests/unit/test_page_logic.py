@@ -19,6 +19,12 @@ class NamesTest(unittest.TestCase):
   def setUp(self):
     need_node(self)
 
+  def test_parts_of_a_name(self):
+    """An environment's or variant's name in its parts (util.js), escaped: a break after each '/', what leads it in the first."""
+    self.assertEqual(run_js("lib/util.js", "[m.partsHtml('a/b<c'), m.partsHtml('gnu', '%'), m.partsHtml('x/y', '<i></i>:')]"),
+                     ['<span class="ep">a/</span><wbr><span class="ep">b&lt;c</span>', '<span class="ep">%gnu</span>',
+                      '<span class="ep"><i></i>:x/</span><wbr><span class="ep">y</span>'])
+
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
                      ["JOB_FOR", "JOB_OF", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",

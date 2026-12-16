@@ -3,7 +3,7 @@ directory, '…/' and the last two parts of a long one; the full path in a title
 path cut to fit); a narrow window's list of studies (a short box above the study, the study chosen in its sight); class
 names two rules share (the Builds subtitle no box, the heading's buttons not bold, the study flush with the list); a
 time ago with the time itself in its title; what is disabled or counts 0 still readable,
-and what deletes in red."""
+and what deletes in red; the matrix's environments and variants broken only at '/'; the Builds bar in one size."""
 
 import shutil
 import unittest
@@ -277,6 +277,51 @@ class ControlsTest(PageTest):
       self.assertEqual(look["bg"], self.look(pg, '#detail [data-do="clean"]')["color"])
     self.in_themes(pg, check)
     pg.locator('dialog.ask button[value="no"]').click()
+
+
+class EnvHeaderTest(PageTest):
+  """A long environment and a variant with '/', at the matrix's columns and at its rows."""
+  viewport = {"width": 1280, "height": 900}
+  env = "mi300/prgenv-gnu/25.07-6.3.3:v12"
+  variant = "feature/some-longer-thing/x"
+
+  @classmethod
+  def prepare(cls, sb):
+    for f, t in (("machines/local.toml", f'[machines.local.envs."{cls.env}"]'), ("codes/demo.toml", f'[codes.demo.variants."{cls.variant}"]')):
+      p = sb.config.parent / f
+      p.write_text(p.read_text() + f"\n{t}\n")
+
+  # [the parts' texts, the highest part / its line, the name's height / its line, whether its head is as wide as its column]
+  LOOK = """a => { const line = e => parseFloat(getComputedStyle(e).lineHeight), h = e => e.getBoundingClientRect().height, ps = [...a.querySelectorAll('.ep')], c = a.closest('th, td');
+    return [ps.map(p => p.textContent), Math.max(...ps.map(p => h(p) / line(p))), a.offsetHeight / line(a), c.scrollWidth <= c.clientWidth]; }"""
+
+  def look(self, pg, name):
+    a = pg.locator(f'#matrix :is(th.envh, td.leaf) a.focus[title*="{name}"]')
+    expect(a).to_have_count(1)
+    return a.evaluate(self.LOOK)
+
+  def test_parts_whole(self):
+    """Detailed: each part on one line; compact: the whole name on one, in full in its title. Either way round."""
+    pg = self.open("#", wait="#matrix th.envh")
+    for rows in ("code", "machine"):
+      pg.locator(f'[data-mrows="{rows}"]').click()
+      for name, parts in ((self.env, ["%mi300/", "prgenv-gnu/", "25.07-6.3.3:v12"]), (self.variant, [":feature/", "some-longer-thing/", "x"])):
+        with self.subTest(rows=rows, name=name):
+          pg.locator('[data-mcompact="0"]').click()
+          got = self.look(pg, name)
+          self.assertEqual(got[0], parts)
+          self.assertLessEqual(got[1], 1.6)
+          self.assertTrue(got[3])
+          pg.locator('[data-mcompact="1"]').click()
+          got = self.look(pg, name)
+          self.assertLessEqual(got[2], 1.6)
+          self.assertTrue(got[3])
+
+  def test_bar_one_size(self):
+    """The chips, their labels, the toggles and the filter: 12px, all of the bar on one line."""
+    pg = self.open("#", wait="#mchips .chip")
+    self.assertEqual(pg.evaluate("[...new Set([...document.querySelectorAll('.mbar .chip, .mbar .mflabel, .mbar .seg a, #mq')].map(e => getComputedStyle(e).fontSize))]"), ["12px"])
+    self.assertLess(pg.eval_on_selector(".mbar", "e => e.offsetHeight"), 40)
 
 
 if __name__ == "__main__":

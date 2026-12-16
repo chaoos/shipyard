@@ -64,6 +64,8 @@ export const mdBlock = t => String(t || '').trim() ? `<div class="md">${mdHtml(t
 // what a job did (kind): an update (what is needed), one stage, or a test run
 export const KIND = {build: 'update', compile: 'build', configure: 'configure', install: 'install', clean: 'clean', test: 'test run'};
 export const kindOf = b => KIND[(b && b.kind) || 'build'] + (b && b.target ? ` of ${esc(b.target)}` : '');  // (HTML: a test may be a regex)
+// A name with '/' (an environment, a variant) that breaks only after one, never in a part; lead: HTML before it, in its first part
+export const partsHtml = (name, lead = '') => esc(name).split('/').map((p, i, a) => `<span class="ep">${i ? '' : lead}${p}${i < a.length - 1 ? '/' : ''}</span>`).join('<wbr>');
 export const badge = s => `<span class="badge ${cls(s)}">${esc(s)}</span>`;
 export const ACTIVE = ['queued', 'starting', 'running'];
 const svg = d => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
