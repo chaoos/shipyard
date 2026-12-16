@@ -1,6 +1,6 @@
-"""Verifying a study's job scripts on the machines (tab Verify): the programs they launch found in the run
-environment, and every library they need found by the loader (ldd). What was verified is remembered: a run on a
-machine not verified (or its job script, environment or build changed since) is noticed before it goes in."""
+"""Verifying a study's job scripts on the machines (tab Verify): every program their {launcher} lines launch (launched.py)
+found in the run environment, and every library each needs found by the loader (ldd). What was verified is remembered: a run
+on a machine not verified (or its job script, environment or build changed since) is noticed before it goes in."""
 
 from __future__ import annotations
 import hashlib
@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING
 
 from ..hub import EOF
 from ..names import as_word
-from ..studies import uenv_run, SKIP_LINE, script_header_end, job_script
+from ..studies import uenv_run, job_script, split_multi
 from .helpers import cells_of, view_of, on_target
+from .launched import launched, shown, written
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -22,66 +23,40 @@ if TYPE_CHECKING:
 # libraries often only on compute nodes (the GPU driver, the network): not found on a login node, a warning only
 NODE_ONLY = re.compile(r"^(libcuda\.so|libnvidia-|libnvcuvid|libcxi\.so|libpmi2?\.so)")
 ROOT = "\x00shipyard-root"  # (the machine's root while the check is worked out: the same whether it is resolved yet)
-BUILD_PATH = re.compile(r"\{(?:[A-Za-z_][\w-]*(?::[\w-]+)?\.)?(?:prefix|build|src)\}")
+OF_BUILD = re.compile(r"(?:.+\.)?(?:prefix|build|src)")  # ({prefix}, {CODE.build} …)
+REPEAT = re.compile(r"\{[^{}\n]*\brepeat\b")
+# On the machine: a word of the job script looked for (kind: program, script: one given to a shell, inner: a command of a
+# bash -c '…', arg: a word that is a path, a program only if it is an executable file), as launched.py's words are, quoted: it
+# is only looked for (type -P, ldd), never run
+CHECK_SH = r"""shipyard_prog() {
+  local p= b=$3 x
+  echo "@@prog $1"
+  if [ "$2" = arg ] && ! { [ -f "$b" ] && [ -x "$b" ]; }; then echo "@@arg"; return; fi
+  if [ "$2" = script ]; then [ -f "$b" ] && [ -r "$b" ] && p=$b
+  else p=$(type -P -- "$b"); fi
+  if [ -z "$p" ] && [ "$2" = inner ] && command -v -- "$b" >/dev/null 2>&1; then echo "@@shell"; return; fi
+  if [ -z "$p" ] || [ -d "$p" ]; then if [ -e "$b" ]; then echo "@@notexec $b"; else echo "@@missing $b"; fi; return; fi
+  echo "@@path $p"
+  if [ "$(head -c 2 -- "$p" 2>/dev/null | tr -d '\0')" = '#!' ]; then
+    IFS=$' \t\r' read -r -a x < <(head -n 1 -- "$p" | cut -c 3-)
+    while [ "${x[0]##*/}" = env ] && [ ${#x[@]} -gt 1 ]; do x=("${x[@]:1}"); while [[ ${x[0]-} == -* || ${x[0]-} == *=* ]]; do x=("${x[@]:1}"); done; done
+    if [ "$2" = script ] || [ -n "$(type -P -- "${x[0]-}")" ]; then echo "@@script ${x[0]-}"; else echo "@@nointerp ${x[0]-}"; fi
+  elif [ "$2" = script ]; then echo "@@script"
+  else ldd "$p" 2>&1; echo "@@rc $?"; fi
+}"""
 
 
-def words_of(line: str) -> list[str]:
-  """The words of a line of a job script, spaces inside {…} kept ({a * b} is one word)."""
-  out, cur, depth = [], "", 0
-  for ch in line:
-    if ch == "{":
-      depth += 1
-    elif ch == "}" and depth:
-      depth -= 1
-    if ch.isspace() and not depth:
-      if cur:
-        out.append(cur)
-      cur = ""
-    else:
-      cur += ch
-  return out + ([cur] if cur else [])
-
-
-def program_of(words: list[str]) -> str | None:
-  """The program of the words after a launcher: the first that is not an option (nor VAR=value, nor the value of
-  an option before it); one with a path ({prefix}/…, a /) first. None: none."""
-  cands, values, after_opt = [], [], False
-  for w in words:
-    if w in (";", "&&", "||", "|", "&") or w.startswith((">", "2>", "<", "#")):
-      break
-    if w.startswith("-") and len(w) > 1:
-      after_opt = "=" not in w  # (-n 4, --ntasks 4: the next word may be its value)
-      continue
-    pathlike = bool(BUILD_PATH.search(w)) or "/" in w
-    if after_opt and not pathlike:
-      after_opt = False
-      values.append(w)
-      continue
-    after_opt = False
-    if not re.match(r"^[A-Za-z_]\w*=", w):
-      cands.append(w)
-  cands = cands or [w for w in values if not re.match(r"^[\d{}.]+$", w)]  # (--exclusive prog: prog)
-  return next((w for w in cands if BUILD_PATH.search(w) or "/" in w), cands[0] if cands else None)
-
-
-def launched_programs(text: str) -> list[dict]:
-  """The programs a job script launches: on each line with {launcher}, the program after it; on a line that begins
-  with a program of a build ({prefix}/…, {CODE.prefix}/…, {build}/…: the shell launcher), that. [{line, word}]."""
-  lines, out = text.splitlines(), []
-  for n in range(script_header_end(lines), len(lines)):
-    x = lines[n].strip()
-    if not x or x.startswith("#") or SKIP_LINE in x:
-      continue
-    ws = words_of(x)
-    if "{launcher}" in x:
-      at = next((k for k, w in enumerate(ws) if "{launcher}" in w), None)
-      w = program_of(ws[at + 1:]) if at is not None else None
-    else:
-      w = next((v for v in ws if not re.match(r"^[A-Za-z_]\w*=", v)), None)
-      w = w if w and BUILD_PATH.match(w) else None
-    if w and not any(o["word"] == w for o in out):
-      out.append({"line": n + 1, "word": w})
-  return out
+def quoted(segs, fix=lambda x: x) -> str:
+  """A word of the job script for a script of shipyard's: what the shell would make of it ($VAR, ~), and nothing run."""
+  out = ""
+  for k, x in enumerate(segs):
+    if x[0] == "v":
+      out += f'"${{{x[1]}-}}"'
+    elif x[0] == "~":
+      out += x[1] + "/"
+    elif x[1]:
+      out += shlex.quote(fix(x[1][1:] if k and segs[k - 1][0] == "~" else x[1]))
+  return out or "''"
 
 
 def ldd_result(text: str, rc: int) -> dict:
@@ -104,75 +79,128 @@ class Verifying:
   """Yard: verifying a study's job scripts on its machines."""
 
   def verify_units(self, s: Study, on=None) -> list[dict]:
-    """The things to verify of a study: per machine (MACHINE%ENV) and build of its runs (a run group: its builds),
-    a run of it, the programs its job script launches and the fingerprint of what the check depends on. [{target,
-    instance, unit, run, rr, programs, builds: {cell: build id or None}, fingerprint, problem}]."""
+    """The things to verify of a study: per machine (MACHINE%ENV), code (a run group: its builds) and build of its runs, what
+    the job scripts of all of them launch: [{target, code, instance, label (the code, or run group N), unit (its key),
+    slug, ntasks, builds {cell: build id or None}, problem, fingerprint, before (the fingerprint of a check of before that
+    looked for the same), rr (its first run: what of resolve_run the check needs), launch (its launch command), programs
+    [{line, word (as written), text (that line), path, segs, kind, envs, more (lines of other runs' environment), sets, why
+    (not looked for), bad (an error)}]}]."""
     runs, _ = self.runs_of(s)
-    out, seen = [], set()
-    count = {}  # (the runs of each unit: its job array's size, for sbatch --test-only)
+    units = {}
     for run in runs:
-      if not run["problem"] and run["instance"]:
-        count[(run["target"], run["instance"])] = count.get((run["target"], run["instance"]), 0) + 1
-    for run in runs:
-      key = (run["target"], run["instance"])
-      if run["problem"] or not run["instance"] or key in seen or not on_target(run["target"], on):
-        continue
-      seen.add(key)
-      u = {"target": run["target"], "instance": run["instance"], "slug": run["point"]["slug"], "code": run.get("code"),
-           "programs": [], "builds": {}, "problem": None, "rr": None, "ntasks": count[key], "view": None, "launch": None}
+      if not run["problem"] and run["instance"] and on_target(run["target"], on):
+        units.setdefault((run["target"], run.get("code"), run["instance"]), []).append(run)
+    out = []
+    for (target, code, inst), mine in units.items():
+      builds = {}
+      for c, t, i in cells_of(code, target, inst):
+        b = self.built(c, t, i)
+        builds[f"{c}:{i}"] = b["id"] if b else None
+      u = {"target": target, "code": code, "instance": inst, "label": mine[0].get("unit") or code, "slug": mine[0]["point"]["slug"],
+           "unit": inst if split_multi(inst) else f"{code}:{inst}", "ntasks": len(mine), "builds": builds, "programs": [], "problem": None,
+           "rr": None, "launch": None, "view": None}
       out.append(u)
       try:
-        for c, t, i in cells_of(run["code"], run["target"], run["instance"]):
-          b = self.built(c, t, i)
-          u["builds"][f"{c}:{i}"] = b["id"] if b else None
-        rr = self.resolve_run(s, dict(run, id="new"), ROOT, None)
-        u["rr"] = rr
-        vs = view_of(s, run)
-        u["view"] = vs
-        u["launch"] = str(rr["values"].get("launcher") or "").strip() or None  # ({launcher}: srun, mpirun -n {ntasks} …)
-        progs = []
-        for p in launched_programs(vs.script_text):
-          try:
-            path = vs.fill(p["word"], rr["values"], f"the job script, line {p['line']}", lenient=True)
-          except ValueError as e:
-            path, why = None, vs.job_said(str(e))
-          else:
-            why = None
-            if re.search(r"(?<![$\\])\{[^{}]*\}", path):
-              path, why = None, "a value of the run's point not known before it runs"
-            elif not path.startswith(("/", "$", "~", ROOT)) and "/" in path:
-              path, why = None, "a path relative to the run's directory (it does not exist before the run)"
-          if path is None or not any(x["path"] == path for x in progs):  # (one program launched several times: once)
-            progs.append({"line": p["line"], "word": p["word"], "path": path, "why": why})
-        if not progs:
-          u["problem"] = vs.job_said("no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)")
-        u["programs"] = progs
+        u["view"] = view_of(s, mine[0])
+        self.unit_programs(s, u, mine)
+        if not u["programs"]:
+          u["problem"] = u["view"].job_said("no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)")
       except ValueError as e:
         u["problem"] = str(e)
-      fp = {"programs": [p["path"] or p["word"] for p in u["programs"]], "builds": u["builds"], "problem": u["problem"]}
-      if u["rr"]:
-        rr = u["rr"]
-        fp.update(env_sh=rr["env_sh"], run_env=rr["run_env"], req=rr["requires_run_env"], uenv=uenv_run(rr["sbatch"]),
-                  sbatch=rr["sbatch"], launcher=rr["launcher"], launch=u["launch"])
-      u["fingerprint"] = hashlib.sha256(json.dumps(fp, sort_keys=True, default=str).encode()).hexdigest()[:20]
+      self.fingerprints(u)
+    return out
+
+  def unit_programs(self, s: Study, u: dict, runs: list[dict]):
+    """The programs of a unit (u: programs, rr, launch), of each of its runs; of those that differ in nothing but the repeat
+    one, and if the profiler is on in the first only, one with it and one without."""
+    cfg, vs, done = self.config(), u["view"], set()
+    both = vs.profile and vs.profile["runs"] != "all"
+    every = REPEAT.search(vs.script_text) or REPEAT.search(str((vs.uses, cfg.machines, cfg.codes))) or any("repeat" in str(x) for x in vs.computed.values())
+    lines = vs.script_raw.splitlines()
+    for run in runs:
+      for rep in [run["rep"]] if every else [1, 2] if both else [1]:
+        key = (run["point"]["key"], rep)
+        if key not in done:
+          done.add(key)
+          self.run_programs(s, u, dict(run, rep=rep), lines)
+
+  def run_programs(self, s: Study, u: dict, run: dict, lines: list[str]):
+    """unit_programs of one run: those u has not yet. Kept with the study (read anew when its files or the configuration
+    changed), its first run whole."""
+    kept = s.__dict__.setdefault("verify_kept", {})
+    key = (u["target"], u["unit"], run["point"]["key"], run["rep"], tuple(u["builds"].values()))
+    if key not in kept:
+      rr = self.resolve_run(s, dict(run, id="new"), ROOT, None, mark=True)
+      dirs = tuple(dict.fromkeys(str(v) for k, v in rr["values"].items() if OF_BUILD.fullmatch(k) and len(str(v)) > 1))
+      small = {k: rr[k] for k in ("env_sh", "run_env", "requires_run_env", "sbatch", "launcher", "envs")}
+      kept[key] = small, str(rr["values"].get("launcher") or "").strip() or None, *launched(rr["marked"], dirs)
+    rr, launch, found, launchers = kept[key]
+    if u["rr"] is None:
+      u["rr"], u["launch"], u["launcher"], u["seen"] = rr, launch, launchers[0] if launchers else None, set()
+    base = u["rr"]["envs"]
+    for x in [*found, *(y for y in launchers if not u["launcher"] or y["word"].segs != u["launcher"]["word"].segs)]:
+      envs = tuple(e for e in x["envs"] if e in base) or tuple(base)[:1]
+      more = tuple(dict.fromkeys(line for e in envs for line in rr["envs"][e]["run_env"] if line not in base[e]["run_env"])) if not x["why"] else ()
+      segs = x["word"].segs
+      names = [v[1] for v in segs if v[0] == "v"]  # (a path with $VAR: in each environment that sets it)
+      k = (segs if not x["bad"] else x["at"], envs, x["sets"], x["why"], more if any(re.search(rf"\b{n}\b", line) for n in names for line in more) else None)
+      if k in u["seen"]:
+        continue
+      u["seen"].add(k)
+      n = x["at"][0]
+      u["programs"].append({"line": n, "word": written(lines, x["at"], shown(segs)).replace(ROOT, "…"), "text": lines[n - 1].strip() if 0 < n <= len(lines) else "",
+                            "path": shown(segs), "segs": segs, "kind": x["kind"], "envs": envs, "more": more, "sets": x["sets"],
+                            "why": x["why"], "bad": x["bad"]})
+
+  @staticmethod
+  def fingerprints(u: dict):
+    """u's fingerprint: of what its check depends on; before: that of the checks of before (one run looked at, a program a
+    line), None where those could not have looked for all there is."""
+    h = lambda fp: hashlib.sha256(json.dumps(fp, sort_keys=True, default=str).encode()).hexdigest()[:20]  # noqa: E731
+    ps, rr = u["programs"], u["rr"]
+    fp = {"programs": list(dict.fromkeys(p["word"] if p["why"] else p["path"] for p in ps)), "builds": u["builds"], "problem": u["problem"]}
+    if rr:
+      fp.update(env_sh=rr["env_sh"], run_env=rr["run_env"], req=rr["requires_run_env"], uenv=uenv_run(rr["sbatch"]), sbatch=rr["sbatch"],
+                launcher=rr["launcher"], launch=u["launch"])
+    simple = not any(p["bad"] or p["more"] or p["sets"] or p["kind"] != "program" for p in ps)
+    u["before"] = h(fp) if simple and not u["problem"] else None
+    of = [[p["path"], p["kind"], p["envs"], p["more"], p["sets"], p["why"], p["line"] if p["bad"] else None] for p in ps]
+    u["fingerprint"] = h(dict(fp, programs=of, envs=rr and rr["envs"]))
+
+  def verified_rows(self, s: Study, units: list[dict]) -> dict:
+    """What is remembered of the units: {(target, unit): row}. A row of before is of the instance without its code (a
+    shipyard of before still writes those, its key the same): of the unit it looked at, the first of several."""
+    rows = {(r["target"], r["unit"]): r for r in self.q("SELECT * FROM verifications WHERE study=?", (s.name,))}
+    out, taken = {}, set()
+    for u in sorted(units, key=lambda u: (rows.get((u["target"], u["instance"])) or {}).get("fingerprint") != u["before"]):  # (the one it says it is of first)
+      key, old = (u["target"], u["unit"]), (u["target"], u["instance"])
+      r, o = rows.get(key), rows.get(old) if old not in taken and old != key else None
+      same = o and u["before"] and o["fingerprint"] == u["before"]
+      if o:
+        taken.add(old)
+      out[key] = o if o and (not r or same and o["at"] > r["at"]) else r
     return out
 
   def verify_state(self, name, on=None) -> dict:
-    """The study's verification (nothing is asked of the machines): {units: [{target, instance, state (verified,
-    failed, outdated, not verified, not built), at, result, programs, problem}], ok: all verified}."""
+    """The study's verification (nothing is asked of the machines): {units: [{target, code (None: a run group), instance,
+    label (the code, or run group N), script (its job script's file, where the study has several), state (verified, failed,
+    outdated, not verified, not built), at, result, programs [{line, word, text (the job script's, as written), why, bad, n
+    (how many paths)}], problem}], ok: all verified}."""
     s = self.study(name)
-    rows = {(r["target"], r["unit"]): r for r in self.q("SELECT * FROM verifications WHERE study=?", (s.name,))}
-    conns, units = self.connections(), []  # (as the page's connections have them, at most 5 s old: no ssh here)
-    for u in self.verify_units(s, on):
-      r = rows.get((u["target"], u["instance"]))
+    conns, units, us = self.connections(), [], self.verify_units(s, on)  # (as the page's connections have them, at most 5 s old: no ssh here)
+    rows = self.verified_rows(s, us)
+    for u in us:
+      r = rows[(u["target"], u["unit"])]
       res = json.loads(r["result"]) if r and r["result"] else None
       unbuilt = [k for k, b in u["builds"].items() if b is None]
-      state = ("not verified" if not r else "outdated" if r["fingerprint"] != u["fingerprint"]
+      state = ("not verified" if not r else "outdated" if r["fingerprint"] not in (u["fingerprint"], u["before"])
                else "verified" if r["ok"] else "failed")
-      units.append({"target": u["target"], "instance": u["instance"], "slug": u["slug"], "code": u["code"], "state": state,
-                    "at": r["at"] if r else None, "result": res, "problem": u["problem"], "not_built": unbuilt, "error": None,
-                    "offline": self.offline_of(conns, u["target"]),
-                    "programs": [{k: p[k] for k in ("line", "word", "why")} for p in u["programs"]]})
+      units.append({"target": u["target"], "code": u["code"], "instance": u["instance"], "label": u["label"], "slug": u["slug"], "state": state,
+                    "script": getattr(u["view"], "script_file", None), "at": r["at"] if r else None, "result": res, "problem": u["problem"],
+                    "not_built": unbuilt, "error": None, "offline": self.offline_of(conns, u["target"]),
+                    "programs": [{"line": ps[0]["line"], "word": w, "text": ps[0]["text"], "n": len({p["path"] for p in ps}),
+                                  "why": next((p["why"] for p in ps if p["why"]), None), "bad": any(p["bad"] for p in ps)}
+                                 for w, ps in by_word(p for p in u["programs"] if p["kind"] != "arg").items()]})
     return {"study": s.name, "units": units, "ok": all(x["state"] == "verified" for x in units)}
 
   def verify_notice(self, name, on=None) -> str | None:
@@ -184,18 +212,20 @@ class Verifying:
     bad = [x for x in st["units"] if x["state"] != "verified"]
     if not bad:
       return None
-    title = self.config().target_title
-    return ("not verified: " + ", ".join(f"{title(x['target'])} ({x['state']})" for x in bad)
+    cfg = self.config()
+    several = len({(x["code"], x["instance"]) for x in st["units"]}) > 1
+    what = lambda x: f" {' + '.join(cfg.title('codes', c) + ':' + i for c, i in split_multi(x['instance']) or [(x['code'], x['instance'])])}" if several else ""  # noqa: E731
+    return ("not verified: " + ", ".join(f"{cfg.target_title(x['target'])}{what(x)} ({x['state']})" for x in bad)
             + " — verify first: the study's tab Verify, or shipyard study verify " + st["study"])
 
   def verify_study(self, name, on=None, units=None) -> dict:
-    """Verify the job scripts on the machines (on: [targets or machines]; units: [[target, instance]], only these):
-    on a login node, in the run's uenv, the build's env.sh and the run environment are loaded, the variables it must
-    set checked, each program it launches found and ldd run on it (the same check of several builds: once).
-    Remembered per machine and build; a machine not connected: nothing checked, the last check kept (its unit's
-    error: why). -> verify_state."""
+    """Verify the job scripts on the machines (on: [targets or machines]; units: [[target, instance, code]], only these; code:
+    None a run group's, left out: of each code): on a login node, in the run's uenv, the build's env.sh and the run
+    environment are loaded, the variables it must set checked, each program it launches found and ldd run on it (the same
+    check of several builds: once). Remembered per machine, code and build; a machine not connected: nothing checked, the
+    last check kept (its unit's error: why). -> verify_state."""
     s = self.study(name)
-    todo = [u for u in self.verify_units(s, on) if not units or [u["target"], u["instance"]] in units]
+    todo = [u for u in self.verify_units(s, on) if not units or any([u["target"], u["instance"], u["code"]][:len(x)] == x for x in units)]
     conn = {}
     preps = [self.verify_prep(u, conn) for u in todo]
     checks = list(dict.fromkeys((p["target"], p["script"]) for p in preps if "script" in p))
@@ -207,16 +237,16 @@ class Verifying:
     errors = {}
     for u, p in zip(todo, preps):
       if p.get("offline"):
-        errors[(u["target"], u["instance"])] = p["offline"]
+        errors[(u["target"], u["code"], u["instance"])] = p["offline"]
         continue
       res = p["result"] if "result" in p else self.verify_result(ran[(p["target"], p["script"])], p, [envs[k] for k in p["cells"]])
       self.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES (?, ?, ?, ?, ?, ?, ?) "
              "ON CONFLICT(study, target, unit) DO UPDATE SET fingerprint=excluded.fingerprint, ok=excluded.ok, at=excluded.at, "
-             "result=excluded.result", (s.name, u["target"], u["instance"], u["fingerprint"], int(res["ok"]), time.time(), json.dumps(res)))
+             "result=excluded.result", (s.name, u["target"], u["unit"], u["fingerprint"], int(res["ok"]), time.time(), json.dumps(res)))
     self.conn_cache = (0.0, {})  # (connections as they are now)
     st = self.verify_state(s.name, on)
     for x in st["units"]:
-      x["error"] = errors.get((x["target"], x["instance"]))
+      x["error"] = errors.get((x["target"], x["code"], x["instance"]))
       if x["error"] and not x["offline"]:
         x["offline"] = {"state": "closed", "error": x["error"], "hint": "", "host": None}
     return st
@@ -260,20 +290,35 @@ class Verifying:
     rr = u["rr"]
     fix = lambda x: x.replace(ROOT, root)  # noqa: E731
     wrap = uenv_run(rr["sbatch"])
-    lines = ["echo '@@env'", fix(rr["env_sh"]), *map(fix, rr["run_env"]), "echo '@@env-ok'"]
-    lines += [f'[ -n "${{{v}+x}}" ] || echo "@@unset {v}"' for v in rr["requires_run_env"]]
-    launcher = words_of(u["launch"])[0] if u["launch"] else None  # (the launch command's program: srun, mpirun …)
-    if launcher:
-      lines += [f"l={fix(launcher)}", 'p=$(command -v -- "$l" 2>/dev/null) && echo "@@launcher $p" || echo "@@nolauncher $l"']
-    progs = []  # (each program once: the same one launched several times, or by two words, is checked once)
+    progs, unchecked, by = [], [], {}
     for p in u["programs"]:
-      if p["path"] and not any(fix(p["path"]) == x["path"] for x in progs):
-        progs.append({"word": p["word"], "path": fix(p["path"])})
-    for k, p in enumerate(progs):
-      lines += [f"echo '@@prog {k}'", f"b={p['path']}",
-                'p=$(command -v -- "$b" 2>/dev/null) || p=',
-                'if [ -z "$p" ]; then if [ -e "$b" ]; then echo "@@notexec $b"; else echo "@@missing $b"; fi; '
-                'else echo "@@path $p"; ldd "$p" 2>&1; echo "@@rc $?"; fi']
+      x = {"word": p["word"], "line": p["line"], "text": p["text"], "path": fix(p["path"]), "kind": p["kind"], "segs": p["segs"]}
+      if p["why"]:
+        unchecked.append(dict(x, path=None, why=p["why"], bad=p["bad"]))
+      else:  # (by the environments loaded where it runs, then by what another run's has besides)
+        by.setdefault(p["envs"], {}).setdefault((p["more"], p["sets"]), []).append((len(progs), x))
+        progs.append(x)
+    by = by or {tuple(rr["envs"])[:1]: {}}
+    launcher = u["launcher"]
+    lines, shown_, several = [CHECK_SH], [], len(rr["envs"]) > 1
+    for envs, parts in by.items():  # (each environment in a subshell of its own, as the job has them)
+      es = [rr["envs"][e] for e in envs]
+      req = list(dict.fromkeys(v for e in es for v in e["requires"]))
+      load = [x for e in es for x in (fix(e["env_sh"]), *map(fix, e["run_env"]))]
+      lines += ["(", "echo '@@env'", *load, "echo '@@env-ok'", *[f'[ -n "${{{v}+x}}" ] || echo "@@unset {v}"' for v in req], "set +eu"]
+      if launcher:
+        lines += [f"l={quoted(launcher['word'].segs, fix)}", 'p=$(command -v -- "$l" 2>/dev/null) && echo "@@launcher $p" || echo "@@nolauncher $l"']
+      slots = [e.strip("\x00").partition(":")[2].partition(":") for e in envs]  # (of a run group: CODE, or CODE:VARIANT)
+      of = f" ({', '.join(cfg.title('codes', c) + colon + v for c, colon, v in slots)})" if several else ""
+      shown_ += [f"# the build's env.sh{of}", *(fix(e["env_sh"]).rstrip() for e in es), "# the run environment", *(fix(x) for e in es for x in e["run_env"])]
+      shown_ += ["# the variables it must set (requires_run_env)", *[f'[ -n "${{{v}+x}}" ]' for v in req]] if req else []
+      shown_ += ["# the launcher", f"command -v {fix(shown(launcher['word'].segs))}"] if launcher else []
+      shown_ += ["# each program launched: found, and its libraries (a script: its interpreter)"] if parts else []
+      for (more, sets), ps in parts.items():
+        own = [*map(fix, more), *(f"export {n}={quoted(v, fix)}" for n, v in sets)]
+        lines += (["(", *own] if own else []) + [f"shipyard_prog {k} {p['kind']} {quoted(p['segs'], fix)}" for k, p in ps] + ([")"] if own else [])
+        shown_ += own + [x for _, p in ps for q in [quoted(p["segs"], fix)] for x in ([f"command -v {q}", f"ldd {q}"] if p["kind"] != "arg" else [f"[ ! -x {q} ] || ldd {q}"])]
+      lines.append(")")
     body = "\n".join(lines)
     slurm = rr["launcher"] == "slurm"
     if slurm:  # (sbatch --test-only of the job array as submitted: Slurm accepts its options? nothing runs)
@@ -293,17 +338,13 @@ cat > "$d/check.sh" <<'{EOF}'
 (cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1)
 {test}rm -rf "$d"
 """
-    unchecked = [p for p in u["programs"] if not p["path"]]
-    shown = [f"# on a login node of {cfg.title('machines', m.name)}" + (f", in the run's uenv: {wrap} bash -l" if wrap else ": bash -l"),
-             "# 1. the build's env.sh", fix(rr["env_sh"]).rstrip(), "# 2. the run environment", *map(fix, rr["run_env"])]
-    shown += ["# 3. the variables it must set (requires_run_env)", *[f'[ -n "${{{v}+x}}" ]' for v in rr["requires_run_env"]]] if rr["requires_run_env"] else []
-    shown += ["# 4. the launcher", f"command -v {fix(launcher)}"] if launcher else []
-    shown += ["# 5. each program launched: found, and its libraries"] + [x for p in progs for x in (f"command -v {p['path']}", f"ldd {p['path']}")]
-    shown += ["# 6. outside the uenv, in a temporary directory: the job array's script (the Settings' Array script), not submitted",
-              "sbatch --test-only job.sh"] if slurm else []
-    shown += ["# 7. for each build: the environment now, against the one it was built with (shipyard check)"]
-    return {"target": u["target"], "script": script, "programs": progs, "unchecked": unchecked, "wrap": wrap, "commands": "\n".join(shown),
-            "launcher": launcher, "slurm": slurm, "cells": [k for k in cells_of(u["code"], u["target"], u["instance"])]}
+    shown_ = [f"# on a login node of {cfg.title('machines', m.name)}" + (f", in the run's uenv: {wrap} bash -l" if wrap else ": bash -l"), *shown_]
+    shown_ += ["# outside the uenv, in a temporary directory: the job array's script (the Settings' Array script), not submitted",
+               "sbatch --test-only job.sh"] if slurm else []
+    shown_ += ["# for each build: the environment now, against the one it was built with (shipyard check)"]
+    return {"target": u["target"], "script": script, "programs": progs, "unchecked": unchecked, "wrap": wrap, "commands": "\n".join(shown_),
+            "launcher": fix(shown(launcher["word"].segs)) if launcher else None, "slurm": slurm, "envs": len(by),
+            "cells": [k for k in cells_of(u["code"], u["target"], u["instance"])]}
 
   def verify_env(self, cell) -> dict:
     """A build's environment now against the one it was built with (shipyard check): {build (CODE:VARIANT), id,
@@ -326,8 +367,9 @@ cat > "$d/check.sh" <<'{EOF}'
 
   @staticmethod
   def verify_result(text, prep: dict, envs=()) -> dict:
-    """The check of one machine and build from what it printed: {ok, env: {ok, text, unset}, programs: [{word,
-    path, found, ldd, ok, missing, node_only, static, error, why}], launcher: {command, path, ok} (None: none),
+    """The check of one machine and build from what it printed: {ok, env: {ok, text, unset}, programs: [a word of the job
+    script each: {word, line, text (that line), path, found, ldd, ok (None: not checked), missing, node_only, static, script
+    (its interpreter), error, why; n (several paths): how many, failed: those that fail, each so}], launcher: {command, path, ok} (None: none),
     slurm: {ok, text} (sbatch --test-only; None: the shell launcher), changed: [verify_env of each build: its
     environment since it was built, a warning], warnings (how many), uenv, error}."""
     out = {"ok": False, "env": None, "programs": [], "uenv": prep["wrap"], "error": None, "commands": prep["commands"],
@@ -335,19 +377,20 @@ cat > "$d/check.sh" <<'{EOF}'
     if isinstance(text, Exception):
       out["error"] = str(text)
       return out
-    env_lines, cur, env_ok, unset, section, sb, sb_rc = [], None, False, [], None, [], None
+    env_lines, cur, loaded, unset, section, sb, sb_rc = [], None, 0, [], None, [], None
     if prep["launcher"]:
       out["launcher"] = {"command": prep["launcher"], "path": None, "ok": None}
-    per = {k: {"word": p["word"], "path": None, "found": False, "ldd": "", "why": None} for k, p in enumerate(prep["programs"])}
+    per = {k: {"word": p["word"], "line": p.get("line"), "text": p.get("text"), "path": p["path"], "found": False, "ldd": "", "why": None}
+           for k, p in enumerate(prep["programs"])}
     for line in text.splitlines():
       if line == "@@env":
         section = "env"
       elif line == "@@env-ok":
-        env_ok, section = True, None
+        loaded, section = loaded + 1, None
       elif line.startswith("@@unset "):
-        unset.append(line[8:])
+        unset += [line[8:]] if line[8:] not in unset else []
       elif line.startswith("@@launcher ") and out["launcher"]:
-        out["launcher"].update(path=line[11:], ok=True)
+        out["launcher"].update(path=line[11:], ok=out["launcher"]["ok"] is not False)
       elif line.startswith("@@nolauncher ") and out["launcher"]:
         out["launcher"]["ok"] = False
       elif line == "@@sbatch":
@@ -362,23 +405,32 @@ cat > "$d/check.sh" <<'{EOF}'
         cur["why"] = f"not found: {line[10:]}"
       elif cur is not None and line.startswith("@@notexec "):
         cur["why"] = f"not executable: {line[10:]}"
+      elif cur is not None and line == "@@arg":  # (a path, no program: an argument)
+        del per[next(k for k, p in per.items() if p is cur)]
+        cur = None
+      elif cur is not None and line == "@@shell":  # (of the shell itself: no libraries)
+        cur.update(found=True, ok=True)
+      elif cur is not None and line.startswith("@@script"):
+        cur.update(ok=True, script=line[9:])
+      elif cur is not None and line.startswith("@@nointerp "):
+        cur.update(script=line[11:], why=f"a script whose interpreter is not found: {line[11:]}")
       elif cur is not None and line.startswith("@@path "):
         cur["path"], cur["found"] = line[7:], True
       elif cur is not None and line.startswith("@@rc "):
         cur.update(ldd_result(cur["ldd"], int(line[5:] or 0)))
       elif section == "env":
         env_lines.append(line)
-      elif section == "prog" and cur is not None and cur["found"]:
+      elif section == "prog" and cur is not None and cur["found"] and "ok" not in cur:
         cur["ldd"] += line + "\n"
+    env_ok = loaded >= prep.get("envs", 1)
     out["env"] = {"ok": env_ok and not unset, "unset": unset,
                   "text": "\n".join(env_lines[-40:]) if env_ok or env_lines else text.strip()[-2000:]}
     for p in per.values():
-      p.setdefault("ok", False)
-      p.setdefault("missing", [])
-      p.setdefault("node_only", [])
-      out["programs"].append(p)
-    out["programs"] += [{"word": p["word"], "path": None, "found": False, "ok": None, "why": f"not checked: {p['why']}",
-                         "missing": [], "node_only": []} for p in prep["unchecked"]]
+      for k, v in (("ok", False), ("missing", []), ("node_only", [])):
+        p.setdefault(k, v)
+    ps = [*per.values(), *({**{k: p.get(k) for k in ("word", "line", "text")}, "path": None, "found": False, "ok": False if p.get("bad") else None,
+                            "why": p["why"] if p.get("bad") else f"not checked: {p['why']}", "missing": [], "node_only": []} for p in prep["unchecked"])]
+    out["programs"] = [one_word(x) for x in by_word(sorted(ps, key=lambda p: p["line"] or 0)).values()]
     if prep["slurm"]:
       sbt = "\n".join(sb).strip()
       when = re.search(r"to start at (\S+)", sbt)
@@ -386,6 +438,28 @@ cat > "$d/check.sh" <<'{EOF}'
                       "summary": (f"Slurm accepts it; it would start at {when[1].replace('T', ' ')}" if sb_rc == 0 and when else
                                   "Slurm accepts it" if sb_rc == 0 else "Slurm rejects it")}
     out["warnings"] = len(out["changed"]) + sum(1 for p in out["programs"] if p.get("node_only"))
+    if env_ok and not per and not any(p["ok"] is False for p in ps):
+      out["error"] = "none of the programs launched can be checked before the run (why: below)"
     out["ok"] = (out["env"]["ok"] and bool(per) and all(p["ok"] for p in out["programs"] if p["ok"] is not None)
                  and (out["launcher"] or {}).get("ok") is not False and (out["slurm"] or {}).get("ok") is not False)
     return out
+
+
+def by_word(programs) -> dict[str, list[dict]]:
+  """Programs by the word of the job script they are, in order."""
+  out = {}
+  for p in programs:
+    out.setdefault(p["word"], []).append(p)
+  return out
+
+
+def one_word(ps: list[dict]) -> dict:
+  """The results of a word's programs (a path each: the points') as one: the first that fails, else the first; n: how many,
+  failed: those that fail."""
+  ps = list({(p["path"], p["why"]): p for p in reversed(ps)}.values())[::-1]
+  if len(ps) == 1:
+    return ps[0]
+  bad = [p for p in ps if p["ok"] is False]
+  lists = {k: list(dict.fromkeys(x for p in ps for x in p[k])) for k in ("missing", "node_only")}
+  return {**(bad or [p for p in ps if p["ok"]] or ps)[0], **lists, "n": len(ps), "ok": False if bad else True if any(p["ok"] for p in ps) else None,
+          "failed": [{k: p.get(k) for k in ("path", "why", "missing", "error")} for p in bad]}

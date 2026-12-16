@@ -1,42 +1,17 @@
-"""runs/verify.py: the programs a job script launches, what ldd says of one, machines and codes by title, and what
-was verified kept over a title changed, not over an environment renamed or the study deleted."""
+"""runs/verify.py: every program a study's runs launch looked for on the machine (this one, real executables), what ldd says
+of one, machines and codes by title, and what was verified kept: over a title changed, as a shipyard of before wrote it, not
+over an environment renamed or the study deleted."""
 
+import shutil
+import sqlite3
+import textwrap
 import time
 import unittest
+from pathlib import Path
 
 from tests.support import Sandbox  # (src on sys.path)
 from shipyard.hub import NotFound
-from shipyard.runs.verify import Verifying, launched_programs, ldd_result, words_of
-
-SCRIPT = """\
-#!/bin/bash
-#SBATCH -N {nodes}
-{env}
-export OMP_NUM_THREADS=2
-{launcher} --cpu-bind=socket {prefix}/bin/qcd -i in.txt
-{launcher} -n 4 ./rel/prog
-# {launcher} {prefix}/bin/commented
-{quda.prefix}/bin/invert_test --dim 4
-{launcher} OMP=1 {quda.build}/tests/x {a * b} > out.txt
-{launcher} {prefix}/bin/qcd again
-"""
-
-
-class LaunchedProgramsTest(unittest.TestCase):
-  def test_programs(self):
-    self.assertEqual(launched_programs(SCRIPT), [
-      {"line": 5, "word": "{prefix}/bin/qcd"}, {"line": 6, "word": "./rel/prog"},
-      {"line": 8, "word": "{quda.prefix}/bin/invert_test"}, {"line": 9, "word": "{quda.build}/tests/x"}])
-
-  def test_option_value_then_program_on_path(self):
-    self.assertEqual(launched_programs("#!/bin/bash\n{env}\n{launcher} -n 4 prog\n"), [{"line": 3, "word": "prog"}])
-
-  def test_none(self):
-    self.assertEqual(launched_programs("#!/bin/bash\n{env}\necho hi\n"), [])
-
-  def test_words_keep_braces(self):
-    self.assertEqual(words_of("a {x * y} b"), ["a", "{x * y}", "b"])
-
+from shipyard.runs.verify import Verifying, ldd_result
 
 class LddTest(unittest.TestCase):
   def test_missing_and_node_only(self):
@@ -152,6 +127,242 @@ class KeptTest(unittest.TestCase):
     self.assertEqual(self.rows(), [])
     with self.assertRaises(NotFound):
       self.y.verify_state("demo")
+
+
+MISSING = ["libq.so.6"]
+
+
+class MachineTest(unittest.TestCase):
+  """The check itself, on this machine: a study's job scripts with builds as if done, programs put into their prefix: a
+  binary (a copy of /bin/true), one whose library is missing, scripts."""
+
+  def setUp(self):
+    self.sb = Sandbox(study=False)
+    self.addCleanup(self.sb.close)
+    env = self.sb.patched_env()
+    env.__enter__()
+    self.addCleanup(env.__exit__, None, None, None)
+
+  def yard(self):
+    y = self.sb.yard()
+    self.addCleanup(y.db.close)
+    return y
+
+  def study(self, script, toml="", head='code = "demo"\ntargets = ["local%default"]\n', builds=(("demo", "default"),), repeats=1):
+    """A study t with this job script (below {env}); self.y."""
+    script = textwrap.dedent(script)
+    self.sb.add_study("t", head + f'script = "job.sh"\nrepeats = {repeats}\n' + textwrap.dedent(toml),
+                      "#!/bin/bash\n#SBATCH --nodes=1\n" + ("" if ".env}" in script else "{env}\n") + script)
+    self.y = self.yard()
+    for c, v in builds:
+      self.y.x("INSERT INTO builds (code, machine, variant, state, kind, finished) VALUES (?, 'local%default', ?, 'done', 'build', ?)", (c, v, time.time()))
+
+  def put(self, name, what="binary", code="demo", variant="default"):
+    """A program in the build's prefix (bin/NAME): binary, broken (a library missing), or the text of a script."""
+    f = Path(self.y.render(code, "local%default", variant, str(self.sb.root))["values"]["prefix"]) / "bin" / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    true = Path("/bin/true").resolve().read_bytes()
+    f.write_bytes({"binary": true, "broken": true.replace(b"libc.so.6\0", b"libq.so.6\0")}.get(what) or what.encode())
+    f.chmod(0o755)
+    return f
+
+  def verify(self, **how):
+    st = self.y.verify_study("t", **how)
+    return st["units"]
+
+  def check(self, state, *want):
+    """The one unit verified: its state, its programs [(as written, ok)]."""
+    us = self.verify()
+    self.assertEqual(len(us), 1, us)
+    got = us[0]
+    self.assertEqual((got["state"], [(p["word"], p["ok"]) for p in got["result"]["programs"]]), (state, list(want)), got["result"])
+    return {p["word"]: p for p in got["result"]["programs"]}
+
+  def test_continued_lines_and_wrapper(self):
+    """(a, e) Study 3: the program below the launcher's line, through bash -c '…' --, the profiler in the runs that have it."""
+    self.study("""\
+      {launcher} {one_gpu} \\
+        {profile} \\
+          {prefix}/bin/prog -m \\
+            --nx 64
+      """, '[profile]\ntool = "custom"\ncommand = "myprof -o x --"\n')
+    f = self.sb.cfg_dir / "machines" / "local.toml"
+    f.write_text(f.read_text() + """[machines.local.envs.default.run.vars]\none_gpu = "bash -c 'export X=$SLURM_LOCALID; exec \\"$@\\"' --"\n""")
+    self.put("prog")
+    ps = self.check("failed", ("{one_gpu}", True), ("{profile}", False), ("{prefix}/bin/prog", True))
+    self.assertEqual((ps["{profile}"]["why"], ps["{profile}"]["line"], ps["{profile}"]["text"]), ("not found: myprof", 5, "{profile} \\"))
+    self.put("prog", "broken")
+    ps = self.check("failed", ("{one_gpu}", True), ("{profile}", False), ("{prefix}/bin/prog", False))
+    self.assertEqual(ps["{prefix}/bin/prog"]["missing"], MISSING)
+
+  def two_codes(self):
+    self.sb.write("codes/mini.toml", (self.sb.cfg_dir / "codes" / "demo.toml").read_text().replace("codes.demo", "codes.mini"))
+    self.study("{launcher} {prefix}/bin/prog\n", head='code = ["demo", "mini"]\ntargets = ["local%default"]\n', builds=(("demo", "default"), ("mini", "default")))
+
+  def test_two_codes_alone(self):
+    """(b) Two codes, the same variant on the machine: each its own."""
+    self.two_codes()
+    self.put("prog")
+    self.put("prog", "broken", code="mini")
+    states = lambda us: [(u["code"], u["instance"], u["state"]) for u in us]  # noqa: E731
+    self.assertEqual(states(self.verify(units=[["local%default", "default", "demo"]])), [("demo", "default", "verified"), ("mini", "default", "not verified")])
+    self.assertEqual(self.y.verify_notice("t").split(" — ")[0], "not verified: local%default mini:default (not verified)")
+    self.assertEqual(states(self.verify(units=[["local%default", "default"]])), [("demo", "default", "verified"), ("mini", "default", "failed")])  # (an older page)
+    self.put("prog", code="mini")
+    self.assertEqual(states(self.verify()), [("demo", "default", "verified"), ("mini", "default", "verified")])
+
+  def test_rows_of_before(self):
+    """A row a shipyard of before wrote (no code in its key): still verified, the first of two codes; that shipyard writes its
+    own beside ours, as if none were there."""
+    self.two_codes()
+    us = self.y.verify_units(self.y.study("t"))
+    old = ("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES ('t', 'local%default', 'default', ?, ?, ?, '{}') "
+           "ON CONFLICT(study, target, unit) DO UPDATE SET fingerprint=excluded.fingerprint, ok=excluded.ok, at=excluded.at")
+    states = lambda: [u["state"] for u in self.y.verify_state("t")["units"]]  # noqa: E731
+    self.y.x(old, (us[0]["before"], 1, 5))
+    self.assertEqual(states(), ["verified", "not verified"])
+    self.y.x(old, (us[1]["before"], 1, 5))  # (of the second, were it the one it looked at)
+    self.assertEqual(states(), ["not verified", "verified"])
+    self.y.x(old, ("another", 1, 5))
+    self.assertEqual(states(), ["outdated", "not verified"])
+    self.put("prog")
+    self.put("prog", "broken", code="mini")
+    self.verify()
+    self.assertEqual(states(), ["verified", "failed"])
+    self.y.x(old, (us[0]["before"], 0, time.time() + 9))  # (that one started again: what it found since)
+    self.assertEqual(states(), ["failed", "failed"])
+    self.assertEqual(sorted(r["unit"] for r in self.y.q("SELECT unit FROM verifications")), ["default", "demo:default", "mini:default"])
+    db = sqlite3.connect(self.sb.state / "shipyard.sqlite")
+    self.addCleanup(db.close)
+    self.assertEqual([r[1] for r in db.execute("PRAGMA table_info(verifications)") if r[5]], ["study", "target", "unit"])
+
+  def test_every_point(self):
+    """(c) A program by a value of the point: each looked for, one row."""
+    self.study("{launcher} {prefix}/bin/{prog} --n {n}\n", '[axes]\nprog = ["a", "b", "c"]\nn = [1, 2]\n', repeats=2)
+    for x in "ab":
+      self.put(x)
+    ps = self.check("failed", ("{prefix}/bin/{prog}", False))["{prefix}/bin/{prog}"]
+    self.assertEqual((ps["n"], len(ps["failed"])), (3, 1))
+    self.assertRegex(ps["failed"][0]["why"], "not found: .*/bin/c$")
+    self.assertEqual([(p["word"], p["n"]) for p in self.y.verify_state("t")["units"][0]["programs"]], [("{prefix}/bin/{prog}", 3)])
+    self.put("c")
+    ps = self.check("verified", ("{prefix}/bin/{prog}", True))["{prefix}/bin/{prog}"]
+    self.assertEqual(ps["failed"], [])
+
+  def test_values_in_one_run(self):
+    """(c) The same in a # shipyard: for block: written out for each value."""
+    self.study("# shipyard: for prog\n{launcher} {prefix}/bin/{prog}\n# shipyard: end\n", 'one_run = ["prog"]\n[axes]\nprog = ["a", "b"]\n')
+    self.put("a")
+    self.put("b", "broken")
+    ps = self.check("failed", ("{prefix}/bin/{prog}", False))["{prefix}/bin/{prog}"]
+    self.assertEqual((ps["n"], ps["failed"][0]["missing"], ps["line"]), (2, MISSING, 5))
+    self.put("b")
+    self.check("verified", ("{prefix}/bin/{prog}", True))
+
+  def test_builds_of_a_code_in_a_group(self):
+    """(d) A run group with two builds of a code, its # shipyard: for CODE block: each build's, in its own environment."""
+    f = self.sb.cfg_dir / "codes" / "demo.toml"
+    f.write_text(f.read_text() + '[codes.demo.variants.two]\nenv = "export WHICH=two"\n')
+    self.study("""\
+      # shipyard: for demo
+      (
+        {demo.env}
+        {launcher} {demo.prefix}/bin/prog
+        {launcher} {demo.prefix}/bin/$WHICH
+      )
+      # shipyard: end
+      """, '', head='code = "demo"\nvariant = ["default", "two"]\ntargets = ["local%default"]\nrun_groups = [["demo:default", "demo:two"]]\n',
+      builds=(("demo", "default"), ("demo", "two")))
+    self.put("prog")
+    self.put("two", variant="two")
+    ps = self.check("failed", ("{demo.prefix}/bin/prog", False), ("{demo.prefix}/bin/$WHICH", False))
+    self.assertEqual((ps["{demo.prefix}/bin/prog"]["n"], len(ps["{demo.prefix}/bin/prog"]["failed"])), (2, 1))  # (two has none)
+    self.assertEqual(len(ps["{demo.prefix}/bin/$WHICH"]["failed"]), 1)  # (WHICH is set for the build two alone)
+    self.put("prog", variant="two")
+    (self.sb.studies / "t" / "job.sh").write_text((self.sb.studies / "t" / "job.sh").read_text().replace("{demo.prefix}/bin/$WHICH", "true"))
+    self.check("verified", ("{demo.prefix}/bin/prog", True), ("true", True))
+
+  def test_every_program_of_a_line(self):
+    """(e) Through another program, a script, several in a line, a path that is a program or an input."""
+    self.study("""\
+      {launcher} env A=1 nice -n 1 {prefix}/bin/wrap {prefix}/bin/prog {prefix}/bin/in.txt {prefix}/bin/none.txt
+      {launcher} {prefix}/bin/one && {launcher} -n 1 {prefix}/bin/two : -n 1 {prefix}/bin/three | cat
+      echo "{launcher} {prefix}/bin/echoed"
+      cat > x <<EOF
+      {launcher} {prefix}/bin/here
+      EOF
+      """)
+    self.put("wrap", "#!/usr/bin/env bash\nexec \"$@\"\n")
+    self.put("in.txt", "n = 1\n").chmod(0o644)
+    for x in ("prog", "one", "two", "three"):
+      self.put(x)
+    b = "{prefix}/bin/"
+    want = [("env", True), ("nice", True), (b + "wrap", True), (b + "prog", True), (b + "one", True), (b + "two", True), (b + "three", True)]
+    ps = self.check("verified", *want)
+    self.assertEqual((ps[b + "wrap"]["script"], ps[b + "wrap"]["ldd"]), ("bash", ""))
+    self.put("wrap", "#!/no/such/shell\n")
+    self.put("prog", "broken")
+    self.put("three", "x").chmod(0o644)
+    ps = self.check("failed", *[(w, w not in (b + "wrap", b + "prog", b + "three")) for w, _ in want])
+    self.assertEqual(ps[b + "wrap"]["why"], "a script whose interpreter is not found: /no/such/shell")
+    self.assertEqual(ps[b + "prog"]["missing"], MISSING)
+    self.assertIn("not executable: ", ps[b + "three"]["why"])
+
+  def test_nothing_run(self):
+    """(f) A word with spaces, a $(…), a ; in quotes: looked for, never run; $VAR and ~ as the shell has them."""
+    out = self.sb.tmp / "ran"
+    self.study(f"""\
+      {{launcher}} "{{prefix}}/bin/a b" x
+      {{launcher}} '{{prefix}}/bin/x;touch {out}'
+      {{launcher}} {{prefix}}/bin/y "$(touch {out})" `touch {out}`
+      {{launcher}} $(touch {out}) {{prefix}}/bin/y
+      {{launcher}} ~/mine/prog
+      {{launcher}} $HOME/mine/prog
+      """)
+    prog = self.put("a b", f"#!/bin/sh\ntouch {out}\n")
+    self.put("y")
+    (self.sb.home / "mine").mkdir()
+    shutil.copy(prog, self.sb.home / "mine" / "prog")
+    us = self.verify()
+    self.assertFalse(out.exists())
+    got = [(p["word"], p["ok"], p["why"]) for p in us[0]["result"]["programs"]]
+    self.assertEqual([x[1] for x in got], [True, False, True, False, True, True], got)
+    self.assertIn("not found: ", got[1][2])
+    self.assertEqual(got[3][0::2], (f"$(touch {out})", "known only when it runs: it cannot be checked"))
+
+  def test_line_without_a_program(self):
+    """A {launcher} with no program to be found: said with its line, never verified; a relative path: said, verified."""
+    self.study("{launcher} {prefix}/bin/prog\n{launcher} ./gen/x\n{launcher} -n 2\n")
+    self.put("prog")
+    ps = self.check("failed", ("{prefix}/bin/prog", True), ("./gen/x", None), ("{launcher}", False))
+    self.assertEqual((ps["{launcher}"]["line"], ps["{launcher}"]["why"]), (6, "no program found after {launcher}"))
+    self.assertIn("a path relative to the run's directory", ps["./gen/x"]["why"])
+    u = self.y.verify_state("t")["units"][0]
+    self.assertEqual([(p["word"], p["bad"]) for p in u["programs"]], [("{prefix}/bin/prog", False), ("./gen/x", False), ("{launcher}", True)])
+    f = self.sb.studies / "t" / "job.sh"
+    f.write_text(f.read_text().replace("{launcher} -n 2\n", ""))
+    self.assertEqual(self.y.verify_state("t")["units"][0]["state"], "outdated")
+    self.check("verified", ("{prefix}/bin/prog", True), ("./gen/x", None))
+
+  def test_environment_of_a_point(self):
+    """A path with a variable that a value of the point sets: in each point's environment."""
+    self.study("{launcher} {prefix}/bin/$TOOL\n", '[axes]\ntool = ["a", "b"]\n[[use]]\nvalue = "tool"\nas = "env"\ntext = "TOOL"\n')
+    self.put("a")
+    self.assertEqual(self.check("failed", ("{prefix}/bin/$TOOL", False))["{prefix}/bin/$TOOL"]["failed"][0]["why"].rsplit("/", 1)[1], "b")
+    self.put("b")
+    self.check("verified", ("{prefix}/bin/$TOOL", True))
+
+  def test_changed(self):
+    """Another argument: still verified; another program, or wrapper: outdated."""
+    self.study("{launcher} {prefix}/bin/prog --n 1\n")
+    self.put("prog")
+    self.check("verified", ("{prefix}/bin/prog", True))
+    f = self.sb.studies / "t" / "job.sh"
+    for new, state in (("prog --n 2", "verified"), ("prog --n {repeat}", "verified"), ("prog2", "outdated"), ("prog {prefix}/bin/prog2", "outdated")):
+      f.write_text("#!/bin/bash\n#SBATCH --nodes=1\n{env}\n{launcher} {prefix}/bin/%s\n" % new)
+      self.assertEqual(self.y.verify_state("t")["units"][0]["state"], state, new)
+    f.write_text("#!/bin/bash\n#SBATCH --nodes=1\n{env}\n{launcher} nice {prefix}/bin/prog\n")
+    self.assertEqual(self.y.verify_state("t")["units"][0]["state"], "outdated")
 
 
 class ResultTest(unittest.TestCase):

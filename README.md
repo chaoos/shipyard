@@ -985,19 +985,24 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
 - **Verify** (the study's tab between *Builds* and *Post-process*; `shipyard study verify NAME [--on M]`,
   `--show` only shows it): each machine's job script, once what it runs is built, checked on the machine without
   running it. On a login node, in the run's uenv (`#SBATCH --uenv`, `--view`): the build's env.sh and the run
-  environment are loaded, the variables of `requires_run_env` checked, each program the job script launches (the
-  word after `{launcher}`, its options skipped; or a line beginning with `{prefix}/…`, `{CODE.prefix}/…`,
-  `{build}/…`) found and `ldd` run on it: a library *not found* (or a `version … not found`) fails it. Libraries
+  environment are loaded, the variables of `requires_run_env` checked, and every program of a line with `{launcher}`
+  found and `ldd` run on it: a library *not found* (or a `version … not found`) fails it, of a script its
+  interpreter. The programs are those of the job script as its runs get it: of every point (also in a `# shipyard:
+  for` block, with and without the profiler), lines continued with `\` as one; after the launcher's options the program,
+  what it goes through (`env`, `bash -c '…; exec "$@"' --`, `numactl`, `nsys profile …`, a wrapper script; `a : b` of
+  `srun` both) and the words that are the path of an executable file there (another, an input, is an argument, no error).
+  Also of a line that begins with `{prefix}/…`, `{CODE.prefix}/…`, `{build}/…`. Nothing of the job script is run. Libraries
   often only on compute nodes (`libcuda`, `libnvidia-*`, `libcxi`, `libpmi`) are noted, not failed. Also the
   launcher (the first word of `{launcher}`: `srun`, `mpirun` …) must be found there, and Slurm is asked whether
   it accepts the job array (`sbatch --test-only` of the array's script, outside the uenv; nothing is submitted;
   the shell launcher: not asked). Each build's environment is compared with the one it was built with
   (`shipyard check`): a change is a warning (⚠). The state is a badge (checking …, verified, failed, outdated,
   not verified, disconnected: the machine not connected); clicking it shows all of the check. A program
-  given by a path relative to the run directory, or by a value of the point that varies within a run, is not
-  checked (said why). What was verified is remembered per machine and build, until the job script, the
-  environment, the uenv, the `#SBATCH` options, the launcher or the build changes (*outdated*). **Run…**, **Try…** and *Run again* ask first while a
-  machine they run on is not verified: *Verify first* (the tab, verifying), *Run anyway* or *Cancel*;
+  given by a path relative to the run directory is not checked (said so, in the table too); a `{launcher}` with no program to
+  be found (`{launcher} $(which x)`) is said with its line, and never verified. What was verified is remembered per
+  machine, code and build, until what the job script launches, the environment, the uenv, the `#SBATCH` options, the
+  launcher or the build changes (*outdated*). **Run…**, **Try…** and *Run again* ask first while a machine they run
+  on is not verified: *Verify first* (the tab, verifying), *Run anyway* or *Cancel*;
   `study submit` and `study try` print a notice (and go on).
 - **Try and Run** submit the same runs; only what goes in differs. A study has one pool of runs, and shipyard
   never overwrites nor deletes one by itself: each is a new one, in a directory of its own named by its number

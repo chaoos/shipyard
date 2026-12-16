@@ -2,7 +2,10 @@
 machine and ldd run on them; what was verified remembered until the job script, environment or build changes."""
 
 import re
+import shutil
+import time
 import unittest
+from pathlib import Path
 
 from tests.e2e.base import PageTest, ServerTest, expect, page_modules
 from tests.support import DEMO_JOB
@@ -289,6 +292,82 @@ class VerifyPlaceTest(PageTest):
     expect(self.row(pg, "Box one%default")).to_be_visible()
     self.assertEqual((len(asked), pg.evaluate("location.hash")), (2, "#/runs/vone/verify"), asked)
     self.assertEqual(self.sb.get("/api/study/vone")["counts"], {"new": 2}, "nothing submitted")
+
+
+class VerifyCodesTest(PageTest):
+  """Two codes that run alone with the same variant: a row each; a program by a value of the points: one line, the path that
+  fails said; a {launcher} without a program. (The builds as if done, their programs put in place: copies of /bin/true.)"""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("codes/mini.toml", (sb.cfg_dir / "codes" / "demo.toml").read_text().replace("codes.demo", "codes.mini"))
+    sb.set_title("codes", "mini", "Mini app")
+    sb.add_study("two", """\
+      code = ["demo", "mini"]
+      targets = ["local%default"]
+      script = "job.sh"
+      [axes]
+      prog = ["a", "b", "c"]
+      """, "#!/bin/bash\n{env}\n{launcher} nice -n 1 \\\n  {prefix}/bin/{prog} --n 1\n")
+    sb.add_study("bare", """\
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+      """, "#!/bin/bash\n{env}\n{launcher} {prefix}/bin/a\n{launcher} -n 2\n")
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        for c, names in (("demo", "abc"), ("mini", "ab")):
+          y.x("INSERT INTO builds (code, machine, variant, state, kind, finished) VALUES (?, 'local%default', 'default', 'done', 'build', ?)", (c, time.time()))
+          d = Path(y.render(c, "local%default", "default", str(sb.root))["values"]["prefix"]) / "bin"
+          d.mkdir(parents=True)
+          for x in names:
+            shutil.copy("/bin/true", d / x)
+      finally:
+        y.db.close()
+
+  def test_two_codes(self):
+    pg = self.open("#/runs/two/verify")
+    rows = pg.locator("#run-view table.runs tr").filter(has=pg.locator("[data-verify]"))
+    demo, mini = rows.nth(0), rows.nth(1)
+    expect(rows).to_have_count(2)
+    expect(demo.locator("td").nth(1)).to_have_text("demo")
+    expect(mini.locator("td").nth(1)).to_have_text("Mini app")
+    expect(mini.locator("td").nth(3)).to_have_text(re.compile(r"^nice\s*\{prefix\}/bin/\{prog\} \(3 programs\)$"))
+    demo.locator("[data-verify]").click()  # (that row alone)
+    expect(demo.locator(".badge").first).to_have_text("verified")
+    expect(mini.locator(".badge").first).to_have_text("not verified")
+    pg.locator('button[data-run="run"]').click()
+    pg.locator("dialog.ask [data-rgo]").click()
+    gate = pg.locator("dialog.ask", has_text="Not verified")
+    expect(gate.locator("li")).to_have_text([re.compile("local%default Mini app:default: not verified")])
+    gate.locator('button[value="verify"]').click()  # (only it)
+    expect(mini.locator(".badge").first).to_have_text("failed")
+    mini.locator("[data-vshow]").click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("h4")).to_contain_text("Mini app:default")
+    expect(dl).to_contain_text("line 4: {prefix}/bin/{prog} --n 1")
+    expect(dl).to_contain_text(re.compile(r"3 programs [\s\S]*✗ \S+/mini/\S+/bin/c not found\s"))
+    out = self.sb.cli("study", "verify", "two", "--show", check=False).stdout
+    self.assertRegex(out, r"(?s)verified\S*\s+local%default  demo:default.*failed\S*\s+local%default  Mini app:default.*FAILED \{prefix\}/bin/\{prog\} "
+                          r"\(line 4\): 3 programs, 1 fail\n\s+\S+/bin/c: not found")
+
+  def test_no_program(self):
+    """Said in the table and in the state's dialog, before the check and after; never verified."""
+    pg = self.open("#/runs/bare/verify")
+    row = pg.locator("#run-view table.runs tr").filter(has=pg.locator("[data-verify]"))
+    expect(row.locator(".cellerr")).to_have_text("(no program to check)")
+    for state in ("not verified", "failed"):
+      expect(row.locator(".badge").first).to_have_text(state)
+      row.locator("[data-vshow]").click()
+      dl = pg.locator("dialog.ask")
+      expect(dl).to_contain_text("line 4: {launcher} -n 2")
+      expect(dl).to_contain_text("no program found after {launcher}")
+      dl.locator('button[value="close"]').click()
+      expect(dl).to_have_count(0)
+      row.locator("[data-verify]").click()
+    self.assertEqual(self.sb.post("/api/study/bare/verify", {"units": [["local%default", "default"]]})["units"][0]["state"], "failed")
 
 
 if __name__ == "__main__":

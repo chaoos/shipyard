@@ -481,7 +481,7 @@ class Handler(BaseHandler):
     on = arg.get("on")
     self.send_json(self.hub.verify_state(name, [x for x in on.split(",") if x] if isinstance(on, str) else on or None))
 
-  def post_study_verify(self, arg, name):  # (verify the job scripts on the machines: env, programs, ldd)
+  def post_study_verify(self, arg, name):  # (verify the job scripts on the machines: env, programs, ldd; units: [[target, instance, code]])
     self.send_json(self.hub.verify_study(name, arg.get("on") or None, [list(x) for x in arg.get("units") or []] or None))
 
   def post_study_build_runs(self, arg, name):

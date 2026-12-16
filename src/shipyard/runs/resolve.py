@@ -1,6 +1,7 @@
 """Pins, the runs of a study, and resolving a run's job (its script, environment and options)."""
 
 from __future__ import annotations
+import copy
 import json
 import re
 import time
@@ -18,6 +19,7 @@ from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_
                        RUNTIME_USES, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
                        drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME)
 from .helpers import view_of, unit_label, run_layer_name
+from .launched import LAUNCH, WRAP, mark_words, unmarked
 
 RUN_NAMES = ("study", "study_dir", "target", "repeat", "point", "run_dir", "point_dir", "shared_dir", "instance")  # (of the run: no build var's)
 TASKS_BY = ("or #SBATCH --ntasks (or --ntasks-per-node, or --gpus with --gpus-per-task) in the job script, "
@@ -378,12 +380,16 @@ class Resolving:
              "study": bpart}[sh["scope"]]
     return "/".join([f"{study_dir}/shared", *parts])
 
-  def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None, explain=False) -> dict:
+  def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None, explain=False, mark=False) -> dict:
     """How a run runs: {run_dir, run_env, launch, sbatch (options of its array), requires_run_env, launcher,
     files {name: text} (with the job script), script, dropped, values, groups}. snap: the snapshot's paths (None: the
-    build's own, for the plan)."""
+    build's own, for the plan). mark: also marked, the job script with its marks (launched.py: {launcher}, each word's
+    place in the script as written), and envs, what its {env}, {CODE.env} load: {the line there: {env_sh, run_env, requires}}."""
     cfg = self.config()
     s = view_of(s, run)  # (a study of several codes: as the run's code sees it; several builds: as their group does)
+    if mark:
+      s = copy.copy(s)
+      s.script_text = mark_words(s.script_text)
     t, inst, p = run["target"], run["instance"], run["point"]
     pairs = split_multi(inst)  # (a run of several builds, a run group: [(code, its instance)])
     slots = build_slots(pairs, getattr(s, "several", ())) if pairs else []  # ([(slot, code, instance)]: the code, or CODE:VARIANT of a code with several there)
@@ -429,7 +435,7 @@ class Resolving:
       if (k in values or any(k in m["vars"] for m in g["runs"])) and k not in ("code", "variant"):  # (the code and variant as values: the build's anyway)
         raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
     values.update({k: value_text(x) for k, x in p["values"].items()})
-    launch = [srun, merged["rank_wrapper"]]
+    launch = [srun, merged["rank_wrapper"]] if not mark else [LAUNCH, srun, WRAP, merged["rank_wrapper"]]
     subs = [{**x["values"], "point_dir": f"{run_dir}/{x['slug']}"} for x in p.get("subs") or []] or None  # (a run of several points: each its own directory)
     if subs and many:  # (several builds of a code: each point its build's {CODE.prefix} …, {CODE.env}: its block's)
       def own(x):
@@ -444,6 +450,9 @@ class Resolving:
     tree = [] if explain else None  # (the page: the job script's blocks with their copies)
     sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree, options=[o for *_, o in g["options"]], runvars=list(rv),
                      slurm=launcher == "slurm")
+    marked = sc["text"]
+    if mark:
+      sc.update(text=unmarked(marked), values={k: unmarked(x) if isinstance(x, str) and LAUNCH in x else x for k, x in sc["values"].items()})
     inner = {n for names in g["names"] for n in names.values()}  # (the vars of a later build that differ from the first's)
     values, its = {k: x for k, x in sc["values"].items() if k not in inner}, [{k: sc["values"][n] for k, n in names.items()} for names in g["names"]]
     rv = {k: x for k, x in rv.items() if k not in inner}
@@ -511,6 +520,9 @@ class Resolving:
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": "\n".join(rc["env_sh"] for rc in renders.values()), "script": sc["text"],
            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
+    if mark:
+      out["marked"] = marked
+      out["envs"] = {env_token(sl) if insts else ENV_TOKEN: {"env_sh": rc["env_sh"], "run_env": env_of[sl], "requires": req_of[sl]} for sl, rc in renders.items()}
     if explain:
       per_copy = {code_at[sl] for sl in many}  # ({CODE.env} of a code with several builds here: each block copy's, not one)
       envs = {f"{k}.env": "\n".join(x) for k, x in (blocks or {}).items() if k not in per_copy}  # ({CODE.env}, {CODE:VARIANT.env}: placeholders of the script)

@@ -139,10 +139,18 @@ def cmd_study_verify(y: Yard, args):
         print(f"             {line}")
       if e.get("missing"):
         print(paint(f"             not set: {', '.join(e['missing'])} (requires_env)", "failed"))
+    if not u["result"]:  # (never checked: what of the job script cannot be)
+      for p in (x for x in u["programs"] if x["why"]):
+        print(paint(f"    line {p['line']}: {p['word']}: {p['why']}", "failed" if p["bad"] else "stale"))
     for p in res.get("programs") or []:
       mark = "ok" if p.get("ok") else "?" if p.get("ok") is None else "FAILED"
-      print(f"    {mark:<7}{p.get('path') or p['word']}" + (f"  {said(titles, p['why'])}" if p.get("why") else "")
-            + (" (static)" if p.get("static") else ""))
+      many = p.get("n", 1) > 1  # (a word of the job script that is several paths: those that fail)
+      at = f" (line {p['line']}: {p['word']})" if p.get("line") else ""
+      print(f"    {mark:<7}" + (f"{p['word']} (line {p['line']}): {p['n']} programs" + (f", {len(p['failed'])} fail" if p["failed"] else "") if many
+            else f"{p.get('path') or p['word']}{at}" + (f"  {said(titles, p['why'])}" if p.get("why") else ""))
+            + (" (static)" if p.get("static") else f" (a script: {p['script']})" if p.get("script") else ""))
+      for x in p["failed"] if many else []:
+        print(paint(f"             {x['path'] or p['word']}: {x['why'] or x['error'] or 'not found: ' + ', '.join(x['missing'])}", "failed"))
       for lib in p.get("missing") or []:
         print(paint(f"             not found: {lib}", "failed"))
       for lib in p.get("node_only") or []:
