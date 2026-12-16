@@ -108,6 +108,21 @@ class BatchesPageTest(PageTest):
     self.sb.wait_for(lambda: note() == "typed, then loaded anew", 10, msg="the note saved")
     self.sb.post(f"/api/study/{NAME}/batches", {"id": self.tri, "note": ""})
 
+  def test_b_typed_while_saved(self):
+    """Enter, then as it was before while that is being saved: saved too (the note before was taken for the one there)."""
+    note = lambda: self.sb.get(f"/api/study/{NAME}/batches")["batches"][0]["note"]  # noqa: E731
+    pg, held = self.page_at(f"?batch={self.tri}"), []
+    pg.route("**/batches", lambda r: held.append((r, r.fetch())) if r.request.method == "POST" and not held else r.continue_())
+    pg.locator("#batch-note").fill("first")
+    pg.keyboard.press("Enter")
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 10, msg="the first saved")
+    self.assertEqual(note(), "first")
+    pg.locator("#batch-note").fill("")
+    pg.locator("#batch-note").blur()
+    held[0][0].fulfill(response=held[0][1])
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or not note(), 10, msg="the second saved")
+    expect(pg.locator("#batch-note")).to_have_value("")
+
   def test_c_whether_it_counts(self):
     """Unticked: its runs no repeats, one more to run; its runs' own Don't count says why it cannot be."""
     pg = self.page_at(f"?batch={self.tri}")

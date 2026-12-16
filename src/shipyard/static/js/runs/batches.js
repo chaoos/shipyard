@@ -55,7 +55,11 @@ export async function saveNote(last = false) {
 }
 export function wireBatches() {
   const v = $('#run-view');
-  v.addEventListener('input', ev => { if (ev.target.id === 'batch-note') app.batchNote = {study: app.runSel, id: app.runBatch, was: (batchShown(app.runData) || {}).note || '', text: ev.target.value}; });
+  v.addEventListener('input', ev => {
+    if (ev.target.id !== 'batch-note') return;
+    const n = app.batchNote, b = batchShown(app.runData);  // (typed on while it is saved: was not known, saved whatever it is)
+    app.batchNote = {study: app.runSel, id: app.runBatch, was: n && noteTyped(b) && (n.busy || n.was === null) ? null : (b || {}).note || '', text: ev.target.value};
+  });
   v.addEventListener('focusout', ev => { if (ev.target.id === 'batch-note') saveNote(); });
   window.addEventListener('pagehide', () => { if ($('#batch-note')) saveNote(true); });  // (the page closed or loaded anew)
   v.addEventListener('keydown', ev => {
