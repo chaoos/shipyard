@@ -3,6 +3,7 @@ a cell opened (the URL, #/build/ID, Recent, a click) brought into the box's and 
 marked, and a reveal done once; an error of the configuration every cell of a row has, said once at the row."""
 
 import re
+import time
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
@@ -334,6 +335,90 @@ class WideMatrixTest(PageTest):
           const r = box(l), b = box(w);
           return {under: box(th).left < edge, left: r.left >= edge - 1, inside: r.left >= b.left && r.right <= b.right + 1}; }""")
         self.assertEqual(got, {"under": True, "left": True, "inside": True})
+
+  def test_compact_legend(self):
+    """Compact: above the matrix what the squares say; each with its sign (not its color alone) and its state's name;
+    a closed group: how many; detailed: no legend."""
+    states = {"m02%default": "failed", "m03%default": "stale", "m04%default": "running", "m05%default": "queued", "m06%default": "lost", "multi%b": "skipped"}
+    pg = self.open_with(lambda c: c.update(state=states.get(c["machine"], c["state"])))
+    expect(pg.locator(M01)).to_have_count(1)
+    expect(pg.locator("#mlegend")).to_be_hidden()
+    pg.locator('[data-mcompact="1"]').click()
+    expect(pg.locator("#mlegend")).to_be_visible()
+    self.assertGreaterEqual(pg.locator("#mlegend .sq").count(), 6)
+    for w in ("up to date", "stale", "failed", "running", "queued", "never built / cleaned / configured", "new", "remote ahead", "a group", "not built there"):
+      expect(pg.locator("#mlegend")).to_contain_text(w)
+    sq = lambda m: pg.locator(f'td.cell[data-code="demo"][data-machine="{m}"] .sq')
+    for m, state, sign in (("m01%default", "never built", ""), ("m09%default", "up to date", ""), ("m02%default", "failed", "✗"), ("m03%default", "stale", "↻"),
+                           ("m04%default", "running", "▶"), ("m05%default", "queued", "◷"), ("m06%default", "lost", "✗"), ("multi%b", "skipped", "✗")):
+      with self.subTest(state=state):
+        expect(sq(m)).to_have_attribute("aria-label", state)
+        expect(sq(m)).to_have_text(sign)
+    # (the legend's squares: the colors of the matrix's)
+    color = "e => getComputedStyle(e).backgroundColor"
+    for k, m in (("s-up-to-date", "m09%default"), ("s-failed", "m02%default"), ("s-never-built", "m01%default")):
+      self.assertEqual(pg.locator(f"#mlegend .sq.{k}").first.evaluate(color), sq(m).evaluate(color))
+    pg.locator('#matrix [data-toggle="machine:multi"]').click()
+    expect(pg.locator("#matrix td.sum .sq")).to_have_text("4")
+    pg.locator('[data-mcompact="0"]').click()
+    expect(pg.locator("#mlegend")).to_be_hidden()
+
+  def open_remote(self, remote):
+    def state(r):
+      a = r.fetch()
+      s = a.json()
+      for row in s.get("rows", []):
+        row["remote"] = {"kind": "branch", "remote": "origin", "ref": "main", "local": "main", "checked": time.time(), **remote}
+      r.fulfill(response=a, json=s)
+    return self.open("", setup=lambda p: p.route("**/api/state*", state))
+
+  def test_compact_short_badges(self):
+    """Compact: a remote's badges as sign and number, the words first in their titles, the code's row one line high;
+    codes as columns: none wider than its column; detailed: in words."""
+    pg = self.open_remote({"ahead": 1395, "behind": 3, "changed": 7, "untracked": 2, "builds_changes": "none", "remote_sha": "a" * 40})
+    up = pg.locator("#matrix .rbs .rb.up")
+    expect(up).to_have_text("↑ 1395 not pushed")
+    expect(up).to_have_attribute("title", "commits of main that are not on origin")
+    pg.locator('[data-mcompact="1"]').click()
+    expect(pg.locator("#matrix .rbs .rb")).to_have_text(["↓3", "↑1395", "✎9"])
+    expect(up).to_have_attribute("title", "↑ 1395 not pushed: commits of main that are not on origin")
+    expect(pg.locator("#matrix .rbs .rb.down")).to_have_attribute("title", re.compile("^↓ 3 on origin: "))
+    expect(pg.locator("#matrix .rbs .rb.edit")).to_have_attribute("title", re.compile("^✎ 7 changed, 2 untracked: "))
+    self.assertLess(pg.locator("#matrix tbody tr").first.evaluate("e => e.offsetHeight"), 32)
+    expect(pg.locator("#matrix td.code .name")).to_be_visible()
+    pg.locator('[data-mrows="machine"]').click()
+    expect(pg.locator("#matrix thead .rb.up")).to_have_text("↑1395")
+    pg.set_viewport_size({"width": 340, "height": 800})
+    self.assertTrue(pg.evaluate("[...document.querySelectorAll('#matrix thead th')].every(e => e.scrollWidth <= e.clientWidth + 1)"))
+    pg.locator('[data-mcompact="0"]').click()
+    expect(up).to_have_text("↑ 1395 not pushed")
+
+  def test_compact_badge_signs(self):
+    """The other badges, compact: ↓ moved, ✓ in sync, ! what failed, • nothing to follow; their words in their titles."""
+    for remote, sign, words in (({"moved": True, "remote_sha": "a" * 40}, "↓", "↓ origin moved: "), ({"remote_sha": "a" * 40}, "✓", "in sync: "),
+                                ({"error": "no <login>", "login": True, "need": "gh"}, "!", "gh: log in: no <login>"), ({"absent": True}, "!", "main not on origin: "),
+                                ({"kind": "pinned", "branch": "abc"}, "•", "pinned: "), ({"kind": "detached"}, "•", "detached: ")):
+      with self.subTest(words=words):
+        pg = self.open_remote(remote)
+        pg.locator('[data-mcompact="1"]').click()
+        expect(pg.locator("#matrix .rbs .rb")).to_have_text(sign)
+        expect(pg.locator("#matrix .rbs .rb")).to_have_attribute("title", re.compile("^" + re.escape(words)))
+        pg.unroute_all(behavior="ignoreErrors")  # (a poll's, as the page closes)
+
+  def test_compact_rows_one_line(self):
+    """Machines as rows, compact: each one line high, a long environment's name on one line, cut."""
+    pg = self.open("")
+    pg.locator('[data-mrows="machine"]').click()
+    pg.locator('[data-mcompact="1"]').click()
+    label = pg.locator('#matrix td.leaf a.focus[title*="multi%a100/st25"]')
+    expect(label).to_have_css("white-space", "nowrap")
+    expect(pg.locator("#matrix td.grp .name").first).to_have_css("white-space", "nowrap")
+    hs = pg.evaluate("[...document.querySelectorAll('#matrix tbody tr')].map(e => e.offsetHeight)")
+    self.assertEqual(len(hs), 15)
+    self.assertLess(max(hs), 32)
+    # (a group's caret and its name: beside each other)
+    self.assertTrue(pg.evaluate("""() => { const t = document.querySelector('#matrix td.grp .tw').getBoundingClientRect(), n = document.querySelector('#matrix td.grp:has(.tw) .name').getBoundingClientRect();
+      return n.left >= t.left + 10 && n.top < t.bottom && n.bottom > t.top; }"""))
 
   def test_error_in_detail(self):
     """The cell opened: its error in a banner, with a link to the code."""

@@ -79,26 +79,28 @@ const tipOf = (desc, only, idl = '') => esc(idl + (desc ? mdPlain(desc) + '\n' :
 const tw = g => g.leaves.length > 1 ? `<span class="tw"${foldBtn(!isCollapsed(g), g.kind === 'code' ? cT(g.key) : mT(g.key))} data-k="tw:${esc(g.kind + ':' + g.key)}" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
 // the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail;
-// code: while its remote is being asked (Check remotes), checking… instead of what the last check said
-function remoteBadges(r, full, code) {
+// code: while its remote is being asked (Check remotes), checking… instead of what the last check said; short (compact):
+// each its sign and number, the words first in its title
+function remoteBadges(r, full, code, short = false) {
   if (!r || r.kind === 'none') return '';
   const o = esc(r.remote || 'origin'), at = r.remote_sha ? r.remote_sha.slice(0, 10) : '', out = [];
+  const rb = (kind, sign, words, tip) => out.push(`<span class="rb ${kind}" title="${short ? words + ': ' : ''}${tip}">${short ? sign : words}</span>`);
   if (code && remChecking.has(code) && ['branch', 'tag'].includes(r.kind))
-    out.push(`<span class="rb none pulse" title="asking ${o} for ${esc(r.ref || r.branch || '')}${r.checked ? ` (last checked ${esc(agoTip(r.checked))})` : ''}">checking…</span>`);
-  else if (r.error) out.push(`<span class="rb err" title="${esc(r.error)}">${r.missing ? 'needs ' + esc(r.need) : r.login ? esc(r.need) + ': log in' : 'remote: error'}</span>`);
-  else if (r.kind === 'pinned') out.push(`<span class="rb none" title="built from the commit ${esc(r.branch)}: nothing on a remote to follow">pinned</span>`);
-  else if (r.kind === 'detached') out.push(`<span class="rb none" title="the clone has no branch checked out: nothing on a remote to compare with">detached</span>`);
-  else if (r.absent) out.push(`<span class="rb err" title="${o} has no ${r.kind} ${esc(r.ref)}">${esc(r.ref)} not on ${o}</span>`);
-  else if (r.behind) out.push(`<span class="rb down" title="${o}/${esc(r.ref)} (${at}) has ${r.behind} commit(s) the ${r.local ? 'branch ' + esc(r.local) : 'clone'} has not">↓ ${r.behind} on ${o}</span>`);
-  else if (r.moved) out.push(`<span class="rb down" title="${o}/${esc(r.ref)} is at ${at}, a commit the clone does not have yet: Fetch to see what changed">↓ ${o} moved</span>`);
-  else if (r.remote_sha && !r.ahead) out.push(`<span class="rb ok" title="${o}/${esc(r.ref)} is at ${at}, as here">in sync</span>`);
-  if (r.ahead) out.push(`<span class="rb up" title="commits of ${esc(r.local)} that ${r.no_remote_branch ? `are on no remote (${o} has no branch ${esc(r.ref)})` : `are not on ${o}`}">↑ ${r.ahead} not pushed</span>`);
+    rb('none pulse', '…', 'checking…', `asking ${o} for ${esc(r.ref || r.branch || '')}${r.checked ? ` (last checked ${esc(agoTip(r.checked))})` : ''}`);
+  else if (r.error) rb('err', '!', r.missing ? 'needs ' + esc(r.need) : r.login ? esc(r.need) + ': log in' : 'remote: error', esc(r.error));
+  else if (r.kind === 'pinned') rb('none', '•', 'pinned', `built from the commit ${esc(r.branch)}: nothing on a remote to follow`);
+  else if (r.kind === 'detached') rb('none', '•', 'detached', 'the clone has no branch checked out: nothing on a remote to compare with');
+  else if (r.absent) rb('err', '!', `${esc(r.ref)} not on ${o}`, `${o} has no ${r.kind} ${esc(r.ref)}`);
+  else if (r.behind) rb('down', '↓' + r.behind, `↓ ${r.behind} on ${o}`, `${o}/${esc(r.ref)} (${at}) has ${r.behind} commit(s) the ${r.local ? 'branch ' + esc(r.local) : 'clone'} has not`);
+  else if (r.moved) rb('down', '↓', `↓ ${o} moved`, `${o}/${esc(r.ref)} is at ${at}, a commit the clone does not have yet: Fetch to see what changed`);
+  else if (r.remote_sha && !r.ahead) rb('ok', '✓', 'in sync', `${o}/${esc(r.ref)} is at ${at}, as here`);
+  if (r.ahead) rb('up', '↑' + r.ahead, `↑ ${r.ahead} not pushed`, `commits of ${esc(r.local)} that ${r.no_remote_branch ? `are on no remote (${o} has no branch ${esc(r.ref)})` : `are not on ${o}`}`);
   if (r.changed || r.untracked) {
     const what = [r.changed ? r.changed + ' changed' : '', r.untracked ? r.untracked + ' untracked' : ''].filter(Boolean).join(', ');
     const how = r.builds_changes === 'all' ? 'built: the variant builds the current state of the clone, untracked files too'
       : r.builds_changes === 'tracked' ? 'the changes of tracked files are built (as +changes); untracked files are not'
       : `not built: the variant builds ${r.kind === 'pinned' ? 'the commit' : r.kind === 'tag' ? 'the tag' : 'the branch'} ${esc(r.branch || '')} as committed`;
-    out.push(`<span class="rb edit${r.builds_changes === 'none' ? ' dim' : ''}" title="uncommitted changes in the working tree of the clone: ${how}">✎ ${what}${full && r.builds_changes === 'none' ? ' · not built' : ''}</span>`);
+    rb('edit' + (r.builds_changes === 'none' ? ' dim' : ''), '✎' + ((r.changed || 0) + (r.untracked || 0)), `✎ ${what}${full && r.builds_changes === 'none' ? ' · not built' : ''}`, `uncommitted changes in the working tree of the clone: ${how}`);
   }
   if (!r.checked && ['branch', 'tag'].includes(r.kind) && full) out.push('<span class="meta">remote not checked yet</span>');
   return out.join(' ');
@@ -180,6 +182,13 @@ function sharedNotes(row) {
 }
 const notesTip = ns => esc(ns.map(n => n.tip).join('\n'));
 
+// compact: a square's sign, not its color alone (none: up to date, never built …), and what the squares say
+const SQ_GLYPH = {failed: '✗', lost: '✗', skipped: '✗', stale: '↻', running: '▶', starting: '▶', queued: '◷'};
+const glyph = st => SQ_GLYPH[st] ? `<span aria-hidden="true">${SQ_GLYPH[st]}</span>` : '';
+const legendHtml = () => [...['up to date', 'stale', 'failed', 'running', 'queued'].map(st => [cls(st), glyph(st), st]), [cls('never built'), '', 'never built / cleaned / configured'],
+  ['lnew', '', 'new'], ['lrbh', '', '↓ remote ahead'], [cls('never built'), '<span>3</span>', 'a group: its builds']].map(([k, g, w]) => `<span><span class="sq ${k}">${g}</span> ${w}</span>`).join('')
+  + '<span>— not built there</span>';
+
 const cellName = c => `${cT(c.code)}${c.variant !== 'default' ? ':' + c.variant : ''}@${tT(c.machine)}`;
 // (a cell's link: what the click on the cell does, by keyboard, or in another tab; the one selected is where Tab stops,
 // else the first: renderMatrix)
@@ -189,10 +198,10 @@ function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
   const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
   const state = act ? act.state : c.state, name = esc(cellName(c));
-  const link = html => `<a class="cl" tabindex="${issel ? 0 : -1}" href="${esc(cellHash(c))}" aria-label="${name}: ${esc(state)}">${html}</a>`;
+  const link = (html, label = `${name}: ${esc(state)}`) => `<a class="cl" tabindex="${issel ? 0 : -1}" href="${esc(cellHash(c))}" aria-label="${label}">${html}</a>`;
   if (mv.compact) {
-    const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${agoTip(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${cellNotes(c).map(n => ' · ' + n.text).join('')}`;
-    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}">${link(`<div class="sq ${cls(state)}"></div>`)}</td>`;
+    const tip = esc(`${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${state}${ok ? ` · build ${ok.id}, ${agoTip(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${cellNotes(c).map(n => ' · ' + n.text).join('')}${c.remote_behind ? ' · ↓ the remote has commits this build has not' : ''}${newTip(c)}`);
+    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${tip}">${link(`<div class="sq ${cls(state)}" role="img" aria-label="${esc(state)}">${glyph(state)}</div>`, tip)}</td>`;
   }
   const onBadge = c.state !== 'stale' || !ok;  // (a stale one's badge says what changed: the link is on its build)
   const bid = ok ? `build ${ok.id}` : '', sb = buildBadge(c.state, c.code, c.machine, c.variant, c.reasons);
@@ -220,7 +229,7 @@ function groupCellHtml(cs, expand, na) {
   const tip = cs.map(c => `${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} (${cT(c.code)}): ${c.state}`).join('\n');
   const specs = esc(JSON.stringify(stale.map(c => ({code: c.code, machine: c.machine, variant: c.variant}))));
   const nw = cs.some(isNew) ? ' new' : '';
-  if (mv.compact) return `<td class="cell sqc sum${nw}"${ROW_TAB} aria-label="${esc(tip)}; expand" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : ''}</div></td>`;
+  if (mv.compact) return `<td class="cell sqc sum${nw}"${ROW_TAB} aria-label="${esc(tip)}; expand" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip)}"><div class="sq ${cls(worst.state)}">${cs.length > 1 ? `<span>${cs.length}</span>` : glyph(worst.state)}</div></td>`;
   return `<td class="cell sum${nw}"${ROW_TAB} aria-label="${esc(tip)}; expand" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip + '\n(click: expand)')}">
     <div class="row"><span class="dots">${cs.map(c => `<span class="${cls(c.state)}">●</span>`).join('')}</span>
       <span class="badge ${cls(worst.state)}">${n === cs.length && cs.length > 1 ? 'all ' : n + ' '}${esc(worst.state)}</span>
@@ -255,6 +264,8 @@ export function renderMatrix({poll = false} = {}) {
   paint($('#mopts'), tabsHtml([['code', 'codes × machines', 'rows: codes and their variants; columns: machines and their environments'],
       ['machine', 'machines × codes', 'rows: machines and their environments; columns: codes and their variants']], mv.rows === 'machine' ? 'machine' : 'code', 'mrows', {cls: 'seg', label: 'Rows and columns'})
     + tabsHtml([['0', 'detailed'], ['1', 'compact', 'a square per build, the details in its tooltip']], mv.compact ? '1' : '0', 'mcompact', {cls: 'seg', label: 'Cells'}));
+  $('#mlegend').hidden = !mv.compact;
+  paint($('#mlegend'), mv.compact ? legendHtml() : '');
   const [R, C] = mv.rows === 'machine' ? [machs, codes] : [codes, machs];
   const get = (r, c) => { const [cl, ml] = mv.rows === 'machine' ? [c, r] : [r, c]; return cl.row.cells[ml.m.name] || null; };
   // what is shown: the leaves with a cell that passes (everything without a filter)
@@ -288,12 +299,12 @@ export function renderMatrix({poll = false} = {}) {
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
     ? `<a${asBtn()} class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this computer')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
-    : `<a${asBtn()} class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}${sub(g) ? '' : rowErr(g, g.leaves[0])}`;
+    : `<a${asBtn()} class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code, mv.compact)}</div>` : ''}${sub(g) ? '' : rowErr(g, g.leaves[0])}`;
   const lName = (g, l) => g.kind === 'machine' ? partsHtml(l.env, ico('env') + '%')
     : partsHtml(l.variant, ico('variant') + (l.variant === 'default' ? '' : ':'));
   const lHead = (g, l) => g.kind === 'machine'
     ? `<a${asBtn()} class="focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>${facts(l.key, l.m)}`
-    : `<a${asBtn()} class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code)}</div>${rowErr(g, l)}`;
+    : `<a${asBtn()} class="focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a><div class="rbs">${remoteBadges(l.row.remote, false, l.row.code, mv.compact)}</div>${rowErr(g, l)}`;
   // two header columns if a row group has variants or environments (the group spans them, like the columns)
   const twoCols = rows.some(g => sub(g) && !folded(g));
   const colgroup = `<colgroup>${twoCols ? '<col class="cg"><col class="cl">' : '<col>'}${flatCols.map(c => isNa(c.leaves) ? '<col class="nacol">' : '<col>').join('')}</colgroup>`;
@@ -305,6 +316,7 @@ export function renderMatrix({poll = false} = {}) {
   h += '</thead><tbody>';  // (the header rows stay on top, the code and variant columns on the left, as the matrix scrolls)
   // the rows: the group (machine or code) in the first column, spanning the rows of its environments or
   // variants, each of them alike in the second; a group without them, or folded: one row over both columns
+  const line = h => mv.compact ? `<div class="cline">${h}</div>` : h;  // (compact: a row one line high)
   const gCell = (g, span, both) => {
     const n = folded(g) ? `<div class="meta">${g.vis.length} ${g.kind === 'machine' ? 'environments' : 'variants'}</div>` : '';
     let body;
@@ -316,20 +328,20 @@ export function renderMatrix({poll = false} = {}) {
       body = `<a${asBtn()} class="name focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
         <div class="meta">${esc(g.m.host || 'this computer')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
-    return `<td class="code grp${selIn(g) ? ' selrow' : ''}" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
+    return `<td class="code grp${selIn(g) ? ' selrow' : ''}" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${line(tw(g) + body)}</td>`;
   };
   // what a variant or environment shows: the clone (commit, remote) or the environment's facts
   function leafInfo(g, l) {
     if (g.kind === 'code') {
       const r = l.row, any = Object.values(r.cells)[0], loc = any ? any.local : null;
-      return (loc ? (loc.error ? `<div class="cellerr">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '')
-        + `<div class="rbs">${remoteBadges(r.remote, false, r.code)}</div>${rowErr(g, l)}`;
+      return (loc ? (loc.error ? `<div class="cellerr" title="${esc(loc.error)}">${esc(loc.error)}</div>` : `<div class="meta mono">${shaText(loc)}</div>`) : '')
+        + `<div class="rbs">${remoteBadges(r.remote, false, r.code, mv.compact)}</div>${rowErr(g, l)}`;
     }
     return `<div>${facts(l.key, l.m)}</div>`;
   }
-  const lCell = (g, l) => `<td class="code leaf${selLeaf(l) ? ' selrow' : ''}" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${g.kind === 'code'
+  const lCell = (g, l) => `<td class="code leaf${selLeaf(l) ? ' selrow' : ''}" data-sort="${esc(g.kind === 'code' ? l.variant : l.env)}">${line((g.kind === 'code'
     ? `<a${asBtn()} class="variant focus" data-focus="${esc(specWord('codes', g.key))}:${esc(l.variant)}" title="${tipOf(l.row.variant_description, cT(g.key) + ':' + l.variant)}">${lName(g, l)}</a>`
-    : `<a${asBtn()} class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>`}${leafInfo(g, l)}</td>`;
+    : `<a${asBtn()} class="variant focus" data-focus="@${esc(specT(l.key))}" title="${tipOf(l.m.env_description, tT(l.key))}">${lName(g, l)}</a>`) + leafInfo(g, l))}</td>`;
   for (const g of rows) {
     const split = sub(g) && !folded(g), leaves = folded(g) ? [null] : g.vis;
     for (const [i, l] of leaves.entries()) {
@@ -349,9 +361,9 @@ export function renderMatrix({poll = false} = {}) {
   const t = $('#matrix');
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
-  const stick = mv.compact ? (twoCols ? 250 : 200) : twoCols ? 340 : 260, narrow = flatCols.filter(c => isNa(c.leaves)).length;  // (stick: the columns that stay on the left)
+  const stick = mv.compact ? (twoCols ? 250 : 200) : twoCols ? 340 : 260, narrow = flatCols.filter(c => isNa(c.leaves)).length;  // (stick: the columns that stay on the left; compact, the codes' columns: as wide as a remote's badge)
   t.style.setProperty('--stickw', stick + 'px');
-  t.style.minWidth = `${stick + (mv.compact ? 30 * flatCols.length : 190 * (flatCols.length - narrow) + 64 * narrow)}px`;
+  t.style.minWidth = `${stick + (mv.compact ? (mv.rows === 'machine' ? 50 : 30) * flatCols.length : 190 * (flatCols.length - narrow) + 64 * narrow)}px`;
   fitMatrix();
   app.staleShown = all.filter(c => c.state === 'stale' && !noUpdate(c) && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
   const n = app.staleShown.length;

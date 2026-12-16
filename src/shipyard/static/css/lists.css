@@ -137,13 +137,22 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 #matrix.compact th .host, #matrix.compact th .fact { display: none; }
 #matrix.compact th.envh { font-size: 11px; }
 #matrix.compact td.sqc { vertical-align: middle; }
-#matrix .sq { height: 18px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 600; }
-#matrix .sq.s-up-to-date { background: var(--ok); opacity: .55; } #matrix .sq.s-stale { background: var(--warn); opacity: .75; }
-#matrix .sq.s-running, #matrix .sq.s-starting { background: var(--run); } #matrix .sq.s-queued { background: var(--info); opacity: .7; }
-#matrix .sq.s-failed, #matrix .sq.s-lost, #matrix .sq.s-skipped { background: var(--err); }
-#matrix .sq span { color: var(--bg); }
-#matrix .sq.s-never-built, #matrix .sq.s-cleaned, #matrix .sq.s-configured, #matrix .sq.s-checking, #matrix .sq.s-cancelled { background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }
-#matrix .sq.s-never-built span, #matrix .sq.s-cleaned span, #matrix .sq.s-configured span { color: var(--muted); }
+:is(#matrix, .mlegend) .sq { height: 18px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 600; }
+:is(#matrix, .mlegend) .sq.s-up-to-date { background: var(--ok); opacity: .55; } :is(#matrix, .mlegend) .sq.s-stale { background: var(--warn); opacity: .75; }
+:is(#matrix, .mlegend) .sq.s-running, :is(#matrix, .mlegend) .sq.s-starting { background: var(--run); } :is(#matrix, .mlegend) .sq.s-queued { background: var(--info); opacity: .7; }
+:is(#matrix, .mlegend) .sq.s-failed, :is(#matrix, .mlegend) .sq.s-lost, :is(#matrix, .mlegend) .sq.s-skipped { background: var(--err); }
+:is(#matrix, .mlegend) .sq span { color: var(--bg); }
+:is(#matrix, .mlegend) .sq.s-never-built, :is(#matrix, .mlegend) .sq.s-cleaned, :is(#matrix, .mlegend) .sq.s-configured, :is(#matrix, .mlegend) .sq.s-checking, :is(#matrix, .mlegend) .sq.s-cancelled { background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }
+:is(#matrix, .mlegend) .sq.s-never-built span, :is(#matrix, .mlegend) .sq.s-cleaned span, :is(#matrix, .mlegend) .sq.s-configured span { color: var(--muted); }
+/* compact: what the squares say, above them; a row one line high: its name cut (whole in its title), then the remote's short badges */
+.mlegend { display: flex; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 6px; } .mlegend[hidden] { display: none; }
+.mlegend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.mlegend .sq { width: 18px; display: inline-flex; }
+.mlegend .sq.lnew { box-shadow: inset 0 0 0 3px var(--new); } .mlegend .sq.lrbh { box-shadow: inset 0 0 0 2px var(--info); }
+#matrix .cline { display: flex; align-items: center; gap: 4px; }
+#matrix .cline > * { flex: none; } #matrix .cline > :is(a.focus, .cellerr) { flex: 0 1 auto; min-width: 3ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#matrix .cline .tw { margin-right: -4px; } #matrix .cline .rbs { margin-top: 0; flex-wrap: nowrap; }
+#matrix.compact .rbs { gap: 2px; } #matrix.compact .rb { padding: 0 3px; }
 .mbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 .mbar input { width: 280px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .mbar .chips { display: inline-flex; gap: 5px; flex-wrap: wrap; }
@@ -161,7 +170,7 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 .mbar .seg button.on { background: var(--code); color: var(--fg); font-weight: 600; }
 /* nothing to build yet (builds/matrix.js renderFirst): its two steps in place of the filter, the chips and the table;
    Recent too while there are no builds */
-#v-builds.unconfigured :is(.mbar, .mwrap), #v-builds.nobuilds :is(#recent-h, #recent-wrap) { display: none; }
+#v-builds.unconfigured :is(.mbar, .mlegend, .mwrap), #v-builds.nobuilds :is(#recent-h, #recent-wrap) { display: none; }
 #mfirst .banner { white-space: normal; }
 #mfirst p { margin: 0; }
 .firststeps { margin: 6px 0; padding-left: 1.4em; } .firststeps li + li { margin-top: 3px; }
