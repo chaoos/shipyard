@@ -305,7 +305,7 @@ details.inh { font-size: 12px; }
 #databar .mval > summary { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #databar .mval-list { width: max-content; max-height: 46vh; overflow: auto; max-width: min(620px, calc(100vw - 48px)); }
 #databar .mval-list label { display: block; max-width: none; white-space: normal; }
-@media (max-width: 600px) { #databar .mval-list { position: static; width: auto; max-width: 100%; } #databar .ddrop, #databar .mval { display: block; } }
+@media (max-width: 600px) { #databar .mval-list { position: static; width: auto; max-width: 100%; } #databar .ddrop { flex-wrap: wrap; align-items: flex-start; } }
 /* Delete…: the runs by Try or Run */
 dialog.ask .dkinds { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin: 4px 0 8px; }
 dialog.ask .drun label { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; cursor: pointer; }
