@@ -1,30 +1,37 @@
 // Where a problem is in the study's form, from its text (the server's messages, with or without 'STUDY: ' before them):
-// the job script (a line of it; of several the one named: job), a machine's sbatch options or env lines, an output
+// the job script (a line of it; of several the one named: job, of), a machine's sbatch options or env lines, an output
 // file, a computed value, an input file, a value's use, a patch, a value's name or values, the scaling, the repeats, and
 // the field with an unknown {placeholder} (where the text names no field, or within the one it names). {css | row, name (names: the first of
 // them there), key, field; line; ph (the placeholder's name), bare (it is a name in an expression), tab (only the tab),
-// job ({n: its number} or {on: [its machines]}: that one's field, css is of the study's own),
+// job ({n: its number} or {on: [its machines]}: that one's field, css is of the study's own), of ({code} or {group: its
+// number, builds}: the one of that code or run group, where each has its own; the tasks per run are the study's),
 // or (where else, if not there; over: only if the scaling is over that name), soft (only if that row is there: no
 // link to it), label}; null: none. Pure (no DOM): form/fields.js's errField finds the field
+import {JOB_FOR, JOB_OF} from '../lib/names.js';
 const NAME = '[A-Za-z_]\\w*';
 // Of several job scripts the one a problem names first: 'job script 2', 'the job script for daint, eiger, line 3' (its
 // machines; 'no machine': the study's own with none left)
-const MACHINES = ' for (no machine|[^\\s,]+(?:, (?!line \\d)[^\\s,]+)*)';
 function jobOf(s) {
-  const m = s.match(new RegExp(`\\bjob script (\\d+)\\b|\\b(?:job script|tasks per run\\*?)${MACHINES}`));
+  const m = s.match(new RegExp(`\\bjob script (\\d+)\\b|\\b(?:job script|tasks per run\\*?)${JOB_FOR}`));
   if (!m) return null;
   return m[1] ? {n: +m[1]} : {on: m[2].startsWith('no machine') ? [] : m[2].replace(/[:;.)]+$/, '').split(', ')};
 }
+// Whose the first job script named is, of one per code and run group
+function scriptOf(s) {
+  const m = s.match(new RegExp(`\\bjob script(?:${JOB_FOR})?(?:${JOB_OF})?`));
+  return m && m[2] ? {group: +m[2].slice(10), builds: m[3].split(' + ')} : m && m[4] ? {code: m[4]} : null;
+}
 export function errSpot(msg) {
-  const s = String(msg || ''), ph = (s.match(/unknown placeholder \{([^}\[\s]+)/) || [])[1] || null, job = jobOf(s);
+  const s = String(msg || ''), ph = (s.match(/unknown placeholder \{([^}\[\s]+)/) || [])[1] || null, job = jobOf(s), unit = scriptOf(s);
   const of = !job ? '' : job.n ? ` ${job.n}` : ` for ${job.on.join(', ') || 'no machine'}`;
   let m, at = null;
   if (/\*tasks per run\*|(?:^|: )tasks per run(?: for .+?)? (?:=|uses) |\bjob script \d+: tasks = /.test(s)) at = {css: '[data-s="tasks"]', label: 'tasks per run' + (job && job.n ? ` of job script${of}` : of)};
   else if (/\{shared_dir\}: the repeats of a point share it/.test(s)) at = {css: '[data-s="warmup"]', label: 'warm-up repeats'};
   else if (/\{shared_dir\}: \[shared\] scope/.test(s)) at = {css: '[data-s="shared.scope"]', label: 'shared directory'};
   else if ((m = s.match(/(?:^|: )([^\s:]+) is taken from (\S+), which/))) at = {pp: m[1], ppfile: m[2], label: `value ${m[1]} (Post-process)`};
-  else if ((m = s.match(new RegExp(`job script(?:${MACHINES})?(?:, line (\\d+))?`)))) at = {css: '[data-s="script"]', line: m[2] ? +m[2] : null, label: 'job script' + of + (m[2] ? `, line ${m[2]}` : '')};
-  else if ((m = s.match(/\bon\.(\S+?) (env|sbatch)\b/))) at = {css: `[data-srow="on"][data-key="${m[1].replace(/["\\]/g, '\\$&')}"] [data-r="${m[2]}"]`, label: `${m[2] === 'env' ? 'env lines' : 'sbatch options'} on ${m[1]}`};
+  else if ((m = s.match(new RegExp(`job script(?:${JOB_FOR})?(?:${JOB_OF})?(?:, line (\\d+))?`)))) {
+    at = {css: '[data-s="script"]', line: m[5] ? +m[5] : null, label: 'job script' + of + (!unit ? '' : ` of ${unit.code || `run group ${unit.group}`}`) + (m[5] ? `, line ${m[5]}` : '')};
+  } else if ((m = s.match(/\bon\.(\S+?) (env|sbatch)\b/))) at = {css: `[data-srow="on"][data-key="${m[1].replace(/["\\]/g, '\\$&')}"] [data-r="${m[2]}"]`, label: `${m[2] === 'env' ? 'env lines' : 'sbatch options'} on ${m[1]}`};
   else if ((m = s.match(/output file ([^\s:]+)/))) at = {row: 'outputs', name: m[1], field: 'path', label: `output file ${m[1]}`};
   else if ((m = s.match(/computed value ([^\s:=]+)/))) at = {row: 'computed', name: m[1], field: 'expr', bare: true, label: `computed value ${m[1]}`};
   else if ((m = s.match(/(?:^|: )file ([^\s:]+)/))) at = {row: 'files', name: m[1], field: 'text', label: `input file ${m[1]}`};
@@ -43,5 +50,6 @@ export function errSpot(msg) {
   }
   if (!at && !ph) return null;
   if (job && at && /^\[data-s="(tasks|script)"\]$/.test(at.css)) Object.assign(at, {job, tab: 'script'});
+  if (unit && at && /^\[data-s="(tasks|script)"\]$/.test(at.css)) at.of = unit;
   return {...(at || {label: `the field with {${ph}}`}), ph};
 }

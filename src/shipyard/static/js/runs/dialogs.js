@@ -1,6 +1,6 @@
 // The dialogs of a study's runs: Try, Run, the builds' commits
 import {app} from '../app.js';
-import {buildT, buildsT, mT, shownVal, tT} from '../lib/names.js';
+import {buildT, buildsT, mT, msgT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {api, esc, fmtH, valText} from '../lib/util.js';
 import {machinesSaid} from './batches.js';
@@ -27,7 +27,7 @@ export function askTry(d) {
       <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(n)}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
         `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" checked><span class="mono">${esc(valText(shownVal(n, v)))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
       <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
-      <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(p.problem || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span><span class="mono">${esc(valsText(p))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(p.slug)))}</span>` : ''}<span class="mono" data-tnp></span></span><span class="meta">${esc(p.problem || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
+      <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(msgT(p.problem) || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span><span class="mono">${esc(valsText(p))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(p.slug)))}</span>` : ''}<span class="mono" data-tnp></span></span><span class="meta">${esc(msgT(p.problem) || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
       <b>Machines</b>
       <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(tT(t))}</span></label>`).join('')}</div>
       <p><b data-tsum></b> <span class="meta" data-thours></span></p>
@@ -158,7 +158,7 @@ export function askRun(d, how, toBuild) {
         const go = P.has(x.slug) && T.has(x.target) && c.n >= 0 && c.w >= 0 ? runsOf(x, c) : 0, h = low(x);
         n += go; nh += go * ((d.per_run || {})[x.target + ' ' + x.slug] || 0);
         const each = Object.entries(x.have).filter(([s]) => s).map(([s, v]) => `${s}: ${v}`).join('\n');
-        cell.innerHTML = x.problem ? `<span class="bad" title="${esc(x.problem)}">problem</span>` : `<span class="${h >= R ? 'ok' : ''}" title="${esc(`${h} of ${R} runs that count${each ? '\n' + each : ''}`)}">${h}/${R}</span>${go ? ` <b>+${go}</b>` : ''}`;
+        cell.innerHTML = x.problem ? `<span class="bad" title="${esc(msgT(x.problem))}">problem</span>` : `<span class="${h >= R ? 'ok' : ''}" title="${esc(`${h} of ${R} runs that count${each ? '\n' + each : ''}`)}">${h}/${R}</span>${go ? ` <b>+${go}</b>` : ''}`;
       }
       const why = c.how === 'more' && c.n < 1 ? 'how many more?' : c.w < 0 ? 'the warm-up runs: a whole number' : !c.points.length ? 'choose the points' : !c.on.length ? 'choose the machines' : !n ? (c.how === 'fill' ? 'each has its runs: nothing to run (more of each?)' : 'nothing to run') : '';
       dl.querySelector('[data-rsum]').textContent = why || `${n} run${n > 1 ? 's' : ''}`;

@@ -10,7 +10,7 @@ import {runPrevBusy, schedulePreview, showFormTab} from '../form/preview.js';
 import {formDirty, updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, versionRef} from '../history.js';
 import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
-import {buildT, cT, instT, mT, nameHtml, shownVal, tT} from '../lib/names.js';
+import {buildT, cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
@@ -129,7 +129,7 @@ function runItemHtml(st) {
   const tip = [st.title || st.name, st.title && st.title !== st.name ? st.name : '', ...st.error ? [] : [`codes: ${codes.join(', ')}`, `machines: ${targets.join(', ')}`],
     newText, st.dir || st.path || ''].filter(Boolean).join('\n');
   return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" href="${esc(formatRoute({view: 'runs', study: st.name}))}" title="${esc(tip)}"><span class="ttl">${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}</span>
-    <span class="meta">${st.error ? `<span class="cellerr">${esc(st.error)}</span>` : ran || st.done ? `${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, {small: true})}`
+    <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? `${st.done ? `${DONE_CHIP} ` : ''}${countChips(st.counts, {small: true})}`
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
 const sheadWatch = headWatcher();  // (the study's sticky head, as drawn)
@@ -355,7 +355,7 @@ function runLogHtml(d) {
   return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)} · ${repSay(r)}</b>${warmBadge(r)}${runBadge(x.state)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}${fetching(x) ? ` <span class="badge ${cls('running')} pulse" title="its missing files are being copied from the machine (its values are taken then)">fetching</span>` : ''}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${b ? ` · ${batchLink(d, b)}` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now, name: (d.versions.names || {})[d.versions.ids[x.settings]]}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run (scancel; the shell launcher: skips it)' : 'It is not under way'}">Cancel</button>
-        <button class="small" data-run="again1" ${busy || r.problem ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : r.problem ? `It cannot run: ${esc(r.problem)}` : 'One new run of its point (of its points the study has), with the study as it is now; this one stays as it ran'}">${b && b.kind === 'try' ? 'Try' : 'Run'} again</button>`}
+        <button class="small" data-run="again1" ${busy || r.problem ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : r.problem ? `It cannot run: ${esc(msgT(r.problem))}` : 'One new run of its point (of its points the study has), with the study as it is now; this one stays as it ran'}">${b && b.kind === 'try' ? 'Try' : 'Run'} again</button>`}
         ${fetchBtn1(x)}${acceptBtn1(r)}${countBtn(r)}
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its files copied back, its row in the results and its state go, and its directory on the machine if ticked (asks first); the other runs of its point stay'}">Delete…</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
@@ -366,7 +366,7 @@ function runLogHtml(d) {
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
     ${x.run_dir ? `<div class="meta mono">${esc(x.run_dir)}${r.instance ? ' · ' + esc(instT(r.instance)) : ''}</div>` : ''}
     ${never ? '' : runSourceHtml(r, L.source, L)}
-    ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(x.error)).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
+    ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(msgT(x.error))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
     ${!never && RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
     ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : L.error ? `<div class="banner err">${esc(L.error)}</div>` : app.runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
 }

@@ -10,7 +10,7 @@ import {resetKnown} from '../form/phcheck.js';
 import {schedulePreview} from '../form/preview.js';
 import {formChanges, formDirty, normForm, readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
-import {buildT, setTitles, tT} from '../lib/names.js';
+import {buildT, msgT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {belowHead} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
@@ -236,13 +236,13 @@ async function carryOver(to) {
   const e = (r.errors || [])[0], ask = q => confirm(q) ? 'discard' : 'stay';
   if (toToml) {
     const toml = (app.runFormInfo.path || 'study.toml').split('/').pop(), other = [...new Set((r.files || []).map(x => x.file).filter(f => f !== toml))];
-    if (e) return ask(`The form does not give a study.toml (${e.msg}): the TOML is the file as saved. Discard the changes?`);
+    if (e) return ask(`The form does not give a study.toml (${msgT(e.msg)}): the TOML is the file as saved. Discard the changes?`);
     if (other.length) return ask(`The form also changes ${other.join(', ')}, which the TOML does not hold: Save the form first. Discard the changes?`);
     const had = Object.entries(hadOf(body.form)).map(([n, v]) => `${n} = ${v}`);
     if (had.length) toast(`What the runs there are had (${had.join(', ')}) is not in the TOML: give it to them once saved (Runs: Give them a value…)`, 8000);
     T.on = true; T.text = r.toml; T.fromForm = true;  // (orig: still the file)
   } else {
-    if (e) return ask(`The TOML does not read (${e.msg}). Discard the changes?`);
+    if (e) return ask(`The TOML does not read (${msgT(e.msg)}). Discard the changes?`);
     if (!formChanges(r.form).length) return ask('The TOML\'s changes are not values (comments, layout): the form does not hold them. Discard them?');
     T.on = false; app.runForm = r.form; app.runPrev = null;  // (runFormOrig: still the study as saved)
   }

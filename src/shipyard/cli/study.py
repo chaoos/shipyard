@@ -15,7 +15,7 @@ from ..names import base_of
 from ..params import value_text
 from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
-from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
+from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ def cmd_study_list(y: Yard, args):
     print("No studies: register them in the configuration, studies = [\"~/studies/*/study.toml\"]")
   for s in rows:
     if s["error"]:
-      print(paint(f"{s['name']}: {s['error']}", "failed"))
+      print(paint(f"{s['name']}: {said(titles, s['error'])}", "failed"))
       continue
     counts = counts_text(s["counts"]) if set(s["counts"]) - {"new", "problem"} else "not submitted"  # (only new ones, or problems)
     print(f"{s['name']:<20} " + (f"{s['title']}: " if s["title"] != s["name"] else "") + f"{label(titles, 'codes', s['code'])} on "
@@ -66,7 +66,7 @@ def cmd_study_plan(y: Yard, args):
                                                    or "(no time limits)"))
   print_runs(p["runs"], args, titles=titles)
   for x in p["problems"]:
-    print(paint(f"problem: {x}", "failed"))
+    print(paint(f"problem: {said(titles, x)}", "failed"))
   return 1 if p["problems"] and not p["runs"] else 0
 
 
@@ -111,7 +111,7 @@ def cmd_study_verify(y: Yard, args):
     state = "disconnected" if off else u["state"]
     inst = " + ".join(build(f"{c}:{i}") for c, i in split_multi(u["instance"]) or [(u["code"], u["instance"])])  # (a run group: each build)
     print(f"{paint(state, {'verified': 'done', 'failed': 'failed', 'disconnected': 'failed'}.get(state, 'stale')):<24} {label(titles, 'targets', u['target'])}  {inst}"
-          + (f"  ({u['problem']})" if u["problem"] else "") + (f"  (the last check: {u['state']})" if off and u["at"] else ""))
+          + (f"  ({said(titles, u['problem'])})" if u["problem"] else "") + (f"  (the last check: {u['state']})" if off and u["at"] else ""))
     if off:  # (nothing checked there: why, how to connect it)
       print(paint(f"    {u.get('error') or off.get('error') or 'not connected'}", "failed"))
       print(f"    connect it: shipyard connect {spec_word(titles, 'machines', base_of(u['target']))}")
@@ -141,7 +141,7 @@ def cmd_study_verify(y: Yard, args):
         print(paint(f"             not set: {', '.join(e['missing'])} (requires_env)", "failed"))
     for p in res.get("programs") or []:
       mark = "ok" if p.get("ok") else "?" if p.get("ok") is None else "FAILED"
-      print(f"    {mark:<7}{p.get('path') or p['word']}" + (f"  {p['why']}" if p.get("why") else "")
+      print(f"    {mark:<7}{p.get('path') or p['word']}" + (f"  {said(titles, p['why'])}" if p.get("why") else "")
             + (" (static)" if p.get("static") else ""))
       for lib in p.get("missing") or []:
         print(paint(f"             not found: {lib}", "failed"))
@@ -155,10 +155,11 @@ def cmd_study_verify(y: Yard, args):
 
 
 def wait_submitted(y: Yard, args, r):
+  titles = y.config().titles()
   print(f"{r['runs']} runs to submit" + (f", {r['skipped']} with problems left out" if r["skipped"] else "")
         + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
   for x in r["problems"]:
-    print(paint(f"problem: {x}", "failed"))
+    print(paint(f"problem: {said(titles, x)}", "failed"))
   if not r["runs"]:
     return 0
   if args.detach:
@@ -203,9 +204,9 @@ class NoTrial(argparse.Action):
 
 def cmd_study_build(y: Yard, args):
   """Build what the study's runs need, without submitting them (then: study submit)."""
-  r = y.build_runs(args.study, repin=args.repin, only=args.point or None, on=ons(y, args.on))
+  r, titles = y.build_runs(args.study, repin=args.repin, only=args.point or None, on=ons(y, args.on)), y.config().titles()
   for x in r["problems"]:
-    print(paint(f"problem: {x}", "failed"))
+    print(paint(f"problem: {said(titles, x)}", "failed"))
   print(f"{r['total']} builds needed, {len(r['builds'])} to build" + ("" if r["builds"] else ": all up to date or under way"))
   return run_jobs(y, args, r["builds"]) if r["builds"] else 0
 

@@ -315,7 +315,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       k = form_key.index(tab) if tab in form_key else None
       what = f"run group {k + 1} ({' + '.join(together[k])})" if k is not None else tab
       if not text.strip():
-        raise FieldError(f"the job script of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)",
+        raise FieldError(f"the job script{own_machines(f)} of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)",
                          ["scripts", tab], "script")
       if k is None:
         file = data["script"][tab] = old_sc.get(tab) or f"job.{tab}.sbatch"

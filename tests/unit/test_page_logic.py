@@ -21,7 +21,7 @@ class NamesTest(unittest.TestCase):
 
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
-                     ["buildT", "buildsT", "cT", "inOrder", "instT", "mT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
+                     ["JOB_FOR", "JOB_OF", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
                       "titleOf"])
 
   def test_title_of(self):
@@ -74,6 +74,34 @@ class NamesTest(unittest.TestCase):
       ['7 stale', '7 rebuilt', '7 not built', 'code changed', 'renamed: built as 7:default', 'demo stale'].map(m.reasonText))""")
     self.assertEqual(got, ["Kokkos stale", "Kokkos rebuilt", "Kokkos not built", "code changed", "renamed: built as 7:default",
                            "demo stale"])
+
+  MSGS = [  # (a server's message of a study's job script; by title on the page; on the command line)
+    ("the job script for 3, 4%gnu:12, line 2: {3}: x", "the job script for Daint GPU, Alps%gnu:12, line 2: {3}: x", "the job script for Daint GPU [3], Alps%gnu:12 [4%gnu:12], line 2: {3}: x"),
+    ("job script for 3: what each run runs", "job script for Daint GPU: what each run runs", "job script for Daint GPU [3]: what each run runs"),
+    ("s: the job script of 7, line 3: x of 7", "s: the job script of Kokkos, line 3: x of 7", "s: the job script of Kokkos [7], line 3: x of 7"),
+    ("the job script for 3 of run group 2 (7:a + demo:b), line 3: x", "the job script for Daint GPU of run group 2 (Kokkos:a + demo:b), line 3: x",
+     "the job script for Daint GPU [3] of run group 2 (Kokkos:a [7:a] + demo:b), line 3: x"),
+    ("the job script for no machine of 7 loads", "the job script for no machine of Kokkos loads", "the job script for no machine of Kokkos [7] loads"),
+    ("4 n=1: the launch command on 3 (srun 3) needs the number of tasks: set *tasks per run* for 3, or #SBATCH --ntasks in the job script of 7",
+     "Alps n=1: the launch command on Daint GPU (srun 3) needs the number of tasks: set *tasks per run* for Daint GPU, or #SBATCH --ntasks in the job script of Kokkos",
+     "Alps [4] n=1: the launch command on Daint GPU [3] (srun 3) needs the number of tasks: set *tasks per run* for Daint GPU [3], or #SBATCH --ntasks in the job script of Kokkos [7]"),
+    ("SLURM_PROCID: not on 3, 4 (no Slurm), so", "SLURM_PROCID: not on Daint GPU, Alps (no Slurm), so", "SLURM_PROCID: not on Daint GPU [3], Alps [4] (no Slurm), so"),
+    ("and runs have several tasks (3: 4, 4%x: 8): the", "and runs have several tasks (Daint GPU: 4, Alps%x: 8): the", "and runs have several tasks (Daint GPU [3]: 4, Alps%x [4%x]: 8): the"),
+    ("output file a: 2 runs on 3 write the same file", "output file a: 2 runs on Daint GPU write the same file", "output file a: 2 runs on Daint GPU [3] write the same file"),
+    ("the job script, line 3: x 7 on 3 for 4", None, None), ("the job script loads no environment", None, None), ("n: 7 values", None, None),
+  ]
+
+  def test_messages_by_title(self):
+    """The machines, and the code or run group, a problem of a job script names: by title; the rest as it is."""
+    from shipyard.cli.text import said
+    titles = {"machines": {"3": "Daint GPU", "4": "Alps"}, "codes": {"7": "Kokkos", "demo": "demo"}}
+    got = run_js("lib/names.js", f"(m.setTitles({json.dumps(titles)}), {json.dumps([x[0] for x in self.MSGS])}.map(m.msgT))")
+    for (msg, page, line), g in zip(self.MSGS, got):
+      with self.subTest(msg):
+        self.assertEqual(g, page or msg)
+        self.assertEqual(said(titles, msg), line or msg)
+        self.assertEqual(said({}, msg), msg)
+    self.assertEqual(run_js("lib/names.js", "[m.msgT(undefined), m.msgT(null)]"), ["", ""])
 
 
 class FilterTest(unittest.TestCase):
@@ -629,7 +657,22 @@ class ErrSpotTest(unittest.TestCase):
     self.assertEqual(job("*tasks per run* for daint ({n} / 2): x", "the job script for daint, line 2: {ntasks}: nothing else gives the number of tasks: set *tasks per run*, or …",
                          "sweep: job script 2: tasks = abc(: x"),
                      [[{"on": ["daint"]}, None, "tasks", "tasks per run for daint"]] * 2 + [[{"n": 2}, None, "tasks", "tasks per run of job script 2"]])
+    self.assertEqual(job("set *tasks per run* for daint, or #SBATCH --ntasks in the job script")[0][0], {"on": ["daint"]})
     self.assertEqual(job("the job script, line 3: x", "*tasks per run* (abc): x"), [[None, 3, "script", "job script, line 3"], [None, None, "tasks", "tasks per run"]])
+
+  def test_err_spot_of_a_codes_job_script(self):
+    """Whose (of: the code, or the run group by its number and builds), also of the machines of one of several."""
+    def of(*msgs):
+      return [[x.get("job"), x.get("of"), x.get("line"), x["label"]] for x in run_js("form/spots.js", f"{list(msgs)!r}.map(m.errSpot)")]
+    self.assertEqual(of("n=1: the job script of mini-app, line 3: x", "the job script for daint, eiger of 7, line 2: x", "the #SBATCH lines of the job script of mini use {n}",
+                        "the job script of run group 2 (a:x + b:y/z), line 4: x", "job script of mini: unknown placeholder {x}",
+                        "the launch command on daint needs the number of tasks: set *tasks per run*, or … in the job script of mini", "the job script loads no environment of mini"),
+                     [[None, {"code": "mini-app"}, 3, "job script of mini-app, line 3"],
+                      [{"on": ["daint", "eiger"]}, {"code": "7"}, 2, "job script for daint, eiger of 7, line 2"],
+                      [None, {"code": "mini"}, None, "job script of mini"],
+                      [None, {"group": 2, "builds": ["a:x", "b:y/z"]}, 4, "job script of run group 2, line 4"],
+                      [None, {"code": "mini"}, None, "job script of mini"],
+                      [None, {"code": "mini"}, None, "tasks per run"], [None, None, None, "job script"]])
 
 
 # A server for lib/draft.js in node: fetch answers each POST after 30 ms with its body (n: which call), or rejects as

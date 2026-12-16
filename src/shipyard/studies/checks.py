@@ -179,7 +179,7 @@ class StudyChecks:
     """Values used as flags: each job script with {args} (where they go)."""
     for c in self.codes:
       if any(u["as"] == "flag" and u.get("code") in (None, c) for u in uses) and "{args}" not in self.scripts[c]:
-        raise ValueError(self.job_said(f"{self.name}: values are used as flags, but the job script{' of ' + c if self.multi else ''} has no "
+        raise ValueError(self.job_said(f"{self.name}: values are used as flags, but the job script{self.unit_said(c) or (' of ' + c if self.multi else '')} has no "
                                        f"{{args}} (where they go: e.g. {{launcher}} {{prefix}}/bin/program {{args}})"))
 
   def check_profile(self, d) -> dict | None:
@@ -206,9 +206,10 @@ class StudyChecks:
     collect = d.get("collect", [])
     if not isinstance(collect, list) or not all(isinstance(x, str) for x in collect):
       raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
-    if any("{profile}" not in x for x in self.scripts.values()):
+    without = next((c for c, x in self.scripts.items() if "{profile}" not in x), None)
+    if without is not None:
       raise ValueError(self.job_said(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
-                                     f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)"))
+                                     f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)", unit=without))
     return {"tool": tool, "text": command, "setup": as_lines(d.get("setup")), "runs": runs,
             "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": command, "exe": exe}
 
@@ -276,7 +277,7 @@ class StudyChecks:
     for j in self.all_jobs() if there else []:
       for u in self.units:
         if ends_in_exec(j.unit_view(u).script_text):
-          out.append(j.job_said(f"the job script ends in exec: nothing runs after it, so {', '.join(there)} "
+          out.append(j.unit_view(u).job_said(f"the job script ends in exec: nothing runs after it, so {', '.join(there)} "
                                 f"{'is' if len(there) == 1 else 'are'} not copied into the run's directory: leave the exec out", True))
     return list(dict.fromkeys(out))
 

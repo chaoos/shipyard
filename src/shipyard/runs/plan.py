@@ -36,7 +36,7 @@ class Planning:
     left = [c for c in run.get("outside") or [] if c not in {x for x, _ in mine}]
     problem = (f"a run of {', '.join(dict.fromkeys(c for c, _ in mine))} only, but the job script uses the placeholders of "
                f"{', '.join(left)} outside a # shipyard: for {left[0]} block (put them in one)") if left else None
-    return multi_inst(mine) + ("|" if len(mine) == 1 else ""), problem and s.for_target(run["target"]).job_said(problem)
+    return multi_inst(mine) + ("|" if len(mine) == 1 else ""), problem and view_of(s, run).job_said(problem)
 
   @staticmethod
   def counting(states: dict, rows, ended=False) -> dict:
@@ -316,7 +316,7 @@ class Planning:
       for u in s.units:
         sv = j.unit_view(u)
         if isinstance(u, int):  # (two environments in one shell)
-          warnings += [j.job_said(f"{s.group_name(u)}: {x}" if len(s.units) > 1 else x, True)
+          warnings += [sv.job_said(f"{s.group_name(u)}: {x}" if len(s.units) > 1 and not sv.own_scripts else x, True)
                        for x in env_levels(sv.script_text, sv.several)]
     fine = {(r["target"], r["key"]) for r in out_runs if r["instance"] and not r["problem"]}
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)

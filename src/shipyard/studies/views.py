@@ -21,6 +21,9 @@ if TYPE_CHECKING:
 # the job script of a problem, or its tasks per run, where the text names it first (job_said); said of which already
 JOB_WORDS = re.compile(r"the job script's (#SBATCH lines)|\bjob script\b(?!'s| \d)|\*tasks per run\*|(?<=: )tasks per run(?= uses\b)")
 JOB_SAID = re.compile(r"\b(?:job script|tasks per run\*?) for ")
+# the job script of a problem, whose it is (one per code and run group); said already
+UNIT_WORDS = r"the job script's (#SBATCH lines)|\b(job script{who})(?!'s| \d)"
+UNIT_SAID = r"\bjob script(?:{who})? of "
 
 
 class StudyViews:
@@ -68,9 +71,29 @@ class StudyViews:
     rest = [t for t in root.target_list if root.job_of(t) == 0]
     return ", ".join(rest) if rest else "no machine"
 
-  def job_said(self, text: str, always=False) -> str:
+  def unit_said(self, unit=None) -> str:
+    """ of CODE,  of run group 1 (A:a1 + A:a2): whose job script it is, of a study with one per code and run group; else
+    ''. unit: a code or a group's index (None: this view's)."""
+    if not self.own_scripts:
+      return ""
+    if unit is None:
+      unit = self.group if self.group is not None else self.view_code or (None if self.multi else self.code)
+    if unit is not None and not isinstance(unit, int) and unit not in self.solo:  # (every build of it in a group: that one's)
+      unit = next((k for k, g in enumerate(self.groups) if any(c == unit for c, _ in g["builds"])), None)
+    return "" if unit is None else f" of {self.group_name(unit) if isinstance(unit, int) else unit}"
+
+  def job_said(self, text: str, always=False, unit=None) -> str:
     """A problem of this job script's runs, said of which where the study has several, once: the job script for MACHINES,
-    line N: …; *tasks per run* for MACHINES …. always: one that names neither begins with it."""
+    line N: …; *tasks per run* for MACHINES …; with one per code and run group: the job script of CODE, line N: … (unit:
+    unit_said's). always: one that names neither begins with its machines."""
+    text, of = self.machines_said(text, always), self.unit_said(unit)
+    who = re.escape(f" for {self.job_label(self.job)}") if self.job_root().jobs else ""
+    if not of or re.search(UNIT_SAID.format(who=who), text):
+      return text
+    return re.sub(UNIT_WORDS.format(who=who), lambda m: f"the {m[1]} of the job script{of}" if m[1] else m[2] + of, text, count=1)
+
+  def machines_said(self, text: str, always=False) -> str:
+    """job_said: its machines."""
     root = self.job_root()
     if not root.jobs or JOB_SAID.search(text):
       return text
@@ -82,12 +105,12 @@ class StudyViews:
     return f"{name}the job script{who}: {text[len(name):]}"
 
   @contextmanager
-  def job_named(self, always=False):
+  def job_named(self, always=False, unit=None):
     """What is raised in it said of which job script (job_said)."""
     try:
       yield
     except ValueError as e:
-      text = self.job_said(str(e), always)
+      text = self.job_said(str(e), always, unit)
       if text == str(e):
         raise
       raise ValueError(text) from None
@@ -208,7 +231,8 @@ class StudyViews:
       v.base, v.code, v.view_code, v.variants, v.targets = base, code, code, base.variants_of[code], base.targets_of[code]
       v.script_text, v.build_target = base.scripts[code], base.build_targets.get(code, [])
       v.script_raw = v.script_text
-      v.set_unit_script()
+      with v.job_named():
+        v.set_unit_script()
       v.uses, v.patches, v.extract, v.files = mine(base.uses), mine(base.patches), mine(base.extract), mine(base.files)
       v.script_problem = getattr(base, "script_problems", {}).get(code)
       base.views[code] = v
@@ -237,7 +261,9 @@ class StudyViews:
         v.check_one_run(base.one_run_names)
       except ValueError as e:
         del base.views[key]
-        raise ValueError(f"{e}".replace(f"{base.name}: ", f"{base.name}: {base.group_name(k)}: ", 1)) from None
+        text = v.job_said(str(e))
+        raise ValueError(text if v.unit_said() and v.unit_said() in text else
+                         text.replace(f"{base.name}: ", f"{base.name}: {base.group_name(k)}: ", 1)) from None
       v.script_problem = codes_env_problem(v.script_text, gc, v.several, v.unit, base.codes) or capture_problem(v.script_text) or v.one_run_problem()
     return base.views[key]
 

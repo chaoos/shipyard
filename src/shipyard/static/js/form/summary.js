@@ -1,13 +1,13 @@
 // The form's Summary: what runs, with what, the values not used, what changed
 import {app} from '../app.js';
 import {udiffBox} from '../history.js';
-import {cT, tT} from '../lib/names.js';
+import {cT, msgT, tT} from '../lib/names.js';
 import {$, esc, fmtH, itemsHtml, mdBlock, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
-import {axisValues, errHtml, jobErrs, scalingBad, splitVals} from './fields.js';
+import {axisValues, errHtml, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
 import {jobMachines, jobProfiles, jobsOf, onScriptWide, profOf} from './jobs.js';
 import {countHtml, jobScripts, programSpots} from './marks.js';
 import {USE_KIND, useNames, useText} from './model.js';
@@ -172,7 +172,7 @@ export function summaryHtml(f = readStudyForm()) {
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || []), ...jobErrs(p)] : [];
   const ck = formCheckOf(), ckErrs = ck ? ck.errors || [] : [];  // (what Save would refuse: form/check.js)
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w, sp]) => sp ? `<a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there">${esc(w)}</a>` : `<a data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
-    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab && !(errSpot(e.msg) || {}).job ? `${esc(e.msg)} <a class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
+    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab && !oneJob(errSpot(e.msg)) ? `${esc(msgT(e.msg))} <a class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
     : probs.length ? `<div class="banner err">${itemsHtml(probs, errHtml, 6)}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;

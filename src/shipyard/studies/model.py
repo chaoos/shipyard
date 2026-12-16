@@ -68,6 +68,7 @@ class Study(StudyViews, StudyChecks, StudyPoints):
                          f"{cfg.unknown('codes', c)}")
     self.code, self.multi, self.view_code, self.base = self.codes[0], len(self.codes) > 1, None, None
     self.group, self.unit, self.group_codes, self.several = None, None, None, set()  # (a group's view: group_view)
+    self.own_scripts = False
     variants = d.get("variant", "default")
     if isinstance(variants, dict):
       bad = sorted(set(variants) - set(self.codes))
@@ -296,8 +297,7 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     self.recipes = {}  # (the recipes of the instances worked out: shipyard.runs keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: shipyard.runs looks)
     self.one_run_names = [n for n in d.get("one_run", []) if n != "code"] if isinstance(d.get("one_run", []), list) else d.get("one_run")
-    with self.job_named():
-      self.check_scripts()
+    self.check_scripts()
     for k in range(1, len(self.jobs) + 1):
       j = self.job_study(k)
       if j.script_problem and not self.script_problem:
@@ -308,17 +308,20 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     the first; its runs are not submitted while there is one)."""
     solo = self.solo
     self.views = {}
-    self.check_one_run(self.one_run_names, script=solo[:1] == [self.code])
+    with self.job_named(unit=self.code):
+      self.check_one_run(self.one_run_names, script=solo[:1] == [self.code])
     for c in solo:  # (each code's job script of its builds that run alone: checked as the first's)
       if c != self.code:
-        self.view(c).check_one_run(self.one_run_names)
+        with self.job_named(unit=c):
+          self.view(c).check_one_run(self.one_run_names)
     self.script_problems = {c: env_problem(self.view(c).script_text, self.codes, c) or capture_problem(self.view(c).script_text)
                             or self.view(c).one_run_problem() for c in solo}
     self.group_problems = {k: self.group_view(k).script_problem for k in range(len(self.groups))}  # (each group's job script)
-    self.script_problem = next((f"{c}: {x}" if len(self.units) > 1 else x for c, x in self.script_problems.items() if x), None) or next(
-      (f"{self.group_name(k)}: {x}" if len(self.units) > 1 else x for k, x in self.group_problems.items() if x), None)  # (its runs are not submitted while there is one)
-    if self.script_problem:
-      self.script_problem = self.job_said(self.script_problem, True)
+    self.script_problem = None  # (its runs are not submitted while there is one)
+    for u, x in [*self.script_problems.items(), *self.group_problems.items()]:
+      if x and not self.script_problem:
+        name = self.group_name(u) if isinstance(u, int) else u
+        self.script_problem = self.job_said(f"{name}: {x}" if len(self.units) > 1 and not self.own_scripts else x, True, u)
     self.views = {}  # (made again with these)
 
   def read_script(self, rel, who="") -> str:
@@ -335,6 +338,7 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     """The job scripts (script = "file", or { CODE = "file" } of each code's builds that run alone; a run group's: its
     own, or the one of all): self.scripts {code: text}, each group's script, script_text of the first code."""
     solo = self.solo
+    self.own_scripts = len(self.units) > 1 and (isinstance(sc, dict) or any(g["file"] for g in self.groups))  # (one per code and run group: unit_said)
     if isinstance(sc, dict):  # (a job script per code: { kronos = "job.kronos.sbatch", … }: of its builds that run alone)
       bad, missing = sorted(set(sc) - set(self.codes)), [c for c in solo if c not in sc]
       if bad or missing:

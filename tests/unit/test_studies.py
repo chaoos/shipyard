@@ -202,6 +202,7 @@ class StudyDefinitionTest(unittest.TestCase):
   def setUpClass(cls):
     cls.sb = Sandbox(study=False)
     configure(cls.sb)
+    cls.sb.write("codes/mini.toml", (cls.sb.cfg_dir / "codes/demo.toml").read_text().replace("codes.demo", "codes.mini"))
     with cls.sb.patched_env():
       cls.cfg = cls.sb.yard().config()
     cls.count = itertools.count()
@@ -706,6 +707,52 @@ class StudyDefinitionTest(unittest.TestCase):
     self.assertIn("the #SBATCH lines of the job script for local%other use {n}", said(two.replace("[axes]", 'one_run = ["n"]\n[axes]'), other=JOB.replace("--nodes=1", "--nodes={n}")))
     both = one + '[[job]]\nmachines = ["local%default", "local%other"]\nscript = "job2.sh"\n'  # (none left for the study's own)
     self.assertTrue(said(both, JOB.replace("{env}\n", "")).startswith("the job script for no machine loads no environment"))
+
+  def test_a_problem_names_the_code_or_run_group_of_its_job_script(self):
+    """One per code and run group (here demo:dbg alone, demo:default + mini:default): whose it is, once; one for all: as ever."""
+    head = ('code = ["demo", "mini"]\nvariant = { demo = ["default", "dbg"], mini = "default" }\ntargets = ["local%%default", "local%%other"]\n'
+            'run_groups = [{ builds = ["demo:default", "mini:default"]%s }]\nscript = %s\n[axes]\nn = [1]\n')
+    each, one = head % (', script = "group.sh"', '{ demo = "job.sh" }'), head % ("", '"job.sh"')
+    group, name = "#!/bin/bash\n#SBATCH --nodes=1\n(\n{demo.env}\n{launcher} {demo.prefix}/bin/demo)\n(\n{mini.env}\n{launcher} {mini.prefix}/bin/demo)\n", "run group 1 (demo:default + mini:default)"
+    vals = {"n": 1, "launcher": "srun", "prefix": "/p", "demo.prefix": "/p", "mini.prefix": "/p"}
+
+    def said(toml, unit, script=JOB, group=group, target="local%default"):
+      try:
+        s = self.load(toml, script, {"group.sh": group, "other.sh": JOB})
+        return s.script_problem or s.unit_view(unit).for_target(target).script_of(vals)["problem"] or ""
+      except ValueError as e:
+        return str(e).removeprefix(f"{self.last.name}: ")
+    alone = ("demo", "dbg")
+    self.assertEqual((said(each, alone), said(each, 0)), ("", ""))
+    for what, (a, b, pre, post) in {"a line": ("--nodes=1", "--nodes={nodes}", "the job script", ", line 2: {nodes}: nothing else gives the number of nodes"),
+                                    "its text": ("bin/demo", "bin/demo {nosuch}", "job script", ": unknown placeholder {nosuch} ")}.items():
+      with self.subTest(what):
+        self.assertTrue(said(each, alone, JOB.replace(a, b)).startswith(f"{pre} of demo{post}"), said(each, alone, JOB.replace(a, b)))
+        self.assertTrue(said(each, 0, group=group.replace(a, b)).startswith(f"{pre} of {name}{', line 5' * (what == 'its text')}{post}"), said(each, 0, group=group.replace(a, b)))
+    self.assertTrue(said(each, alone, JOB.replace("{env}\n", "")).startswith("the job script of demo loads no environment"), said(each, alone, JOB.replace("{env}\n", "")))
+    self.assertTrue(said(each, 0, group=group.replace("{mini.env}\n", "")).startswith(f"the job script of {name} loads no environment of mini"))
+    # in one run: what the script does not go through, or its #SBATCH lines use
+    inrun = each.replace("script = {", 'one_run = ["n"]\nscript = {')
+    self.assertTrue(said(inrun, 0).startswith(f"n is in one run, but the job script of {name} goes through none"), said(inrun, 0))
+    self.assertTrue(said(inrun, alone, JOB.replace("--nodes=1", "--nodes={n}")).startswith("the #SBATCH lines of the job script of demo use {n}"))
+    self.assertTrue(said(inrun, 0, group=group.replace("--nodes=1", "--nodes={n}")).startswith(f"the #SBATCH lines of the job script of {name} use {{n}}"))
+    # {args}, {profile}: the first without
+    flag = '[[use]]\nvalue = "n"\nas = "flag"\ntext = "-n {}"\n'
+    self.assertIn("but the job script of demo has no {args}", said(each + flag, 0))
+    self.assertIn(f"but the job script of {name} has no {{args}}", said(each + flag, 0, JOB + "# {args}\n"))
+    self.assertIn(f"but the job script of {name} has no {{profile}}", said(each + '[profile]\ntool = "ncu"\n', 0, JOB + "# {profile}\n"))
+    # with one of some machines: both; that one is of every code
+    two = ('code = ["demo", "mini"]\ntargets = ["local%default", "local%other"]\nscript = { demo = "job.sh", mini = "group.sh" }\n[axes]\nn = [1]\n'
+           '[[job]]\nmachines = ["local%other"]\nscript = "other.sh"\n')
+    bad = JOB.replace("--nodes=1", "--nodes={nodes}")
+    self.assertTrue(said(two, ("mini", "default"), group=bad).startswith("the job script for local%default of mini, line 2: "), said(two, ("mini", "default"), group=bad))
+    self.assertEqual(said(two, ("mini", "default"), group=bad, target="local%other"), "")
+    self.assertTrue(said(two, 0, group=JOB.replace("{env}\n", "")).startswith("the job script for local%default of mini loads no environment"))
+    # one for all: as ever
+    self.assertTrue(said(one, alone).startswith(f"{name}: the job script, line 4: {{env}}: each run runs several builds"), said(one, alone))
+    both = "#!/bin/bash\n#SBATCH --nodes={nodes}\n# shipyard: for demo\n{demo.env}\n{launcher} {demo.prefix}/bin/demo\n# shipyard: end\n# shipyard: for mini\n(\n{mini.env}\n{launcher} {mini.prefix}/bin/demo)\n# shipyard: end\n"
+    for u in (alone, 0):
+      self.assertTrue(said(one, u, both).startswith("the job script, line 2: {nodes}: nothing else gives"), said(one, u, both))
 
   def test_try_values(self):
     s = self.load(HEAD + "repeats = 3\n[axes]\nn = [1, 2]\nm = [5]\n")

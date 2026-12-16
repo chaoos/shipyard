@@ -1,6 +1,7 @@
 // The study form's marks: each problem on its field (red, aria-invalid, its message under it) and its tab ('!'): the
 // draft check's errors (form/check.js), the preview's problems, and the marks of the page's own checks
 import {app} from '../app.js';
+import {msgT} from '../lib/names.js';
 import {$, esc} from '../lib/util.js';
 import {formCheckOf} from './check.js';
 import {curUnit, errField, formUnits, jobErrs, pointCount, rangeVals, scalingBad, scalingBadText, splitRaw} from './fields.js';
@@ -34,15 +35,14 @@ function collect(root, f) {  // (the first message of a field wins: the check's,
   const add = (at, msg, blocking) => {
     if (!at || (!at.el && !at.tab) || !msg || (at.el && seen.has(at.el))) return;
     if (at.el) seen.add(at.el);
-    out.push({el: at.el || null, tab: at.tab || (at.el && tabOf(at.el)), msg: String(msg).replace(/\*([^*]+)\*/g, '$1'), blocking});
+    out.push({el: at.el || null, tab: at.tab || (at.el && tabOf(at.el)), msg: msgT(msg).replace(/\*([^*]+)\*/g, '$1'), blocking});
   };
   const spotOf = x => { const sp = errSpot(x); return sp && errField(sp); };
   const d = formCheckOf(), p = app.runPrev;
   for (const e of (d && d.errors) || []) add(fieldOfPath(root, e.path, e.tab), e.msg, true);
   if (p && p.error) add(spotOf(p.error), p.error, true);
   for (const x of p ? [...(p.problems || []), ...(p.runs || []).map(r => r.problem), ...jobErrs(p)] : []) if (x) add(spotOf(x), x, false);
-  const shown = f && curUnit(f).key;
-  for (const fn of clientMarks) for (const sp of fn(f)) add((sp.unit && sp.unit !== shown ? null : errField(sp)) || (sp.tab ? {tab: sp.tab} : null), sp.msg, false);
+  for (const fn of clientMarks) for (const sp of fn(f)) add(errField(sp) || (sp.tab ? {tab: sp.tab} : null), sp.msg, false);
   return out;
 }
 // The fields marked, each with its message: in the field's own box ([data-ferr=KEY]), in the page's own check's below

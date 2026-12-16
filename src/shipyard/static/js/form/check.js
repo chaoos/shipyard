@@ -3,6 +3,7 @@
 // name and their tabs ('!'), gives the TOML's line (#study-check) and the Summary's 'Save changes these files'
 import {app} from '../app.js';
 import {drafter} from '../lib/draft.js';
+import {msgT} from '../lib/names.js';
 import {$, esc} from '../lib/util.js';
 import {runToml} from '../runs/study.js';
 import {markFields} from './marks.js';
@@ -37,7 +38,7 @@ function tomlCheckState() {
   if (!d || !s || !('raw' in s) || !runToml || s.raw !== runToml.text) return ['meta', 'checking…'];
   if (d.fail) return ['meta', `not checked: ${d.fail}`];
   const e = (d.errors || [])[0];
-  return e ? ['bad', '✗ ' + e.msg] : ['ok', '✓ valid'];
+  return e ? ['bad', '✗ ' + msgT(e.msg)] : ['ok', '✓ valid'];
 }
 // (an error of a line of it, as TOML reads it: '→ line N' selects that line; not one of the job script's)
 const tomlCheckInner = (c, t) => { const m = c === 'bad' && /\(at line (\d+)/.exec(t); return esc(t) + (m ? ` <a data-stomlline="${m[1]}" title="Select it in the TOML">→ line ${m[1]}</a>` : ''); };

@@ -44,7 +44,7 @@ from ..common import DEFAULT_CONFIG, log
 from ..logs import LOG_PARTS
 from ..web import Handler
 from ..yard import Yard
-from .text import (COLORS, first_line, paint, gb, ago, remote_text, STATUS_FILTERS, t_ok, status_text, explain_text,
+from .text import (COLORS, first_line, said, paint, gb, ago, remote_text, STATUS_FILTERS, t_ok, status_text, explain_text,
                    RUN_COLORS, rpaint, run_text, fmt_s, plan_factors, print_runs)
 from .builds import (cmd_status, cmd_remote, cmd_show, cmd_explain, follow, start_engine, cmd_update, cmd_stage,
                      run_jobs, drive_in_background, cmd_drive, waits_for, resolve_build, part_source, cmd_log,
@@ -196,5 +196,9 @@ def main() -> int:
       y.config()
     return args.fn(y, args) or 0
   except (ValueError, RuntimeError, NotFound) as e:
-    print(f"shipyard: {e}", file=sys.stderr)
+    try:
+      text = said(y.config().titles(), e)
+    except (ValueError, RuntimeError, OSError):  # (the configuration does not read: that is what is said)
+      text = e
+    print(f"shipyard: {text}", file=sys.stderr)
     return 2

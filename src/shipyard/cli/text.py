@@ -97,6 +97,32 @@ def label(titles, kind, id, suffix="") -> str:
   return t + suffix + ("" if t == id else f" [{id}{suffix}]")
 
 
+# what a problem of a study's job script names by id (studies' job_said, runs' ntasks_user): its machines, the code or run
+# group it is of, where a launch command or runs are (as the page's MSG_NAMES, lib/names.js)
+NAMES = r"[^\s,]+(?:, (?!line \d|or )[^\s,]+)*"
+MSG_NAMES = re.compile(rf"(?P<job>\b[Jj]ob script|\btasks per run\*?)(?: for (?:(?P<none>no machine)|(?P<for>{NAMES})))?"
+                       r"(?: of (?:(?P<group>run group \d+) \((?P<builds>[^)]*)\)|(?P<code>(?!run group \d)[^\s,:;()]+)))?"
+                       r"|(?P<at>\bthe (?:launch command|rank wrapper|run env|sbatch option --.+?) on |\b\d+ runs on )(?P<on>\S+)"
+                       rf"|(?P<not>: not on )(?P<noslurm>{NAMES})(?= \(no Slurm\))"
+                       r"|(?P<tasks>\bruns have several tasks \()(?P<each>[^)]*)|^(?P<point>\S+)(?= \S+: )")
+
+
+def said(titles, text) -> str:
+  """A problem with its machines and codes by title (label)."""
+  def name(kind, words):
+    return re.sub(r"[^\s,]+?(?=[:;.)]*(?:[\s,]|$))", lambda m: label(titles, kind, m[0]), words)
+
+  def put(m):
+    if m["job"]:
+      return (m["job"] + (" for no machine" if m["none"] else f" for {name('targets', m['for'])}" if m["for"] else "")
+              + (f" of {m['group']} ({' + '.join(label(titles, 'codes', c, colon + v) for c, colon, v in (b.partition(':') for b in m['builds'].split(' + ')))})"
+                 if m["group"] else f" of {label(titles, 'codes', m['code'])}" if m["code"] else ""))
+    if m["tasks"]:
+      return m["tasks"] + re.sub(r"[^\s,]+(?=: \d)", lambda x: label(titles, "targets", x[0]), m["each"])
+    return (m["at"] or m["not"] or "") + name("targets", m["on"] or m["noslurm"] or m["point"])
+  return MSG_NAMES.sub(put, str(text))
+
+
 def spec_word(titles, kind, id) -> str:
   """The title where a spec can have it, else the id."""
   return as_word(title_of(titles, kind, id), id)
@@ -364,7 +390,7 @@ def print_runs(runs, args, metrics=(), titles=None, note=lambda rs: ""):
       for r in rs:
         run = r.get("run") if "run" in r else r
         st = "problem" if r.get("problem") else (run or {}).get("state", "new")
-        text = run_text(run) if run else ("problem" if r.get("problem") else "new")
+        text = said(titles, run_text(run)) if run else ("problem" if r.get("problem") else "new")
         m = (run or {}).get("metrics") or {}
         if m:
           text += " " + " ".join(f"{k}={v}" for k, v in m.items() if not isinstance(v, list))

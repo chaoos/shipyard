@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {keepOpen, xcol} from '../config/explain.js';
 import {textView} from '../lib/log.js';
-import {cT, tT} from '../lib/names.js';
+import {cT, msgT, tT} from '../lib/names.js';
 import {$, api, esc, fmtH, ico, itemsHtml, valText} from '../lib/util.js';
 import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
@@ -46,14 +46,14 @@ export function pointsHtml() {
   const insts = new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance));
   const builds = insts.size ? `<div class="meta">→ ${insts.size} build${insts.size > 1 ? 's' : ''} (one per combination of the values used at compile time, per machine and variant)</div>` : '';
   return `${builds}<table class="runs ptable"><tr>${keys.map(k => `<th class="mono">{${esc(k)}}</th>`).join('')}<th></th></tr>${shown.map(r =>
-    `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(r.problem)}">${errHtml(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
+    `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(msgT(r.problem))}">${errHtml(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
     ${pts.length > shown.length ? `<div class="meta">… and ${pts.length - shown.length} more points</div>` : ''}`;
 }
 // ({launcher} on each machine of the study: it is the machine's)
 function phEach(name) {
   const ms = (app.runPrev && app.runPrev.machines) || [];
   if (name !== 'launcher' || ms.length < 2) return '';
-  return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(tT(m.target))} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(m.launch_error) : ''}"><span class="meta mono">${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
+  return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(tT(m.target))} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(msgT(m.launch_error)) : ''}"><span class="meta mono">${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
 }
 export function placeholdersHtml(f = app.runForm) {
   const p = app.runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
@@ -182,7 +182,7 @@ function jobHtml(p) {
     ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab">${rest.map(phRow).join('')}</table></details>` : ''}`;
   const ms = pvMachines(p);
   const isPick = m => m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code));
-  const machines = ms.length > 1 ? `<span class="segs" style="margin-bottom:0">${ms.map(m => `<a class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(m.launch_error || `the same point on ${tT(m.target)}`)}">${ico('machine')}${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
+  const machines = ms.length > 1 ? `<span class="segs" style="margin-bottom:0">${ms.map(m => `<a class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(msgT(m.launch_error) || `the same point on ${tT(m.target)}`)}">${ico('machine')}${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
   return `<div class="xpl">
     <div class="row xhead">${machines}<span class="meta">${slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how)</span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-jfill ${jobFilled ? 'checked' : ''}>placeholders filled in</label></div>

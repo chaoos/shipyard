@@ -1,8 +1,8 @@
 // The form's fields: where their problems are, values and ranges, scaling, the codes, units and groups of runs
 import {app} from '../app.js';
-import {buildT, cT} from '../lib/names.js';
+import {buildT, cT, msgT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {$, esc, mdHtml} from '../lib/util.js';
+import {$, esc, mdHtml, same} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {leavePlot} from '../plot/tab.js';
 import {showScriptUnit} from '../runs/events.js';
@@ -23,7 +23,7 @@ export function sfld(label, key, value, o = {}) {
 // The fields a problem names (*tasks per run*): a link to it (only: to it alone, also where what it lacks is named in
 // another; the field marked: form/marks.js)
 const FIELD_LINKS = ['tasks per run'];
-const probHtml = text => esc(text).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS.includes(n) ? `<a data-errgo="${esc(JSON.stringify({...errSpot(text), only: true}))}" title="Go to the field">${n}</a>` : m);
+const probHtml = text => esc(msgT(text)).replace(/\*([^*]+)\*/g, (m, n) => FIELD_LINKS.includes(n) ? `<a data-errgo="${esc(JSON.stringify({...errSpot(text), only: true}))}" title="Go to the field">${n}</a>` : m);
 // What finds an unknown name in a field: {name}, {name[0]}, or the name alone within an expression ({min(n, name)};
 // bare: the field is one, without braces); not ${name} (the shell's) nor {{name}} (as it is)
 function phRe(ph, bare) {
@@ -32,12 +32,20 @@ function phRe(ph, bare) {
 }
 // The card of a job script a problem names (form/spots.js): 0 the study's own, also of machines that have none
 const jobCard = j => !j ? 0 : j.n ? j.n - 1 : jobsOf(app.runForm).findIndex(x => (x.machines || []).some(m => j.on.includes(m))) + 1;
+// The code's or run group's whose job script a problem names (form/spots.js), where each has its own: its key (a run group
+// by its builds: the form's numbers may be others)
+function unitKey(sp) {
+  const f = app.runForm, us = sp.of && sp.css === '[data-s="script"]' && f && f.scripts && !f.one_script && !jobCard(sp.job) ? formUnits(f) : [], {code, group, builds} = sp.of || {};
+  const u = us.length < 2 ? null : code ? us.find(x => x.key === code) : us.find(x => x.group !== undefined && same([...x.builds].sort(), [...builds].sort())) || us.find(x => x.group === group - 1);
+  return u ? u.key : sp.unit;
+}
 // The field of a spot (form/spots.js) in the form shown, and what to select in it: {el, a, b (the line, the placeholder
 // in it), tab}
 export function errField(sp) {
   const form = $('#study-form');
   if (!form) return null;
-  const re = sp.ph ? phRe(sp.ph, sp.bare) : null, card = jobCard(sp.job);
+  const re = sp.ph ? phRe(sp.ph, sp.bare) : null, card = jobCard(sp.job), unit = unitKey(sp);
+  if (unit && unit !== curUnit(app.runForm).key) return {tab: 'script'};  // (another's job script is shown)
   let el = null;
   if (sp.css) el = form.querySelector(card ? `[data-jcard="${card}"] ${sp.css.replace('data-s=', 'data-j=')}` : sp.css);
   else if (sp.row) {
@@ -47,7 +55,7 @@ export function errField(sp) {
     el = r && (r.querySelector(`[data-r="${sp.field}"]`) || r.querySelector(`[data-r="${sp.key || 'name'}"]`));
   }
   if (!el && sp.or && (!sp.or.over || ((form.querySelector('[data-s="scaling.over"]') || {}).value || '').trim() === sp.or.over)) return errField(sp.or);
-  if ((!el || (re && !sp.line && !re.test(el.value || ''))) && re && !sp.bare && !sp.only && !sp.job) {  // (named nowhere, or not in the field named: the field that has it)
+  if ((!el || (re && !sp.line && !re.test(el.value || ''))) && re && !sp.bare && !sp.only && !sp.job && !unit) {  // (named nowhere, or not in the field named: the field that has it)
     el = [...form.querySelectorAll('textarea, input[type=text]')].find(e => re.test(e.value)) || el;
   }
   if (!el) return sp.tab ? {tab: sp.tab} : null;
@@ -59,10 +67,11 @@ export function errField(sp) {
   return {el, a, b, tab: (el.closest('[data-sfpanel]') || {dataset: {}}).dataset.sfpanel};
 }
 // A problem's text, with a link to where it is in the form (errSpot)
-export const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp && !sp.soft ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(sp.label)}</a>` : ''); };
-// The problems of one of several job scripts in a preview whose run shown is another's (its runs', its machines'
-// launch_error): not among its problems
-export const jobErrs = p => !p || p.error ? [] : [...new Set([...(p.runs || []).map(r => r.problem), ...(p.machines || []).map(m => m.launch_error)].filter(x => x && (errSpot(x) || {}).job && !(p.problems || []).includes(x)))];
+export const errHtml = msg => { const sp = /\*[^*]+\*/.test(msg) ? null : errSpot(msg); return probHtml(msg) + (sp && !sp.soft ? ` <a class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there: ${sp.pp ? 'Post-process' : 'Settings'}, the field">→ ${esc(msgT(sp.label))}</a>` : ''); };
+// The problems of one of several job scripts (or of a code's or run group's) in a preview whose run shown is another's
+// (its runs', its machines' launch_error): not among its problems
+export const oneJob = sp => !!(sp && (sp.job || sp.of));  // (a spot in one of several job scripts)
+export const jobErrs = p => !p || p.error ? [] : [...new Set([...(p.runs || []).map(r => r.problem), ...(p.machines || []).map(m => m.launch_error)].filter(x => x && oneJob(errSpot(x)) && !(p.problems || []).includes(x)))];
 export async function errGo(sp) {  // (Settings, the form, the field: the line or the placeholder selected)
   if (sp.pp) return ppGo(sp.pp, sp.ppfile);
   if (app.runTab !== 'settings' && !(app.runData && app.runData.error)) {
@@ -78,7 +87,8 @@ export async function errGo(sp) {  // (Settings, the form, the field: the line o
     runToml.on = false; runToml.hist = false; app.runFormDirty = false; app.runFormErr = null;
     renderRun();
   }
-  if (sp.unit && app.runForm && sp.unit !== curUnit(app.runForm).key) showScriptUnit(sp.unit);  // (another job script: shown first)
+  const unit = app.runForm && unitKey(sp);
+  if (unit && unit !== curUnit(app.runForm).key) showScriptUnit(unit);  // (another job script: shown first)
   await new Promise(r => setTimeout(r, 30));  // (the code editors set up first: they move their textarea)
   const at = errField(sp);
   if (!at) return toast(sp.ph ? `{${sp.ph}} is not in the study's settings: it is in the configuration (the machine's or the code's run settings)` : 'Not found in the study\'s settings', 7000);

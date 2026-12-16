@@ -135,7 +135,7 @@ class Verifying:
           try:
             path = vs.fill(p["word"], rr["values"], f"the job script, line {p['line']}", lenient=True)
           except ValueError as e:
-            path, why = None, str(e)
+            path, why = None, vs.job_said(str(e))
           else:
             why = None
             if re.search(r"(?<![$\\])\{[^{}]*\}", path):
