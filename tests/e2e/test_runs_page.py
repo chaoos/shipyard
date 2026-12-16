@@ -812,6 +812,24 @@ class RunsTwoTargetsTest(PageTest):
         expect(head).to_have_value(TARGET)
         expect(chip).to_have_count(0)
 
+  def test_nothing_moves_from_tab_to_tab(self):
+    """The study's head is as high on every tab, with or without its machine select (a narrow window: beside the title there
+    is no room for it and the buttons): the tabs and buttons stay under the mouse."""
+    pg = self.open("#/runs/rp2", wait="#run-view select[data-onfilter]")
+    at = lambda: pg.evaluate("""() => ['[data-rtab="plot"]', '[data-run="try"]'].map(s =>
+      Math.round(document.querySelector('#run-view ' + s).getBoundingClientRect().top + scrollY))""")
+    for width in (1500, 1150, 1000, 900):
+      pg.set_viewport_size({"width": width, "height": 1100})
+      pg.locator('#run-view [data-rtab="runs"]').click()
+      expect(pg.locator("#run-view select[data-onfilter]")).to_have_count(1)
+      first = at()
+      for tab in ("builds", "verify", "plot", "settings", "runs"):
+        with self.subTest(width=width, tab=tab):
+          pg.locator(f'#run-view [data-rtab="{tab}"]').click()
+          expect(pg.locator(f'#run-view [data-rtab="{tab}"]')).to_have_class("on")
+          expect(pg.locator("#run-on")).to_have_count(0 if tab in ("builds", "runs") else 1)
+          self.assertEqual(at(), first)
+
   def test_scope_of_a_batch_on_one_machine(self):
     """A Try of one machine shown: its table has no select, the header does; all runs again: the table's."""
     self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})

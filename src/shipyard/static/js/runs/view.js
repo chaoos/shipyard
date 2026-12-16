@@ -216,8 +216,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   return `<div class="detail">
     <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${done ? DONE_CHIP : ''}${countChips(d.counts, {done})}
       <span style="margin-left:auto" class="row">
-        ${scopeInTable(d) ? app.runOn ? `<span class="onchip">on <b>${esc(tT(app.runOn))}</b> only ${closeBtn('data-run="clearon"', 'Every machine again')}</span>` : ''
-      : targetsOf.length > 1 ? `<label class="meta" title="What Build, Cancel and Delete… act on: every machine, or one (Run… and Try… ask which)">on <select id="run-on" style="width:auto">${[['', `all ${targetsOf.length} machines`], ...targetsOf.map(t => [t, tT(t)])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>` : ''}
+        ${targetsOf.length > 1 ? `<span class="onscope">${onSelect(targetsOf, scopeInTable(d))}</span>` : ''}
         ${toBuild || runBusy.has('build') ? btn('build', `Build${toBuild ? ` ${toBuild}` : ''}`, chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`, false) : buildMark(rel, chosenB.length ? chosenB : buildsOf(d, runIn), building, chosenB.length)}
         ${btn('try', 'Try…', 'One run of each of the points on the machines you choose, to check that the study runs and its values come back (asked each time)', !(d.points || []).length)}
         ${btn('run', `Run${nNew ? ` ${nNew}` : ''}…`, `Choose what runs${nNew ? ` (${nNew} the points are short of)` : ''}: the points and machines, each with how many runs it has, and how many go in: up to the study's ${d.repeats - (d.warmup || 0)} run${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of each (runs that count: under way, or completed and not outdated; failed ones and warm-up ones not), or more of each, warm-up runs first. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !d.runs.length, true)}
@@ -278,6 +277,11 @@ export function onFilter(items, what) {
   if (app.runOn && !counts[app.runOn]) counts[app.runOn] = 0;  // (the machine chosen has none of those shown: still the one chosen)
   return targetFilter(`data-onfilter title="show the ${what} of one machine only; Build, Cancel and Delete… then act on it only (said beside them)"`, counts, app.runOn, 'machine');
 }
+// The study's "on" beside the buttons: a select; where the tab's table has it (inTable), the machine chosen only, in
+// the select's place, which stays (held, not seen: the buttons and the tabs would move from tab to tab)
+const onSelect = (targets, inTable) => `<label class="meta${inTable ? ' held' : ''}" ${inTable ? 'aria-hidden="true"' : 'title="What Build, Cancel and Delete… act on: every machine, or one (Run… and Try… ask which)"'}>on <select ${inTable ? 'disabled' : 'id="run-on"'} style="width:auto">${
+  [['', `all ${targets.length} machines`], ...targets.map(t => [t, tT(t)])].map(([v, l]) => `<option value="${esc(v)}" ${v === app.runOn ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`
+  + (inTable && app.runOn ? `<span class="onchip">on <b>${esc(tT(app.runOn))}</b> only ${closeBtn('data-run="clearon"', 'Every machine again')}</span>` : '');
 // (whether the tab's table has that select: none in the study's header then)
 const scopeInTable = d => (ts => ts.size > 0 && (app.runOn ? ts.add(app.runOn) : ts).size > 1)(new Set((app.runTab === 'runs' ? ofBatch(d, batchShown(d)).runs : app.runTab === 'builds' ? d.builds : []).map(x => x.target)));
 // a target column's header: a select of the targets (with how many runs each), showing only the runs of one
