@@ -219,6 +219,26 @@ class FilesTest(unittest.TestCase):
     self.assertFalse(cfg.alone("machines", "main"))  # (the main file)
     self.assertFalse(cfg.alone("codes", "c1"))  # (a machine beside it)
 
+  def test_a_file_removed_meanwhile(self):
+    """Gone between the list of the files and reading it: not there; after it was read: its text as it was read."""
+    c = ConfigDir(self)
+    code = '[codes.{}]\npath = "/x"\n'
+    a, b = c.write("codes/a.toml", code.format("a")), c.write("codes/b.toml", code.format("b"))
+    listed = Config.glob
+
+    def gone(self, pattern):
+      found = listed(self, pattern)
+      b.unlink(missing_ok=True)
+      return found
+    with mock.patch.object(Config, "glob", gone):
+      cfg = Config(c.path)
+    self.assertEqual((list(cfg.codes), cfg.files, cfg.stamp()), (["a"], [a], cfg.mtime))
+    a.unlink()
+    self.assertEqual(cfg.read(a), code.format("a"))
+    self.assertNotEqual(cfg.stamp(), cfg.mtime)
+    with self.assertRaises(FileNotFoundError):
+      cfg.read(b)
+
 
 class ChecksTest(unittest.TestCase):
   """Unknown keys and values of the wrong type are errors that say where."""

@@ -142,6 +142,7 @@ class Config:
     self.study_patterns: list[Path] = []  # studies = [globs]: the study files (relative to the file that names them)
     self.forges: dict[str, str] = {}  # [forges] host = "gh" or "glab": the CLI that logs in to a git host
     self.origin: dict[tuple, Path] = {}  # (kind, name) -> the file it is defined in
+    self.texts: dict[Path, str] = {}  # file -> its text as read
     self.contents: dict[Path, dict] = {}  # file -> what it defines: {"machines": [..], "codes": [..], "include": bool}
     if path in self.overrides or path.exists():
       self.load(path)
@@ -250,7 +251,12 @@ class Config:
   def read(self, path: Path) -> str:
     if path in self.overrides:
       return self.overrides[path]
-    return path.read_text()
+    try:
+      return path.read_text()
+    except FileNotFoundError:  # (removed since the configuration was read: as it was then; the next read has it not)
+      if path not in self.texts:
+        raise
+      return self.texts[path]
 
   def glob(self, pattern: Path) -> list[Path]:
     """Files matching pattern, with the overrides (new files in, removed files out)."""
@@ -261,9 +267,14 @@ class Config:
   def load(self, path: Path):
     if path.resolve() in [p.resolve() for p in self.files]:
       return
-    self.files.append(path)
     try:
-      data = tomllib.loads(self.read(path))
+      text = self.read(path)
+    except FileNotFoundError:  # (removed between the list of the files and now)
+      return
+    self.files.append(path)
+    self.texts[path] = text
+    try:
+      data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
       raise ValueError(f"{path}: {e}") from None
     for k in data:
@@ -316,7 +327,13 @@ class Config:
     files = set(self.files) | {self.path}
     for pattern in [self.dir / "machines" / "*.toml", self.dir / "codes" / "*.toml", *self.patterns]:
       files |= {Path(f) for f in glob.glob(str(pattern))}
-    return tuple(sorted((str(p), p.stat().st_mtime if p.exists() else 0) for p in files))
+
+    def mtime(p):
+      try:
+        return p.stat().st_mtime
+      except OSError:  # (not there, or removed meanwhile)
+        return 0
+    return tuple(sorted((str(p), mtime(p)) for p in files))
 
   @staticmethod
   def needs_of(layer) -> dict:
