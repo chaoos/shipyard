@@ -18,7 +18,7 @@ import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatch
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet} from './steps.js';
 import {staleNote} from './summary.js';
-import {cfgTest} from './test.js';
+import {cfgRootIs, cfgTest} from './test.js';
 export function renderCfgEditor() {
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
@@ -26,7 +26,7 @@ export function renderCfgEditor() {
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; cfgDraftReset(); return; }  // (there again: drawn)
   const key = `${kind}/${name}/${app.cfgTab}`;
-  if (app.cfgShown === key) return;  // (keeps what is being typed)
+  if (app.cfgShown === key) { cfgRootIs(); return; }  // (keeps what is being typed)
   cfgDraftReset();
   if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
   const cc = app.cfgCarry;  // (the other tab's changes: on the tab they were carried to only)
@@ -66,7 +66,7 @@ export function renderCfgEditor() {
       ${titleFld(kind, id, f.title, isNew)}
       ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
       ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this computer', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
-      ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
+      ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there<div class="meta" id="cfg-rootis"></div>'})}
     </div>`, builds: `<div class="fields">
       ${fld('build vars', 'vars', f.vars, {area: true, ph: 'e.g. gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}
       ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}

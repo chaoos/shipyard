@@ -64,6 +64,7 @@ nav a:hover { text-decoration: none; background: var(--code); }
 @media (max-width: 700px) { .fields { grid-template-columns: minmax(0, 1fr); } }
 .fields label { padding-top: 5px; font-size: 13px; }
 .fields .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+#cfg-rootis code { overflow-wrap: anywhere; }
 .fields .off { opacity: .5; }  /* (a setting that does not count now) */
 details.hint > summary { cursor: pointer; list-style: none; } details.hint > summary::after { content: ' …'; color: var(--accent); }  /* (a long hint folded) */
 input[type=text], textarea, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }

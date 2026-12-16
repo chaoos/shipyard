@@ -70,6 +70,11 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       root = "{sb.tmp / 'titled-root'}"
       [machines.titled.envs.default]
       """)
+    sb.write("machines/rooted.toml", """\
+      [machines.rooted]
+      root = "$HOME/rooted"
+      [machines.rooted.envs.default]
+      """)
     sb.write("codes/titledcode.toml", f"""\
       [codes.titledcode]
       title = "Titled code"
@@ -500,6 +505,33 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(out).to_contain_text("git version")
     expect(pg.locator("#cfg-test")).not_to_contain_text("as edited")
     self.assertLess(pg.locator(f"{EDITOR} .ehead").bounding_box()["height"], 200)
+    expect(pg.locator("#cfg-rootis")).to_contain_text(str(self.sb.root))
+
+  def test_root_as_resolved(self):
+    """Under the root: what it is there, once asked (Test); of a root or host changed, not saved: not that of the saved
+    one, its own once tested; the saved one's again on discarding, and on opening the page anew."""
+    home = str(self.sb.home)
+    pg = self.edit("#/config/machines/rooted")
+    ris, root, host = pg.locator("#cfg-rootis"), self.field(pg, "machine", "root"), self.field(pg, "machine", "host")
+    test = pg.locator(f'{EDITOR} button[data-cfg="test"]')
+    done = pg.locator('#cfg-test .mtest tr[data-env="default"]')
+    expect(ris).to_have_text("not resolved yet: Test resolves it")
+    test.click()
+    expect(ris.locator("code")).to_have_text(f"{home}/rooted", timeout=60000)
+    expect(ris).to_contain_text("there, as of the last Test or connection")
+    host.fill("elsewhere")
+    expect(ris).to_have_text("resolved there on Save and Test")
+    host.fill("")
+    expect(ris.locator("code")).to_have_text(f"{home}/rooted")
+    root.fill("$HOME/other")
+    expect(ris).to_have_text("resolved there on Save and Test")
+    test.click()
+    expect(ris.locator("code")).to_have_text(f"{home}/other", timeout=60000)
+    expect(done).to_contain_text("✓")
+    root.fill("$HOME/rooted")
+    expect(ris.locator("code")).to_have_text(f"{home}/rooted")
+    pg.reload()
+    expect(ris.locator("code")).to_have_text(f"{home}/rooted")
 
   def test_test_uses_the_form_as_edited(self):
     """Test of the machine as the form has it, not saved: an environment that does not load ✗ (why), ticking while
@@ -603,6 +635,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     test.click()
     expect(pg.locator('#cfg-test .mtest tr[data-env="default"]')).to_contain_text("✓", timeout=60000)
     expect(pg.locator("#cfg-test")).to_contain_text("as edited, not saved")
+    expect(pg.locator("#cfg-rootis code")).to_have_text(str(self.sb.tmp / "probe-root"))
     self.assertFalse(self.cfg(f"machines/{nid}.toml").exists())
     self.assertEqual(self.sb.get("/api/config")["next_id"]["machines"], nid)
     pg.once("dialog", lambda d: d.accept())  # (Discard the changes?)

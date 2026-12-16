@@ -12,6 +12,7 @@ class MachineTestTest(YardCase):
     r = self.y.test_machine("local")
     self.assertEqual(r["envs"], [{"env": "default", "ok": True, "problem": None}])
     self.assertEqual(r["root"], str(self.sb.root))
+    self.assertEqual(r["of"], {"host": "", "root": str(self.sb.root)})
     self.assertFalse(r["as_edited"])
     self.assertIn("git version", r["output"])
     self.assertEqual(self.y.setting(f"root:local:{self.sb.root}"), str(self.sb.root))
@@ -34,6 +35,7 @@ class MachineTestTest(YardCase):
     r = self.y.test_machine(None, form={"title": "probe", "root": str(root), "envs": {"default": {}}})
     self.assertEqual(r["envs"], [{"env": "default", "ok": True, "problem": None}])
     self.assertEqual(r["root"], str(root))
+    self.assertEqual(r["of"], {"host": "", "root": str(root)})
     self.assertFalse((self.sb.cfg_dir / f"machines/{nid}.toml").exists())
     self.assertEqual(self.y.config_view()["next_id"]["machines"], nid)  # (its id not taken by testing it)
 

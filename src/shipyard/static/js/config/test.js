@@ -5,11 +5,13 @@ import {app} from '../app.js';
 import {$, api, esc, fmtWhen, pulse} from '../lib/util.js';
 import {view} from '../nav.js';
 import {cfgChanged, gatherForm} from './editor.js';
+import {cfgData} from './list.js';
 
 const TEST_TIP = 'ssh, the root, git and the environment there';
 // The tests under way, then their answers: {sel (the machine's cfgSel), html (what #cfg-test says), ended (when), base
-// (the machine's then: saved since, not its answer), seen}; its editor drawn anew meanwhile (another tab, left and
-// back): Test off there too, and its answer there, until it was seen and another editor is opened
+// (the machine's then: saved since, not its answer), seen, root ({of {host, root}, is}: as
+// resolved)}; its editor drawn anew meanwhile (another tab, left and back): Test off there too, and its answer there,
+// until it was seen and another editor is opened
 const running = new Set(), ended = new Set();
 const ofShown = ({sel}) => { const s = app.cfgSel; return !!s && (sel === s || (s.kind === 'machines' && !!s.name && sel.name === s.name)); };
 
@@ -28,6 +30,20 @@ export function cfgTestMark() {
   if (was && o && !o.innerHTML) { o.innerHTML = `<p class="meta">Tested ${fmtWhen(was.ended)}:</p>` + was.html; was.seen = true; }
 }
 
+const ROOT0 = '~/shipyard', savedRoot = e => ({host: (e.form.host || '').trim(), root: e.form.root || ROOT0});
+const sameRoot = (a, b) => a.host === b.host && a.root === b.root;
+// Under the root field: what it is there, of the host and root in the fields: as a Test of these found it, else (as
+// saved) as last asked there
+export function cfgRootIs() {
+  const o = $('#cfg-rootis'), val = k => { const i = $(`#cfg-editor [data-cpanel="machine"] input[data-f="${k}"]`); return i ? i.value.trim() : ''; };
+  if (!o || !app.cfgSel) return;
+  const e = app.cfgSel.name ? cfgData.machines[app.cfgSel.name] : null, now = {host: val('host'), root: val('root') || ROOT0};
+  const saved = !!e && sameRoot(now, savedRoot(e)), t = [...ended].find(r => ofShown(r) && r.root && sameRoot(r.root.of, now));
+  const is = t ? t.root.is : saved ? e.root_resolved : null;
+  o.innerHTML = is ? `→ <code>${esc(is)}</code> (there, as of the last Test${saved ? ' or connection' : ''})`
+    : e && !saved ? 'resolved there on Save and Test' : 'not resolved yet: Test resolves it';
+}
+
 export async function cfgTest() {
   const {name} = app.cfgSel, c = app.cfgCarry || {}, run = {sel: app.cfgSel, html: '', base: app.cfgBase};
   for (const r of ended) if (ofShown(r)) ended.delete(r);
@@ -42,12 +58,15 @@ export async function cfgTest() {
   running.add(run); tick();
   const timer = setInterval(tick, 1000);
   try {
-    show(testHtml(await api(`/api/machine/${encodeURIComponent(name || '_new')}/test`, body)));
+    const r = await api(`/api/machine/${encodeURIComponent(name || '_new')}/test`, body), e = name && (cfgData.machines || {})[name];
+    if (r.of) run.root = {of: r.of, is: r.root};
+    if (r.of && e && sameRoot(r.of, savedRoot(e))) e.root_resolved = r.root;
+    show(testHtml(r));
   } catch (e) {
     show(`<div class="err-inline">${esc(e.message)}</div>`);
   } finally {
     clearInterval(timer); running.delete(run); run.ended = Date.now() / 1000; ended.add(run);
-    if (ofShown(run)) pulse($('#cfg-editor .ehead [data-cfg="test"]'), false);
+    if (ofShown(run)) { pulse($('#cfg-editor .ehead [data-cfg="test"]'), false); cfgRootIs(); }
   }
 }
 

@@ -874,6 +874,19 @@ class DeleteAndViewTest(YardCase):
                       {"code": "other", "where": ".on.local%default"}])
     self.assertIn("codes.other.needs", self.y.references(self.y.config(), "codes", "demo"))
 
+  def test_config_view_root_resolved(self):
+    """The root as last resolved there (None: not asked yet), of the root as it is set now; not asked for it."""
+    root = lambda: self.y.config_view()["machines"]["local"]["root_resolved"]
+    with mock.patch.object(Machine, "resolve_root", side_effect=AssertionError("asked")):
+      self.assertIsNone(root())
+      self.y.set_setting(f"root:local:{self.sb.root}", "/x/y")
+      self.assertEqual(root(), "/x/y")
+      self.assertIsNone(self.y.config_view()["machines"]["spare"]["root_resolved"])
+      self.y.save_entity("machines", "local", form={**self.y.config_view()["machines"]["local"]["form"], "root": ""})
+      self.assertIsNone(root())  # (another root: not asked yet)
+      self.y.set_setting("root:local:~/shipyard", "/home/me/shipyard")  # (none set: the default's)
+      self.assertEqual(root(), "/home/me/shipyard")
+
   def test_config_view_lists_a_file_removed_on_disk_as_deleted_at_once(self):
     self.assertIn("spare", self.y.config_view()["machines"])
     (self.sb.cfg_dir / "machines" / "spare.toml").unlink()

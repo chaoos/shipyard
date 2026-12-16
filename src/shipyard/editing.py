@@ -22,6 +22,7 @@ from .history import TOML_KEY, toml_changes
 from .logs import STANDARD_BUILD_TYPES, project_build_types
 from .buildsys import (RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, path_problem, scan_cmake, scan_project,
                        visible_presets)
+from .machines import Machine
 from .names import base_of, env_of
 from .runs.helpers import UNDER_WAY
 from .studies import run_dir_name
@@ -55,6 +56,7 @@ class Editing(Impact):
         if kind == "machines":  # (Delete: they no longer plan without it)
           out[kind][name]["studies"] = [{"id": n, "title": st[n][2]} for n, _ in studies_on(cfg, name, st)]
           out[kind][name]["env_named"] = self.env_named(cfg, name, sd)  # (renaming an environment rewrites them)
+          out[kind][name]["root_resolved"] = self.root(Machine(self, name, d), resolve=False)  # (as last asked there, or None)
         if kind == "codes":
           out[kind][name]["refs"] = clone_refs(d.get("path", ""), kinds=True)  # (for its branch field)
           try:

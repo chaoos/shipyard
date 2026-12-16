@@ -16,8 +16,8 @@ class MachineTest:
   def test_machine(self, name=None, form=None, raw=None, renames=None) -> dict:
     """Whether shipyard can work there: ssh, the root, git, and each environment (with its wrapper) loading; the
     variables the codes built there require. With form or raw: the machine as the editor has it, not saved (a new one:
-    name None), checked as Save checks it first. {output, root, as_edited, envs [{env, ok, problem}],
-    requires [{what, ok, missing, lines}]}."""
+    name None), checked as Save checks it first. {output, root, of {host, root} (the settings root is of),
+    as_edited, envs [{env, ok, problem}], requires [{what, ok, missing, lines}]}."""
     as_edited = form is not None or raw is not None
     with self.lock:
       if as_edited:
@@ -69,7 +69,7 @@ echo "git: $(git --version 2>&1)"
         f"{r['what']}: {r['lines'][0]}" if not r["ok"] and not r["missing"]  # (it does not render)
         else f"{r['what']}: " + (f"NOT SET: {', '.join(r['missing'])}" if r["missing"] else "required variables set")
         + "".join("\n  " + l for l in r["lines"]) for r in requires)
-    return {"output": out, "root": root, "as_edited": as_edited, "envs": envs, "requires": requires}
+    return {"output": out, "root": root, "of": {"host": m.host, "root": m.root_expr}, "as_edited": as_edited, "envs": envs, "requires": requires}
 
   def test_requires(self, m: Machine, cfg: Config, targets, root, draft) -> list[dict]:
     """The environment variables the codes built there require (with the environment of each): [{what, ok, missing,

@@ -14,7 +14,7 @@ import {inhRender} from './inherit.js';
 import {BH_KEYS, CODE_ENV_KEYS, LAYER_FIELDS, onChoices} from './layers.js';
 import {cfgData} from './list.js';
 import {buildsImpact, nOf, nothingChanged, nothingHtml, saveFilesHtml} from './summary.js';
-import {cfgTestMark} from './test.js';
+import {cfgRootIs, cfgTestMark} from './test.js';
 import {pathOf} from './tomlpath.js';
 import {codeBuilds} from './where.js';
 // The form of a machine or a code in steps, as a study's: a tab each, one shown at a time (the others stay in the
@@ -78,7 +78,7 @@ export function cfgMarks() {  // (the • of each step that differs from it as s
     c.hidden = !(app.cfgSel && app.cfgSel.name) || !p || panelSnap(p) === app.cfgPanelOrig.get(k);
   }
   const u = $('#cfg-unsaved'); if (u) u.hidden = !cfgChanged();
-  cfgTestMark();
+  cfgTestMark(); cfgRootIs();
 }
 let marksTimer = 0;
 export const cfgMarksLater = () => { clearTimeout(marksTimer); marksTimer = setTimeout(cfgMarks, 150); };
