@@ -42,7 +42,7 @@ class Managing:
         raise ValueError(f"{name} has {len(busy)} run(s) under way on {mname}: they may use it (cancel them, or wait)")
       m = self.machine(mname)
       d = f"{self.root(m)}/studies/{s.name}/shared"
-      m.sh(f"cd {q(d)} && rm -rf -- {' '.join(q(p) for p in paths)}", timeout=600)
+      m.sh(f"{{ cd {q(d)} && rm -rf -- {' '.join(q(p) for p in paths)}; }}\n", timeout=600)  # (in braces: all of it, or nothing: a line cut off with the connection ends in half a path)
       log.info(f"study {name}: shared directories removed on {mname}: {', '.join(paths)}")
     out = []
     for mname in machines:
@@ -98,7 +98,7 @@ class Managing:
             raise ValueError(f"{bad[0]}: not in the study's directory there")
           for i in range(0, len(dirs), 200):  # (and each one's point directory, if empty now)
             part = " ".join(q(d) for d in dirs[i:i + 200])
-            m.sh(f"rm -rf -- {part}; for d in {part}; do rmdir -- \"$(dirname -- \"$d\")\" 2>/dev/null; done; true", timeout=600)
+            m.sh(f"{{ rm -rf -- {part}; for d in {part}; do rmdir -- \"$(dirname -- \"$d\")\" 2>/dev/null; done; true; }}\n", timeout=600)  # (in braces: as study_shared)
         except Exception as e:  # (not reached: their directories stay there, said; deleted here anyway)
           errors[base_of(t)] = f"their directories there stay: {e}"
       for r in rows:
@@ -198,7 +198,7 @@ class Managing:
         left = self.q("SELECT COUNT(*) AS n FROM runs WHERE array=? AND state IN ('pending', 'running')", (aid,))[0]["n"]
         if any(r["state"] == "running" for r in ars) or left == len(ars):
           cmds.append(f"touch {q(ars[0]['jobdir'])}/runner/cancel")
-      m.sh("\n".join(cmds) + "\ntrue\n", timeout=60)
+      m.sh("{\n" + "\n".join(cmds) + "\ntrue\n}\n", timeout=60)  # (in braces: as study_shared; half a job's number is another's)
       n += len(rs)
       self._run_poll_at = {**getattr(self, "_run_poll_at", {}), mname: 0}
     self.changed()
@@ -230,7 +230,7 @@ class Managing:
         if not r["run_dir"].startswith(f"{self.root(m)}/studies/{s.name}/"):
           raise ValueError(f"{r['run_dir']}: not in the study's directory there")
         d = shlex.quote(r["run_dir"])  # (and its point's directory, if that is empty now)
-        m.sh(f"rm -rf -- {d} && rmdir -- \"$(dirname -- {d})\" 2>/dev/null; true", timeout=300)
+        m.sh(f"{{ rm -rf -- {d} && rmdir -- \"$(dirname -- {d})\" 2>/dev/null; true; }}\n", timeout=300)
       except Exception as e:  # (not reached: it stays there, said; reset anyway)
         error = f"its directory on {base_of(r['target'])} stays ({r['run_dir']}): {e}"
     self.remove_local(self.local_run_dir(s, r))

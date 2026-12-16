@@ -627,6 +627,28 @@ class OwnerTest(SubmitCase):
         self.assertEqual(self.state(a), ["completed"])
         self.tearDown()
 
+  def test_cut_off_on_its_way(self):
+    """What deletes and cancels on a machine is all there or does nothing: bash runs a last line that is cut off."""
+    sent, sh = [], Machine.sh
+    self.addCleanup(setattr, Machine, "sh", sh)
+    Machine.sh = lambda m, script, *a, **kw: sent.append(script) or sh(m, script, *a, **kw)
+    (self.slurm / "pend").touch()
+    self.study("repeats = 1", script=SHARED)
+    a, b = self.submit()
+    self.go()
+    self.y.cancel_study(self.name)
+    self.end()
+    (self.sb.root / "studies" / self.name / "shared/x").mkdir(parents=True)
+    self.y.study_shared(self.name, delete={"machine": "local", "paths": ["x"]})
+    self.y.reset_run(a)
+    self.y.runs_kept(self.name, [b])
+    mine = [x for x in sent if ("rm -rf" in x or "scancel" in x) and "/snapshots/" not in x]
+    self.assertEqual(len(mine), 4)
+    for x in mine:
+      for n in range(1, len(x.rstrip()), 7):
+        self.assertTrue(subprocess.run(["bash", "-n"], input=x[:n].encode(), capture_output=True).returncode, x[:n])
+    self.assertEqual(list((self.sb.root / "studies" / self.name / "runs").glob("*/*/*")), [])
+
   def test_nothing_removed(self):
     """No rm of a directory of runs or jobs in what is sent."""
     sent, sh = [], Machine.sh
