@@ -51,7 +51,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.version_cv = threading.Condition()  # (waited on by the page's event streams)
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self._config, self.config_error = None, None
-    self._one = threading.local()  # (one_config: the one its thread answers from)
+    self._one = threading.local()  # (one_answer: the configuration and the rows its thread answers from)
     self._render_all = None  # (the saved configuration, its roots, render_all of it, the scans it read)
     # (a database of before: its runs in one pool per study first; the studies with files still to move: studies())
     self.pool_left = open_pool(state_dir / "shipyard.sqlite", lambda: study_files(Config(config_path)))
@@ -69,16 +69,35 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
 
   # database
   def q(self, sql, args=()) -> list[dict]:
-    with self.lock:
-      return [dict(r) for r in self.db.execute(sql, args)]
+    """The rows; within one_answer each query asked once, until this shipyard writes (also past x: total_changes)."""
+    kept = getattr(self._one, "rows", None)
+    if kept is None:
+      with self.lock:
+        return [dict(r) for r in self.db.execute(sql, args)]
+    if self._one.changes != self.db.total_changes:
+      kept.clear()
+    if (rows := kept.get(key := (sql, tuple(args)))) is None:
+      with self.lock:
+        rows = [dict(r) for r in self.db.execute(sql, args)]
+        if not kept:
+          self._one.changes = self.db.total_changes
+        if not self.db.in_transaction:  # (amid a write that may be taken back: not kept)
+          kept[key] = rows
+    return [r.copy() for r in rows]  # (the caller may change them)
 
   def x(self, sql, args=()) -> tuple[int, int]:
     """(lastrowid, rowcount)"""
     with self.lock:
       cur = self.db.execute(sql, args)
       self.db.commit()
+    self.rows_anew()
     self.changed()
     return cur.lastrowid, cur.rowcount
+
+  def rows_anew(self):
+    """What q keeps within one_answer, in this thread, is read again: something was written."""
+    if getattr(self._one, "rows", None):
+      self._one.rows.clear()
 
   def one(self, sql, args=(), what="Not found") -> dict:
     """The first row; none: NotFound(what), a sentence the page shows ('No build 12')."""
@@ -107,7 +126,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
 
   # configuration
   def config(self) -> Config:
-    """The configuration, read again when one of its files changed (not within one_config); raises its error."""
+    """The configuration, read again when one of its files changed (not within one_answer); raises its error."""
     if (one := getattr(self._one, "cfg", None)) is not None:
       return one
     with self.lock:
@@ -130,18 +149,21 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       return self._config
 
   @contextlib.contextmanager
-  def one_config(self):
-    """One configuration for one answer: config() in it, in this thread, is the one it read first, also when a code or
-    a machine is changed or deleted meanwhile (then the next answer's). For what only reads (a Save and a Test put
-    another in its place to render with)."""
+  def one_answer(self):
+    """One look for one answer: config() in it, in this thread, is the one it read first, also when a code or a machine
+    is changed or deleted meanwhile (then the next answer's), and q() asks each query once (until something is written).
+    One in another: the outer one goes on. For what only reads: not what writes and then waits or asks a machine, nor a
+    Save or a Test (they put another configuration in its place to render with)."""
     if getattr(self._one, "on", False):
       yield
       return
-    self._one.on = True
+    self._one.on, self._one.rows, self._one.changes = True, {}, None
     try:
       yield
     finally:
-      self._one.on, self._one.cfg = False, None
+      self._one.on, self._one.cfg, self._one.rows = False, None, None
+
+  one_config = one_answer  # (its name before)
 
   def config_mtime(self) -> float:
     """The newest modification time of the configuration's files (those config() looks at; of one that does not read:

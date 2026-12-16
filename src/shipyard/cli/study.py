@@ -33,7 +33,8 @@ def target_id(y: Yard, t):
 
 
 def cmd_study_list(y: Yard, args):
-  rows, titles = y.study_list(), y.config().titles()
+  with y.one_answer():
+    rows, titles = y.study_list(), y.config().titles()
   if not rows:
     print("No studies: register them in the configuration, studies = [\"~/studies/*/study.toml\"]")
   for s in rows:
@@ -47,7 +48,8 @@ def cmd_study_list(y: Yard, args):
 
 
 def cmd_study_plan(y: Yard, args):
-  p, titles = y.study_plan(args.study), y.config().titles()
+  with y.one_answer():
+    p, titles = y.study_plan(args.study), y.config().titles()
   print(f"{p['name']}: {label(titles, 'codes', p['code'])}:{', '.join(p['variants'])} on "
         f"{', '.join(label(titles, 'targets', t) for t in plan_targets(p))}"
         f", {len(p['runs'])} runs ({' × '.join(plan_factors(p))})")
@@ -256,7 +258,8 @@ def cmd_study_status(y: Yard, args):
   y.poll_runs(force_study=args.study)
   for t in y.starting:
     t.join()
-  p, titles = y.study_plan(args.study), y.config().titles()
+  with y.one_answer():
+    p, titles = y.study_plan(args.study), y.config().titles()
   runs, gone = [r for r in p["runs"] if r["run"]], p["gone"]
   if args.batch is not None:  # (its runs only, each)
     b = next((b for b in p["batches"] if b["id"] == args.batch), None)
@@ -310,7 +313,8 @@ def cmd_study_batches(y: Yard, args):
     if not str(bid).isdigit():
       raise ValueError(f"--note {bid}: the number of a Try or Run, then its note")
     y.set_batch(args.study, bid, **kw)
-  batches = y.study_batches(args.study)
+  with y.one_answer():
+    batches = y.study_batches(args.study)
   for b in batches:
     print(batch_text(b))
   if not batches:

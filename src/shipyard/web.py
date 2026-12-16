@@ -73,7 +73,7 @@ class Handler(BaseHandler):
     with contextlib.suppress(ValueError):
       y.config()
     mtime = y.config_mtime()  # (changed: an open editor of the configuration loaded again)
-    with y.one_config():
+    with y.one_answer():
       out = self.state(y, arg)
     self.send_json({**out, "config_mtime": mtime})
 
@@ -157,14 +157,14 @@ class Handler(BaseHandler):
 
   def get_stale(self, arg):  # (why a build is stale: what changed)
     key = (arg["code"], arg["machine"], arg.get("variant") or "default")
-    with self.hub.one_config():
+    with self.hub.one_answer():
       if key[0] not in self.hub.config().codes:  # (deleted since)
         raise NotFound(f"No code {key[0]!r}")
       out = self.hub.stale_detail(*key)
     self.send_json(out)
 
   def get_cell(self, arg):
-    with self.hub.one_config():
+    with self.hub.one_answer():
       out = self.cell_view(arg)
     self.send_json(out)
 
@@ -242,7 +242,9 @@ class Handler(BaseHandler):
 
   def get_config(self, arg):
     mtime = self.hub.config_mtime()  # (before it is read: a change meanwhile is seen as one)
-    self.send_json({**self.hub.config_view(), "home": str(Path.home()), "config_mtime": mtime})  # (a view opened directly: before /api/state)
+    with self.hub.one_answer():
+      out = self.hub.config_view()
+    self.send_json({**out, "home": str(Path.home()), "config_mtime": mtime})  # (a view opened directly: before /api/state)
 
   def post_config_create(self, arg, kind):
     self.send_json(self.hub.save_entity(kind, None, form=arg.get("form"), raw=arg.get("raw"), create=True,
@@ -333,7 +335,11 @@ class Handler(BaseHandler):
 
   # studies
   def get_studies(self, arg):
-    y = self.hub
+    with self.hub.one_answer():
+      out = self.studies_view(self.hub)
+    self.send_json(out)
+
+  def studies_view(self, y) -> dict:
     out = {"studies": y.study_list(), "locations": [], "codes": {}, "deleted": y.history_deleted(("studies",))}
     try:
       cfg = y.config()
@@ -350,7 +356,7 @@ class Handler(BaseHandler):
       out["config_path"] = str(y.config_path)
     except ValueError as e:
       out["config_error"] = str(e)
-    self.send_json(out)
+    return out
 
   def post_study_create(self, arg):
     self.send_json(self.hub.save_study(None, arg.get("form") or {}, arg.get("location"), restore=arg.get("restore") or None,
@@ -414,9 +420,11 @@ class Handler(BaseHandler):
 
   def get_study(self, arg, name):
     try:
-      self.send_json(self.hub.study_plan(name))
+      with self.hub.one_answer():
+        out = self.hub.study_plan(name)
     except ValueError as e:
-      self.send_json({"name": name, "error": str(e)})
+      out = {"name": name, "error": str(e)}
+    self.send_json(out)
 
   def get_study_download(self, arg, name, file):
     """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv), or both with the files kept whole
@@ -470,7 +478,8 @@ class Handler(BaseHandler):
     self.send_header("Cache-Control", "no-cache")
 
   def get_study_results(self, arg, name):  # (the results of a selection, data: its rows as results.csv has them)
-    r = self.hub.selection_results(name, arg.get("data"))
+    with self.hub.one_answer():
+      r = self.hub.selection_results(name, arg.get("data"))
     self.send_json({k: r[k] for k in ("data", "name", "said", "rows", "warm", "downloads")})
 
   def get_study_selections(self, arg, name):
@@ -487,7 +496,9 @@ class Handler(BaseHandler):
 
   def get_study_verify(self, arg, name):  # (tab Verify: what is verified where; asks the machines nothing)
     on = arg.get("on")
-    self.send_json(self.hub.verify_state(name, [x for x in on.split(",") if x] if isinstance(on, str) else on or None))
+    with self.hub.one_answer():
+      out = self.hub.verify_state(name, [x for x in on.split(",") if x] if isinstance(on, str) else on or None)
+    self.send_json(out)
 
   def post_study_verify(self, arg, name):  # (verify the job scripts on the machines: env, programs, ldd; units: [[target, instance, code]])
     self.send_json(self.hub.verify_study(name, arg.get("on") or None, [list(x) for x in arg.get("units") or []] or None))
@@ -507,7 +518,9 @@ class Handler(BaseHandler):
     self.send_json(self.hub.study_shared(name, arg.get("delete") or None))
 
   def get_study_captured(self, arg, name):
-    self.send_json(self.hub.captured_files(name))
+    with self.hub.one_answer():
+      out = self.hub.captured_files(name)
+    self.send_json(out)
 
   def post_study_outputs(self, arg, name):
     self.send_json(self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote")), arg.get("run")))
@@ -542,7 +555,9 @@ class Handler(BaseHandler):
     self.send_json(self.hub.accept(name, arg.get("runs"), arg.get("batch"), bool(arg.get("undo")), arg.get("changes")))
 
   def get_study_batches(self, arg, name):  # (its Tries and Runs, each with what it was of and how its runs are)
-    self.send_json({"batches": self.hub.study_batches(name)})
+    with self.hub.one_answer():
+      out = self.hub.study_batches(name)
+    self.send_json({"batches": out})
 
   def post_study_batches(self, arg, name):  # (one's note, or whether it counts)
     self.send_json(self.hub.set_batch(name, int(arg.get("id") or 0), arg.get("note"), arg.get("counts")))

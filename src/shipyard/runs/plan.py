@@ -50,11 +50,11 @@ class Planning:
             out[(r["target"], x["key"])][2 if r["warm"] == 2 else int(x["warm"])] += 1
     return out
 
-  def cold_shared(self, s: Study, rows, states):
+  def cold_shared(self, s: Study, rows, states, memo=None):
     """f(run of the plan, a point's key): whether its next run gets a shared directory ({shared_dir}) none of the point's
     runs that count used (a new build: a new directory), though the study has a warm-up: the first there is one. A run
-    that waits gets the same directory as the next."""
-    used, soon, memo = defaultdict(set), set(), {}
+    that waits gets the same directory as the next. memo: the builds looked at so far (cell)."""
+    used, soon, memo, dirs = defaultdict(set), set(), {} if memo is None else memo, {}
     for r in rows if s.warmup else []:
       for x in states[r["id"]]["points"].values() if r["id"] in states else []:
         if x["counts"]:
@@ -70,18 +70,24 @@ class Planning:
       root = self.root(m, resolve=False) or self.root_was(m)
       return self.shared_dir(v, f"{root}/studies/{s.name}", t, i, run["point"]["slug"], b["id"] if b else "NEW")
 
+    def dir_of(run):  # (of each build and point once; None: said where the run is worked out)
+      k = (run["target"], run["instance"], code_of(run), run["variant"], run["point"]["slug"])
+      if k not in dirs:
+        try:
+          dirs[k] = there(run)
+        except Exception:
+          dirs[k] = None
+      return dirs[k]
+
     def cold(run, key) -> bool:
       k = (run["target"], key)
       if not used[k] or k in soon or not run["instance"]:
         return False
-      try:
-        return there(run) not in used[k]
-      except Exception:  # (said where the run is worked out)
-        return False
+      return (d := dir_of(run)) is not None and d not in used[k]
     return cold
 
   def new_runs(self, s: Study, runs: list, rows: list, states: dict, mode="fill", ids=None, batch=None, only=None, on=None,
-               values=None) -> list[dict]:
+               values=None, cold=None) -> list[dict]:
     """The runs that would go in, of the points only and the targets on (default: all), each a run of the plan (runs_of)
     with warm (2: an extra warm-up run; 1: the point's warm-up, for one of its points at least; 0), rep: the place it will
     have among those of its point that count (of several points: the last of theirs), keys: of its points, warm_of: those
@@ -90,8 +96,8 @@ class Planning:
     runs (batch: {runs: N, warmup: W}; a warm-up the point has not yet is one of them); try: one of each, of a run of
     several points those with the values ({name: [values]}; None: all); None: none. ids: these runs again, one each, of
     the points the study has (nothing else). Repeats that get a new shared directory (cold_shared): an extra warm-up run
-    first (of try and ids, one run each: that run is it)."""
-    have, out, slots, cold, warming, heated = self.counting(states, rows), [], {}, self.cold_shared(s, rows, states), defaultdict(list), set()
+    first (of try and ids, one run each: that run is it). cold: cold_shared of rows, if there is one."""
+    have, out, slots, cold, warming, heated = self.counting(states, rows), [], {}, cold or self.cold_shared(s, rows, states), defaultdict(list), set()
     for r in rows:
       for x in states[r["id"]]["points"].values() if r["state"] in UNDER_WAY and r["id"] in states else []:
         if x["counts"] and x["warm"]:
@@ -163,10 +169,10 @@ class Planning:
       except Exception as e:
         log.warning(f"study {s.name}: results not rewritten: {e}")
 
-  def plan_rows(self, s: Study, runs, rows, states) -> tuple[list, list]:
+  def plan_rows(self, s: Study, runs, rows, states, cold=None) -> tuple[list, list]:
     """The study's runs as its plan has them: (by point, those there are (each the run of the plan its point is of now:
     run_states) and those Run would submit (new_runs, fill), each with row (its row of runs; None: a new one); those of
-    points it no longer has), with run as counts takes them. rows: its runs."""
+    points it no longer has), with run as counts takes them. rows: its runs; cold: cold_shared of them, if there is one."""
     by, gone = defaultdict(list), []
     for r in sorted(rows, key=run_order):
       e = states[r["id"]]
@@ -176,7 +182,7 @@ class Planning:
       by[(r["target"], e["run"]["point"]["key"])].append(dict(
         e["run"], point=e["point"], instance=None if e["problem"] else e["instance"], group_inst=e["run"]["instance"], problem=e["problem"], id=r["id"],
         rep=r["rep"], warm=e["warm"], row=r, run=self.run_counted(r, e)))
-    for run in self.new_runs(s, runs, rows, states):
+    for run in self.new_runs(s, runs, rows, states, cold=cold):
       by[(run["target"], run["point"]["key"])].append(dict(run, row=None, run=None))
     return [e for k in dict.fromkeys((r["target"], r["point"]["key"]) for r in runs) for e in by[k]], gone
 
@@ -201,9 +207,10 @@ class Planning:
           self.x("UPDATE runs SET error=? WHERE id=?", (why, r["id"]))
           rows[k] = {**r, "error": why}
     states = self.run_states(s, rows.values(), plan)
-    runs, gone_rows = self.plan_rows(s, plan, rows.values(), states)
-    have, cold = self.counting(states, rows.values()), self.cold_shared(s, rows.values(), states)
-    builds, memo, hours, checked, waits = {}, {}, defaultdict(float), set(), {}
+    memo = {}
+    have, cold = self.counting(states, rows.values()), self.cold_shared(s, rows.values(), states, memo)
+    runs, gone_rows = self.plan_rows(s, plan, rows.values(), states, cold)
+    builds, hours, checked, waits = {}, defaultdict(float), set(), {}
     out_runs, shared_used, failed = [], False, {}
     planned = {(r["target"], r["point"]["key"]): r["point"] for r in plan}
     for run in runs:

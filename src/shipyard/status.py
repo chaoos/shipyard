@@ -92,12 +92,21 @@ class Status:
     return self.render(code, machine, variant, self.root_was(self.machine(machine)))
 
   def cell(self, code, machine, variant, memo=None) -> dict:
-    """What is built of code:variant on machine, and why it is stale (reasons)."""
+    """What is built of code:variant on machine, and why it is stale (reasons). memo: those looked at so far, each once."""
     memo = {} if memo is None else memo
     key = (code, machine, variant)
-    if key in memo:
-      return memo[key]
-    memo[key] = {"state": "checking", "reasons": []}  # (a cycle: render reports it)
+    if key not in memo:
+      memo[key] = {"state": "checking", "reasons": []}  # (a cycle: render reports it)
+      try:
+        memo[key] = self.cell_now(*key, memo)
+      except BaseException:  # (asked again: its error again)
+        del memo[key]
+        raise
+    return memo[key]
+
+  def cell_now(self, code, machine, variant, memo) -> dict:
+    """cell, worked out."""
+    key = (code, machine, variant)
     ok, last = self.built(*key), self.last(*key, kind=None)
     active = self.q(f"SELECT * FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))}) "
                     "ORDER BY id", (*key, *ACTIVE))
@@ -187,7 +196,6 @@ class Status:
       out["instances"] = self.one("SELECT COUNT(*) AS n FROM builds b WHERE code=? AND machine=? AND substr(variant, 1, ?)=? "
                                   "AND state != 'pruned' AND id = (SELECT MAX(id) FROM builds WHERE code=b.code AND "
                                   "machine=b.machine AND variant=b.variant)", (code, machine, len(variant) + 1, variant + "["))["n"]
-    memo[key] = out
     return out
 
   STALE_SCRIPTS = (("env_sh", "env.sh"), ("configure_sh", "configure.sh"), ("build_sh", "build.sh"),
@@ -285,7 +293,7 @@ class Status:
     return out
 
   def matrix(self) -> dict:
-    with self.one_config():
+    with self.one_answer():
       return self._matrix(self.config())
 
   def _matrix(self, cfg) -> dict:

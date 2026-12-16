@@ -80,6 +80,8 @@ class Catalog:
       except (Busy, OSError) as e:
         log.warning(f"one pool of runs per study: {', '.join(sorted(files))}: the files are moved later: {e}")
         return
+      finally:
+        self.rows_anew()  # (written on a connection of its own)
       with self.lock:
         self.pool_left = self.pool_left - set(files) | left & set(files)
 

@@ -38,6 +38,12 @@ def named(tree):
   return tree
 
 
+@functools.lru_cache(maxsize=4096)
+def tree_of(text: str):
+  """An expression's tree, its names as written (named): made once, only read. A SyntaxError: each time."""
+  return named(ast.parse(SBATCH_IN.sub(SBATCH_AS + r"\1", text).strip(), mode="eval"))
+
+
 def unknown_ph(name: str, values) -> str:
   """What is wrong with a placeholder that is none of values; of an sbatch option: which the configuration sets."""
   text = f"unknown placeholder {{{name}}}"
@@ -81,12 +87,18 @@ def as_grid(v, name):
 
 def calc_names(expr: str) -> list[str]:
   """The names of values an expression uses (not its functions, not grids written in)."""
+  return list(names_in(str(expr)))
+
+
+@functools.lru_cache(maxsize=4096)
+def names_in(expr: str) -> tuple:
+  """calc_names, worked out once."""
   try:
-    tree = named(ast.parse(SBATCH_IN.sub(SBATCH_AS + r"\1", GRID_LIT.sub("0", str(expr))).strip(), mode="eval"))
+    tree = tree_of(GRID_LIT.sub("0", expr))
   except SyntaxError:
-    return []
-  return list(dict.fromkeys(n.id for n in ast.walk(tree) if isinstance(n, ast.Name)
-                            and not any(isinstance(c, ast.Call) and c.func is n for c in ast.walk(tree))))
+    return ()
+  funcs = {id(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call)}
+  return tuple(dict.fromkeys(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and id(n) not in funcs))
 
 
 def calc(expr: str, env: dict, exact=True):
@@ -100,7 +112,7 @@ def calc(expr: str, env: dict, exact=True):
     lits[k] = [number(x, m[0]) for x in m[0].split("x")]
     return k
   try:
-    tree = named(ast.parse(SBATCH_IN.sub(SBATCH_AS + r"\1", GRID_LIT.sub(lit, str(expr))).strip(), mode="eval"))
+    tree = tree_of(GRID_LIT.sub(lit, str(expr)))
   except SyntaxError as e:
     raise ValueError(f"{e.msg}") from None
 
@@ -181,7 +193,7 @@ def calc(expr: str, env: dict, exact=True):
 def is_calc(expr: str) -> bool:
   """Whether a text in braces can be arithmetic at all (not the shell's {a-1,a-2}, awk's {print n-1})."""
   try:
-    return not isinstance(ast.parse(SBATCH_IN.sub(SBATCH_AS + r"\1", GRID_LIT.sub("0", str(expr))).strip(), mode="eval").body, ast.Tuple)
+    return not isinstance(tree_of(GRID_LIT.sub("0", str(expr))).body, ast.Tuple)
   except SyntaxError:
     return False
 
