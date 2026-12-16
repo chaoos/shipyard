@@ -326,6 +326,21 @@ class EnvHeaderTest(PageTest):
     self.assertEqual(pg.evaluate("[...new Set([...document.querySelectorAll('.mbar .chip, .mbar .mflabel, .mbar .seg button, #mq')].map(e => getComputedStyle(e).fontSize))]"), ["12px"])
     self.assertLess(pg.eval_on_selector(".mbar", "e => e.offsetHeight"), 40)
 
+  def test_filter_placeholder_whole(self):
+    """What the filter takes, read to its end (the / key)."""
+    pg = self.open("#", wait="#mchips .chip")
+    self.assertTrue(pg.eval_on_selector("#mq", """e => { const s = getComputedStyle(e), c = document.createElement('canvas').getContext('2d');
+      c.font = `${getComputedStyle(e, '::placeholder').fontStyle} ${s.fontSize} ${s.fontFamily}`;
+      return c.measureText(e.placeholder).width <= e.offsetWidth - 2 - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }"""), "the placeholder is cut off")
+
+  def test_one_line_under_the_steps(self):
+    """The step tabs' line of a machine's and a code's form, no second one of the step shown."""
+    for h in ("#/config/machines/local", "#/config/codes/demo"):
+      with self.subTest(h=h):
+        pg = self.open(h, wait="#cfg-editor .csteps")
+        self.assertEqual(pg.eval_on_selector("#cfg-editor .csteps", "e => getComputedStyle(e).borderBottomWidth"), "1px")
+        self.assertEqual(pg.eval_on_selector_all("#cfg-editor [data-cpanel] > .step", "xs => [...new Set(xs.map(x => getComputedStyle(x).borderTopWidth))]"), ["0px"])
+
 def patched(pg, glob, change):
   """The server's answer to glob as change(data) leaves it."""
   def handle(route):
@@ -385,8 +400,8 @@ class StudyListMarksTest(PageTest):
     p = sb.studies / "long" / "study.toml"
     p.write_text(f'title = "{"A title that is " * 6}long"\n' + p.read_text())
 
-  def at(self, hash_, done, wait=None):
-    counts = {"completed": 2, "failed": 1}
+  def at(self, hash_, done, wait=None, counts=None):
+    counts = counts or {"completed": 2, "failed": 1}
     def setup(pg):
       patched(pg, "**/api/studies", lambda d: [s.update(done=done, counts=counts) for s in d["studies"]])
       patched(pg, "**/api/study/demo*", lambda d: d.update(counts=counts))
@@ -398,6 +413,26 @@ class StudyListMarksTest(PageTest):
   def color(self, pg, var):
     return pg.evaluate("""v => { const e = document.body.appendChild(document.createElement('i')); e.style.color = `var(${v})`;
       const c = getComputedStyle(e).color; e.remove(); return c; }""", var)
+
+  def test_counts_whole(self):
+    """Many states: every count to be read in the list, on no more than four lines; two on one."""
+    many = {"running": 5, "pending": 35, "completed": 17, "files missing": 12, "outdated": 17, "failed": 9, "new": 233, "gone": 12}
+    for counts, lines in ((many, 4), ({"completed": 10, "gone": 12}, 1)):
+      with self.subTest(counts=counts):
+        pg = self.at("#/runs", False, counts=counts)
+        chips = pg.locator(f"{self.item} .chips.counts .badge")
+        expect(chips).to_have_count(len(counts))
+        box, rs = pg.eval_on_selector(f"{self.item} > .meta", "x => x.getBoundingClientRect().toJSON()"), chips.evaluate_all("xs => xs.map(x => x.getBoundingClientRect().toJSON())")
+        for r in rs:
+          self.assertTrue(r["left"] >= box["left"] and r["right"] <= box["right"] and r["bottom"] <= box["bottom"], (r, box))
+        self.assertLessEqual(box["height"], lines * 22)
+    expect(chips.last).to_have_text("12 not in the study")
+    self.assertIn("12 no longer in the study", chips.last.get_attribute("title"))
+
+  def test_one_run(self):
+    """A study of one run: '1 run' in its header."""
+    pg = self.open("#/runs/demo", wait="#run-view .chips.counts", setup=lambda p: patched(p, "**/api/study/demo*", lambda d: d.update(runs=d["runs"][:1], repeats=1)))
+    expect(pg.locator("#run-view .detail > .meta").first).to_contain_text("· 1 run (1 repeat)")
 
   def test_done(self):
     """A ✓ after the title (in sight after a long one too), no edge; the edge is the chosen study's; failed runs muted."""

@@ -506,6 +506,15 @@ class CountChipsTest(unittest.TestCase):
     self.assertEqual(of("r => !r.problem"), ["a@t", "b@t"])
     self.assertEqual(of("r => true"), ["a@t", "b@t", "c@t"])
 
+  def test_shorter_in_the_list(self):
+    """The list's (small): shorter words, the full ones in the title."""
+    for k, words, short in (("gone", "no longer in the study", "not in the study"), ("files missing", "with files missing", "files missing")):
+      with self.subTest(k=k):
+        self.assertIn(f">1 {words}</span>", self.chips(f"{{{k!r}: 1}}"))
+        small = self.chips(f"{{{k!r}: 1}}, {{small: true}}")
+        self.assertIn(f">1 {short}</span>", small)
+        self.assertIn(f'title="1 {words}: ', small)
+
   def test_gone(self):
     self.assertIn("1 no longer in the study", self.chips("{gone: 1}"))
 

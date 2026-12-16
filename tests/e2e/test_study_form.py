@@ -722,6 +722,8 @@ class StudyFormTest(PageTest):
     self.assertNotEqual(red, muted)
     expect(count.locator(".bad")).to_have_css("color", red)
     self.assertNotIn("runs</b>", count.inner_html())
+    self.axis_values(pg).fill("1")
+    expect(count).to_have_text(re.compile("= 1 run$"))
     self.axis_values(pg).fill("1, 2")
     expect(count).to_contain_text("2 points")
     expect(count).not_to_contain_text("–")

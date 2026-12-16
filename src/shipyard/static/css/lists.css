@@ -57,7 +57,7 @@ nav a:hover { text-decoration: none; background: var(--code); }
 .list .sep { height: 12px; }
 .list a.item .ttl { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list a.item .ttl .meta { display: inline; }  /* (a study's name beside its title) */
-.list a.item .chips.counts { flex-wrap: nowrap; }  /* (a study's counts: one line, cut at its end) */
+.list a.item .chips.counts { display: flex; margin-top: 1px; }  /* (a study's counts: all of them, on as many lines as they need) */
 #run-list .item.done .ttl { display: flex; } .tcut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }  /* (a long title cut before its ✓) */
 #run-list a.item { scroll-margin-top: 80px; }  /* (gone to by keyboard: below that head) */
 /* the studies' head (its title, + New, the filter) stays put as the list scrolls under it (-10px: the list's padding) */

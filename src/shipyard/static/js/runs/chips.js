@@ -10,15 +10,17 @@ const OUTDATED_TIP = 'points none of whose runs count on a machine, their newest
 const MISSING_TIP = 'completed, and they count, but a file the study copies back is not here (the run says which, and why)';
 const GONE_TIP = 'runs kept of a point, a machine or a run group the study no longer has (below the table; those that ended and are not to count: there only)';
 const QUIET_TIP = 'failed runs; each point has its data anyway (Delete… clears them)';
-const chip = done => ([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="${esc(OUTDATED_TIP)}">${n} outdated</span>`
-  : k === 'files missing' ? `<span class="badge s-stale" title="${esc(MISSING_TIP)}">${n} with files missing</span>`
-  : k === 'gone' ? `<span class="badge gone" title="${esc(GONE_TIP)}">${n} no longer in the study</span>`
+// (small: the list's, narrow: words (n of them) shorter there, the full ones in the title)
+const inWords = (cl, n, words, short, tip, small) => `<span class="badge ${cl}" title="${esc(small ? `${n} ${words}: ${tip}` : tip)}">${n} ${small ? short : words}</span>`;
+const chip = (done, small) => ([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="${esc(OUTDATED_TIP)}">${n} outdated</span>`
+  : k === 'files missing' ? inWords('s-stale', n, 'with files missing', 'files missing', MISSING_TIP, small)
+  : k === 'gone' ? inWords('gone', n, 'no longer in the study', 'not in the study', GONE_TIP, small)
   : done && RUN_FAILED.includes(k) ? `<span class="badge quiet" title="${esc(QUIET_TIP)}">${n} ${esc(runStateLabel(k))}</span>`
   : `<span class="badge ${cls(k)}${k === 'new' ? ' hollow' : ''}">${n} ${esc(runStateLabel(k))}</span>`;
 // a study's runs by state (the server's counts: the list and the header the same) in one order; small: the list's;
 // done: a study with all its data, its failed runs muted
 export function countChips(counts, {title = '', small = false, done = false} = {}) {
-  return `<span class="chips counts${small ? ' small' : ''}"${title ? ` title="${esc(title)}"` : ''}>${countEntries(counts).filter(([, n]) => n).map(chip(done)).join('')}</span>`;
+  return `<span class="chips counts${small ? ' small' : ''}"${title ? ` title="${esc(title)}"` : ''}>${countEntries(counts).filter(([, n]) => n).map(chip(done, small)).join('')}</span>`;
 }
 // What the builds are, in Build's place when none is to build: so many of the study's under way; those of all (the runs',
 // also of runs that cannot run for it) with an error of their configuration; rel (those Build is for) built

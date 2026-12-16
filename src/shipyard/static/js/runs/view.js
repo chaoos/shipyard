@@ -27,7 +27,7 @@ import {batchBarHtml, batchLink, batchShown, machinesHtml} from './batches.js';
 import {DONE_CHIP, DONE_MARK, buildMark, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
 import {deletable} from './delete.js';
-import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, buildsOf, fetching, isOutdated, missingText, neverRan, nodeHours, notCounted, ofBatch, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch, studyRuns} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, buildsOf, fetching, isOutdated, missingText, neverRan, nodeHours, notCounted, ofBatch, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, runsN, setAside, studyMatch, studyRuns} from './facts.js';
 import {fetchBtn1, fetchedText} from './fetch.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
@@ -225,7 +225,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
         ${btn('poll', '⟳', 'Ask the machines now how the jobs are', false)}</span></div>
     ${machinesHtml(d)}
     ${d.description ? `<div class="sdesc">${mdBlock(d.description)}</div>` : ''}
-    <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.map(cT).join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(d.code))} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${studyRuns(d)} runs (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
+    <div class="meta">${(d.codes || [d.code]).length > 1 ? `codes ${esc(d.codes.map(cT).join(', '))} (${(d.run_groups || []).length ? runGroupsText(d) : 'a run of each'}) · targets ${esc([...new Set(Object.values(d.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(d.code))} · targets ${esc(Object.entries(d.targets).map(([v, ts]) => (Object.keys(d.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(d.run_groups || []).length ? ' (' + runGroupsText(d) + ')' : ''}`} · ${runsN(studyRuns(d))} (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}${d.launcher ? ' · launcher ' + esc(d.launcher) : ''}</div>
     <div class="meta">commit: ${pins || esc(d.commit)}${hoursHtml(d)}</div>
     <div class="meta pathline">${pathCopy(d.dir, 'the study\'s directory', 60)} → ${d.results === d.dir + '/results' ? `<span class="mono" title="the results directory: ${esc(d.results)}">results/</span>` : 'results ' + pathCopy(d.results, 'the results directory', 60)}</div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
