@@ -887,6 +887,30 @@ class DeleteAndViewTest(YardCase):
       self.y.set_setting("root:local:~/shipyard", "/home/me/shipyard")  # (none set: the default's)
       self.assertEqual(root(), "/home/me/shipyard")
 
+  def test_root_forgotten_with_another_host(self):
+    """The root as resolved on the machine's host: not that of another one (saved, changed in its file, made again)."""
+    f, key = self.sb.cfg_dir / "machines/spare.toml", "root:spare:~/shipyard"
+    form = {**self.y.config_view()["machines"]["spare"]["form"], "root": "", "host": ""}
+    save = lambda **kw: self.y.save_entity("machines", "spare", form={**form, **kw})
+    root = lambda: self.y.config_view()["machines"]["spare"]["root_resolved"]
+    save()
+    self.y.set_setting(key, "/here/shipyard")
+    self.y.set_setting("root:spare2:~/shipyard", "/other")
+    save(description="a box")
+    self.assertEqual(root(), "/here/shipyard")  # (the same host: kept)
+    save(host="box.invalid")
+    self.assertIsNone(root())
+    self.y.set_setting(key, "/box/shipyard")
+    f.write_text(f.read_text().replace("box.invalid", "box2.invalid"))  # (by hand)
+    self.reload()
+    self.assertIsNone(root())
+    self.y.set_setting(key, "/box2/shipyard")
+    raw = f.read_text()
+    self.y.delete_entity("machines", "spare")
+    self.y.save_entity("machines", "spare", raw=raw.replace("box2.invalid", "box3.invalid"), create=True)
+    self.assertIsNone(root())
+    self.assertEqual(self.y.setting("root:spare2:~/shipyard"), "/other")
+
   def test_config_view_lists_a_file_removed_on_disk_as_deleted_at_once(self):
     self.assertIn("spare", self.y.config_view()["machines"])
     (self.sb.cfg_dir / "machines" / "spare.toml").unlink()

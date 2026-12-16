@@ -1,10 +1,13 @@
 """machinetest.py: the Test of a machine (here: the sandbox's local one, no host), as saved or as the editor has it
 (a new one too): each environment ✓ or with the line that says it did not load; nothing written."""
 
+from unittest import mock
+
 from tests.unit.test_editing import YardCase
 
 from shipyard.common import FieldError
 from shipyard.forms import to_form
+from shipyard.machines import Machine
 
 
 class MachineTestTest(YardCase):
@@ -28,6 +31,16 @@ class MachineTestTest(YardCase):
     self.assertIn("loading failed", r["envs"][0]["problem"])
     self.assertEqual(f.read_text(), before)
     self.assertTrue(self.y.test_machine("local")["envs"][0]["ok"])  # (saved: as it was)
+
+  def test_another_host_not_saved(self):
+    """The root of a Test of another host than the saved one: said, not kept as the machine's."""
+    key = f"root:local:{self.sb.root}"
+    self.y.set_setting(key, "/as/saved")
+    form = {**to_form("machines", self.y.config().machines["local"]), "host": "elsewhere"}
+    with mock.patch.object(Machine, "sh", return_value=b"/there/root\n"):
+      r = self.y.test_machine("local", form=form)
+    self.assertEqual((r["root"], r["of"]["host"]), ("/there/root", "elsewhere"))
+    self.assertEqual(self.y.setting(key), "/as/saved")
 
   def test_new_one(self):
     nid = self.y.config_view()["next_id"]["machines"]

@@ -38,6 +38,11 @@ def blob_hash(text: str) -> str:
   return hashlib.sha1(text.encode()).hexdigest()
 
 
+def version_host(files: dict[str, str]) -> str:
+  """The ssh host of a version of a machine ("": this computer)."""
+  return str(next(iter(tomllib.loads(files.get(TOML_KEY, "")).get("machines", {}).values()), {}).get("host", "")).strip()
+
+
 def study_files_of(f: Path) -> dict[str, str]:
   """{path in the study's directory: text} of a study: its study.toml and the files it names (that are there)."""
   from .studies import study_sources
@@ -285,7 +290,16 @@ class History:
       except sqlite3.IntegrityError:  # (another shipyard, e.g. the CLI, kept it just now)
         self.db.rollback()
         return None
+      if kind == "machines" and origin != "deleted":
+        self.forget_roots(name, n)
     return n
+
+  def forget_roots(self, name, n):
+    """A machine whose version n has another host than the one before (also one removed since): its root as resolved there
+    forgotten, asked anew where it is needed."""
+    rows = self.q("SELECT * FROM versions WHERE kind='machines' AND name=? AND n<=? AND origin!='deleted' ORDER BY n DESC LIMIT 2", (name, n))
+    if len({version_host(self.history_files(v)) for v in rows}) > 1:
+      self.x("DELETE FROM settings WHERE substr(key, 1, ?)=?", (len(f"root:{name}:"), f"root:{name}:"))
 
   def history_sync(self, kind, name):
     """Before a change: what is there now kept as a version first if the history does not have it (the first

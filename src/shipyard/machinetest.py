@@ -26,8 +26,9 @@ class MachineTest:
         m = Machine(self, new, cfg.machines[new], bool(name) and self.setting(f"disconnected:{name}") == "1")
       else:
         cfg, m = self.config(), self.machine(name)
+      keeps = bool(name) and self.machine(name).host == m.host
     root = m.resolve_root()
-    if name:  # (a new one's: not yet, a setting of its id would take that id: new_entity_id)
+    if keeps:  # (not of a host not saved, nor a new one's: a setting of its id would take that id: new_entity_id)
       self.set_setting(f"root:{m.name}:{m.root_expr}", root)
     targets = cfg.target_names(m.name)  # (each environment of it: loaded, and what it has)
     blocks = []
