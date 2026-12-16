@@ -4,6 +4,7 @@ import {oldBadge} from '../history.js';
 import {buildT, mT, shownVal, tT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {api, esc, fmtBytes, fmtH, valText} from '../lib/util.js';
+import {accBadge} from './accept.js';
 import {machinesSaid} from './batches.js';
 import {machineBadge} from './chips.js';
 import {RUN_FAILED, isOutdated, outdatedOf, pointOf, repSay} from './facts.js';
@@ -123,7 +124,7 @@ export function askDeleteRuns(d) {
         <div class="row" style="gap:10px;margin:4px 0">tick: ${KINDS.map(([k, l, f]) => (n => `<a href="#" data-dkind="${k}">${l} (${n})</a>`)(runs.filter(f).length)).join(' · ')} · <a href="#" data-dkind="none">none</a></div>
         <div class="wrap" style="max-height:50vh;overflow:auto"><table class="runs"><tr><th></th><th>machine</th><th>point</th><th>run</th><th>state</th><th class="num">here</th><th class="num">there</th></tr>
         ${runs.map(r => `<tr><td><input type="checkbox" data-did="${r.id}" ${isOutdated(r) ? 'checked' : ''}></td><td>${esc(tT(r.target))}</td><td class="mono">${esc(r.slug)}${r.npoints ? ` <span class="meta">(${r.npoints} point${r.npoints > 1 ? 's' : ''})</span>` : ''}</td><td data-sort="${r.rep ?? ''}">${repSay(r)}${r.warm ? warmBadge(r) : ''}</td>
-          <td>${runBadge(r.state)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
+          <td>${runBadge(r.state)}${isOutdated(r) ? ' ' + oldBadge(r.id, outdatedOf(r)) : r.accepted ? ' ' + accBadge(r.id, r.accepted) : ''}</td><td class="num" data-sort="${r.kb || 0}">${kbText(r.kb) || '–'}</td><td class="num" data-sort="${r.remote_kb ?? -1}">${r.remote_kb == null ? '–' : kbText(r.remote_kb)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">none</td></tr>'}</table></div>`;
       upd();
     }).catch(e => { const box = dl.querySelector('[data-dlist]'); if (box) box.innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
   });

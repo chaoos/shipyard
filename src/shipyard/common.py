@@ -97,7 +97,7 @@ TABLES = [
   id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT, target TEXT, variant TEXT, build INTEGER, launcher TEXT,
   job TEXT,                -- NULL with a jobdir: not known yet whether it went in (jobdir/job says); '': it did not
   jobdir TEXT, script TEXT, submitted REAL)""",
-  # a change accepted for a run (Accept as current)
+  # a change accepted for a run (Accept as current: runs/accept.py): what it ran (run_then), the change (run_change)
   "CREATE TABLE IF NOT EXISTS accepted (run INTEGER, fp_then TEXT, fp_now TEXT, at REAL, PRIMARY KEY (run, fp_now))",
   # selections of runs saved under a name
   "CREATE TABLE IF NOT EXISTS selections (study TEXT, name TEXT, spec TEXT, PRIMARY KEY (study, name))",

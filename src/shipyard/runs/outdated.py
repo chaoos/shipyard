@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 class Outdated:
   """Yard: why a run is outdated."""
 
-  def run_outdated(self, s: Study, row, inst, point=None, detail: list | None = None) -> list[str]:
+  def run_outdated(self, s: Study, row, inst, point=None, detail: list | None = None, ask=True) -> list[str]:
     """Why a run (row) is not as it would be submitted now (none: it is; one without a fingerprint: it never got as far):
     the build it runs (inst: its instance now, of the run's points), built anew since (another build of its instance,
     other than it: its environment's fingerprint differs), its job script and files, run environment, sbatch options.
@@ -30,7 +30,8 @@ class Outdated:
     a study that pins its commits and was pinned anew since: at once (the commit it ran is not the study's).
     point: what it is of now (run_states: the study's values of its point; default: as it ran): its job script is worked
     out with them, with its own names and its own {repeat} (the fingerprint is kept until the configuration or the study
-    changes). detail: a list to get, of each reason, what changed (outdated_detail: {why, kind, …})."""
+    changes). detail: a list to get, of each reason, what changed (outdated_detail: {why, kind, …}); ask no: the
+    machine is not asked for the files of a run that were not kept. A change accepted for the run counts still: run_states."""
     run_env = json.loads(row["run_env"] or "{}")
     fp = run_env.get("fp")
     if not inst:
@@ -47,59 +48,86 @@ class Outdated:
       if detail is not None:
         detail.append({"why": why[-1], "kind": "instance", "builds": self.instance_changes(s, row, pairs)})
     else:
-      then = list(json.loads(row["builds"] or "{}").values()) or ([row["build"]] if row["build"] else [])
-      now = [self.built(c, row["target"], i) for c, i in pairs]
-      if then and now and all(now) and sorted(b["id"] for b in now) != sorted(then):
-        rows = lambda ids: self.q(f"SELECT * FROM builds WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)  # noqa: E731
-        old, new = rows(then), rows([b["id"] for b in now])
-        changes = []  # (each build it ran and the one of its code and variant now, when their environments differ: as
-        for a in old:  # fingerprint_diff has it, not the host (login nodes differ) nor a path list's entry twice)
-          b = next((x for x in new if (x["code"], x["variant"]) == (a["code"], a["variant"])), None) or \
-            next((x for x in new if x["code"] == a["code"] and split_instance(x["variant"])[0] == split_instance(a["variant"])[0]), None)
-          diff = fingerprint_diff(a["fingerprint"] or "", b["fingerprint"] or "") if b and a["fingerprint"] and b["fingerprint"] else None
-          if b is None or diff != []:
-            changes.append((a, b, diff))
-        if changes:
-          why.append(f"built anew since: build {', '.join(str(b['id']) for b in now)} (it ran build {', '.join(str(x) for x in then)})")
-          if detail is not None:
-            brief = lambda b: b and {k: b[k] for k in ("id", "code", "variant", "finished", "sha", "subject")}  # noqa: E731
-            detail.append({"why": why[-1], "kind": "build", "builds": [{"then": brief(a), "now": brief(b), "diff": d} for a, b, d in changes]})
-      if then and s.commit == "pin" and not why:  # (its build of another commit than the study's pin now: pinned anew since)
-        pins = self.pins((s.base or s).name)
-        shas = {x["code"]: x["sha"] for x in self.q(f"SELECT code, sha FROM builds WHERE id IN ({','.join('?' * len(then))})", then)}
-        for c, i in pairs:
-          want, had = pins.get(f"{c}:{split_instance(i)[0]}"), shas.get(c)
-          if want and had and want != had:
-            why.append(f"pinned anew since: {c} at {want[:12]} (it ran {had[:12]})")
-            if detail is not None:
-              detail.append({"why": why[-1], "kind": "pin", "code": c, "then": self.commit_brief(c, had), "now": self.commit_brief(c, want),
-                             "between": self.commits_between(c, had, want)})
+      then, now = self.builds_ran(row), [self.built(c, row["target"], i) for c, i in pairs]
+      if then and now and all(now) and (changes := self.built_anew(then, [b["id"] for b in now])):
+        why.append(f"built anew since: build {', '.join(str(b['id']) for b in now)} (it ran build {', '.join(str(x) for x in then)})")
+        if detail is not None:
+          brief = lambda b: b and {k: b[k] for k in ("id", "code", "variant", "finished", "sha", "subject")}  # noqa: E731
+          detail.append({"why": why[-1], "kind": "build", "builds": [{"then": brief(a), "now": brief(b), "diff": d} for a, b, d in changes]})
+      for c, had, want in self.pinned_anew(s, row, pairs) if not why else []:
+        why.append(f"pinned anew since: {c} at {want[:12]} (it ran {had[:12]})")
+        if detail is not None:
+          detail.append({"why": why[-1], "kind": "pin", "code": c, "then": self.commit_brief(c, had), "now": self.commit_brief(c, want),
+                         "between": self.commits_between(c, had, want)})
+    now, rr, root = self.would_run(s, row, inst, point, anew=detail is not None)
+    if now:
+      changed = self.parts_changed(run_env, now)
+      why += [f"{FP_PARTS[part]} changed" for part in changed]
+      if detail is not None and changed and rr:
+        detail += self.fp_changes(s, row, run_env, run_texts(rr, root), root, changed, pairs, ask)
+    return why
+
+  @staticmethod
+  def builds_ran(row) -> list[int]:
+    """The builds a run ran."""
+    return list(json.loads(row["builds"] or "{}").values()) or ([row["build"]] if row["build"] else [])
+
+  def built_anew(self, then, now) -> list[tuple]:
+    """The builds a run ran (ids then) each with the one of its code and variant now, where their environments differ: as
+    fingerprint_diff has it, not the host (login nodes differ) nor a path list's entry twice: [(then, now or None, the
+    diff; None: not known)]."""
+    if sorted(now) == sorted(then):
+      return []
+    rows = lambda ids: self.q(f"SELECT * FROM builds WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)  # noqa: E731
+    old, new, out = rows(then), rows(now), []
+    for a in old:
+      b = next((x for x in new if (x["code"], x["variant"]) == (a["code"], a["variant"])), None) or \
+        next((x for x in new if x["code"] == a["code"] and split_instance(x["variant"])[0] == split_instance(a["variant"])[0]), None)
+      diff = fingerprint_diff(a["fingerprint"] or "", b["fingerprint"] or "") if b and a["fingerprint"] and b["fingerprint"] else None
+      if b is None or diff != []:
+        out.append((a, b, diff))
+    return out
+
+  def pinned_anew(self, s: Study, row, pairs) -> list[tuple[str, str, str]]:
+    """Of a study that pins its commits those pinned anew since the run: [(code, the commit it ran, the pin now)]."""
+    then = self.builds_ran(row)
+    if s.commit != "pin" or not then:
+      return []
+    pins = self.pins((s.base or s).name)
+    shas = {x["code"]: x["sha"] for x in self.q(f"SELECT code, sha FROM builds WHERE id IN ({','.join('?' * len(then))})", then)}
+    out = [(c, shas.get(c), pins.get(f"{c}:{split_instance(i)[0]}")) for c, i in pairs]
+    return [(c, had, want) for c, had, want in out if want and had and want != had]
+
+  def would_run(self, s: Study, row, inst, point=None, anew=False) -> tuple:
+    """(the fingerprint of a run as it would run now (run_fp; None: it cannot be worked out), that run as resolved, its
+    root: anew only; kept until the configuration or the study changes)."""
     point = {"slug": row["slug"], "values": point["values"], "subs": point.get("subs") and [
       {"slug": x["slug"], "values": x["values"]} for x in point["subs"]]} if point else \
       {"slug": row["slug"], "values": json.loads(row["point"] or "{}"), "subs": json.loads(row["points"] or "null")}
     cache, cfg = self.__dict__.setdefault("_fp_now", {}), self.config()
     k = (s.name, row["target"], row["rep"], json.dumps(point), inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
+    if k in cache and not anew:
+      return cache[k], None, None
     rr = root = None
-    if k not in cache or detail is not None:
-      try:
-        m = self.machine(row["target"])
-        root = self.root(m, resolve=False) or m.root_expr
-        rr = self.resolve_run(s, {"id": row["id"], "target": row["target"], "instance": inst, "rep": row["rep"], "res": {}, "point": point}, root, None)
-        now = run_fp(rr, root)
-      except Exception:
-        now = None
-      if len(cache) > 20000:
-        cache.clear()
-      cache[k] = now
-    now = cache.get(k) if detail is None else now
-    if now:
-      changed = [part for part in FP_PARTS if fp.get(part) != now[part]]
-      if "script" in changed and self.own_fp(run_env) == now["script"]:  # (the lines shipyard adds, counted when it was submitted)
-        changed.remove("script")
-      why += [f"{FP_PARTS[part]} changed" for part in changed]
-      if detail is not None and changed and rr:
-        detail += self.fp_changes(s, row, run_env, run_texts(rr, root), root, changed, pairs)
-    return why
+    try:
+      m = self.machine(row["target"])
+      root = self.root(m, resolve=False) or m.root_expr
+      rr = self.resolve_run(s, {"id": row["id"], "target": row["target"], "instance": inst, "rep": row["rep"], "res": {}, "point": point}, root, None)
+      now = run_fp(rr, root)
+    except Exception:
+      now = None
+    if len(cache) > 20000:
+      cache.clear()
+    cache[k] = now
+    return now, rr, root
+
+  def parts_changed(self, run_env: dict, now: dict) -> list[str]:
+    """The parts (FP_PARTS) of a run that differ from how it would run now (would_run)."""
+    fp = run_env.get("fp") or {}
+    changed = [part for part in FP_PARTS if fp.get(part) != now[part]]
+    if "script" in changed and self.own_fp(run_env) == now["script"]:  # (the lines shipyard adds, counted when it was submitted)
+      changed.remove("script")
+    return changed
 
   def own_fp(self, run_env: dict) -> str | None:
     """The fingerprint of a run's files as submitted (kept: fp_src), of the study's lines only as it is worked out now
@@ -112,7 +140,7 @@ class Outdated:
       memo[k] = files_fp({n: self.blob_get(h) for n, h in src.items()})
     return memo[k]
 
-  def fp_changes(self, s: Study, row, run_env, now: dict, root, parts, pairs) -> list[dict]:
+  def fp_changes(self, s: Study, row, run_env, now: dict, root, parts, pairs, ask=True) -> list[dict]:
     """How the parts (FP_PARTS) of a run changed: of each {why, kind (script, env, sbatch), files (script: [{name,
     status, diff}]) or diff, as: how the side then is known (recorded: as submitted; version: the study's files
     of the version it was made from, the job script not resolved; submitted: as submitted, with the snapshot's
@@ -141,7 +169,7 @@ class Outdated:
             if a != b:
               e["files"].append({"name": name, "status": "added" if a is None else "removed" if b is None else "changed",
                                  "diff": udiff((a or "").splitlines(), (b or "").splitlines())})
-        elif (there := self.run_files_there(row, list(now["files"]))) is not None:  # (from before shipyard kept them: as written there)
+        elif ask and (there := self.run_files_there(row, list(now["files"]))) is not None:  # (from before shipyard kept them: as written there)
           e["as"], e["files"], there = "there", [], own_files(there)
           fix = lambda t: t if t.endswith("\n") else t + "\n"  # noqa: E731  (as written: a line end at the end)
           for name, b in now["files"].items():
@@ -247,7 +275,8 @@ class Outdated:
 
   def outdated_detail(self, run_id) -> dict:
     """Why a run is outdated, and of each reason what changed (run_outdated's detail): {run {id, target, slug, rep,
-    submitted, settings: the study's version it was made from (history_ref)}, items}."""
+    submitted, settings: the study's version it was made from (history_ref)}, items, current, change: what differs as a hash, to
+    accept it (run_change; None: it cannot be), accepted: when this change was accepted (None: it was not)}."""
     row = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),), f"No run {run_id}")
     s = self.study(row["study"])
     states = self.run_states(s)  # (of all: its place among them)
@@ -260,4 +289,5 @@ class Outdated:
         items.append({"why": f"of its points, no longer the study's: {', '.join(e['subs_gone'])}", "kind": "gone"})
     return {"run": {"id": row["id"], "target": row["target"], "slug": row["slug"], "rep": e["rep"], "state": row["state"],
                     "submitted": row["submitted"], "variant": row["variant"], "settings": self.history_ref(row.get("settings"))},
-            "items": items}
+            "items": items, "current": e["current"], "accepted": e["accepted"] and e["accepted"]["at"],
+            "change": self.run_change(s, row, e["instance"], e["point"]) if e["current"] == "outdated" else None}

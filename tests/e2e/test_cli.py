@@ -769,6 +769,24 @@ class CliBatchesTest(unittest.TestCase):
     self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+#\d+ completed\b.*\(1/2, 1 older\)$")
     self.assertNotIn("does not count", self.out("batches", "bt", "--count", str(self.tri)))
 
+  def test_b_accept(self):
+    """What changed shown first; not asked at a terminal, nor -y: nothing accepted; then, and undone; of which runs: to say."""
+    job = self.sb.studies / "bt" / "job.sh"
+    was = job.read_text()
+    job.write_text(was + "# done\n")
+    try:
+      out = self.out("accept", "bt", "--batch", str(self.tri))
+      self.assertIn("the job script or its files changed", out)
+      self.assertIn("Nothing changed", out)
+      self.assertIn("1 run accepted as current, 1 counts", self.out("accept", "bt", "--batch", str(self.tri), "-y"))
+      self.assertRegex(self.out("status", "bt", "--batch", str(self.tri)), r"(?m)^\s+n=1\s+completed.* \(accepted\)$")
+      self.assertIn("None of them is outdated", self.out("accept", "bt", "--batch", str(self.tri)))
+      self.assertIn("1 run outdated again", self.out("accept", "bt", "--batch", str(self.tri), "--undo", "-y"))
+      r = self.sb.cli("study", "accept", "bt", check=False)
+      self.assertEqual((r.returncode, "which runs?" in r.stderr), (2, True))
+    finally:
+      job.write_text(was)
+
   def test_c_delete(self):
     """What goes shown first; not asked at a terminal, nor -y: nothing goes."""
     out = self.out("batches", "bt", "--delete", str(self.tri))

@@ -346,18 +346,21 @@ def missing_of(fingerprint: str | None) -> list[str]:
   return [l.split()[1] for l in (fingerprint or "").splitlines() if l.startswith("missing ")]
 
 
+def fingerprint_lines(text: str) -> list[str]:
+  """The lines of a fingerprint that count: not the host (login nodes differ), a path list without an entry twice."""
+  out = []
+  for l in text.splitlines():
+    if l.strip() and not l.startswith("host "):
+      if l.startswith("env ") and "=" in l:
+        k, v = l.split("=", 1)
+        l = k + "=" + ":".join(dict.fromkeys(v.split(":")))
+      out.append(l)
+  return out
+
+
 def fingerprint_diff(then: str, now: str) -> list[str]:
-  """Lines that differ (without the host: login nodes differ), - then, + now."""
-  def norm(text):  # (a path list with an entry twice is the same path list)
-    out = []
-    for l in text.splitlines():
-      if l.strip() and not l.startswith("host "):
-        if l.startswith("env ") and "=" in l:
-          k, v = l.split("=", 1)
-          l = k + "=" + ":".join(dict.fromkeys(v.split(":")))
-        out.append(l)
-    return out
-  a, b = norm(then), norm(now)
+  """Lines that differ (fingerprint_lines), - then, + now."""
+  a, b = fingerprint_lines(then), fingerprint_lines(now)
   return [f"- {l}" for l in a if l not in b] + [f"+ {l}" for l in b if l not in a]
 
 

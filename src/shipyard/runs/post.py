@@ -62,7 +62,7 @@ class PostProcessing:
       e = states[r["id"]]
       p = e["points"].get(x.get("point_slug") or r["slug"]) or next(iter(e["points"].values()))
       why = e["why"] or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get("point_slug") and p["key"] is None else [])
-      return dict(x, local=str(self.local_run_dir(s, r)), outdated=why, aside=e["aside"],
+      return dict(x, local=str(self.local_run_dir(s, r)), outdated=why, accepted=e["accepted"], aside=e["aside"],
                   place=p["rep"], warm=p["warm"], off=p["off"], use=p["use"])
     rows = [row_of(r, x) for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))
             for x in point_rows(self.row_now(r, states[r["id"]]))]  # (a run of several points: a row per point)
@@ -100,7 +100,7 @@ class PostProcessing:
         derived, more = derive_values(derive, row_env(values, metrics, dict(r, rep=rep)))
         ps = r.get("point_slug") or r["slug"]  # (a point of a run of several: its own; the run's in run_slug)
         out.append({"id": r["id"], "target": r["target"], "slug": ps, "rep": r["place"], "ran_rep": r["rep"], "state": r["state"], "warm": r["warm"],
-                    "outdated": r["outdated"], "aside": r["aside"], "commit": r["commit"], "version": r["version"],
+                    "outdated": r["outdated"], "accepted": r["accepted"], "aside": r["aside"], "commit": r["commit"], "version": r["version"],
                     "values": values, "metrics": metrics, "derived": derived, "problems": problems + more,
                     "elapsed": r["elapsed"], "node_hours": r["node_hours"], "nnodes": r["nnodes"], "name": run_name(r["target"], ps, rep), "off": r["off"],
                     **({"run_slug": r["slug"], "sub": r["sub"]} if r.get("point_slug") else {}),

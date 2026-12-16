@@ -68,8 +68,10 @@ class States:
       (the builds it would run now), problem,
     lacks: {name: what it was given of it (assumed), None: nothing} of those the study varies since it ran, where its
       own names are all still the study's (else a value of them does not make it one of its points),
-    current: yes, files missing, outdated or not in the study (why: [reasons]); None: it never got as far (waiting,
+    current: yes, accepted (it differs, and that change was accepted for it), files missing, outdated or not in the study
+      (why: [reasons]); None: it never got as far (waiting,
       submitting, its build failed); gone: why its point is not the study's now,
+    accepted: {at, why: [what changed]} of one whose change was accepted (also with files missing), else None,
     missing: the files it lacks (missing_files), of a completed one, whatever it is else,
     points: {name of its point, or of each it has: {key: the study's point now (None), counts: it is one of the
       study's repeats, off: it is not to count (dont_count), use: it is in the results, rep: its place
@@ -80,11 +82,11 @@ class States:
       runs, _ = self.runs_of(s)
     if rows is None:
       rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
-    points, out = Points(s, runs), {}
+    points, out, accepted = Points(s, runs), {}, self.accepted_changes(s.name)
     aside = {b["id"]: f"of a {b['kind'].capitalize()} that is not to count" for b in self.q("SELECT id, kind FROM batches WHERE study=? AND counts=0", (s.name,))}
     places = defaultdict(list)  # ((target, point): the runs that count, in their order)
     for r in sorted(rows, key=run_order):
-      e = out[r["id"]] = self.run_state(s, r, points, runs)
+      e = out[r["id"]] = self.run_state(s, r, points, runs, accepted.get(r["id"]))
       no = json.loads(str(r["dont_count"])) if r["dont_count"] else None
       e["aside"] = aside.get(r["batch"])
       for slug, x in e["points"].items():
@@ -107,11 +109,11 @@ class States:
       e.update({k: first[k] for k in ("counts", "rep", "warm")}, subs_gone=[k for k, x in e["points"].items() if x["key"] is None] if e["run"] else [])
     return out
 
-  def run_state(self, s: Study, r, points: Points, runs) -> dict:
-    """run_states of one run, but for its place."""
+  def run_state(self, s: Study, r, points: Points, runs, accepted=None) -> dict:
+    """run_states of one run, but for its place. accepted: the changes accepted for it ({change: when})."""
     run, extra = points.of(self, r)
     subs = json.loads(r["points"] or "null")
-    e = {"run": run, "point": None, "instance": None, "problem": None, "current": None, "why": [], "missing": [], "gone": None, "lacks": points.lacks(r)}
+    e = {"run": run, "point": None, "instance": None, "problem": None, "current": None, "why": [], "missing": [], "gone": None, "accepted": None, "lacks": points.lacks(r)}
     if run is None:
       e["gone"] = self.gone_why(s, r, runs)
       e["points"] = {x["slug"]: {"key": None} for x in subs or [r]}
@@ -133,9 +135,11 @@ class States:
     if run is None:
       return {**e, "current": "not in the study", "why": [f"no longer in the study: {e['gone']}"]}
     e["why"] = self.run_outdated(s, r, e["instance"], point=e["point"])
+    if e["why"] and (at := self.accepted_at(accepted, accepted and self.run_change(s, r, e["instance"], e["point"]))):
+      e["accepted"], e["why"] = {"at": at, "why": e["why"]}, []
     if e["why"]:
       return {**e, "current": "outdated"}
-    return {**e, "current": "files missing" if e["missing"] else "yes"}
+    return {**e, "current": "files missing" if e["missing"] else "accepted" if e["accepted"] else "yes"}
 
   @staticmethod
   def row_now(r, e) -> dict:

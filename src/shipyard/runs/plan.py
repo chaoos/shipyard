@@ -387,7 +387,7 @@ class Planning:
     """A run as the page has it: run_brief, and what it is now (run_states)."""
     return {**self.run_brief(self.row_now(row, e)), "warm": e["warm"], "counts": e["counts"], "aside": e["aside"], "off": all(x["off"] for x in e["points"].values()), "current": e["current"], "missing": e["missing"],
             "fetched": self.fetched_said(row), "fetchable": fetchable(e["missing"]),
-            "outdated": e["why"] if not e["gone"] else [], "subs_gone": e["subs_gone"],
+            "outdated": e["why"] if not e["gone"] else [], "accepted": e["accepted"], "subs_gone": e["subs_gone"],
             **({"lacks": e["lacks"]} if e["lacks"] else {})}
 
   def render_params(self, s: Study, inst) -> str:

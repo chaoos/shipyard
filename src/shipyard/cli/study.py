@@ -13,7 +13,7 @@ from ..common import POLL_SECONDS
 from ..names import base_of
 from ..params import value_text
 from ..studies import split_multi
-from .text import batch_text, counts_text, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
+from .text import batch_text, change_lines, counts_text, first_line, gb, paint, rpaint, rep_text, run_text, plan_factors, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -308,6 +308,34 @@ def cmd_study_fetch(y: Yard, args):
   return 1 if got["machines"] or n < len(rows) else 0
 
 
+def cmd_study_accept(y: Yard, args):
+  """The change since runs ran, shown, then accepted for them (or not any more): they are current, and count."""
+  if not args.run and args.batch is None:
+    raise ValueError("which runs? --run ID or --batch N")
+  titles, runs = y.config().titles(), args.run or None
+  got = y.changes_of(args.study, runs, args.batch, accepted=args.undo)
+  n = sum(len(g["runs"]) for g in got["groups"])
+  if not n:
+    print("None of them is accepted as current." if args.undo else "None of them is outdated: nothing to accept.")
+    return 0
+  for g in got["groups"]:
+    print(", ".join(f"#{r['id']} {label(titles, 'targets', r['target'])} {r['slug']}" for r in g["runs"]))
+    print("\n".join(f"  {x}" for x in change_lines(g["items"])))
+    if len(g["runs"]) > 1:
+      print(f"  (of #{g['of']}; " + ("the others have the same change" if g["sure"] else "how the others ran was not kept: not known to be the same") + ")")
+  of = f"{n} run{'s' if n > 1 else ''}"
+  if not args.yes and (not sys.stdin.isatty() or input(f"{of}: " + ("not accepted any more: outdated again? [y/N] " if args.undo else "accept as current: this change does not matter? [y/N] ")).strip().lower() not in ("y", "yes")):
+    print("Nothing changed (-y: without asking).")
+    return 0
+  out = y.accept(args.study, undo=args.undo, changes={r["id"]: r["change"] for g in got["groups"] for r in g["runs"]})
+  k = len(out["runs"])
+  print(f"{k} run{'s' if k != 1 else ''} " + ("outdated again" if args.undo else f"accepted as current, {out['count']} count{'s' if out['count'] == 1 else ''}"))
+  for ids, why in ((out["changed"], "changed since: look again"), (out["unknown"], "not accepted: how it would run now does not work out (study plan says why)")):
+    if ids:
+      print(paint(f"{', '.join(f'#{i}' for i in ids)}: {why}", "failed"))
+  return 1 if out["changed"] or out["unknown"] else 0
+
+
 def cmd_study_assume(y: Yard, args):
   """What runs had of a value the study varies since they ran (Q=1); no value: the runs that lack one."""
   titles = y.config().titles()
@@ -468,6 +496,14 @@ def add_study_parser(sub):
   q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (its id or title; several: repeat; "
                  "default: all).")
   q.set_defaults(fn=cmd_study_fetch)
+  q = ss.add_parser("accept", help="Accept as current: shows what changed since outdated runs ran, and takes them as current for "
+                    "this change (one that does not matter, e.g. a comment). A further change makes them outdated again.")
+  q.add_argument("study")
+  q.add_argument("--run", type=int, action="append", metavar="ID", help="This run (its id; several: repeat).")
+  q.add_argument("--batch", type=int, metavar="N", help="The outdated runs of this Try or Run (its number in study batches).")
+  q.add_argument("--undo", action="store_true", help="Not any more: outdated again.")
+  q.add_argument("-y", "--yes", action="store_true", help="Without asking.")
+  q.set_defaults(fn=cmd_study_accept)
   q = ss.add_parser("assume", help="What the runs there are had of a value the study varies since they ran (Q=1): they are then "
                     "runs of its points with it, current or outdated; their own values stay as they ran. No value: the runs that lack one.")
   q.add_argument("study")

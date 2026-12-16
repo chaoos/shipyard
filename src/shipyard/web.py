@@ -429,6 +429,12 @@ class Handler(BaseHandler):
   def post_study_assume(self, arg, name):  # (what runs had of a value added since: {NAME: value, null: not known}; runs: ids, null: all that lack it)
     self.send_json(self.hub.assume(name, arg.get("values") or {}, arg.get("runs")))
 
+  def post_study_outdated(self, arg, name):  # (what changed since runs ran, those of the same change together; accepted: of those accepted)
+    self.send_json(self.hub.changes_of(name, arg.get("runs"), arg.get("batch"), bool(arg.get("accepted"))))
+
+  def post_study_accept(self, arg, name):  # (Accept as current; changes: {run: the change as shown}; undo: not any more)
+    self.send_json(self.hub.accept(name, arg.get("runs"), arg.get("batch"), bool(arg.get("undo")), arg.get("changes")))
+
   def get_study_batches(self, arg, name):  # (its Tries and Runs, each with what it was of and how its runs are)
     self.send_json({"batches": self.hub.study_batches(name)})
 
@@ -524,6 +530,8 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/dont_count", Handler.post_study_dont_count),
   ("POST", r"/api/study/([\w.-]+)/fetch", Handler.post_study_fetch),
   ("POST", r"/api/study/([\w.-]+)/assume", Handler.post_study_assume),
+  ("POST", r"/api/study/([\w.-]+)/outdated", Handler.post_study_outdated),
+  ("POST", r"/api/study/([\w.-]+)/accept", Handler.post_study_accept),
   ("GET", r"/api/study/([\w.-]+)/batches", Handler.get_study_batches),
   ("POST", r"/api/study/([\w.-]+)/batches", Handler.post_study_batches),
   ("POST", r"/api/study/([\w.-]+)/cancel", Handler.post_study_cancel),

@@ -4,11 +4,10 @@ import {app} from '../app.js';
 import {mT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, fmtWhen} from '../lib/util.js';
-import {fetching, missingText} from './facts.js';
+import {fetching, missingText, runsN} from './facts.js';
 import {loadRun, resultsAnew} from './study.js';
 import {brList, renderRun, runById} from './view.js';
 const FETCH_TIP = 'copy the files the study copies back, and not here yet, from the machine, and take the values anew; nothing here is replaced, nothing runs again';
-const runsN = n => `${n} run${n > 1 ? 's' : ''}`;
 // the button for the runs (rows) that miss files Fetch could copy back; '' none (text: what it is named by)
 export function fetchBtn(rows, text = 'Fetch missing files') {
   const ids = rows.filter(r => r.run && r.run.fetchable && !fetching(r.run)).map(r => r.run.id), at = rows.filter(r => r.run && fetching(r.run)).length;

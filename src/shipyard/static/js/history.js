@@ -8,6 +8,7 @@ import {cT, reasonText, tT} from './lib/names.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, agoT, agoTip, api, badge, closeBtn, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
 import {canLeave, go, syncRoute, view} from './nav.js';
+import {openOutdated} from './runs/accept.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
 // the outdated badge of a run: click, what changed (openOutdated; before the run's own click: its output)
@@ -165,30 +166,14 @@ export function udiffBox(ls, opts = true) {
   });
   return `<div class="logbox">${opts ? lnOptsHtml() : ''}<pre class="log sdiff vdiff${logOpt.ln ? ' lnum' : ''}" data-textv style="--lnw:${w}ch">${out.join('')}</pre></div>`;
 }
-// Why a run is outdated, and of each reason what changed (/api/run/ID/outdated): its job script and files, run
-// environment, sbatch options (as it ran, against as it would run now), its builds (built anew: their environments;
-// another commit, other changes to the build), the study's pin, a point the study no longer has
-async function openOutdated(id) {
-  const old = $('#old-dlg'); if (old) old.remove();
-  const dl = document.createElement('dialog');
-  dl.id = 'old-dlg'; dl.className = 'ask wide';
-  dl.innerHTML = `<div class="row"><h4 style="margin:0">Run ${id}: why it is outdated</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`;
-  document.body.appendChild(dl);
-  dl.addEventListener('close', () => dl.remove());
-  dl.showModal();
-  let d;
-  try { d = await api(`/api/run/${id}/outdated`); } catch (e) { dl.querySelector('.oldbody').innerHTML = `<div class="err-inline">${esc(e.message)}</div>`; return; }
-  const body = dl.querySelector('.oldbody');
-  if (body) body.innerHTML = outdatedHtml(d);
-}
 const commitHtml = c => !c ? '<span class="meta">none (follows the variant)</span>' : `<code>${esc(c.sha.slice(0, 12))}</code>${c.subject ? ` ${esc(c.subject)}` : ''}${c.date ? ` <span class="meta">${esc(c.date)}</span>` : ''}`;
 const betweenHtml = b => !b || !b.commits.length ? '' : `<details class="oldbetween"><summary class="meta">${b.commits.length + b.more} commit${b.commits.length + b.more > 1 ? 's' : ''} ${b.back ? 'back (now an older one)' : 'between them'}</summary>
   <div class="mono" style="font-size:12px">${b.commits.map(c => `<div><code>${esc(c.sha)}</code> ${esc(c.subject)} <span class="meta">${esc(c.date)}</span></div>`).join('')}${b.more ? `<div class="meta">… and ${b.more} more</div>` : ''}</div></details>`;
 const buildHtml = b => `build <b>${b.id}</b> <span class="meta">${b.finished ? `finished ${agoT(b.finished)}` : ''}${b.sha ? ` · <code>${esc(b.sha.slice(0, 12))}</code>` : ''}${b.subject ? ' ' + esc(b.subject) : ''}</span>`;
-function outdatedHtml(d) {
-  const r = d.run;
-  const head = `<p class="meta">${esc(tT(r.target))} · <code>${esc(r.slug || '')}</code> · ${r.rep ? `repeat ${r.rep}` : `#${r.id}`}${r.submitted ? ` · submitted ${agoT(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`;
-  if (!d.items.length) return head + '<p>Not outdated (any more): it is as it would run now.</p>';
+// Of each reason a run is outdated what changed (outdated_detail's items): its job script and files, run
+// environment, sbatch options (as it ran, against as it would run now), its builds (built anew: their environments;
+// another commit, other changes to the build), the study's pin, a point the study no longer has
+export function outdatedItems(items) {
   const AS = {recorded: '', submitted: 'As it was submitted (the paths of its build\'s snapshot as <code>snapshots/b…</code>), against as it would be now:',
     none: 'Not known how: the run is from before shipyard kept its job script, and from before the study\'s history.'};
   const box = (ls, none = 'Only the paths differ (its directories, the root): they do not count.') => ls && ls.length ? udiffBox(ls, false) : `<p class="meta">${none}</p>`;
@@ -219,7 +204,7 @@ function outdatedHtml(d) {
     }
     return `<div class="olditem"><div class="oldwhy">${esc(e.why)}</div>${h}</div>`;
   };
-  return head + d.items.map(item).join('');
+  return items.map(item).join('');
 }
 async function openStale(code, machine, variant) {  // (why a build is stale: each reason, what changed)
   const old = $('#old-dlg'); if (old) old.remove();

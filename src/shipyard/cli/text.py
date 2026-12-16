@@ -299,6 +299,25 @@ def batch_text(b) -> str:
                                 b["note"] and f'"{b["note"]}"', "" if b["counts"] else "does not count") if x)
 
 
+def change_lines(items) -> list[str]:
+  """What changed since a run ran (outdated_detail's items): each reason, its lines below it."""
+  out = []
+  for e in items:
+    out.append(e["why"])
+    if e["kind"] == "script":
+      for f in e.get("files") or []:
+        out += [f"  {f['name']} ({f['status']})", *(f"    {x}" for x in f["diff"])]
+      if e["as"] != "recorded":
+        out.append({"there": "  (as written into its directory on the machine)", "none": "  (how it ran was not kept)"}.get(e["as"], "  (the study's files of then: the job script it ran was not kept)"))
+    elif e["kind"] in ("env", "sbatch"):
+      out += [f"    {x}" for x in e["diff"]]
+    elif e["kind"] == "build":
+      out += [f"    {x}" for b in e["builds"] for x in (b["diff"] if b["diff"] is not None else ["(how their environments differ is not known)"])]
+    elif e["kind"] == "instance":
+      out += [f"  {b['code']}: {b['then']} → {b['now']}" for b in e["builds"]] + [f"    {x}" for b in e["builds"] for x in b.get("recipe") or []]
+  return out
+
+
 def rep_text(r) -> str:
   """A run among those of its point: r1, r2 … of those that count, #ID of one that does not."""
   return f"r{r['rep']}" if r.get("rep") else f"#{r['id']}"
@@ -341,7 +360,7 @@ def print_runs(runs, args, metrics=(), titles=None, note=lambda rs: ""):
           text += " " + " ".join(f"{k}={v}" for k, v in m.items() if not isinstance(v, list))
         if run and (len(rs) > 1 or not r.get("rep")):
           text = f"{rep_text(dict(run, rep=r.get('rep')))} {text}"
-        if run and run.get("current") in ("outdated", "not in the study", "files missing"):
-          text += f" ({run['current']})"
+        if run and run.get("current") in ("outdated", "not in the study", "files missing", "accepted"):
+          text += f" ({run['current']}{', accepted' if run.get('accepted') and run['current'] != 'accepted' else ''})"
         cells.append(rpaint(text, st))
       print(f"  {slug:<30} " + "  |  ".join(cells) + note(rs))

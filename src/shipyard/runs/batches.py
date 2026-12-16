@@ -99,6 +99,7 @@ class Batches:
       n[r["state"]] += 1
     now = [(sum(states[r["id"]]["current"] == k for r in done), t) for k, t in
            (("outdated", "outdated"), ("not in the study", "no longer in the study"), ("files missing", "with files missing"))]
+    now.append((sum(bool(states[r["id"]]["accepted"]) for r in done), "accepted"))
     more = ", ".join(t if k == len(done) else f"{k} {t}" for k, t in now if k)
     ok, total = "✓" + (f" ({more})" if more else ""), f"{len(rows)} run{'s' if len(rows) > 1 else ''}"
     if len(done) == len(rows):
@@ -180,12 +181,13 @@ class Batches:
         continue
       r, e, why = by[k][-1]
       state = k if k != "then" else "failed" if r["state"] in FAILED else "outdated"
+      n_acc = sum(bool(x["accepted"]) for _, x, _ in by["ok"])
       n = sum((x["state"] in FAILED) == (state == "failed") for x, _, _ in by[k])
       of = f"{n} of {len(keys)} points" if len(keys) > 1 else "its point"
       if state == "failed":
         text = (f"{of} failed, " if n > 1 else "") + f"{r['slug']}: {r['error'] or r['state']}" + (f"; the study changed since: {'; '.join(e['why'])}" if e["why"] else "")
       else:
-        text = {"ok": f"{of} completed as the study is now" + (", with values" if asked else ""),
+        text = {"ok": f"{of} completed as the study is now" + (f" ({n_acc} accepted as current)" if n_acc else "") + (", with values" if asked else ""),
                 "no values": f"completed as the study is now, but {why}",
                 "under way": f"{of} under way",
                 "outdated": f"completed, but the study changed since: {'; '.join(e['why'])}"}[state]

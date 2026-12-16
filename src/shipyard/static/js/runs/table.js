@@ -7,9 +7,10 @@ import {oldBadge} from '../history.js';
 import {buildT, cT, shownVal, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
+import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, batchOf, buildLinks, countsOf, fetching, missingText, neverRan, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
+import {RUN_FAILED, acceptedOf, batchOf, buildLinks, countsOf, fetching, missingText, neverRan, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
@@ -102,13 +103,13 @@ export function runWhen(x) {
   return [t[1] ? `${t[0]} ${ago(t[1])}` : '', ['queued', 'submitted', 'started', 'finished'].filter(k => x[k]).map(k => `${k}: ${fmtWhen(x[k])}`).join('\n')];
 }
 const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran' : 'click for its output'}`;
-// What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed),
+// What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed), accepted,
 // files missing (of one outdated, or not in the study, its view says it), or not to count
 const NO_COUNT = 'no repeat of its point, not in the results: ';
 export const noCountWhy = r => NO_COUNT + (r.run.aside || 'set so by hand (Don\'t count, or its tick in Post-process)');
 function nowHtml(r) {
   const x = r.run, n = x.current === 'files missing' ? x.missing.length : 0;
-  return [outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '',
+  return [outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '', acceptedOf(r) ? accBadge(x.id, acceptedOf(r)) : '',
     n ? `<span class="badge s-stale" title="${esc('What the study copies back, and this run has not here:\n' + missingText(x).join('\n'))}">${n} file${n > 1 ? 's' : ''} missing</span>` : '',
     notCounted(r) ? `<span class="badge gone" title="${esc(noCountWhy(r))}">does not count</span>` : ''].filter(Boolean).join(' ');
 }

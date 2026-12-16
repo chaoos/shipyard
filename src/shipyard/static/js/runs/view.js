@@ -20,10 +20,11 @@ import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
+import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
 import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink, machinesHtml} from './batches.js';
 import {DONE_CHIP, countChips} from './chips.js';
-import {RUN_FAILED, asideOf, batchOf, buildLinks, fetching, isOutdated, missingText, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, studyMatch, studyRuns} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, fetching, isOutdated, missingText, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, studyMatch, studyRuns} from './facts.js';
 import {fetchBtn1, fetchedText} from './fetch.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
@@ -284,7 +285,7 @@ function resultsTable(d) {
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th><th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : ''}${r.run.state !== 'completed' ? ' ' + runBadge(r.run.state) : ''}</td>
+    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : acceptedOf(r) ? ' ' + accBadge(r.run.id, acceptedOf(r)) : ''}${r.run.state !== 'completed' ? ' ' + runBadge(r.run.state) : ''}</td>
       <td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">The results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).</p>`;
 }
@@ -307,11 +308,12 @@ const pointsOf = r => r.run && r.run.points ? r.run.points.map(p => ({...r, slug
   run: {...r.run, metrics: p.metrics || {}, problems: p.problems || []}})) : [r];
 // a run of the plan by its id: one of the study's now, or one no longer in it (d.gone)
 export const runById = (d, id) => d ? [...(d.runs || []), ...(d.gone || [])].find(x => x.run && x.run.id === id) : undefined;
-// what the run is against the study as it is now, in words: outdated and why, the files missing, why it does not count; ''
+// what the run is against the study as it is now, in words: outdated and why (or accepted), the files missing, why it does not count; ''
 // while it is under way and all right
 function nowLine(r) {
   const x = r.run, miss = missingText(x), line = [];
   if (isOutdated(r)) line.push(`${oldBadge(x.id, outdatedOf(r))} ${buildLinks(esc(outdatedOf(r).join('; ')))} (<a href="#" data-outdated="${x.id}">what changed</a>)`);
+  else if (acceptedOf(r)) line.push(`${accBadge(x.id, acceptedOf(r))} as current, though ${buildLinks(esc(acceptedOf(r).why.join('; ')))} (<a href="#" data-outdated="${x.id}">what changed</a>) ${undoBtn1(x.id)}`);
   else if (!r.gone && x.current && x.state === 'completed' && !miss.length) line.push('current: as the study would run it now');
   if (miss.length) line.push(`<span class="badge s-stale">${miss.length} file${miss.length > 1 ? 's' : ''} missing</span> the study copies back, not here: ${esc(miss.join('; '))}`);
   if (notCounted(r)) line.push(`<span class="badge gone">does not count</span> ${esc(noCountWhy(r))}`);
@@ -324,7 +326,7 @@ function placesLine(r) {
 }
 // when what happened to it, in one line
 const historyLine = x => (h => h.length ? `<div class="meta runhist">${h.join(' · ')}</div>` : '')(
-  [...[['queued', x.queued], ['submitted', x.submitted], ['started', x.started], ['ended', x.finished], ['copied back', x.copied_at]].filter(([, t]) => t).map(([k, t]) => `${k} ${fmtWhen(t)}`), esc(fetchedText(x))].filter(Boolean));
+  [...[['queued', x.queued], ['submitted', x.submitted], ['started', x.started], ['ended', x.finished], ['copied back', x.copied_at]].filter(([, t]) => t).map(([k, t]) => `${k} ${fmtWhen(t)}`), esc(fetchedText(x)), x.accepted ? `accepted as current ${fmtWhen(x.accepted.at)}` : ''].filter(Boolean));
 // Don't count, or Count again: the run by itself (one of a Try or Run that does not count: there)
 function countBtn(r) {
   const off = r.run.off && !asideOf(r), why = asideOf(r) ? `It does not count: ${asideOf(r)} (tick “counts” of it, above the table)`
@@ -339,7 +341,7 @@ function runLogHtml(d) {
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${b ? ` · ${batchLink(d, b)}` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run (scancel; the shell launcher: skips it)' : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy || r.problem ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : r.problem ? `It cannot run: ${esc(r.problem)}` : 'One new run of its point (of its points the study has), with the study as it is now; this one stays as it ran'}">${b && b.kind === 'try' ? 'Try' : 'Run'} again</button>`}
-        ${fetchBtn1(x)}${countBtn(r)}
+        ${fetchBtn1(x)}${acceptBtn1(r)}${countBtn(r)}
         <button class="small" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its directory on the machine, its files copied back, its row in the results and its state go (asks first); the other runs of its point stay'}">Delete</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
     ${historyLine(x)}${givenLine(r)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}

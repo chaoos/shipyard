@@ -152,12 +152,16 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 .firststeps li.done { color: var(--muted); }
 dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
 .badge.oldb, .badge.staleb { cursor: pointer; }
+.badge.accepted { background: transparent; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); }  /* (a change accepted by hand: Accept as current) */
 .badge.oldb:hover, .badge.staleb:hover { text-decoration: underline; }
 #old-dlg { width: 900px; max-width: min(900px, calc(100vw - 32px)); }
 #old-dlg .olditem { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 #old-dlg .oldwhy { font-weight: 600; margin-bottom: 4px; }
 #old-dlg .vhfile { margin: 6px 0; }
 #old-dlg .oldbetween { margin: 4px 0; }
+#old-dlg .oldact { position: sticky; bottom: -18px; justify-content: flex-end; flex-wrap: nowrap; margin: 14px 0 -18px; padding: 10px 0 18px; border-top: 1px solid var(--line); background: var(--panel); }
+#old-dlg .oldact > button { flex: none; } #old-dlg .oldact > :first-child { margin-right: auto; }
+#old-dlg .chg summary { cursor: pointer; margin-top: 4px; }
 dialog.ask .agive { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 4px 0 12px; }
 dialog.ask .agive > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 dialog.ask .agive input[type=text] { width: 200px; max-width: 100%; }

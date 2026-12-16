@@ -11,6 +11,7 @@ from .preview import Previews
 from .resolve import Resolving
 from .outdated import Outdated
 from .states import States
+from .accept import Accepting
 from .assume import Assuming
 from .batches import Batches
 from .plan import Planning
@@ -24,5 +25,5 @@ from .browse import Browsing
 from .verify import Verifying
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, PostProcessing, Managing, Browsing, Verifying):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, PostProcessing, Managing, Browsing, Verifying):
   """Yard: studies."""
