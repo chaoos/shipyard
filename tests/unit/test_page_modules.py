@@ -136,6 +136,12 @@ class PageModulesTest(unittest.TestCase):
             self.assertRegex(tag, r'^[^`]*?\bclass="[^"]*\bdanger\b')
     self.assertEqual(seen, set(marks))
 
+  def test_no_glyph_buttons(self):
+    """No button that is only a ✕ typed in: closeBtn (lib/util.js), an icon with a name."""
+    for p in sorted(JS.rglob("*.js")):
+      with self.subTest(module=p.relative_to(JS).as_posix()):
+        self.assertEqual(re.findall(r">\s*[✕✖×]\s*</button>", p.read_text(encoding="utf-8")), [])
+
   def test_index_references(self):
     """index.html: each /static/{{v}}/ file there, every stylesheet linked, the one script MAIN as a module; before
     the stylesheets CLASSIC (the theme before the first paint), neither async nor deferred."""

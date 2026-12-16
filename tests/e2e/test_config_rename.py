@@ -108,7 +108,7 @@ class HandRenameTest(ConfigHelpers, PageTest):
     self.sb.write("machines/handbox2.toml", text)
     pg = self.open("#/config", wait="#cfg-list .item")
     banner = pg.locator("#cfg-banner [data-renamed]")
-    expect(banner).to_have_text("✕machine Hand box (id handbox) was removed and machine Hand box (id handbox2) added outside "
+    expect(banner).to_have_text("machine Hand box (id handbox) was removed and machine Hand box (id handbox2) added outside "
                                 "shipyard, with the same settings: renamed by hand? Its builds and history are still under "
                                 "handbox: shipyard renamed @handbox @handbox2 takes them along.")
     expect(banner.locator("code")).to_have_text("shipyard renamed @handbox @handbox2")

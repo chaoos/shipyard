@@ -293,7 +293,7 @@ details.inh { font-size: 12px; }
 .toast { display: flex; align-items: flex-start; gap: 8px; background: var(--fg); color: var(--bg); padding: 8px 8px 8px 14px; border-radius: 8px; font-size: 13px; max-width: min(100%, 640px); white-space: pre-wrap; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
 .toast .tmsg { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: 1px; }
 .toast button { background: transparent; color: inherit; border-color: currentColor; }
-.toast .tx { border: 0; padding: 0 4px; opacity: .7; } .toast .tx:hover { opacity: 1; }
+.toast .tx { border: 0; padding: 4px; opacity: .7; } .toast .tx:hover { opacity: 1; }
 .toast.err { background: var(--err-bg); color: var(--err); border: 1px solid var(--err); }
 @media (prefers-reduced-motion: no-preference) { .toast { animation: toastin .15s ease-out; } }
 @keyframes toastin { from { opacity: 0; transform: translateY(6px); } }

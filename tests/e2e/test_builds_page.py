@@ -235,8 +235,11 @@ class NeverBuiltCellTest(PageTest):
     d = pg.locator("#detail .detail")
     expect(d.locator("h3")).to_have_accessible_name("demo@local%default")
     expect(cell(pg)).to_have_class(re.compile(r"\bsel\b"))
-    d.locator('[data-do="close"]').click()
-    expect(pg.locator("#detail .detail")).to_have_count(0)
+    close = pg.locator("#detail").get_by_role("button", name="Close", exact=True)
+    expect(close).to_have_text("")  # (an icon, named)
+    expect(close.locator("svg.nic-x")).to_be_visible()
+    close.click()
+    expect(pg.locator("#detail")).to_be_empty()
     expect(cell(pg)).not_to_have_class(re.compile(r"\bsel\b"))
     self.assertEqual(pg.evaluate("location.hash"), "")
 

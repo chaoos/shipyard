@@ -40,10 +40,10 @@ function renderCfgList(poll) {
       ${kind === 'machines' ? `<span class="meta"${e.form.host ? ` title="${esc(e.form.host)}"` : ''}>${esc(e.form.host || 'this machine')}</span>`
         : `<span class="meta" title="${esc(e.form.path)}">${esc(mdLine(e.form.description) || shortPath(e.form.path))}</span>`}</a>`;
   paint($('#cfg-list'), `
-    <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ Add</button></h4>
+    <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ New</button></h4>
     ${inOrder(d.machines, d.order.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     <div class="sep"></div>
-    <h4>${ico('code')}Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ Add</button></h4>
+    <h4>${ico('code')}Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ New</button></h4>
     ${inOrder(d.codes, d.order.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>

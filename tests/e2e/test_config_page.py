@@ -394,7 +394,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertEqual(len(asked), n)
 
   def test_leaving_changes_not_saved_for_a_new_one_asks_once(self):
-    """+ Add with changes not saved: asked once (not again as the hash changes), then the new one's editor."""
+    """+ New with changes not saved: asked once (not again as the hash changes), then the new one's editor."""
     f = self.cfg("machines/local.toml")
     text = f.read_text()
     pg = self.edit("#/config/machines/local")
@@ -409,7 +409,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertEqual(f.read_text(), text)
 
   def test_add_again_begins_anew(self):
-    """+ Add while a new one's form is shown, filled in: asked once, then the form empty, on its first step or another;
+    """+ New while a new one's form is shown, filled in: asked once, then the form empty, on its first step or another;
     refused: as typed."""
     for kind, step in (("machines", "machine"), ("codes", "code")):
       pg = self.edit(f"#/config/{kind}/_new")

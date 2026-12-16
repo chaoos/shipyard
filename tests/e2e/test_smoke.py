@@ -1,5 +1,6 @@
 """The page loads and every view and settings tab opens without a JavaScript error, and none shows 'undefined',
-'[object Object]' or 'NaN'; each also reached by its route (the URL). A close button (✕) has a name."""
+'[object Object]' or 'NaN'; each also reached by its route (the URL). A close button (✕), and every other button that
+is only an icon, has a name."""
 
 import re
 import unittest
@@ -17,11 +18,16 @@ class SmokeTest(PageTest):
     self.assertEqual([text[max(0, m.start() - 60):m.end() + 20] for m in JUNK.finditer(text)], [], f"{where}: junk in the text")
 
   def assertClosesNamed(self, pg, where, n=1):
-    """Every visible button that is only ✕: named Close, or Close and what (the run's: Close the run; at least n of them)."""
-    names = pg.evaluate("""[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '✕' && b.checkVisibility())
+    """Every visible button that is only the ✕ icon: named Close, or Close and what (the run's: Close the run; at least n of them)."""
+    names = pg.evaluate("""[...document.querySelectorAll('button')].filter(b => b.querySelector('.nic-x') && !b.textContent.trim() && b.checkVisibility())
       .map(b => b.getAttribute('aria-label'))""")
     self.assertGreaterEqual(len(names), n, f"{where}: its ✕")
     self.assertEqual([x for x in names if x != "Close" and not (x or "").startswith("Close ")], [], f"{where}: a ✕ named otherwise")
+
+  def assertButtonsNamed(self, pg, where):
+    """Every button without a text (only an icon) has a name: an aria-label or a title."""
+    self.assertEqual(pg.evaluate("""[...document.querySelectorAll('button')].filter(b => !b.textContent.trim()
+      && !(b.getAttribute('aria-label') || b.title).trim()).map(b => b.outerHTML.slice(0, 200))"""), [], f"{where}: a button without a name")
 
   def assertNoStraySub(self, pg, where):
     """.sub is a config block (a box): none elsewhere."""
@@ -38,6 +44,7 @@ class SmokeTest(PageTest):
     expect(pg.locator("#detail h3")).to_be_visible()
     self.assertNoJunk(pg, "a cell")
     self.assertClosesNamed(pg, "a cell")
+    self.assertButtonsNamed(pg, "a cell")
 
   def test_config_views(self):
     for h, text in (("#/config", "local"), ("#/config/machines/local", "local"), ("#/config/codes/demo", "demo"),
@@ -47,6 +54,9 @@ class SmokeTest(PageTest):
         expect(pg.locator("#v-config")).to_be_visible()
         expect(pg.locator("#v-config")).to_contain_text(text)
         self.assertNoJunk(pg, h)
+        self.assertButtonsNamed(pg, h)
+        for kind in ("machines", "codes"):  # (as Studies' + New)
+          expect(pg.locator(f'#cfg-list [data-cfg-new="{kind}"]')).to_have_text("+ New")
         if h.endswith("/demo"):
           pg.locator("[data-cmd-open]").click()
           expect(pg.locator("#cmdpanel")).to_be_visible()
@@ -77,6 +87,7 @@ class SmokeTest(PageTest):
         expect(pg.locator(f'[data-rtab="{t}"]').first).to_have_class(re.compile(r"\bon\b"))
         expect(pg.locator("#run-view .pulse")).to_have_count(0)
         self.assertNoJunk(pg, t)
+        self.assertButtonsNamed(pg, t)
     pg.locator('[data-rtab="settings"]').first.click()
     pg.wait_for_selector("[data-sftab]")
     tabs = pg.evaluate("[...new Set([...document.querySelectorAll('[data-sftab]')].map(e => e.dataset.sftab))]")
@@ -87,6 +98,7 @@ class SmokeTest(PageTest):
         tab.click()
         expect(tab).to_have_class(re.compile(r"\bon\b"))
         self.assertNoJunk(pg, f"settings: {t}")
+        self.assertButtonsNamed(pg, f"settings: {t}")
     page_modules(pg)
     self.assertEqual(pg.evaluate("shipyard.formChanges(shipyard.readStudyForm()).map(c => c[0])"), [])
 
@@ -120,6 +132,7 @@ class SmokeTest(PageTest):
         expect(pg.locator("#run-view .pulse, #detail .pulse")).to_have_count(0)
         self.assertNoJunk(pg, h)
         self.assertNoStraySub(pg, h)
+        self.assertButtonsNamed(pg, h)
     self.assertEqual(pg.errors, [])
 
 
