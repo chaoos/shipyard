@@ -14,7 +14,7 @@ import {BS, bsDetect, bsMode, bsOfferNow} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
-import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
+import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {KINDS, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet} from './steps.js';
 import {staleNote} from './summary.js';
@@ -72,7 +72,7 @@ export function renderCfgEditor() {
       ${fld('build vars', 'vars', f.vars, {area: true, ph: 'e.g. gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}
       ${fld('wrapper', 'wrapper', f.wrapper, {mono: true, ph: 'e.g. uenv run --view=default prgenv-gnu/24.11:v1 --', hint: 'command prefix every build runs inside (e.g. a uenv, or srun … to build on a compute node)'})}
       ${fld('jobs', 'jobs', f.jobs, {mono: true, ph: '$(nproc)', hint: '{jobs}: parallel compile jobs'})}
-      ${fld('max_builds', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
+      ${fld('builds at once', 'max_builds', f.max_builds, {mono: true, ph: '1', hint: 'builds at the same time on this machine'})}
       ${fld('flags', 'flags', f.flags || '', {area: true, lang: 'text', ph: 'e.g. cxx = -O3 -march=native\nld = -L/opt/lib', hint: FLAGS_HINT + '; an environment adds its own'})}
     </div>`,
       ...(envs => ({
@@ -155,7 +155,7 @@ function prefill(ed, p) {
 function validateCfg() {
   const ed = $('#cfg-editor .editor');
   if (!ed || !app.cfgSel || app.cfgTab !== 'form') return;
-  checkCfgFields(ed);
+  checkCfgFields(ed); parallelMarks(ed);
   if (app.cfgSel.kind === 'codes') buildTypeCheck(ed);
   cfgStepMarks();
 }

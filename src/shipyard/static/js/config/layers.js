@@ -293,15 +293,28 @@ const FLAGS_SHORT = 'KIND = flags, one line per kind (c, cxx, fortran, cuda, hip
 const RUN_VARS_SHORT = '<code>name = value</code> lines, used as <code>{name}</code> in running only, not in the build; over the machine\'s (these win)';
 // How the binaries run (studies): [... .run], layered machine → environment → codes it needs → code → study.
 // short: the run vars' hint folded (an environment's)
+// The scheduler's choices: a machine's (no what) Slurm or none, scheduler = "slurm" as its file has it kept so
+const launcherOptions = (l, what) => [['', what ? 'as set before (default: Slurm)' : 'Slurm job arrays (default)'], ...what ? [['slurm', 'Slurm job arrays']] : [],
+  ['shell', 'none: one run after another (a workstation)'], ...!what && l.run_launcher === 'slurm' ? [['slurm', 'Slurm job arrays (as written: the same)']] : []];
 export const runFields = (l, what, short) => fld('run vars', 'run_vars', l.run_vars || '', {area: true, ph: 'e.g. ranks_per_gpu = 1\ninput_dir = {root}/inputs',
   ...short ? {hint: RUN_VARS_SHORT, more: RUN_VARS_HINT} : {hint: RUN_VARS_HINT + (what ? ` (these over those ${what})` : '')}})
-  + fld('scheduler', 'run_launcher', '', {html: `<select data-f="run_launcher">${[['', what ? 'as set before (default: Slurm)' : 'Slurm (default)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another (a workstation)']].map(([v, n]) => `<option value="${v}" ${v === (l.run_launcher || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>`, hint: 'how the runs are queued; how each is started is the launcher below'})
+  + fld('scheduler', 'run_launcher', '', {html: `<select data-f="run_launcher">${launcherOptions(l, what).map(([v, n]) => `<option value="${v}" ${v === (l.run_launcher || '') ? 'selected' : ''}>${n}</option>`).join('')}</select>`, hint: 'how the runs are queued; how each is started is the launcher below'})
   + fld('launcher', 'run_srun', l.run_srun || '', {mono: true, ph: what ? 'as set before (default: srun with Slurm, none without)' : 'srun with Slurm, none without', hint: 'the launch command, {launcher} in the job script (the most specific one wins): e.g. <code>srun --cpu-bind=cores</code>, or <code>mpirun -n {ntasks}</code> ({nodes}, {ntasks}: of the job script\'s #SBATCH lines and, with Slurm, the sbatch options below)'})
   + fld('run env', 'run_env', l.run_env || '', {area: true, ph: 'e.g. export MPICH_GPU_SUPPORT_ENABLED=1', hint: `shell lines before each run (after env.sh of the build${what ? ', and those ' + what : ''})`})
   + fld('rank wrapper', 'run_rank_wrapper', l.run_rank_wrapper || '', {mono: true, ph: 'e.g. ./select_gpu.sh', hint: 'a command between the launcher and the program'})
   + fld('sbatch options', 'run_sbatch', l.run_sbatch || '', {area: true, ph: 'e.g. --account=s1234\n--partition=normal', hint: 'one per line (they add up). In the job script <code>{sbatch:cpus_per_task}</code> is the value of <code>--cpus-per-task</code> here, and so on (a - is a _). <code>--nodes</code>, <code>--ntasks</code>, <code>--ntasks-per-node</code>, <code>--time</code> … count for its <code>{nodes}</code>, <code>{ntasks}</code> and the node-hours where its #SBATCH lines do not set them'})
   + fld('requires', 'run_requires_run_env', l.run_requires_run_env || '', {mono: true, ph: 'e.g. MPICH_GPU_SUPPORT_ENABLED', hint: 'environment variables the run settings must set (checked when a study is planned)'})
-  + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: 'without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
+  + fld('runs at once', 'run_parallel', l.run_parallel || '', {mono: true, ph: what ? 'as set before (default 1)' : '1', hint: '<span data-paronly hidden>only </span>without a scheduler: how many runs at once on the machine, of all studies (1: one after another, nothing else running beside a timed run). With Slurm, Slurm decides: whole nodes for each job with <code>--exclusive</code> in the sbatch options'});
+// Runs at once while Slurm decides: dimmed, not disabled (Save keeps it). A machine's: its own scheduler, an
+// environment's else the machine's; a code's: only where it says Slurm (the machine is not known)
+export function parallelMarks(ed) {
+  const own = ed.querySelector('[data-cpanel="run"] [data-f="run_launcher"]'), machine = app.cfgSel.kind === 'machines';
+  for (const s of ed.querySelectorAll('[data-f="run_launcher"]')) {
+    const off = (s.value || (machine ? own.value || 'slurm' : '')) === 'slurm', p = s.closest('.fields').querySelector('[data-f="run_parallel"]'), box = p.parentElement;
+    for (const x of [box.previousElementSibling, p]) x.classList.toggle('off', off);
+    box.querySelector('[data-paronly]').hidden = !off;
+  }
+}
 export const EMPTY_LAYER = {env: '', tunnel: '', targets: '', pre_configure: '', pre_build: '', pre_install: '', pre_test: '', configure: '', build: '', install: '', test: '', test_wrapper: '', test_on_build: false, requires_env: '', build_type: '', wrapper: '', vars: '', needs: ''};
 export function wireLayers() {
   document.addEventListener('click', ev => {

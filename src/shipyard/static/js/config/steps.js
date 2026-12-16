@@ -21,8 +21,8 @@ import {codeBuilds} from './where.js';
 // page: Save takes them all), and at the end a Summary: what it will be, what is missing, the TOML it is saved as.
 const CFG_STEPS = isNew => ({
   machines: [['machine', 'Machine', 'The machine', 'Where it is: its ssh host (empty: this computer) and the directory there that shipyard keeps everything in.'],
-    ['builds', 'Builds', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, vars the codes use as <code>{name}</code>, and compiler flags for every code.'],
-    ['envs', 'Build environments', 'Build environments', 'Compilers, modules …: every code is built in each (code@machine%gnu), against what it needs built in the same one; the settings of Builds are common to all. A machine needs at least one: without, nothing is built there. How runs start in each: Run environments.',
+    ['builds', 'Build settings', 'What every build there shares', 'A command prefix every build runs inside (a uenv, or srun … to build on a compute node), parallel compile jobs, builds at once, vars the codes use as <code>{name}</code>, and compiler flags for every code.'],
+    ['envs', 'Build environments', 'Build environments', 'Compilers, modules …: every code is built in each (code@machine%gnu), against what it needs built in the same one; the Build settings are common to all. A machine needs at least one: without, nothing is built there. How runs start in each: Run environments.',
       '<button class="small" data-cfg-add="envs">+ Add</button>'],
     ['run', 'Runs', 'Runs', 'How studies start the programs built here, in every environment: scheduler, launcher (srun, mpirun …), sbatch options, run env lines, run vars. Optional: a run environment, a code and a study add to it.'],
     ['runenvs', 'Run environments', 'Run environments', 'How runs start in each build environment, over Runs: its own launcher, sbatch options, run env lines, run vars. Optional. The environments are those of Build environments (added, renamed and removed there).'],
@@ -138,7 +138,7 @@ export function cfgSummary(d = null) {
     if (!envs.length) warn.push(['no environment: nothing is built there', 'envs']);
     rows = titleRow('machine') + (isSet(f.description) ? row('description', 'machine', mdBlock(f.description)) : '')
       + row('host', 'machine', isSet(f.host) ? sumVal(f.host) : 'this computer') + row('root', 'machine', isSet(f.root) ? sumVal(f.root) : '<span class="meta">~/shipyard</span>')
-      + row('builds', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars', 'flags'].filter(k => isSet(f[k])).map(k => `<div>${k.replace('_', ' ')} ${sumVal(f[k], 4)}</div>`).join(''))
+      + row('build settings', 'builds', ['wrapper', 'jobs', 'max_builds', 'vars', 'flags'].filter(k => isSet(f[k])).map(k => `<div>${{max_builds: 'builds at once'}[k] || k} ${sumVal(f[k], 4)}</div>`).join(''))
       + row('build environments', 'envs', envs.map(([n, l]) => `<div><b>${esc(n)}</b>${l.description ? ` <span class="meta">${esc(l.description)}</span>` : ''}${layerSummary(Object.fromEntries(Object.entries(l).filter(([k]) => k !== 'description' && !RUN_NAMES[k]))).replace(/^<span class="meta">nothing yet<\/span>$/, '')}</div>`).join(''))
       + row('runs', 'run', run || '<span class="meta">as by default (Slurm, srun)</span>')
       + row('run environments', 'runenvs', envs.filter(([, l]) => Object.keys(RUN_NAMES).some(k => isSet(l[k]))).map(([n, l]) => `<div><b>${esc(n)}</b>${layerSummary(Object.fromEntries(Object.entries(l).filter(([k]) => RUN_NAMES[k])))}</div>`).join('') || '<span class="meta">as in Runs</span>');

@@ -772,6 +772,60 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(pg.locator(f'{EDITOR} [data-cpanel="run"] div:has([data-f="run_vars"]) > div.hint').first).to_contain_text("Run vars: your own placeholders")
     self.assertNoPageErrors(pg)
 
+  def test_build_and_run_labels(self):
+    """Build settings: its step, 'builds at once' (the Summary too); a machine's scheduler: Slurm once (as its file has
+    it written: kept so), or none; runs at once dimmed while Slurm decides (an environment's: its own scheduler, else
+    the machine's; a code's: only where it says Slurm), never disabled."""
+    off = re.compile(r"\boff\b")
+    sched = lambda pg: self.field(pg, "run", "run_launcher")  # noqa: E731
+    values = lambda s: s.locator("option").evaluate_all("os => os.map(o => o.value)")  # noqa: E731
+    def dimmed(p, yes):
+      for x in (p, p.locator("xpath=../preceding-sibling::label[1]")):
+        (expect(x).to_have_class if yes else expect(x).not_to_have_class)(off)
+      expect(p.locator("xpath=..").locator(".hint")).to_have_text(re.compile("^only without a scheduler: " if yes else "^without a scheduler: "), use_inner_text=True)
+      expect(p).to_be_enabled()
+    pg = self.edit("#/config/machines/spare")
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="builds"]')).to_contain_text("Build settings")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="machine"] button[data-cstep="builds"]')).to_have_text("Build settings →")
+    self.step(pg, "builds")
+    expect(pg.locator(f'{EDITOR} [data-cpanel="builds"] label', has_text=re.compile("^builds at once$"))).to_be_visible()
+    self.field(pg, "builds", "max_builds").fill("3")
+    self.step(pg, "run")
+    self.assertEqual(values(sched(pg)), ["", "shell"])
+    own = self.field(pg, "run", "run_parallel")
+    dimmed(own, True)
+    # its environment's: as the machine's, unless it has its own
+    self.step(pg, "runenvs")
+    r = pg.locator('#cfg-runenvs .sub[data-layer="runenvs"]').first
+    r.locator(".subtog").click()
+    env, es = r.locator('[data-f="run_parallel"]'), r.locator('[data-f="run_launcher"]')
+    self.assertEqual(values(es), ["", "slurm", "shell"])
+    dimmed(env, True)
+    es.select_option("shell")
+    dimmed(env, False)
+    es.select_option("")
+    self.step(pg, "run")
+    sched(pg).select_option("shell")
+    dimmed(own, False)
+    self.step(pg, "runenvs")
+    dimmed(env, False)
+    es.select_option("slurm")
+    dimmed(env, True)
+    self.step(pg, "summary")
+    expect(pg.locator("#cfg-summary tr", has_text="build settings")).to_contain_text("builds at once 3")
+    # scheduler = "slurm" written in the file: chosen, and kept by a save (test_form_save_writes_the_file_and_keeps_the_rest)
+    pg = self.edit("#/config/machines/local/run")
+    self.assertEqual(values(sched(pg)), ["", "shell", "slurm"])
+    expect(sched(pg)).to_have_value("slurm")
+    dimmed(self.field(pg, "run", "run_parallel"), True)
+    # a code: its machine not known
+    pg = self.edit("#/config/codes/formcode/run")
+    self.assertEqual(values(sched(pg)), ["", "slurm", "shell"])
+    dimmed(self.field(pg, "run", "run_parallel"), False)
+    sched(pg).select_option("slurm")
+    dimmed(self.field(pg, "run", "run_parallel"), True)
+    self.assertNoPageErrors(pg)
+
   def test_unsaved_marks_of_build_system_settings(self):
     """A code with CMake settings, each step opened: no mark; an option added: Build marked; the options as they were:
     no mark (the settings' JSON, written anew in the order of the fields, is no change)."""
