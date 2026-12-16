@@ -38,7 +38,6 @@ export function layerFields(l, inherit) {
       const key = kids[i + 1].querySelector('[data-f]').dataset.f;
       if (BH_KEYS.includes(key) || key === 'build_type') for (const e of [kids[i], kids[i + 1]]) { e.classList.add('bh'); e.dataset.bh = key; }
       if (key === BH_KEYS[0]) kids[i].insertAdjacentHTML('beforebegin', '<div class="bh-bar"></div>');
-      if (key === 'build_type') kids[i].insertAdjacentHTML('beforebegin', '<span data-bt-home hidden></span>');
       if (key === 'list_tests') kids[i + 1].insertAdjacentHTML('afterend',  // (the code's own: what a test run of some tests offers)
         fld('tests', 'test_targets', l.test_targets || '', {area: true, mono: true, ph: 'e.g. unit_.*', hint: 'tests (names or regexes, one per line) offered first to run alone, with the test target command'}));
     }
@@ -46,8 +45,8 @@ export function layerFields(l, inherit) {
       const els = kids.filter((e, i) => keys.includes(kids[i - i % 2 + 1].querySelector('[data-f]').dataset.f));
       const h = els.map(e => e.outerHTML).join(''); els.forEach(e => e.remove()); return h;
     };
-    const env = take(CODE_ENV_KEYS), tunnel = take(['tunnel']);
-    return {env, tunnel, build: buildSystemFld(l) + bsAll(l, false) + wrap.innerHTML};  // (the code's own: the steps Environment, Tunnel and Build)
+    const env = take(CODE_ENV_KEYS), tunnel = take(['tunnel']), bt = take(['build_type']);  // (its place, data-bt-home: after the build system; bsMode moves it)
+    return {env, tunnel, build: buildSystemFld(l) + bsAll(l, false) + '<span data-bt-home hidden></span>' + bt + wrap.innerHTML};  // (the code's own: the steps Environment, Tunnel and Build)
   }
   const out = [], kids = [...wrap.children];
   for (let i = 0; i < kids.length; i += 2) {  // (label, field)

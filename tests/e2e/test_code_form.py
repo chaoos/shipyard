@@ -98,6 +98,8 @@ class CodeFormTest(ConfigHelpers, PageTest):
       [codes.inhcode.by.gpu.default]
       """)
     sb.write("codes/tuncode.toml", f'[codes.tuncode]\npath = "{sb.code}"\nmachines = ["gpua"]\ntunnel = "all"\n')
+    for code, more in (("mkcode", ""), ("mkpre", 'pre_configure = "echo hi"\n[codes.mkpre.variants.v]\npre_configure = "echo v"\n')):  # (make: no configure step)
+      sb.write(f"codes/{code}.toml", f'[codes.{code}]\npath = "{sb.code}"\nbuild_system = "make"\nmachines = ["gpua"]\n{more}')
     with sb.patched_env():
       y = sb.yard()
       try:
@@ -400,6 +402,80 @@ class CodeFormTest(ConfigHelpers, PageTest):
     self.assertEqual(ta.evaluate(look), empty)
     ta.fill("x")
     self.assertEqual(ta.evaluate(look), typed)
+    self.assertNoPageErrors(pg)
+
+  def test_pre_configure_only_with_a_configure_step(self):
+    """make has no configure step: the code's pre configure is not there until a configure is written by hand (also in a
+    layer); one with lines stays and says that they never run, a variant's too."""
+    pg = self.edit("#/config/codes/mkcode")
+    self.step(pg, "build")
+    pre, conf = self.field(pg, "build", "pre_configure"), self.field(pg, "build", "configure")
+    label = pg.locator(f'{EDITOR} [data-cpanel="build"] .fields > label', has_text=re.compile("^pre configure$"))
+    expect(self.field(pg, "build", "pre_build")).to_be_visible()
+    expect(pre).to_be_hidden()
+    expect(label).to_be_hidden()
+    pg.locator(f"{EDITOR} [data-bh-all]").click()
+    conf.fill("./configure")
+    expect(pre).to_be_visible()
+    expect(label).to_be_visible()
+    conf.fill("")
+    expect(pre).to_be_hidden()
+    # written in a variant: a step too
+    self.step(pg, "variants")
+    pg.locator(f'{EDITOR} [data-cfg-add="variants"]').click()
+    v = pg.locator("#cfg-variants .sub").last
+    v.locator('[data-lfadd="configure"]').click()
+    v.locator('[data-f="configure"]').fill("./configure")
+    self.step(pg, "build")
+    expect(pre).to_be_visible()
+    # the build system: cmake has one, custom only what is written
+    self.step(pg, "variants")
+    v.locator('[data-f="configure"]').fill("")
+    self.step(pg, "build")
+    expect(pre).to_be_hidden()
+    self.field(pg, "build", "build_system").select_option("cmake")
+    expect(pre).to_be_visible()
+    self.field(pg, "build", "build_system").select_option("custom")
+    expect(pre).to_be_hidden()
+    self.assertNoPageErrors(pg)
+    # lines in it: it stays, with why they do nothing
+    pg = self.edit("#/config/codes/mkpre")
+    self.step(pg, "build")
+    pre = self.field(pg, "build", "pre_configure")
+    err = pg.locator(f'{EDITOR} [data-cpanel="build"] .fields > div', has=pg.locator('[data-f="pre_configure"]')).locator(".verr")
+    expect(pre).to_be_visible()
+    expect(err).to_contain_text("no configure step")
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="build"]')).to_have_class(HASERR)
+    verr = pg.locator("#cfg-variants .sub .verr.conf")
+    expect(verr).to_contain_text("no configure step")
+    pre.fill("")  # (the cursor in it: it stays)
+    expect(err).to_have_count(0)
+    expect(pre).to_be_visible()
+    pre.fill("echo hi")
+    expect(err).to_have_count(1)
+    pg.locator(f"{EDITOR} [data-bh-all]").click()
+    self.field(pg, "build", "configure").fill("./configure")
+    expect(err).to_have_count(0)
+    expect(verr).to_have_count(0)
+    self.assertNoPageErrors(pg)
+
+  def test_build_type_after_build_system(self):
+    """custom: the build type right after the build system, before pre configure and configure; cmake: in its box."""
+    pg = self.edit("#/config/codes/bycode")
+    self.step(pg, "build")
+    sys, bt = self.field(pg, "build", "build_system"), self.field(pg, "build", "build_type")
+    in_box = "e => { const d = e.closest('details.bsys'); return d && d.dataset.sys; }"
+    self.assertEqual(bt.evaluate(in_box), "cmake")
+    sys.select_option("custom")
+    self.assertIsNone(bt.evaluate(in_box))
+    expect(bt).to_be_visible()
+    order = pg.evaluate("""() => { const p = document.querySelector('#cfg-editor [data-cpanel="build"]'), f = k => p.querySelector(`[data-f="${k}"]`);
+      const after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const label = f('build_type').closest('.fields > div').previousElementSibling;
+      return [label.textContent, after(f('build_system'), label), after(label, f('pre_configure')), after(label, f('configure')), after(label, f('targets'))]; }""")
+    self.assertEqual(order, ["build type", True, True, True, True])
+    sys.select_option("cmake")
+    self.assertEqual(bt.evaluate(in_box), "cmake")
     self.assertNoPageErrors(pg)
 
   def test_tunnel_help_folded(self):

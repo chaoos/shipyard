@@ -10,7 +10,7 @@ import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, fileHtml, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, dirtyHere, go, plainClick, syncRoute, view} from '../nav.js';
-import {BS, bsDetect, bsMode, bsOfferNow} from './buildsys.js';
+import {BS, bsDetect, bsMode, bsOfferNow, preConfCheck} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
@@ -149,13 +149,13 @@ function prefill(ed, p) {
 }
 
 // The form's values checked as typed (config/check.js), then, of a code, a build type that no command uses: the
-// configure fields get a red border and say so. Used: {build_type} or {cmake_build_type} in configure, build or a var
+// configure fields get a red border and say so; a pre configure with no configure step (buildsys.js). Used: {build_type} or {cmake_build_type} in configure, build or a var
 // (of any layer of the code). The steps with a field marked: '!'
 function validateCfg() {
   const ed = $('#cfg-editor .editor');
   if (!ed || !app.cfgSel || app.cfgTab !== 'form') return;
   checkCfgFields(ed); parallelMarks(ed);
-  if (app.cfgSel.kind === 'codes') buildTypeCheck(ed);
+  if (app.cfgSel.kind === 'codes') { buildTypeCheck(ed); preConfCheck(ed); }
   cfgStepMarks();
 }
 function buildTypeCheck(ed) {

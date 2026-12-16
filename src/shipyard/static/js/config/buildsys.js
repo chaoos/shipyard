@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {toast} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
+import {setMark} from './check.js';
 import {BH_KEYS, fld} from './layers.js';
 // The settings of a build system in a layer ([… .cmake], [… .make], [… .autotools], [… .meson]): fields of their own
 // (BS: per system, [key, kind, label, options]; kind map: NAME = value lines, names: words, list: words (appended;
@@ -302,7 +303,7 @@ export function bsMode() {  // the fields of the build system chosen (and of oth
   for (const x of ed.querySelectorAll('.lfadd-sys')) x.classList.toggle('on', x.dataset.sys === sys);
   ed.classList.toggle('is-generated', gen);
   if (!s) return;
-  // build type: in the settings of cmake and meson (-DCMAKE_BUILD_TYPE, --buildtype); else where it was
+  // build type: in the settings of cmake and meson (-DCMAKE_BUILD_TYPE, --buildtype); else right after the build system
   const bt = [...ed.querySelectorAll('[data-bh="build_type"]')], home = ed.querySelector('[data-bt-home]');
   const box = ['cmake', 'meson'].includes(sys) && [...ed.querySelectorAll(`details.bsys[data-sys="${sys}"]`)].find(d => !d.closest('.sub'));
   if (bt.length === 2 && home) {
@@ -340,6 +341,19 @@ export function bsMode() {  // the fields of the build system chosen (and of oth
   const bar = ed.querySelector('.bh-bar'), all = ed.classList.contains('bh-all');
   if (bar) bar.innerHTML = `<b>Commands written by hand</b> <span class="help">${set.length ? `${set.map(k => `<code>${k}</code>`).join(' ')}: replace${set.length === 1 ? 's' : ''} the generated one${set.length === 1 ? '' : 's'}; the others are generated` : `none: every command is generated from the ${esc((BS[sys] || {label: sys}).label)} settings above`}</span>
     <a data-bh-all>${all ? 'hide the empty ones' : `write one by hand${['make', 'autotools'].includes(sys) ? ' (or the build type)' : ''}…`}</a>`;
+  preConfCheck(ed);
+}
+// pre configure where no configure step runs (make or custom, and no configure written by hand, in no layer either): the
+// code's own not shown while empty (but while the cursor is in it), lines in one: it says so
+export function preConfCheck(ed) {
+  const s = ed.querySelector('select[data-f=build_system]');
+  if (!s) return;
+  const none = ['make', 'custom'].includes(s.value) && ![...ed.querySelectorAll('[data-f="configure"]')].some(e => e.value.trim());
+  for (const e of ed.querySelectorAll('[data-f="pre_configure"]')) {
+    const has = !!e.value.trim(), box = !e.closest('.sub') && e.closest('.fields > div');
+    if (box) for (const x of [box.previousElementSibling, box]) x.hidden = none && !has && e !== document.activeElement;
+    setMark(e, 'conf', none && has ? 'no configure step: these lines never run (write a configure command, or move them to pre build)' : null);
+  }
 }
 
 const BS_NAMES = [['custom', 'custom: the commands as written below'], ['cmake', 'cmake: generated from the CMake settings'], ['make', 'make: make with variables, flags and targets'],

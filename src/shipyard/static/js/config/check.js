@@ -1,6 +1,7 @@
 // The configuration editor's marks of bad values, each at its field: red (.invalid), its message under it (.verr), its
 // step '!' (cfgStepMarks). The page's own checks as typed (config/rules.js: .verr.cli), the server's errors at the
-// field their path names (Save's, the draft check's: .verr.srv), the build type no command uses (editor.js: .verr.bt)
+// field their path names (Save's, the draft check's: .verr.srv), the build type no command uses (editor.js: .verr.bt), a
+// pre configure no configure step runs (buildsys.js: .verr.conf)
 import {app} from '../app.js';
 import {$} from '../lib/util.js';
 import {subToggle} from './commands.js';
@@ -13,7 +14,7 @@ function marksOf(el) {
   for (let n = anchor(el).nextElementSibling; n && n.classList.contains('verr'); n = n.nextElementSibling) if (n.field === el) out.push(n);
   return out;
 }
-// el's message of a kind (cli, srv, bt): msg null: none; html: msg is HTML; draft: the draft check's (srv)
+// el's message of a kind (cli, srv, bt, conf): msg null: none; html: msg is HTML; draft: the draft check's (srv)
 export function setMark(el, kind, msg, {html = false, draft = false} = {}) {
   let m = marksOf(el).find(x => x.classList.contains(kind));
   if (msg && !m) {
