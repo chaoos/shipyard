@@ -1,7 +1,7 @@
 // The fields and blocks of a machine's or a code's form: layers, sources, variants, environments, run settings
 import {app} from '../app.js';
 import {cT, inOrder, tT} from '../lib/names.js';
-import {$, esc, mdHtml} from '../lib/util.js';
+import {$, esc, mdPrev} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, buildSystemFld} from './buildsys.js';
 import {gatherLayer} from './editor.js';
@@ -12,7 +12,7 @@ export function fld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const rows = Math.min(24, String(value || '').split('\n').length + 1);  // (as high as its content, a list over lines too)
   const lang = o.lang || ({vars: 'toml', run_vars: 'toml', run_sbatch: 'text'}[key] || 'sh');
-  const input = o.md ? `<textarea data-f="${key}" class="mdta" data-md rows="${Math.max(3, rows)}" spellcheck="true"${ph}>${esc(value)}</textarea><div class="mdprev md">${mdHtml(value)}</div>`
+  const input = o.md ? `<textarea data-f="${key}" class="mdta" data-md rows="${Math.max(3, rows)}" spellcheck="true"${ph}>${esc(value)}</textarea>${mdPrev(value)}`
     : o.area ? `<textarea data-f="${key}" data-lang="${lang}" class="${o.area === 'big' ? 'big' : ''}" rows="${rows}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : o.html ? o.html
     : o.combo ? comboHtml(`cfg-${key}-${++comboSeq}`, value ?? '', o.combo, o.ph || '', !!o.multi, {attrs: `data-f="${key}"`, full: true, cls: o.mono ? 'mono' : ''})

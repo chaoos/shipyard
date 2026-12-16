@@ -8,7 +8,7 @@ import {cT, titleOf} from '../lib/names.js';
 import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
+import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, fileHtml, ico, pulse, sortedJson} from '../lib/util.js';
 import {canLeave, dirtyHere, go, plainClick, syncRoute, view} from '../nav.js';
 import {BS, bsDetect, bsMode, bsOfferNow} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
@@ -44,16 +44,16 @@ export function renderCfgEditor() {
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   const f = carry ? carry.form : e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
-  const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
-    : `<div class="meta">defined in <code>${esc(e.file)}</code> with others: saving moves it into <code>${esc(cfgData.dir)}/${kind}/${esc(name)}.toml</code> (the rest of that file stays as it is)</div>`)
-    : `<div class="meta">goes into <code>${esc(cfgData.dir)}/${kind}/${esc(id)}.toml</code></div>`;
+  const file = e ? (e.alone ? `<div class="meta">file ${fileHtml(e.file)}</div>`
+    : `<div class="meta">defined in ${fileHtml(e.file)} with others: saving moves it into ${fileHtml(`${cfgData.dir}/${kind}/${name}.toml`)} (the rest of that file stays as it is)</div>`)
+    : `<div class="meta">goes into ${fileHtml(`${cfgData.dir}/${kind}/${id}.toml`)}</div>`;
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   let body;
   if (app.cfgTab === 'history') {
     body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
       <div class="vhist">${vhistHtml(kind, name)}</div>`;
   } else if (app.cfgTab === 'toml') {
-    const raw = app.cfgRestore ? app.cfgRestore.raw : carry ? carry.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this machine\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`
+    const raw = app.cfgRestore ? app.cfgRestore.raw : carry ? carry.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this computer\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`
       : `[codes.${id}]\ntitle = ""  # the name shown\npath = ""   # the local clone, e.g. ~/projects/quda\nbuild = \'\'\'\n\n\'\'\'\n`);
     body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a data-hback>Start empty instead</a>`
       : `Version ${app.cfgRestore.n} of the ${kind.slice(0, -1)}, not saved: <b>Save</b> makes it the current one (checked as a whole first). <a data-hback>Back to how it is now</a>`}</div>` : ''}
@@ -65,7 +65,7 @@ export function renderCfgEditor() {
     body = cfgStepsHtml(kind, isNew, {machine: `<div class="fields">
       ${titleFld(kind, id, f.title, isNew)}
       ${fld('description', 'description', f.description, {md: true, hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}
-      ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this machine', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
+      ${fld('host', 'host', f.host, {mono: true, ph: 'empty: this computer', hint: 'ssh host, as in ~/.ssh/config', combo: ((cfgData || {}).ssh_hosts || []).map(h => [h, '~/.ssh/config'])})}
       ${fld('root', 'root', f.root, {mono: true, ph: '~/shipyard', hint: 'where repositories, sources, builds and installs go there; $VARIABLES are expanded there'})}
     </div>`, builds: `<div class="fields">
       ${fld('build vars', 'vars', f.vars, {area: true, ph: 'e.g. gpu_arch = sm_90', hint: BUILD_VARS_HINT + ' An environment adds its own (they win); a code can override them, and choose its settings by them (By property)'})}

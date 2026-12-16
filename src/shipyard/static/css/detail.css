@@ -62,7 +62,7 @@ table.xtab td.mono { word-break: break-all; min-width: 120px; }
 .md pre { background: var(--code); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; }
 textarea.mdta { font-family: inherit; font-size: 14px; line-height: 1.45; resize: vertical; }
 .mdprev { margin-top: 6px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 13.5px; }
-.mdprev:empty { display: none; }
+.mdprev:empty, .mdprev.plain { display: none; }  /* (plain: one line without marks) */
 .xcbad { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .xcbad.xst { color: var(--c); font-weight: 600; font-size: 12px; }
 .xcbad:hover, .xcbad:focus-visible { text-decoration-style: solid; }

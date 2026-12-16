@@ -34,8 +34,8 @@ class PathsTest(PageTest):
     self.assertEqual(self.sb.get("/api/state")["home"], str(self.sb.home))
     self.assertEqual(self.sb.get("/api/config")["home"], str(self.sb.home))
 
-  def metas(self, pg, sel):
-    return pg.eval_on_selector_all(sel, "els => els.map(e => [e.title, e.textContent.trim(), e.scrollWidth <= e.clientWidth + 1])")
+  def metas(self, pg, sel):  # [the title (of the link it is in, its second line: after the id), the text, it fits]
+    return pg.eval_on_selector_all(sel, "els => els.map(e => [e.title || e.closest('a').title.split('\\n')[1], e.textContent.trim(), e.scrollWidth <= e.clientWidth + 1])")
 
   def test_config_list(self):
     """Opened directly (the home from /api/config): each code's path whole in the title, shortened to fit."""
@@ -53,6 +53,7 @@ class PathsTest(PageTest):
     got = {t: text for t, text, _ in self.metas(pg, "#matrix td.code .meta[title]")}
     self.assertEqual(got.get(self.paths["demo2"]), "…/x/demo")
     self.assertEqual(got.get(self.paths["demo3"]), "~/src/demo")
+    expect(pg.locator("#matrix th .host").first).to_have_text("this computer")  # (a machine without a host)
 
 
 class CollisionsTest(PageTest):

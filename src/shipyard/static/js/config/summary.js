@@ -4,7 +4,7 @@
 import {udiffBox} from '../history.js';
 import {cT, tT} from '../lib/names.js';
 import {cellHash} from '../lib/route.js';
-import {esc} from '../lib/util.js';
+import {esc, fileHtml} from '../lib/util.js';
 const ownOf = d => (d.files || []).find(x => x.file === d.file);
 // the same table as saved, and no other file changes (a new one never)
 export function nothingChanged(d) {
@@ -22,7 +22,7 @@ export function saveFilesHtml(d, isNew) {
   const fs = d && !d.fail ? d.files || [] : [];
   if (!fs.length) return '';
   const one = x => {
-    const own = x.file === d.file, ls = x.diff || [], head = (act, more = '') => `<code title="${esc(x.file)}">${esc(x.file)}</code> <span class="meta">${act}${x.why ? ': ' + esc(x.why) : ''}</span>${more}`;
+    const own = x.file === d.file, ls = x.diff || [], head = (act, more = '') => `${fileHtml(x.file)} <span class="meta">${act}${x.why ? ': ' + esc(x.why) : ''}</span>${more}`;
     if (own && x.action === 'create') return head(x.same ? 'new: the same values, out of the file it shares (As TOML below)' : 'new: As TOML below');
     if (own && x.same) return head(ls.length ? 'the same values' : 'as it is', ls.length ? `<details><summary class="meta">layout only${goesComments(x) ? ', its comments go' : ''}</summary>${udiffBox(ls, false)}</details>` : '');
     return head(ACTS[x.action] || x.action, ls.length ? udiffBox(ls, false) : '');

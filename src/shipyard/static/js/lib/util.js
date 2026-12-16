@@ -22,7 +22,7 @@ function mdInline(t) {
     .replace(/(^|[^\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>');
   return o.replace(/\u0000(\d+)\u0000/g, (m, i) => `<code>${codes[i]}</code>`);
 }
-export function mdHtml(text) {
+function mdHtml(text) {
   const L = String(text || '').replace(/\r/g, '').split('\n'), out = [];
   const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
   const li = /^\s*([-*+]|\d+[.)])\s+/, sep = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
@@ -60,6 +60,10 @@ export const mdPlain = t => String(t || '').replace(/```[^\n]*\n?/g, '').replace
   .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1$2').replace(/`([^`]+)`/g, '$1')
   .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (m, x) => x.split('|').map(c => c.trim()).join(' · ')).replace(/\n{3,}/g, '\n\n').trim();
 export const mdLine = t => mdPlain(t).split('\n').find(x => x.trim()) || '';
+// one line that Markdown shows as it is (no marks, no link, no list): nothing to preview
+const isPlainLine = t => (s => /^[^\n*_`\[\]|#<>]*$/.test(s) && !/^([-+]|\d+[.)])\s|https?:\/\//.test(s))(String(t ?? '').trim());
+// a description's field: its Markdown as it will look, below it (not of a plain line)
+export const mdPrev = t => `<div class="mdprev md${isPlainLine(t) ? ' plain' : ''}">${mdHtml(t)}</div>`;
 export const mdBlock = t => String(t || '').trim() ? `<div class="md">${mdHtml(t)}</div>` : '';
 // what a job did (kind): an update (what is needed), one stage, or a test run
 export const KIND = {build: 'update', compile: 'build', configure: 'configure', install: 'install', clean: 'clean', test: 'test run'};
@@ -139,9 +143,9 @@ async function ask(path, body, {signal, keepalive} = {}) {
 export const q = o => new URLSearchParams(o).toString();
 export const sumOf = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
 export function wireMdPreview() {
-  document.addEventListener('input', ev => {  // (a description: its Markdown as it will look, below it)
+  document.addEventListener('input', ev => {  // (as mdPrev drew it)
     if (!ev.target.matches || !ev.target.matches('textarea[data-md]')) return;
-    const pv = ev.target.nextElementSibling; if (pv && pv.classList.contains('mdprev')) pv.innerHTML = mdHtml(ev.target.value);
+    const pv = ev.target.nextElementSibling; if (pv && pv.classList.contains('mdprev')) { pv.innerHTML = mdHtml(ev.target.value); pv.classList.toggle('plain', isPlainLine(ev.target.value)); }
   });
 }
 export function pulse(el, on) { if (el) { el.classList.toggle('busy', on); el.disabled = on; } }
@@ -157,6 +161,9 @@ export const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'ob
 let HOME = '';
 export function setHome(h) { HOME = h || ''; }
 export const tildePath = (p, home = HOME) => home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p;
+// a file or directory whole, in text: ~ for the home, broken after a '/', not inside a name (nor after its '-', but for
+// one that may be longer than the line); its full path in the title
+export const fileHtml = p => `<code title="${esc(p)}">${tildePath(p).split('/').map(x => x.includes('-') && x.length <= 36 ? `<span class="nobr">${esc(x)}/</span>` : esc(x) + '/').join('<wbr>').replace(/\/(<\/span>)?$/, '$1')}</code>`;
 function tailPath(p, n = 2) {
   const parts = p.split('/');
   return p.length > 28 && parts.length > n + 1 ? (p.startsWith('~/') ? '~/…/' : '…/') + parts.slice(-n).join('/') : p;

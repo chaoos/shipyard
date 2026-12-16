@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {buildT, cT, msgT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {$, esc, mdHtml, same} from '../lib/util.js';
+import {$, esc, mdPrev, same} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {leavePost} from '../plot/tab.js';
 import {showScriptUnit} from '../runs/events.js';
@@ -15,7 +15,7 @@ import {formDirty} from './read.js';
 import {errSpot} from './spots.js';
 export function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
-  const input = o.html !== undefined ? o.html : o.md ? `<textarea data-s="${key}" class="mdta" data-md rows="${Math.max(3, Math.min(16, String(value || '').split('\n').length + 1))}" spellcheck="true"${ph}>${esc(value)}</textarea><div class="mdprev md">${mdHtml(value)}</div>`
+  const input = o.html !== undefined ? o.html : o.md ? `<textarea data-s="${key}" class="mdta" data-md rows="${Math.max(3, Math.min(16, String(value || '').split('\n').length + 1))}" spellcheck="true"${ph}>${esc(value)}</textarea>${mdPrev(value)}`
     : o.area ? `<textarea data-s="${key}"${o.lang ? ` data-lang="${o.lang}"` : ''} class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return `<label>${label}</label><div>${input}${o.hint ? `<div class="hint">${o.hint}</div>` : ''}</div>`;

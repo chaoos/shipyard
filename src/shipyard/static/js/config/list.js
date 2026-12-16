@@ -7,11 +7,12 @@ import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, agoT, api, closeBtn, esc, fmtMem, ico, mdLine, nfmt, setHome, shortPath} from '../lib/util.js';
+import {$, agoT, api, closeBtn, esc, fileHtml, fmtMem, ico, mdLine, mdPlain, nfmt, setHome, shortPath} from '../lib/util.js';
 import {connLost, outage} from '../live.js';
 import {go, view} from '../nav.js';
 import {renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
+import {nOf} from './summary.js';
 // --- configuration ---------------------------------------------------------------------------------------
 export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
@@ -34,11 +35,14 @@ function renderCfgList(poll) {
   const d = cfgData;
   if (isFailed(d)) { $('#cfg-banner').innerHTML = ''; return paint($('#cfg-list'), failedHtml(d.failed, 'config'), {poll, again: () => renderCfgList()}); }
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
-    + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add a machine (this computer, or one over ssh), then a code. An example to copy from: <code>${esc(d.example)}</code>.</div>` : '')
+    + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add a machine (this computer, or one over ssh), then a code. An example to copy from: ${fileHtml(d.example)}.</div>` : '')
     + (d.renamed_outside || []).map(renamedHtml).join('');
-  const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="id ${esc(n)}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
-      ${kind === 'machines' ? `<span class="meta"${e.form.host ? ` title="${esc(e.form.host)}"` : ''}>${esc(e.form.host || 'this machine')}</span>`
-        : `<span class="meta" title="${esc(e.form.path)}">${esc(mdLine(e.form.description) || shortPath(e.form.path))}</span>`}</a>`;
+  // under the title a machine's host, its description's first line, how many environments; a code's description, else its
+  // path's end; the link's title: the id, the host or path whole, the description
+  const metaOf = (kind, f) => kind === 'machines' ? [f.host || 'this computer', mdLine(f.description), nOf(Object.keys(f.envs || {}).length, 'env')].filter(Boolean).join(' · ') : mdLine(f.description) || shortPath(f.path);
+  const tipOf = (kind, n, f) => [`id ${n}`, kind === 'machines' ? f.host : f.path, kind === 'machines' ? mdPlain(f.description) : mdLine(f.description)].filter(Boolean).join('\n');
+  const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
+      <span class="meta">${esc(metaOf(kind, e.form))}</span></a>`;
   paint($('#cfg-list'), `
     <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ New</button></h4>
     ${inOrder(d.machines, d.order.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
@@ -47,7 +51,7 @@ function renderCfgList(poll) {
     ${inOrder(d.codes, d.order.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
-    <div class="help">Files in <code>${esc(d.dir)}</code>: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History. <code>shipyard.toml</code> there: where studies go, forges, include (by hand).</div>`, {poll, again: () => renderCfgList()});
+    <div class="help">Files in ${fileHtml(d.dir)}: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History. <code>shipyard.toml</code> there: where studies go, forges, include (by hand).</div>`, {poll, again: () => renderCfgList()});
   const list = $('#cfg-list'), key = app.cfgSel && app.cfgSel.name ? `${app.cfgSel.kind}/${app.cfgSel.name}` : null;
   if (key !== listKey && list.offsetParent) { listKey = key; listReveal(list); }
 }

@@ -629,6 +629,13 @@ class PathTest(unittest.TestCase):
       '/etc/x'].map(p => m.tildePath(p)))""")
     self.assertEqual(got, ["~/.config/shipyard/shipyard.toml", "~", "/home/ux/y", "/etc/x"])
 
+  def test_file_html(self):
+    """Whole, ~ for the home, a break after each '/', none after a name's '-' (but for a long one), escaped; its full path in the title."""
+    got = run_js("lib/util.js", "(m.setHome('/home/u'), ['/a/b', '/home/u/a<b/c', '/a-b/c-d', '/' + '-'.repeat(37)].map(m.fileHtml))")
+    self.assertEqual(got, ['<code title="/a/b">/<wbr>a/<wbr>b</code>', '<code title="/home/u/a&lt;b/c">~/<wbr>a&lt;b/<wbr>c</code>',
+                           '<code title="/a-b/c-d">/<wbr><span class="nobr">a-b/</span><wbr><span class="nobr">c-d</span></code>',
+                           f'<code title="/{"-" * 37}">/<wbr>{"-" * 37}</code>'])
+
   def test_path_in_the_middle(self):
     """pathCopy's max: one over max characters: its first part, '/…/', as many of its last as fit, at least one; nothing left out: as it is."""
     got = run_js("lib/util.js", """[['/a/b/c', 60], ['/home/u/aaaa/bbbb/cccc/dd', 20], ['/home/u/aaaa/bbbb/cccc/dd', 19],
@@ -644,6 +651,24 @@ class PathTest(unittest.TestCase):
 
   def test_no_home_yet(self):
     self.assertEqual(run_js("lib/util.js", "m.shortPath('/home/u/projects/kronos')"), "/home/u/projects/kronos")
+
+
+class PlainLineTest(unittest.TestCase):
+  """A description that Markdown shows as it is: no preview below its field."""
+
+  def setUp(self):
+    need_node(self)
+
+  def test_plain_line(self):
+    plain = ["Mi300", "", None, "A100 box - 4 of them, e.g. 1.5 TB (shared)\n", "v1.2"]
+    marks = ["**x**", "a\nb", "`x`", "# x", "[x](#y)", "| x |", "- x", "+ x", "1. x", "see https://x.org", "my_name_"]
+    for xs, want in ((plain, True), (marks, False)):
+      got = run_js("lib/util.js", f"{json.dumps(xs)}.map(t => m.mdPrev(t).startsWith('<div class=\"mdprev md plain\">'))")
+      self.assertEqual(got, [want] * len(xs))
+
+  def test_preview(self):
+    got = run_js("lib/util.js", "['Mi300', '**x**'].map(m.mdPrev)")
+    self.assertEqual(got, ['<div class="mdprev md plain"><p>Mi300</p></div>', '<div class="mdprev md"><p><b>x</b></p></div>'])
 
 
 class AgoTest(unittest.TestCase):

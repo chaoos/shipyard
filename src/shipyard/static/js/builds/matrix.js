@@ -277,7 +277,7 @@ export function renderMatrix({poll = false} = {}) {
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
   const gHead = g => g.kind === 'machine'
-    ? `<a class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this machine')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
+    ? `<a class="focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a><br><span class="host">${esc(g.m.host || 'this computer')}</span>${sub(g) ? '' : facts(g.key, g.m)}`
     : `<a class="focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(g.leaves[0].row.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>${!sub(g) || folded(g) ? `<div class="rbs">${remoteBadges(g.leaves[0].row.remote, false, g.leaves[0].row.code)}</div>` : ''}${sub(g) ? '' : rowErr(g, g.leaves[0])}`;
   const lName = (g, l) => g.kind === 'machine' ? partsHtml(l.env, ico('env') + '%')
     : partsHtml(l.variant, ico('variant') + (l.variant === 'default' ? '' : ':'));
@@ -304,7 +304,7 @@ export function renderMatrix({poll = false} = {}) {
         <div class="meta" title="${esc(r.path)}">${esc(shortPath(r.path))}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     } else {
       body = `<a class="name focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
-        <div class="meta">${esc(g.m.host || 'this machine')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+        <div class="meta">${esc(g.m.host || 'this computer')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     }
     return `<td class="code grp${selIn(g) ? ' selrow' : ''}" data-sort="${esc(titleOf(g.kind + 's', g.key))}" ${span > 1 ? `rowspan="${span}"` : ''} ${both && twoCols ? 'colspan="2"' : ''}>${tw(g)}${body}</td>`;
   };

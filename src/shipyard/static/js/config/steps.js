@@ -4,7 +4,7 @@ import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
 import {cT, mT, tT} from '../lib/names.js';
 import {cellHash, formatRoute} from '../lib/route.js';
-import {$, esc, mdBlock, sortedJson} from '../lib/util.js';
+import {$, esc, fileHtml, mdBlock, sortedJson} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {BS, bsMode} from './buildsys.js';
 import {cmdTargetsMark, subToggle} from './commands.js';
@@ -185,7 +185,7 @@ export function cfgSummary(d = null) {
       : works ? `<div class="banner info">✓ ${isNew ? 'Add' : 'Save'} works, but ${fails.length > 1 ? fails.length + ' builds fail' : '1 build fails'} (above).</div>` : '')
     + (files ? files + `<div class="subhead">The ${kind === 'machines' ? 'machine' : 'code'}</div>` : '')
     + `<table class="kv">${rows}</table>`
-    + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into <code>${esc(d.file)}</code>` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
+    + (d && d.toml ? `<div class="subhead">As TOML <span class="help">what ${isNew ? 'Add' : 'Save'} writes${d.file ? ` into ${fileHtml(d.file)}` : ''}${isNew ? '' : ' (without the comments the file has)'}</span></div><pre data-lang="toml">${esc(d.toml)}</pre>`
       : !d ? '<p class="meta pulse">checking…</p>' : '');
 }
 // The builds that would fail with it, one banner per message: each build (its cell's link, if it is there as saved),

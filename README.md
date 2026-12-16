@@ -46,7 +46,7 @@ again whenever it changes and can be edited by hand or on the page. Unknown keys
 errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
 
 - **`[machines.M]`:** `title` (the name shown; none: M, its id, which files and the directories go by),
-  `host` (ssh host; none: this machine), `root`, `wrapper` (a command prefix the
+  `host` (ssh host; none: this computer), `root`, `wrapper` (a command prefix the
   whole build runs inside, e.g. `uenv run --view=default prgenv-gnu/24.11:v1 --`, optionally after
   `srun …` to build on a compute node), `vars`, `jobs`, `max_builds` (default 1), `description`,
   `flags` (below).

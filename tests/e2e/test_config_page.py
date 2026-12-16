@@ -110,6 +110,25 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       [axes]
       n = [1]
       """)
+    # what the list says under a title: a machine's host, description, environments; a code's path (only listed)
+    sb.write("machines/metabox.toml", f"""\
+      [machines.metabox]
+      host = "metabox.invalid"
+      root = "{sb.tmp / 'metabox-root'}"
+      [machines.metabox.envs.default]
+      [machines.metabox.envs.gnu]
+      """)
+    sb.write("machines/metahere.toml", f"""\
+      [machines.metahere]
+      root = "{sb.tmp / 'metahere-root'}"
+      [machines.metahere.envs.default]
+      """)
+    sb.write("codes/deepcode.toml", f"""\
+      [codes.deepcode]
+      path = "{sb.tmp}/x/y/z/proj"
+      machines = ["titled"]
+      build = "make"
+      """)
     # a code with a variant that does not resolve, as saved
     sb.write("codes/presetcode.toml", f"""\
       [codes.presetcode]
@@ -1109,6 +1128,66 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(pg.locator(f'{EDITOR} button[data-copy="spare"]')).to_have_count(1)
     expect(pg.locator(f'{EDITOR} input[value="spare"]')).to_have_count(0)  # (no field holds it)
     expect(self.field(pg, "machine", "title")).to_have_attribute("placeholder", "spare")
+
+  # what the list and the file's line say
+  def test_machine_list_meta(self):
+    f = self.sb.get("/api/config")["machines"]["metabox"]["form"]
+    self.sb.post("/api/config/machines/metabox", {"form": {**f, "description": "**A100** box\n\nbelow the desk"}})
+    pg = self.edit("#/config/machines/local")
+    item = lambda n: pg.locator(f'#cfg-list a.item[href="#/config/machines/{n}"]')  # noqa: E731
+    expect(item("metahere").locator(".meta")).to_have_text("this computer · 1 env")
+    expect(item("metabox").locator(".meta")).to_have_text("metabox.invalid · A100 box · 2 envs")
+    expect(item("metabox")).to_have_attribute("title", "id metabox\nmetabox.invalid\nA100 box\n\nbelow the desk")
+    expect(self.field(pg, "machine", "host")).to_have_attribute("placeholder", "empty: this computer")
+
+  def test_description_previewed_with_marks_only(self):
+    pg = self.edit("#/config/machines/spare")
+    desc, prev = self.field(pg, "machine", "description"), pg.locator(f'{EDITOR} [data-cpanel="machine"] .mdprev')
+    desc.fill("Mi300")
+    expect(prev).to_have_text("Mi300")
+    expect(prev).to_be_hidden()
+    desc.fill("**x**")
+    expect(prev).to_be_visible()
+    expect(prev.locator("b")).to_have_text("x")
+    desc.fill("Mi300")
+    expect(prev).to_be_hidden()
+
+  def test_code_list_shows_the_path_tail(self):
+    pg = self.open("#/config", wait="#cfg-list a.item")
+    item = pg.locator('#cfg-list a.item[href="#/config/codes/deepcode"]')
+    expect(item.locator(".meta")).to_have_text("…/z/proj")
+    expect(item).to_have_attribute("title", f"id deepcode\n{self.sb.tmp}/x/y/z/proj")
+
+  def test_file_line_with_home_as_tilde(self):
+    """The file a machine is in: ~ for the home, whole in its title; narrow, it breaks after a '/' only."""
+    home, d = self.sb.get("/api/config")["home"], "/.config/a-long-directory/of-shipyard/configuration"
+    def answer(route):
+      c = route.fetch()
+      j = c.json()
+      j["machines"]["spare"]["file"] = f"{home}{d}/machines/spare.toml"
+      route.fulfill(response=c, json={**j, "dir": home + d})
+    self.viewport = {"width": 420, "height": 800}
+    try:
+      pg = self.open("#/config", wait="#cfg-list a.item")
+      pg.route(re.compile(r"/api/config(\?|$)"), answer)
+      pg.goto(self.url + "/#/config/machines/spare")
+      pg.reload()
+      pg.wait_for_selector(EDITOR)
+    finally:
+      del self.viewport
+    code = pg.locator(f"{EDITOR} .ehead .meta code", has_text="spare.toml")
+    expect(code).to_have_text(f"~{d}/machines/spare.toml")
+    expect(code).to_have_attribute("title", f"{home}{d}/machines/spare.toml")
+    expect(pg.locator("#cfg-list .help code").first).to_have_text("~" + d)
+    lines = code.evaluate("""e => { const out = []; let y = null;  // (its text, line by line)
+      const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+      for (let n; (n = w.nextNode());)
+        for (let i = 0; i < n.length; i++) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1);
+          const b = r.getBoundingClientRect(); if (y === null || b.top > y + 4) { out.push(''); y = b.top; } out[out.length - 1] += n.data[i]; }
+      return out; }""")
+    self.assertGreater(len(lines), 1)
+    for x in lines[:-1]:
+      self.assertTrue(x.endswith("/"), lines)
 
   # deleting
   def test_delete_machine_and_restore_it_from_the_deleted(self):

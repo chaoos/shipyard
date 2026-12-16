@@ -47,7 +47,7 @@ vars = { gpu = "none", kokkos_arch = ["ZEN3"] }   # facts about the machine: cod
 [machines.local.envs.system]     # (nothing to load: what is installed)
 
 [machines.gpu7]
-host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this machine
+host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this computer
 root = "/scratch/roman/shipyard"
 vars = { gpu = "nvidia", gpu_arch = "sm_80", kokkos_arch = ["ZEN2", "AMPERE80"] }   # (host and GPU)
 [machines.gpu7.envs.gcc12]
