@@ -373,7 +373,7 @@ export function postHtml() {
     <button class="small" data-pprm="derive" data-i="${i}">Remove</button>
     <div class="ppwarn" data-ppdwarn="${i}">${ppColHtml('derive', i)}</div></div>`;
   return `<div id="pp-editor">
-    <div class="row" style="margin:8px 0"><button class="primary${app.runPost.saving ? ' busy' : ''}" data-ppsave ${dirty && !app.runPost.saving ? '' : 'disabled'}>Save</button>
+    <div class="row" style="margin:8px 0"><button class="primary${app.runPost.saving ? ' busy' : ''}" data-ppsave title="Save (Ctrl+S)" ${dirty && !app.runPost.saving ? '' : 'disabled'}>Save</button>
       <button data-pprevert ${dirty ? '' : 'disabled'}>Revert</button>
       <span class="meta" id="pp-state">${dirty ? 'not saved yet: saving writes study.toml and takes the values anew from every finished run (results.csv)' : 'as saved'}</span></div>
     <div class="subhead">Runs <span class="help">the finished runs in the results (results.csv, summary.csv): those matching one of these (none: all), each a part of the run's name <code>MACHINE/POINT/rN</code> (e.g. <code>SOLVER=cg</code>) or a pattern of the whole name with <code>*</code> <code>?</code> (e.g. <code>*/N=32_*/r1</code>); and of those the ones ticked in the table below. The others stay in <code>runs/</code>, only not in the results</span></div>

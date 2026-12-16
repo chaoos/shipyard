@@ -258,6 +258,36 @@ class LateTest(PageTest):
     expect(pg.locator("[data-ppsave]")).to_be_enabled()
     self.assertEqual(self.sb.get("/api/study/one/form")["form"]["extract"][0]["name"], "wall")
 
+  def test_post_and_plots_by_key(self):
+    """Ctrl+S in Post-process and in Plot: their Save, as in the settings (else the browser's own: the page to a file);
+    the focus stays; once saved: nothing to save."""
+    pg = self.open("#/runs/one/process", wait="[data-pptog]")
+    toast = lambda s: expect(pg.locator("#toasts .tmsg", has_text=s))  # noqa: E731
+    pg.evaluate("document.addEventListener('keydown', e => { if (e.key === 's') window.__s = e.defaultPrevented; })")
+    raw = lambda: self.sb.get("/api/study/one/form")["raw"]  # noqa: E731
+    name, save = pg.locator(NAME), pg.locator("[data-ppsave]")
+    pg.locator("[data-pptog]").click()
+    name.fill("wall")
+    pg.keyboard.press("Control+s")
+    toast("results.csv").to_be_visible()
+    expect(name).to_be_focused()
+    expect(save).to_be_disabled()
+    expect(save).not_to_have_class(re.compile("busy"))
+    self.assertIn('name = "wall"', raw())
+    pg.keyboard.press("Control+s")
+    toast("Nothing to save").to_be_visible()
+    self.assertTrue(pg.evaluate("window.__s"))  # (not the browser's)
+    self.tab(pg, "plot")
+    name = pg.locator('#pl .plotcard [data-pk="name"]').first
+    if not name.is_visible():
+      pg.locator("#pl [data-pltog]").first.click()
+    name.fill("by key")
+    pg.keyboard.press("Control+s")
+    toast("Plots saved").to_be_visible()
+    expect(name).to_be_focused()
+    expect(pg.locator("[data-plsave]")).to_be_disabled()
+    self.assertIn('name = "by key"', raw())
+
   def test_post_discarded(self):
     """Leaving Post-process with changes: refused, they stay; discarded, gone and not asked again: by a tab, by a problem's
     link to Settings, by another study, by another view."""

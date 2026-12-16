@@ -54,7 +54,7 @@ shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $(
 shortcut('/', () => view === 'run' && !typing(), () => $('#run-q').focus());
 shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#cfg-editor .editor [data-cfg=save]'),
   () => $('#cfg-editor .editor [data-cfg=save]').click());  // (as a click: busy, its errors in sight)
-wireFormKeys();  // (Mod+s: the study form's Save, the TOML's)
+wireFormKeys();  // (Mod+s: the study form's Save, the TOML's, Post-process's, Plot's)
 // Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from
 shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => closeCmd());
 shortcut('Escape', () => view === 'run' && !inEditor() && app.runPick != null && app.runTab === 'runs', () => closeRun());  // (shown: on Runs only)

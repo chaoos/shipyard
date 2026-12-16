@@ -37,7 +37,7 @@ export function plotTabHtml() {
     return '<p class="meta pulse" style="padding:8px">loading…</p>';
   }
   const o = app.runPlot.out, dirty = plotDirty();
-  const head = `<div class="row" style="margin:8px 0"><button class="primary${app.runPlot.saving ? ' busy' : ''}" data-plsave ${dirty && !app.runPlot.saving ? '' : 'disabled'}>Save</button>
+  const head = `<div class="row" style="margin:8px 0"><button class="primary${app.runPlot.saving ? ' busy' : ''}" data-plsave title="Save (Ctrl+S)" ${dirty && !app.runPlot.saving ? '' : 'disabled'}>Save</button>
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
     <span class="meta">${plotSaid()}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
@@ -155,7 +155,7 @@ function plotCardAnew(i) {
 }
 function updatePlotHead() {
   const sv = $('[data-plsave]'), rv = $('[data-plrevert]'), dirty = plotDirty();
-  if (sv) sv.disabled = !dirty || app.runPlot.saving; if (rv) rv.disabled = !dirty;
+  if (sv) { sv.disabled = !dirty || app.runPlot.saving; sv.classList.toggle('busy', !!app.runPlot.saving); } if (rv) rv.disabled = !dirty;
   const m = sv && sv.parentElement.querySelector('.meta'); if (m) m.textContent = plotSaid();
 }
 export async function loadPlotData() {

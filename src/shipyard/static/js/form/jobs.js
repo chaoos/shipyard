@@ -317,4 +317,8 @@ export function wireFormKeys() {  // (after wireShortcuts; the patch editor's ow
     if (b.disabled) return;  // (saving)
     if (app.runNew || formDirty()) b.click(); else toast('Nothing to save');
   });
+  shortcut('Mod+s', () => view === 'run' && !!$('#pp-editor [data-ppsave], #pl [data-plsave]'), () => {  // (Post-process's, Plot's)
+    const b = $('#pp-editor [data-ppsave], #pl [data-plsave]');
+    if (!b.disabled) b.click(); else if (!b.matches('.busy')) toast('Nothing to save');
+  });
 }
