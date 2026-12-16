@@ -272,15 +272,16 @@ export function byMatchAll() {
   }
 }
 // The build a by, on or variant block is about, with the form as it is: [target, variant]; null: none. now ({machine,
-// variant}: the one shown): its variant, in a variant block its machine where that has it
+// variant}: the one shown): its variant; its machine where the block is for it too, else the block's first
 export function blockBuild(b, now) {
   const ms = cfgData.machines, w = whereOfForm(), k = b.querySelector('[data-key]').value.trim();
+  const pick = ts => ts.includes(now.machine) ? now.machine : ts[0];
   if (b.dataset.layer === 'variants') {
-    const ts = inOrd(whereTargets(ms, w, gatherLayer(b)));
-    return k && ts.length ? [ts.includes(now.machine) ? now.machine : ts[0], k] : null;
+    const t = k && pick(inOrd(whereTargets(ms, w, gatherLayer(b))));
+    return t ? [t, k] : null;
   }
   const all = inOrd(codeTargets(ms, w));
-  const t = b.dataset.layer === 'by' ? byMatches(ms, all, ...byKey(b), bySiblings(b))[0] : all.includes(k) ? k : all.find(x => x.split('%')[0] === k);
+  const t = pick(b.dataset.layer === 'by' ? byMatches(ms, all, ...byKey(b), bySiblings(b)) : all.includes(k) ? [k] : all.filter(x => x.split('%')[0] === k));
   return t ? [t, now.variant] : null;
 }
 function machineVarMap() {  // {var: Set of its values} of all machines (and their environments)

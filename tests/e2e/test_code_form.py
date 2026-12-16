@@ -532,6 +532,11 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(shown).to_have_value('["gpua%default","default"]')
     on.locator("[data-key]").select_option("gpun%cuda")
     expect(shown).to_have_value('["gpun%cuda","default"]')
+    # the build shown stays where the block is for it too (here not the first of it, gpun%default)
+    self.step(pg, "by")
+    with pg.expect_response(lambda r: r.url.endswith("/api/config/explain")):
+      self.by(pg, 1).locator('[data-sys="cmake"] [data-c="options"]').fill("CUDA = true")
+    expect(shown).to_have_value('["gpun%cuda","default"]')
     # a variant: on the machine shown where it is built there, else on its first; its name as typed
     self.step(pg, "variants")
     pg.locator(f'{EDITOR} [data-cfg-add="variants"]').click()
