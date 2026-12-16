@@ -100,6 +100,29 @@ class StaticTest(ServerTest):
     self.assertIsNone(fetch(self.url + "/api/state", Accept_Encoding="gzip;q=0")[1]["Content-Encoding"])
     self.assertEqual(self.sb.get("/api/state")["config_path"], str(self.sb.config))  # (without gzip as before)
 
+  def test_light_state(self):
+    """/api/state?light=1 (the page off Builds): all but the matrix and the list of builds."""
+    light, whole = self.sb.get("/api/state?light=1"), self.sb.get("/api/state")
+    for k in ("version", "config_path", "home", "connections", "activity", "token", "public", "titles", "config_mtime", "config_error", "builds_stamp"):
+      self.assertIn(k, light)
+      self.assertIn(k, whole)
+      if k not in ("version", "connections"):
+        self.assertEqual(light[k], whole[k], k)
+    self.assertIs(light["light"], True)
+    self.assertEqual([k for k in ("rows", "machines", "builds") if k in light], [])
+    self.assertTrue(whole["rows"])
+    self.assertNotIn("light", whole)
+    f = self.sb.cfg_dir / "codes/demo.toml"  # (a configuration that does not read: said in both)
+    was = f.read_text()
+    try:
+      f.write_text(was + "\nnot toml")
+      light, whole = self.sb.get("/api/state?light=1"), self.sb.get("/api/state")
+      self.assertTrue(light["config_error"])
+      self.assertEqual((light["config_error"], light["titles"]), (whole["config_error"], whole["titles"]))
+      self.assertEqual(whole["rows"], [])
+    finally:
+      f.write_text(was)
+
   def test_events_not_gzipped(self):
     req = urllib.request.Request(self.url + "/api/events", headers={"Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=30) as r:

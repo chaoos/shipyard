@@ -66,20 +66,30 @@ class Handler(BaseHandler):
     self.send_body(data, STATIC_TYPES[p.suffix], "max-age=31536000, immutable" if kept else "no-cache", gz=gz)
 
   def get_state(self, arg):
-    y = self.hub
+    """The page's state. light=1 (every view but Builds): without the matrix (its rows are the costly part) and the
+    list of builds; the page keeps those it has until builds_stamp or config_mtime says they changed. Both are read
+    before the matrix: what changes while it is made is seen the next time."""
+    y, light = self.hub, arg.get("light") == "1"
+    b = y.one("SELECT MAX(id) AS id, MAX(finished) AS f FROM builds")
     out = {"version": y.version, "config_path": str(y.config_path), "home": str(Path.home()), "connections": y.connections(),
-           "token": bool(self.server.token), "public": bool(self.server.public)}  # (the header: a 'no token' chip)
+           "token": bool(self.server.token), "public": bool(self.server.public),  # (the header: a 'no token' chip)
+           "builds_stamp": f"{b['id'] or 0}:{b['f'] or 0}"}  # (one added, one ended)
     try:
-      out.update(y.matrix())
-      out["config_error"] = None
+      out.update(titles=y.config().titles(), config_error=None)
     except ValueError as e:
-      out.update(machines=[], rows=[], titles={"machines": {}, "codes": {}}, config_error=str(e))
+      out.update(titles={"machines": {}, "codes": {}}, config_error=str(e))
     out["config_mtime"] = y.config_mtime()  # (changed: an open editor of the configuration loaded again)
     try:
       seen = json.loads(arg.get("seen") or "{}")
     except ValueError:
       seen = {}
     out["activity"] = y.activity(seen if isinstance(seen, dict) else {})
+    if light:
+      return self.send_json({**out, "light": True})
+    try:
+      out.update(y.matrix())
+    except ValueError as e:
+      out.update(machines=[], rows=[], titles={"machines": {}, "codes": {}}, config_error=str(e))
     limit = max(1, min(int(arg.get("limit", 50)), 1000))  # (the last builds: Recent's 'older builds' asks for more)
     out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
                      for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (limit,))]
