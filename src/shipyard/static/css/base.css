@@ -173,6 +173,9 @@ td.code .variant { color: var(--muted); font-weight: 400; }
 td.cell { cursor: pointer; }
 td.cell:hover { background: var(--code); }
 td.cell.sel { background: var(--code); box-shadow: inset 0 0 0 2px var(--accent); }
+/* up to date: its Update only while pointed at, focused or selected (see-through, not hidden: Tab reaches it, nothing
+   moves); always where nothing hovers (a touch screen) */
+@media (hover: hover) { #matrix td.cell.utd:not(:hover, :focus-within, .sel) button[data-build] { opacity: 0; } }
 /* the selected cell's row and column, at their sticky heads (opaque mixes: they are sticky, the cells pass under them) */
 #matrix td.code.selrow { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); box-shadow: inset 3px 0 var(--accent), inset -1px 0 var(--line); }
 #matrix thead th.selcol { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); box-shadow: inset 0 -3px var(--accent); }

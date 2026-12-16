@@ -130,6 +130,47 @@ class WideMatrixTest(PageTest):
     self.assertEqual(pg.evaluate("document.querySelector('.mwrap').scrollLeft"), left)
     expect(pg.locator("#matrix th.selcol")).to_have_count(1)
 
+  def test_update_on_hover(self):
+    """An up-to-date cell's Update: seen only while the cell is pointed at, its button focused (Tab reaches it) or the
+    cell selected, nothing moved by it; a never-built, stale or building cell's always; always on a touch screen."""
+    pg = self.open("")
+    btn, other = pg.locator(M09 + " button[data-build]"), pg.locator(M01 + " button[data-build]")
+    expect(btn).to_have_css("opacity", "0")
+    expect(other).to_have_css("opacity", "1")
+    box = pg.locator(M09).bounding_box()
+    pg.locator(M09).hover()
+    expect(btn).to_have_css("opacity", "1")
+    self.assertEqual(pg.locator(M09).bounding_box()["height"], box["height"])
+    pg.locator("#mq").hover()
+    expect(btn).to_have_css("opacity", "0")
+    pg.locator('td.cell[data-code="demo"][data-machine="m08%default"] button[data-build]').focus()
+    expect(btn).to_have_css("opacity", "0")
+    pg.keyboard.press("Tab")
+    expect(btn).to_be_focused()
+    expect(btn).to_have_css("opacity", "1")
+    pg.locator("#mq").focus()
+    expect(btn).to_have_css("opacity", "0")
+    pg.locator(M09 + " .badge").click()
+    pg.locator("#mq").hover()
+    expect(pg.locator(M09)).to_have_class(SEL)
+    expect(btn).to_have_css("opacity", "1")
+
+    def change(c):  # (stale on m09, up to date but building again on m01)
+      if c["machine"] == "m09%default":
+        c.update(state="stale", reasons=["code"])
+      elif c["machine"] == "m01%default":
+        c.update(state="up to date", active=[{"id": 99, "state": "queued", "kind": "build"}])
+    pg = self.open_with(change)
+    expect(pg.locator(M09 + " .badge")).to_have_text("stale")
+    for m in (M09, M01):
+      expect(pg.locator(m + " button[data-build]")).to_have_css("opacity", "1")
+
+    touch = self.browser.new_page(viewport=self.viewport, has_touch=True, is_mobile=True)
+    self.addCleanup(touch.close)
+    touch.goto(self.url)
+    expect(touch.locator(M09 + " .badge")).to_have_text("up to date")
+    expect(touch.locator(M09 + " button[data-build]")).to_have_css("opacity", "1")
+
   def test_reveal_not_replayed(self):
     """Revealed once: a refresh after it (the window scrolled back up) leaves the window where it is."""
     pg = self.open("#demo@m09%25default", setup=lambda p: p.emulate_media(reduced_motion="reduce"))  # (no smooth scroll still under way)
