@@ -2,7 +2,7 @@
 directory, '…/' and the last two parts of a long one; the full path in a title); the header on one line (the config
 path cut to fit); a narrow window's list of studies (a short box above the study, the study chosen in its sight); class
 names two rules share (the Builds subtitle no box, the heading's buttons not bold, the study flush with the list); a
-time ago with the time itself in its title."""
+time ago with the time itself in its title; what is disabled or counts 0 still readable."""
 
 import shutil
 import unittest
@@ -177,6 +177,64 @@ class AgoTitledTest(PageTest):
   def test_study_builds(self):
     pg = self.open("#/runs/demo/builds", wait="#run-view .when")
     self.assertTrue(self.agos(pg))
+
+
+# {opacity, style: the top border's, contrast: of its text on what is behind it (WCAG; the first background up from it
+# that is not transparent), color, border, cursor} of an element
+LOOK = """e => {
+  const rgb = c => (c.match(/[\\d.]+/g) || []).map(Number), st = getComputedStyle(e);
+  const lum = c => { const [r, g, b] = rgb(c).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+  let p = e, bg;
+  do { bg = getComputedStyle(p).backgroundColor; p = p.parentElement; } while (p && rgb(bg)[3] === 0);
+  const [a, b] = [lum(st.color), lum(bg)].sort((x, y) => y - x);
+  return {opacity: st.opacity, style: st.borderTopStyle, contrast: (a + .05) / (b + .05), color: st.color, border: st.borderTopColor, cursor: st.cursor}; }"""
+
+
+class ControlsTest(PageTest):
+  """Buttons and chips in both themes: what a look says (disabled, 0) without making it hard to read."""
+
+  def in_themes(self, pg, check):
+    for theme in ("light", "dark"):
+      pg.evaluate("t => { document.documentElement.dataset.theme = t; }", theme)
+      with self.subTest(view=pg.url, theme=theme):
+        check()
+
+  def look(self, pg, sel):
+    return pg.locator(sel).first.evaluate(LOOK)
+
+  def assertReadable(self, look):
+    self.assertEqual(look["opacity"], "1")
+    self.assertGreaterEqual(look["contrast"], 4.5)
+
+  def test_disabled_readable(self):
+    """A disabled button, one of no effect here (aria-disabled) and a chip that counts 0: on a dashed frame, not faded."""
+    for h, sel in (("#/runs/demo", "#run-view button:disabled:not(.busy)"), ("#", "#mchips .chip.zero"),
+                   ("#/config/machines/local", '#cfg-editor button[aria-disabled="true"]')):
+      pg = self.open(h, wait=sel)
+      def check():
+        look = self.look(pg, sel)
+        self.assertReadable(look)
+        self.assertEqual(look["style"], "dashed")
+        if "aria-" in sel:
+          self.assertEqual(look["cursor"], "not-allowed")
+      self.in_themes(pg, check)
+
+  def test_disabled_keeps_its_marks(self):
+    """The ✗ of a stage that cannot run now: in its red; a disabled primary button reads disabled too; a busy one not."""
+    pg = self.open("#", wait="#mchips .chip")
+    pg.evaluate("""() => { const d = document.createElement('div'); d.id = 'probe'; document.querySelector('#v-builds').append(d);
+      d.innerHTML = '<span class="stages"><button disabled>Install<span class="sm bad">✗</span></button></span>'
+        + '<button class="primary" id="p-dis" disabled>Run</button><button class="primary busy" id="p-busy" disabled>Run</button><button class="primary" id="p-on">Run</button><i style="color: var(--err)"></i>'; }""")
+    def check():
+      mark = self.look(pg, "#probe .sm.bad")
+      self.assertReadable(mark)
+      self.assertEqual(mark["color"], self.look(pg, "#probe i")["color"])
+      self.assertReadable(self.look(pg, "#probe .stages button"))
+      self.assertReadable(self.look(pg, "#p-dis"))
+      on, busy, dis = (self.look(pg, s) for s in ("#p-on", "#p-busy", "#p-dis"))
+      self.assertEqual((busy["color"], busy["border"], busy["style"]), (on["color"], on["border"], "solid"))
+      self.assertNotEqual((dis["color"], dis["border"]), (on["color"], on["border"]))
+    self.in_themes(pg, check)
 
 
 if __name__ == "__main__":

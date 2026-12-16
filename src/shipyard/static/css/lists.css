@@ -140,7 +140,7 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 .mbar .chip { font-size: 11.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
 .mbar .chip:hover { text-decoration: none; color: var(--fg); }
 .mbar .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-.mbar .chip.zero:not(.on) { opacity: .5; }
+.mbar .chip.zero:not(.on) { border-style: dashed; }
 .mbar.mfilt { flex-direction: column; align-items: stretch; gap: 5px; }
 .mbar .mflabel { font-size: 11.5px; color: var(--muted); min-width: 82px; display: inline-flex; align-items: center; }
 .mbar .chip .nic { width: 11px; height: 11px; margin-right: 3px; color: inherit; }
