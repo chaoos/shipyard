@@ -534,14 +534,14 @@ class FinishedBuildsTest(PageTest):
     pg.wait_for_function(wide)
     pg.locator('#detail [data-logopt="as"]').check()
     box.check()
-    expect(log).to_have_class(re.compile(r"\bwrap\b"))
+    expect(log).to_have_class(re.compile(r"\bwrapped\b"))
     self.assertEqual(log.evaluate("e => getComputedStyle(e).whiteSpace"), "pre-wrap")
     pg.wait_for_function("() => { const e = document.querySelector('#logpre'); return e.scrollHeight - e.clientHeight - e.scrollTop <= 1 && e.scrollWidth <= e.clientWidth; }")
     pg.reload()
     expect(box).to_be_checked()
-    expect(log).to_have_class(re.compile(r"\bwrap\b"))
+    expect(log).to_have_class(re.compile(r"\bwrapped\b"))
     box.uncheck()
-    expect(log).not_to_have_class(re.compile(r"\bwrap\b"))
+    expect(log).not_to_have_class(re.compile(r"\bwrapped\b"))
     pg.wait_for_function(wide)
 
   def test_recent_row_opens_its_build(self):
@@ -796,6 +796,38 @@ class LongLogTest(PageTest):
     pane(pg, "build").click()
     pg.get_by_role("button", name="b.c:1:1").click()
     self.hit(pg, "b.c:1:1: error: only one")
+
+  def test_wrapped_stays_where_read(self):
+    """Wrapped or not, and drawn anew meanwhile: the line read stays where it is (the heights of the blocks not drawn yet
+    are estimates); a line far down in a block is drawn when gone to; the log's box is as it was."""
+    pg = self.open(f"#/build/{self.b1}", setup=lambda p: p.set_viewport_size({"width": 700, "height": 800}))
+    page_modules(pg)
+    log, box = pg.locator("#logpre"), pg.locator('#detail [data-logopt="wrap"]')
+    first = """() => { const p = document.querySelector('#logpre'), at = p.getBoundingClientRect().top + 5, below = e => e.getBoundingClientRect().bottom > at;
+      const l = [...[...p.querySelectorAll('.lc')].find(below).querySelectorAll('.ll')].find(below); return l && l.textContent.slice(0, 12); }"""
+    look = "e => { const s = getComputedStyle(e); return [s.backgroundColor, s.borderTopWidth, s.borderTopLeftRadius]; }"
+    expect(log).to_contain_text("a.c:7:3")
+    was = log.evaluate(look)
+    log.evaluate("e => { e.scrollIntoView({block: 'center'}); e.scrollTop = 1.45 * parseFloat(getComputedStyle(e).fontSize) * 720; }")
+    pg.wait_for_timeout(300)
+    line = pg.evaluate(first)
+    self.assertRegex(line, r"^\[\d+/2000\]")
+    for what, do in (("wrapped", box.check), ("drawn anew", None), ("not wrapped", box.uncheck), ("drawn anew", None)):
+      with self.subTest(what):
+        if do:
+          do()
+        else:  # (as a poll that finds something new)
+          pg.evaluate("() => { shipyard.app.cellData.remote = {...shipyard.app.cellData.remote, kind: 'none', why: 'n' + Math.random()}; shipyard.renderDetail({poll: true}); }")
+        pg.wait_for_timeout(300)
+        self.assertEqual(pg.evaluate(first), line)
+        self.assertEqual(log.evaluate(look), was)
+    box.check()
+    pg.locator('#detail [data-tab="warn"]').click()
+    pane(pg, "build").click()
+    pg.get_by_role("button", name="a.c:9:3").click()
+    self.hit(pg, "a.c:9:3: error: the second")
+    pg.wait_for_function("""() => { const h = document.querySelector('#logpre .ll.hit').getBoundingClientRect();
+      const e = document.elementFromPoint(h.left + 10, h.top + 5); return !!e && !!e.closest('.hit'); }""")
 
 
 class StaleShownTest(PageTest):

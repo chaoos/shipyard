@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
-import {autoScroll, lnWidth, logAppend, logChunks, logFollow, logOptsHtml, logPreCls, scriptView, textView} from '../lib/log.js';
+import {lnWidth, logAppend, logChunks, logFollow, logLine, logOptsHtml, logPlace, logPreCls, logTo, scriptView, textView} from '../lib/log.js';
 import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, q, shaText} from '../lib/util.js';
@@ -97,31 +97,21 @@ export function resetLog() {
 }
 const paneNow = () => app.logPane || logPhase;
 // The line of the log gone to (a row of Warnings & errors, '✖ first error'): {build, part, src: the job it is of, at: its
-// number in the part, from 0, top: where the log was scrolled to for it (null: not yet)}; marked as long as that part is shown,
-// scrolled to once (again where the log is drawn anew and nobody scrolled it: its blocks' heights are estimates then)
+// number in the part, from 0, there: scrolled to it (once), page: the page too}; marked as long as that part is shown
 let logHit = null;
 export function showLogLine(part, at) {
   app.tab = 'log'; app.logPane = part;
-  logHit = {build: app.shownBuild, part, src: partSource(part), at, top: null, page: false};
+  logHit = {build: app.shownBuild, part, src: partSource(part), at, there: false, page: false};
   renderDetail();
 }
 function logGoto(pre, hit) {
-  const lc = [...pre.querySelectorAll('.lc')].find(e => +e.dataset.from <= hit.at && hit.at < +e.dataset.from + +e.dataset.n);
-  const el = lc && lc.querySelectorAll('.lci > .ll')[hit.at - lc.dataset.from];
+  const el = logLine(pre, hit.at);
   if (!el) return;  // (not loaded yet: at the next draw)
   for (const e of pre.querySelectorAll('.ll.hit')) if (e !== el) e.classList.remove('hit');
   el.classList.add('hit');
-  if (hit.top !== null) return;
+  if (hit.there) return;
   if (!hit.page) { hit.page = true; pre.scrollIntoView({block: 'nearest'}); }  // (the page, once; first: only the blocks in sight are drawn)
-  let still = 0, left = 40;
-  const go = () => {  // (until it stays a third down the log: for 3 frames)
-    if (logHit !== hit || hit.top !== null || !el.isConnected) return;
-    const top = pre.scrollTop;
-    pre.scrollTop += el.getBoundingClientRect().top - pre.getBoundingClientRect().top - pre.clientHeight / 3;
-    still = Math.abs(pre.scrollTop - top) > 1 ? 0 : still + 1;
-    if (still < 3 && left--) requestAnimationFrame(go); else hit.top = pre.scrollTop;
-  };
-  go();
+  logTo(pre, {at: hit.at, off: pre.clientHeight / 3}, () => { hit.there = true; });
 }
 const hitShown = pane => !!logHit && app.tab === 'log' && logHit.build === app.shownBuild && logHit.part === pane && logHit.src === partSource(pane);
 // '✖ first error' of a part shown in the Log tab (src: the finished job it is of)
@@ -262,7 +252,7 @@ export function renderDetail({poll = false} = {}) {
     title="${esc(why || title)}${active.length && !why ? ' (queued after the jobs before it)' : ''}" ${pb || why ? 'disabled' : ''}>${label}</button>`;
   const why = k => dead || (c && c.stages ? c.stages[k] : 'loading');
   const pane = paneNow();
-  const keepScroll = $('#logpre') && app.tab === 'log' && shownPane === pane ? $('#logpre').scrollTop : null;
+  const place = $('#logpre') && app.tab === 'log' && shownPane === pane ? logPlace($('#logpre')) : null;
   let body = '';
   if (loading) body = '<p class="meta pulse">loading…</p>';
   else if (app.tab === 'log' && b && logLoading) {
@@ -374,10 +364,8 @@ export function renderDetail({poll = false} = {}) {
     if (combo) comboRender();  // (an open list stays open)
     const pre = $('#logpre');
     lnWidth(pre);
-    if (pre && keepScroll === null && autoScroll && !hitShown(pane)) logFollow($('#detail'));
-    else if (pre) pre.scrollTop = keepScroll || 0;
+    if (pre && place) logTo(pre, place); else if (pre && !(hitShown(pane) && !logHit.there)) logFollow($('#detail'));  // (shown anew: at its top, or its end)
     shownPane = app.tab === 'log' ? pane : null;
-    if (hitShown(pane) && keepScroll !== null && logHit.top === keepScroll) logHit.top = null;
   }
   if (hitShown(pane) && shownPane === pane && $('#logpre')) logGoto($('#logpre'), logHit);
   if (app.tab === 'log' && b) pollLog();
@@ -599,7 +587,7 @@ export async function pollLog() {
         if (pre && added[paneNow()]) {  // (only new text moves it: a finished log stays where it is scrolled to)
           logAppend(pre, added[paneNow()]);
           lnWidth(pre);
-          if (autoScroll) pre.scrollTop = pre.scrollHeight;
+          logFollow($('#detail'));
         }
       }
     } else if (id === app.shownBuild) logOffset = r.offset;

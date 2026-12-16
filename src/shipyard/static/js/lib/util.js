@@ -1,4 +1,4 @@
-// Small helpers of every view: escaping, Markdown, badges, icons, times and sizes, the API (imports only the toast)
+// Small helpers of every view: escaping, Markdown, badges, icons, times and sizes, the API (imports only the toast and lib/paint.js)
 import {pressing, unpressed} from './paint.js';
 import {toast} from './toast.js';
 

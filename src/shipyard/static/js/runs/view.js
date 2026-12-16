@@ -9,7 +9,7 @@ import {startNewStudy} from '../form/model.js';
 import {runPrevBusy, schedulePreview, showFormTab} from '../form/preview.js';
 import {formDirty, updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, versionRef} from '../history.js';
-import {capsOf, captureHead, captureView, logFollow, logView} from '../lib/log.js';
+import {capsOf, captureHead, captureView, logFollow, logPlaces, logView, logsTo} from '../lib/log.js';
 import {buildT, cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
@@ -148,10 +148,11 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     const f = app.runLastField = findByKey(v, lk);
     if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
   };
+  const logs = logPlaces(v);
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk})) return false;
   formOf = formKey(); formSt = studyKey(); formCfg = cfgKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
-  logFollow(v);
+  logsTo(v, logs); logFollow(v);
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
   // place of the log's end: loaded too), the focus on its heading; a poll's paint keeps it there)
   const det = $('#run-detail'), sk = shownKey(), sf = sk && app.runBr && app.runBr.run === app.runPick && app.runBr.files[sk];

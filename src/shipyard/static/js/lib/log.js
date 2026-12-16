@@ -5,10 +5,11 @@ import {fmtLog} from './logline.js';
 import {esc, fmtSecs} from './util.js';
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers, long lines wrapped; by default
 // timestamps only
-export let autoScroll = false, logOpt = {ts: true, ln: false, wrap: false};
+let autoScroll = false;
+export let logOpt = {ts: true, ln: false, wrap: false};
 try { autoScroll = localStorage.getItem('shipyard.autoscroll') === '1'; } catch { }
 try { logOpt = {...logOpt, ...JSON.parse(localStorage.getItem('shipyard.logopts') || '{}')}; } catch { }
-export const logPreCls = () => `log${logOpt.ts ? '' : ' nots'}${logOpt.ln ? ' lnum' : ''}${logOpt.wrap ? ' wrap' : ''}`;
+export const logPreCls = () => `log${logOpt.ts ? '' : ' nots'}${logOpt.ln ? ' lnum' : ''}${logOpt.wrap ? ' wrapped' : ''}`;
 // the log in blocks of LOGCHUNK lines (html: lines of fmtLog, each ending with a newline), numbered on from `from`
 const LOGCHUNK = 250;
 const chunk = (lines, from) => `<span class="lc" data-from="${from}" data-n="${lines.length}" style="--n:${lines.length}"><span class="lci" style="counter-reset:ln ${from}">${lines.join('\n')}</span></span>`;
@@ -99,6 +100,48 @@ export function captureView(text, caps, attrs = '') {
   return captureHead(caps) + `<div class="logbox">${logOptsHtml(!!w)}<pre class="${logPreCls()}" data-logv style="--lnw:${String(lines.length).length}ch" ${attrs}>${logChunks(html)}</pre></div>`;
 }
 export const capsOf = (L, path) => ((L && L.captures) || []).filter(c => c.file === path);
+export const logLine = (pre, at) => {
+  const lc = [...pre.querySelectorAll('.lc')].find(c => +c.dataset.from <= at && at < +c.dataset.from + +c.dataset.n);
+  return lc && lc.querySelectorAll('.lci > .ll')[at - lc.dataset.from];
+};
+// where a log is read, for logTo after what changes its lines' heights (wrapped, its other boxes, drawn anew): {at: the
+// number of a line in view (the one gone to, else the first), off: px of it from the log's top, top: how far it is scrolled}
+export function logPlace(pre) {
+  const r = pre.getBoundingClientRect(), top = pre.scrollTop;
+  if (!top) return {top};
+  const below = e => e.getBoundingClientRect().bottom > r.top + 5, hit = pre.querySelector('.ll.hit');
+  let el = hit && below(hit) && hit.getBoundingClientRect().top < r.bottom ? hit : null;
+  const lc = el ? el.closest('.lc') : [...pre.querySelectorAll('.lc')].find(below), ls = lc ? [...lc.querySelectorAll('.lci > .ll')] : [];
+  el = el || ls.find(below);
+  return el ? {top, at: +lc.dataset.from + ls.indexOf(el), off: el.getBoundingClientRect().top - r.top} : {top};
+}
+// scrolled so that line is there (none, or not there: top), again until it stays for 3 frames: the heights of blocks not
+// drawn yet are estimates; then(): once it does
+const going = new WeakMap();  // pre → the last one asked for
+export function logTo(pre, {top = 0, at, off}, then = () => {}) {
+  const el = at === undefined ? null : logLine(pre, at);
+  if (!el) { pre.scrollTop = top; return; }
+  el.closest('.lc').style.contentVisibility = 'visible';  // (drawn: else its line may be below the block's estimated end, which then is never in view)
+  let still = 0, left = 40;
+  const go = () => {
+    if (!el.isConnected || going.get(pre) !== go) return;
+    const was = pre.scrollTop;
+    pre.scrollTop += el.getBoundingClientRect().top - pre.getBoundingClientRect().top - off;
+    still = Math.abs(pre.scrollTop - was) > 1 ? 0 : still + 1;
+    if (still < 3 && left--) requestAnimationFrame(go); else then();
+  };
+  going.set(pre, go); go();
+}
+// the logs of root (data-keep) read on where they were, or at their end, once it is drawn anew
+const keptLogs = root => [...root.querySelectorAll('pre[data-logv][data-keep]')].filter(p => p.lastElementChild);
+const atEnd = p => p.scrollTop + p.clientHeight >= p.scrollHeight - 4;
+export const logPlaces = root => new Map(keptLogs(root).filter(p => p.scrollTop).map(p => [p.dataset.keep, atEnd(p) ? null : logPlace(p)]));
+export function logsTo(root, places) {
+  if (!autoScroll) for (const p of keptLogs(root).filter(p => places.has(p.dataset.keep))) {
+    const {from, n} = p.lastElementChild.dataset;
+    logTo(p, places.get(p.dataset.keep) || {at: +from + +n - 1, off: 0});
+  }
+}
 // autoscroll: the newest lines in view, of every log shown (in root); for a few frames: the heights of blocks not drawn
 // yet are estimates (wrapped lines: far off)
 export function logFollow(root, frames = 5) {
@@ -121,8 +164,9 @@ export function wireLogOptions() {
     }
     logOpt[lo] = on;
     try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
-    document.querySelectorAll('pre[data-logv]').forEach(p => { p.className = logPreCls(); });
-    logFollow();  // (its height may have changed: the newest lines in view again)
+    const ps = [...document.querySelectorAll('pre[data-logv]')], at = ps.map(logPlace);
+    for (const p of ps) p.className = logPreCls();
+    if (autoScroll) logFollow(); else ps.forEach((p, i) => logTo(p, {...at[i], off: Math.max(at[i].off, 0)}));  // (its lines' heights may have changed: the one read stays in view)
     if (lo === 'ln') {
       document.querySelectorAll('pre[data-scriptv]').forEach(p => p.classList.toggle('noln', !on));
       document.querySelectorAll('pre[data-textv]').forEach(p => p.classList.toggle('lnum', on));
