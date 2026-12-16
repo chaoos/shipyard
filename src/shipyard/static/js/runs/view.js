@@ -26,7 +26,7 @@ import {batchBarHtml, batchLink, machinesHtml} from './batches.js';
 import {DONE_CHIP, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
 import {deletable} from './delete.js';
-import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, fetching, isOutdated, missingText, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, studyMatch, studyRuns} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, fetching, isOutdated, missingText, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch, studyRuns} from './facts.js';
 import {fetchBtn1, fetchedText} from './fetch.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
@@ -292,9 +292,15 @@ function resultsTable(d) {
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : Object.keys(done[0].values);
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.keys(r.run.metrics || {}))])];
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th>${cur ? '' : '<th>of</th><th>version</th>'}<th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${oldWhy(r).length ? ' ' + oldBadge(r.run.id, oldWhy(r)) : acceptedOf(r) ? ' ' + accBadge(r.run.id, acceptedOf(r)) : ''}${r.run.state !== 'completed' ? ' ' + runBadge(r.run.state) : ''}</td>
+    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${nowBadges(r)}${r.run.state !== 'completed' ? ' ' + runBadge(r.run.state) : ''}</td>
       ${cur ? '' : `<td data-sort="${r.run.batch ?? ''}" style="white-space:nowrap">${batchLink(d, batchOf(d, r.run))}</td><td data-sort="${r.version ?? ''}">${r.version ? `v${r.version}${(n => n ? ` <span class="meta">“${esc(n)}”</span>` : '')(((d.versions || {}).names || {})[r.version])}` : ''}</td>`}<td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">${cur ? `The results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).` : `Of the runs chosen (Data above): worked out when asked for, nothing is written; <code>results.csv</code> in ${esc(d.results)}/ has the current ones.`}</p>`;
+}
+// what a row of the results is now: not in the study, outdated or accepted; and whether it is not to count
+function nowBadges(r) {
+  const gone = r.gone || (r.run.points && (r.run.subs_gone || []).includes(r.slug) ? 'no longer one of the study\'s points' : '');
+  return (gone ? ` <span class="badge gone" title="${esc(gone)}">not in the study</span>` : outdatedOf(r).length ? ' ' + oldBadge(r.run.id, outdatedOf(r)) : acceptedOf(r) ? ' ' + accBadge(r.run.id, acceptedOf(r)) : '')
+    + (setAside(r) ? ` <span class="badge gone" title="${esc(asideOf(r) || 'unticked')}">does not count</span>` : '');
 }
 // why a value of a row of the results is missing: its problem (Post-process could not take it), the run's state
 // a column's name without its unit (a name in several units: NAME [UNIT], its unit shown below it)

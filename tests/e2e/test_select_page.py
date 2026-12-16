@@ -161,6 +161,7 @@ class SelectPageTest(PageTest):
     tri, run = f"Try #{self.tri}", f"Run #{self.run_}"
     expect(pg.locator("#run-view table.runs a", has_text=tri)).to_have_count(2)  # (the newest at first, its boxes open)
     self.assertEqual(self.rows(pg), [(tri, "5"), (tri, "6")])
+    expect(pg.locator("#run-view table.runs .badge")).to_have_text(["does not count"] * 2)  # (not: outdated)
     self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=batches:{self.tri}")
     box = pg.locator(f'[data-dv="batches"][value="{self.run_}"]')
     expect(box).to_be_visible()
