@@ -2,29 +2,36 @@
 // saved; a new one too), one at a time, ticking while it runs; a ✓/✗ per environment, the variables the codes
 // require, the output
 import {app} from '../app.js';
-import {$, api, esc, pulse} from '../lib/util.js';
+import {$, api, esc, fmtWhen, pulse} from '../lib/util.js';
+import {view} from '../nav.js';
 import {cfgChanged, gatherForm} from './editor.js';
 
 const TEST_TIP = 'ssh, the root, git and the environment there';
-// The tests under way: {sel (the machine's cfgSel), html (what #cfg-test says)}; its editor drawn anew meanwhile
-// (another tab, left and back): Test off there too, and its answer there
-const running = new Set();
+// The tests under way, then their answers: {sel (the machine's cfgSel), html (what #cfg-test says), ended (when), base
+// (the machine's then: saved since, not its answer), seen}; its editor drawn anew meanwhile (another tab, left and
+// back): Test off there too, and its answer there, until it was seen and another editor is opened
+const running = new Set(), ended = new Set();
 const ofShown = ({sel}) => { const s = app.cfgSel; return !!s && (sel === s || (s.kind === 'machines' && !!s.name && sel.name === s.name)); };
 
 // the Test button: 'as edited' while not saved; a new machine's once it has a title (on the TOML tab, its id is there)
 export function cfgTestMark() {
+  if (!app.cfgSel) return;  // (left, e.g. deleted: its editor drawn until the list is in)
+  for (const r of ended) if (ofShown(r) ? r.base !== app.cfgBase : r.seen || !r.sel.name) ended.delete(r);
   const b = $('#cfg-editor .ehead [data-cfg="test"]');
-  if (!b || !app.cfgSel) return;  // (left, e.g. deleted: its editor drawn until the list is in)
+  if (!b) return;
   const {name} = app.cfgSel, t = $('#cfg-editor .editor [data-f="title"]');
   b.hidden = !name && app.cfgTab === 'form' && !(t && t.value.trim());
   b.title = TEST_TIP + (!name || cfgChanged() ? ', as edited (not saved)' : '');
   const run = [...running].find(ofShown), o = $('#cfg-test');
-  if (run) { pulse(b, true); if (o && !o.innerHTML) o.innerHTML = run.html; }
+  if (run) { pulse(b, true); if (o && !o.innerHTML) o.innerHTML = run.html; return; }
+  const was = [...ended].find(ofShown);
+  if (was && o && !o.innerHTML) { o.innerHTML = `<p class="meta">Tested ${fmtWhen(was.ended)}:</p>` + was.html; was.seen = true; }
 }
 
 export async function cfgTest() {
-  const {name} = app.cfgSel, c = app.cfgCarry || {}, run = {sel: app.cfgSel, html: ''};
-  const show = html => { run.html = html; const o = $('#cfg-test'); if (o && ofShown(run)) o.innerHTML = html; };  // (not in another machine's editor)
+  const {name} = app.cfgSel, c = app.cfgCarry || {}, run = {sel: app.cfgSel, html: '', base: app.cfgBase};
+  for (const r of ended) if (ofShown(r)) ended.delete(r);
+  const show = html => { run.html = html; const o = $('#cfg-test'), here = !!o && ofShown(run); run.seen = here && view === 'config'; if (here) o.innerHTML = html; };  // (not in another machine's editor)
   const edited = !name || cfgChanged();
   let body = {};
   try {
@@ -39,7 +46,7 @@ export async function cfgTest() {
   } catch (e) {
     show(`<div class="err-inline">${esc(e.message)}</div>`);
   } finally {
-    clearInterval(timer); running.delete(run);
+    clearInterval(timer); running.delete(run); run.ended = Date.now() / 1000; ended.add(run);
     if (ofShown(run)) pulse($('#cfg-editor .ehead [data-cfg="test"]'), false);
   }
 }

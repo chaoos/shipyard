@@ -545,6 +545,33 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     pg.locator('#cfg-list a.item[href="#/config/codes/demo"]').click()
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
 
+  def test_test_ended_meanwhile(self):
+    """Its answer comes while another editor is open: there on coming back (when it was), until seen and left."""
+    pg = self.edit("#/config/machines/local")
+    held = []
+    pg.route(re.compile(r"/api/machine/\w+/test$"), lambda r: held.append(r))
+    test, out = pg.locator(f'{EDITOR} .ehead button[data-cfg="test"]'), pg.locator("#cfg-test")
+    demo, local = (pg.locator(f'#cfg-list a.item[href="#/config/{x}"]') for x in ("codes/demo", "machines/local"))
+    test.click()
+    expect(out).to_contain_text("Testing…")
+    demo.click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
+    with pg.expect_response(lambda r: r.url.endswith("/test")):
+      held[0].fulfill(json={"root": "/r", "envs": [{"env": "default", "ok": True}], "requires": [], "output": "done"})
+    pg.wait_for_timeout(300)  # (its code's editor marked anew meanwhile, as when typed in)
+    expect(out).to_be_empty()
+    local.click()
+    expect(out.locator(".mtest")).to_contain_text("✓")
+    expect(out).to_contain_text("Tested ")
+    expect(test).to_be_enabled()
+    pg.locator(f'{EDITOR} [data-ctab="toml"]').click()
+    expect(out.locator(".mtest")).to_contain_text("✓")
+    demo.click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("demo")
+    local.click()
+    expect(test).to_be_enabled()
+    expect(out).to_be_empty()
+
   def test_new_machine_test_once_titled(self):
     """A new machine: Test once it has a title, of the form as it is; nothing written (not its id taken either)."""
     nid = self.sb.get("/api/config")["next_id"]["machines"]
