@@ -56,7 +56,7 @@ function askDelete(d, rows, what, on = []) {
       <div class="wrap" data-dlist style="max-height:44vh;overflow:auto">${listHtml()}</div>
       <label class="askopt" style="margin-top:10px"><input type="checkbox" data-dthere><span>${one ? `also its directory on ${esc(tT(rows[0].target))}` : 'also their directories on the machines'} <b data-dtheren></b><span class="meta">not ticked: ${one ? 'it stays' : 'they stay'} there, with all ${one ? 'it' : 'they'} wrote; shipyard then no longer knows of ${one ? 'it' : 'them'}</span></span></label>
       <div class="banner warn" data-dmiss style="margin:8px 0 0" hidden></div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-dsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-ddel disabled>Delete</button></div></form>`;
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-dsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary danger" data-ddel disabled>Delete</button></div></form>`;
     const at = s => dl.querySelector(s), sel = () => rows.filter(r => ticked.has(r.run.id)), known = k => [...size.values()].some(x => x[k] != null);
     const upd = () => {
       const rs = sel(), n = rs.filter(r => (size.get(r.run.id) || r.run).fetchable).length, there = at('[data-dthere]').checked, w = at('[data-dmiss]');

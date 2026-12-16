@@ -159,5 +159,5 @@ function cleanHtml(name, st) {
         <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
       <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${agoT(i.last.finished)}` : ''}</td></tr>`).join('')}
       <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>
-    <div class="row"><button class="primary" data-clean="remove">Remove selected</button>${cleanErr[name] ? `<span class="clean-err">${esc(cleanErr[name])}</span>` : ''}</div>`;
+    <div class="row"><button class="primary danger" data-clean="remove">Remove selected</button>${cleanErr[name] ? `<span class="clean-err">${esc(cleanErr[name])}</span>` : ''}</div>`;
 }

@@ -271,7 +271,7 @@ export function studyEditorHtml(isNew) {
 export const NOT_SAVED = '• not saved', SAVE_SAME = 'Nothing changed: Save writes the study again (normalized, without the TOML\'s comments)', actsKey = (dirty, n) => dirty ? 'n' + n : '';
 const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty ? 'primary' : ''}" data-ssave${isNew || dirty ? '' : ` title="${esc(SAVE_SAME)}"`}>${isNew ? 'Create' : 'Save'}</button>`;
 export function formActsHtml(isNew, dirty, n) {
-  return (isNew ? '' : '<button data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
+  return (isNew ? '' : '<button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
     + (dirty ? `<button data-srevert title="${isNew ? 'Start the new study again' : `Back to the study as saved (${n} change${n !== 1 ? 's' : ''})`}">Revert</button>` : '')
     + saveHtml(isNew, dirty) + (isNew ? closeBtn('data-rnew-cancel', 'Close without creating', '') : '');
 }

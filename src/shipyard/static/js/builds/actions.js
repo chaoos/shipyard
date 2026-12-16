@@ -63,7 +63,7 @@ function askClean(s) {
         <span class="meta">What an earlier install left there stays otherwise, and a configure may find it again instead of building it
         (<code>find_package</code> searches the install prefix: e.g. a dependency FetchContent would build). Codes built against this one
         do not find it there until it is installed again.</span></span></label>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="ok" class="primary">Clean</button></div></form>`;
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="ok" class="primary danger">Clean</button></div></form>`;
     document.body.append(d);
     d.addEventListener('close', () => { res(d.returnValue === 'ok' ? {install: d.querySelector('[data-inst]').checked} : null); d.remove(); });
     d.showModal();

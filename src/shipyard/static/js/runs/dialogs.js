@@ -183,7 +183,7 @@ export function askRun(d, how, toBuild) {
       box.innerHTML = (any ? '<div class="banner warn" style="margin:4px 0">Shared data is still there: the runs find it (tick and delete what should go first, or run with it).</div>' : '<p class="meta">none on these machines</p>')
         + ms.filter(m => m.error || (m.dirs || []).length).map(m => `<div style="margin-top:6px"><b>${esc(tT(m.machine))}</b> <span class="meta mono">${esc(m.dir || '')}</span>
           ${m.error ? `<div class="bad">${esc(m.error)}</div>` : `<div class="mono" style="font-size:12.5px">${m.dirs.map(x => `<label style="display:block;padding-left:${(x.depth - 1) * 18}px"><input type="checkbox" data-stsel="${esc(m.machine)}" value="${esc(x.path)}"> ${esc(x.path.split('/').pop())} <span class="meta">${kbText(x.kb)}</span></label>`).join('')}</div>
-          <button type="button" class="small" data-stdel="${esc(m.machine)}">Delete ticked</button>`}</div>`).join('');
+          <button type="button" class="small danger" data-stdel="${esc(m.machine)}">Delete ticked</button>`}</div>`).join('');
     };
     const look = del => api(`/api/study/${encodeURIComponent(d.name)}/shared`, del ? {delete: del} : {}).then(show).catch(e => show({error: e.message}));
     dl.addEventListener('click', ev => {

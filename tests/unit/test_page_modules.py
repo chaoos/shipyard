@@ -123,6 +123,19 @@ class PageModulesTest(unittest.TestCase):
         self.assertEqual([(x.text, x.line) for i, x in enumerate(t) if now[i] and x.kind == "id" and x.text in SIDE_EFFECTS
                           and (x.text != "$" or t.at(i + 1).text == "(")], [], "side effects when the module is loaded (name, line)")
 
+  def test_danger_buttons(self):
+    """Every button that deletes, or opens the dialog that does, is of class danger (the red one)."""
+    marks = ('data-cfg="delete"', 'data-cfg="orphans"', 'data-clean="remove"', "data-sdelete", "data-ddel", "data-stdel", "data-shdel",
+             "data-dforget", 'data-run="reset1"', 'data-run="delbatch"')
+    seen = set()
+    for p in sorted(JS.rglob("*.js")):
+      for tag in re.findall(r"<button\b.*?</button>", p.read_text(encoding="utf-8"), re.S):
+        for m in (m for m in marks if m in tag):
+          seen.add(m)
+          with self.subTest(module=p.relative_to(JS).as_posix(), button=m):
+            self.assertRegex(tag, r'^[^`]*?\bclass="[^"]*\bdanger\b')
+    self.assertEqual(seen, set(marks))
+
   def test_index_references(self):
     """index.html: each /static/{{v}}/ file there, every stylesheet linked, the one script MAIN as a module; before
     the stylesheets CLASSIC (the theme before the first paint), neither async nor deferred."""

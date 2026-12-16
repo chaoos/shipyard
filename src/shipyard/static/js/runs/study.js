@@ -190,7 +190,7 @@ function studyMeanwhile() {
 export function studyHistHtml() {
   return `<div class="editor" id="study-hist" style="margin-top:8px">
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
-      <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button></span></div>
+      <span style="margin-left:auto" class="row"><button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button></span></div>
     <p class="help">Each save of the study is a version: its study.toml, job script and the files it names (from the form, the TOML, Post-process, Plot, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the form (or the TOML, if only study.toml differs: its comments stay), not saved: <b>Save</b> makes it the current one.</p>
     <div class="vhist">${vhistHtml('studies', app.runSel)}</div></div>`;
 }
@@ -198,7 +198,7 @@ export function studyTomlHtml() {
   const T = runToml, dirty = T.text !== T.orig, err = app.runFormInfo.toml_error;
   return `<div class="editor" id="study-toml" style="margin-top:8px">
     <div class="shead"><div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="unsaved" data-stomlstate>${dirty ? NOT_SAVED : ''}</span>
-      <span style="margin-left:auto" class="row"><button data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
+      <span style="margin-left:auto" class="row"><button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
         <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div></div>
     ${restoreBanner()}${conflictBox()}
     ${T.fromForm && dirty ? '<div class="banner info" style="margin-top:8px">The form\'s changes, as TOML: the file\'s comments are not in it. <b>Revert</b>: the file as it is.</div>' : ''}

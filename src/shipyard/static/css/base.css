@@ -90,6 +90,9 @@ button:hover { border-color: var(--muted); }
 button.lnk { border: 0; padding: 0; border-radius: 2px; background: none; color: var(--accent); font: inherit; text-align: left; white-space: inherit; }  /* (a link that does something) */
 button.lnk:hover { text-decoration: underline; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+/* what deletes, or asks for it (filled: deletes now); not a form's Remove, which is nothing until Save */
+button.danger { color: var(--err); } button.danger:hover { border-color: var(--err); background: var(--err-bg); }
+button.primary.danger { background: var(--err); border-color: var(--err); color: var(--panel); }
 dialog.ask { max-width: min(560px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--fg); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
 dialog.ask::backdrop { background: rgba(0,0,0,.3); }
 dialog.ask h4 { margin: 0 0 8px; }

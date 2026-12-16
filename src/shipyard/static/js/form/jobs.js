@@ -96,7 +96,7 @@ export function sharedHtml() {
   return o.machines.map(m => `<div style="margin-top:6px"><b>${esc(tT(m.machine))}</b> <span class="meta mono">${esc(m.dir || '')}</span>
     ${m.error ? `<div class="bad">${esc(m.error)}</div>` : !m.dirs.length ? '<div class="meta">none yet</div>'
       : `<div class="mono" style="font-size:12.5px">${m.dirs.map(d => `<label style="display:block;padding-left:${(d.depth - 1) * 18}px"><input type="checkbox" data-shsel="${esc(m.machine)}" value="${esc(d.path)}"> ${esc(d.path.split('/').pop())} <span class="meta">${kb(d.kb)}</span></label>`).join('')}</div>
-      <button class="small" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(tT(m.machine))} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
+      <button class="small danger" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(tT(m.machine))} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
 }
 export async function sharedLoad(del) {
   runShared = {busy: true, out: runShared.study === app.runSel ? runShared.out : null, study: app.runSel};

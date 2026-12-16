@@ -105,10 +105,10 @@ export function renderCfgEditor() {
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
       <span class="chg unsaved" id="cfg-unsaved" hidden title="the form or TOML differs from the saved one">• not saved</span>
       <span style="margin-left:auto" class="row">
+        ${isNew ? '' : e.named_in && e.named_in.length ? `<button class="danger" data-cfg="delete" aria-disabled="true" title="named in ${esc(namedIn(e))}: change those first">Delete</button>` : '<button class="danger" data-cfg="delete">Delete</button>'}
+        ${kind === 'machines' && !isNew ? '<button class="danger" data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${kind === 'machines' ? '<button data-cfg="test">Test</button>' : ''}
-        ${kind === 'machines' && !isNew ? '<button data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
         ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
-        ${isNew ? '' : e.named_in && e.named_in.length ? `<button data-cfg="delete" aria-disabled="true" title="named in ${esc(namedIn(e))}: change those first">Delete</button>` : '<button data-cfg="delete">Delete</button>'}
         ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}<div id="cfg-out" role="alert"></div></div>
     <div class="tabs"><a class="${app.cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${app.cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${app.cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>

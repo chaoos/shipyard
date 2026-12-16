@@ -2,7 +2,8 @@
 directory, '…/' and the last two parts of a long one; the full path in a title); the header on one line (the config
 path cut to fit); a narrow window's list of studies (a short box above the study, the study chosen in its sight); class
 names two rules share (the Builds subtitle no box, the heading's buttons not bold, the study flush with the list); a
-time ago with the time itself in its title; what is disabled or counts 0 still readable."""
+time ago with the time itself in its title; what is disabled or counts 0 still readable,
+and what deletes in red."""
 
 import shutil
 import unittest
@@ -180,18 +181,26 @@ class AgoTitledTest(PageTest):
 
 
 # {opacity, style: the top border's, contrast: of its text on what is behind it (WCAG; the first background up from it
-# that is not transparent), color, border, cursor} of an element
+# that is not transparent), color, bg (that background), border, cursor} of an element
 LOOK = """e => {
   const rgb = c => (c.match(/[\\d.]+/g) || []).map(Number), st = getComputedStyle(e);
   const lum = c => { const [r, g, b] = rgb(c).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
   let p = e, bg;
   do { bg = getComputedStyle(p).backgroundColor; p = p.parentElement; } while (p && rgb(bg)[3] === 0);
   const [a, b] = [lum(st.color), lum(bg)].sort((x, y) => y - x);
-  return {opacity: st.opacity, style: st.borderTopStyle, contrast: (a + .05) / (b + .05), color: st.color, border: st.borderTopColor, cursor: st.cursor}; }"""
+  return {opacity: st.opacity, style: st.borderTopStyle, contrast: (a + .05) / (b + .05), color: st.color, bg, border: st.borderTopColor, cursor: st.cursor}; }"""
 
 
 class ControlsTest(PageTest):
-  """Buttons and chips in both themes: what a look says (disabled, 0) without making it hard to read."""
+  """Buttons and chips in both themes: what a look says (disabled, 0, it deletes) without making it hard to read."""
+
+  @classmethod
+  def prepare(cls, sb):
+    """spare: a machine no code names (its Delete is not refused)."""
+    sb.write("machines/spare.toml", f"""\
+      [machines.spare]
+      root = "{sb.tmp / "spare"}"
+      """)
 
   def in_themes(self, pg, check):
     for theme in ("light", "dark"):
@@ -235,6 +244,39 @@ class ControlsTest(PageTest):
       self.assertEqual((busy["color"], busy["border"], busy["style"]), (on["color"], on["border"], "solid"))
       self.assertNotEqual((dis["color"], dis["border"]), (on["color"], on["border"]))
     self.in_themes(pg, check)
+
+  def test_danger_buttons(self):
+    """What deletes: its text in --err, filled with it where it deletes now (but for the disabled); Delete not beside Save."""
+    err = "() => { const i = document.createElement('i'); i.style.color = 'var(--err)'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; }"
+    for h in ("#/config/machines/spare", "#/config/codes/demo"):
+      pg = self.open(h, wait='#cfg-editor [data-cfg="save"]')
+      dele = pg.locator('#cfg-editor [data-cfg="delete"]')
+      def check():
+        look = self.look(pg, '#cfg-editor [data-cfg="delete"]')
+        self.assertEqual(look["color"], pg.evaluate(err))
+        self.assertReadable(look)
+      self.in_themes(pg, check)
+      self.assertTrue(dele.evaluate("""e => { const s = document.querySelector('#cfg-editor [data-cfg="save"]');
+        return !!(e.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING) && s.previousElementSibling !== e; }"""))
+    pg = self.open("#/config/machines/local", wait='#cfg-editor [data-cfg="delete"][aria-disabled="true"]')  # (refused: muted)
+    self.assertNotEqual(self.look(pg, '#cfg-editor [data-cfg="delete"]')["color"], pg.evaluate(err))
+    pg = self.open("#/runs/demo", wait='#run-view button.danger[data-run="delruns"]')
+    pg.locator('[data-rtab="settings"]').click()
+    for view in ("form", "toml", "history"):
+      pg.locator(f'#run-view [data-stoml="{view}"]').click()
+      expect(pg.locator("#run-view button.danger[data-sdelete]")).to_have_count(1)
+
+  def test_clean_dialog(self):
+    """Clean: red, and filled in its dialog."""
+    self.build()
+    pg = self.open("#demo@local%25default", wait='#detail .stages button.danger[data-do="clean"]:enabled')
+    pg.locator('#detail [data-do="clean"]').click()
+    def check():
+      look = self.look(pg, 'dialog.ask button[value="ok"]')
+      self.assertReadable(look)
+      self.assertEqual(look["bg"], self.look(pg, '#detail [data-do="clean"]')["color"])
+    self.in_themes(pg, check)
+    pg.locator('dialog.ask button[value="no"]').click()
 
 
 if __name__ == "__main__":

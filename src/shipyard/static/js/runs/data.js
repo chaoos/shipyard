@@ -71,7 +71,7 @@ export function dataBarHtml(d) {
         closeBtn(`data-dwrm="${esc(k)}"`, `Any ${l} again`)); }).join('')}
     ${sel && more.length ? `<select id="data-add" aria-label="add a condition" title="Only the runs with some values: of a column of the results, or of a value of the study"><option value="">+ Filter…</option>${more.map(k => `<option value="${esc(k)}">${esc(FILTERS[k] || k)}</option>`).join('')}</select>` : ''}
     ${sel && !(isCurrent()) ? `<button class="small" data-dsave title="Save this choice under a name: it is then in this list, and a plot can take it whatever the others show (its data)">Save as…</button>` : ''}
-    ${name && sel ? `<button class="small" data-dforget title="Delete the saved choice “${esc(name)}” (its runs stay; a plot that names it takes the current ones then, and says so)">Delete “${esc(name)}”</button>` : ''}
+    ${name && sel ? `<button class="small danger" data-dforget title="Delete the saved choice “${esc(name)}” (its runs stay; a plot that names it takes the current ones then, and says so)">Delete “${esc(name)}”</button>` : ''}
     ${isCurrent() || !sel ? '' : `<code class="meta" title="This choice as text: shipyard study results ${esc(d.name)} --data '…' on the command line, data = '…' of a plot in study.toml">${esc(selText(sel))}</code>`}
     ${saidNow().length ? `<div class="banner warn" style="flex-basis:100%;margin:0">${itemsHtml(saidNow(), x => esc(x))}</div>` : ''}`;
 }
