@@ -17,7 +17,7 @@ import {wirePhMarks} from './form/phcheck.js';
 import {wireJobView, wireRanges} from './form/preview.js';
 import {wireMatchFields} from './form/read.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
-import {inEditor, shortcut, typing, wireShortcuts} from './lib/keys.js';
+import {focusBack, headOf, inEditor, shortcut, typing, wireKeys, wireShortcuts} from './lib/keys.js';
 import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
@@ -48,16 +48,19 @@ wireFilter();
 wireDiagFlags();
 wireCombo();
 wireShortcuts();  // (after the combo box: an open list keeps its keys)
+wireKeys();  // (the arrows in tabs, lists and the matrix)
 shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $('#mq').select(); });
 shortcut('/', () => view === 'run' && !typing(), () => $('#run-q').focus());
 shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#cfg-editor .editor [data-cfg=save]'),
   () => $('#cfg-editor .editor [data-cfg=save]').click());  // (as a click: busy, its errors in sight)
 wireFormKeys();  // (Mod+s: the study form's Save, the TOML's)
 // Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from
-shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => {
-  closeCmd(); const b = $('#cfg-editor [data-cmd-open]'); if (b) b.focus({preventScroll: true}); });
+shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => closeCmd());
 shortcut('Escape', () => view === 'run' && !inEditor() && app.runPick != null && app.runTab === 'runs', () => closeRun());  // (shown: on Runs only)
-shortcut('Escape', () => view === 'builds' && !inEditor() && !!app.sel, () => { closeCell(); $('#mq').focus({preventScroll: true}); });
+shortcut('Escape', () => view === 'builds' && !inEditor() && !!app.sel, () => { if (!closeCell()) $('#mq').focus({preventScroll: true}); });
+// (on the heading of what an item of a list opened: back on the item)
+for (const [v, pane, list] of [['run', 'run-view', '#run-list'], ['config', 'cfg-editor', '#cfg-list']])
+  shortcut('Escape', () => view === v && !!document.activeElement && document.activeElement === headOf($('#' + pane)), () => focusBack(pane, `${list} a.item.on`));
 wirePaint();
 wireFormFocus();
 wireTargetFields();

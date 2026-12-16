@@ -49,6 +49,7 @@ export function focusKey(e, root) {
   k.n = matches(root, k).indexOf(e);
   if (hasCaret(e)) { k.a = e.selectionStart; k.b = e.selectionEnd; k.dir = e.selectionDirection; }
   if (e.tagName === 'TEXTAREA') k.top = e.scrollTop;
+  k.head = e.tabIndex < 0 && /^H\d$/.test(e.tagName);  // (a heading, focused as its panel was opened: no field, lib/keys.js focusIn)
   return k;
 }
 export function findByKey(root, k) {
@@ -60,6 +61,7 @@ export function findByKey(root, k) {
 function refocus(root, k) {
   const e = findByKey(root, k);
   if (!e) return null;
+  if (k.head && !e.hasAttribute('tabindex')) e.tabIndex = -1;
   if (document.activeElement !== e) e.focus({preventScroll: true});
   if (k.a != null && hasCaret(e)) {
     try { if (k.end) e.setSelectionRange(e.value.length, e.value.length); else e.setSelectionRange(k.a, k.b, k.dir || 'none'); } catch { }

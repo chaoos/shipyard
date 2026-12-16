@@ -1,10 +1,12 @@
 // What the Builds page asks the server to do: build, stages, tests, clean, check remotes, update stale
 import {app} from '../app.js';
+import {focusBack, focusIn} from '../lib/keys.js';
 import {cT, tT} from '../lib/names.js';
+import {cellHash} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, api, esc, pulse} from '../lib/util.js';
 import {refresh, state} from '../live.js';
-import {syncRoute, view} from '../nav.js';
+import {plainClick, syncRoute, view} from '../nav.js';
 import {loadCell, logPhase, openCell, renderDetail, resetLog, showLogLine, targetText, testText} from './detail.js';
 import {markUnread, mv, renderMatrix, renderPop, saveMv} from './matrix.js';
 // --- actions ------------------------------------------------------------------------------------------
@@ -91,8 +93,12 @@ async function remRefresh() {  // (one refresh at a time: one more after it if a
   remRefreshing = (async () => { do { remRefreshAgain = false; await refresh(false, true); } while (remRefreshAgain); })();
   try { await remRefreshing; } finally { remRefreshing = null; }
 }
-// The cell detail closed (✕, Escape)
-export function closeCell() { app.sel = null; app.cellData = null; syncRoute(); renderDetail(); renderMatrix(); }
+// The cell detail closed (✕, Escape): the focus back on its cell, or its row in Recent (false: not shown)
+export function closeCell() {
+  const at = cellHash(app.sel);
+  app.sel = null; app.cellData = null; syncRoute(); renderDetail(); renderMatrix();
+  return focusBack('detail', `#matrix a.cl[href="${CSS.escape(at)}"]`);
+}
 export function wireActions() {
   document.addEventListener('click', async ev => {
     const t = ev.target;
@@ -106,7 +112,13 @@ export function wireActions() {
       return build([{code: td.dataset.code, machine: td.dataset.machine, variant: td.dataset.variant}], 'cell');
     }
     const cell = t.closest('td.cell, .recent tr[data-id]');
-    if (cell) return openCell({code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant}, cell.dataset.id ? +cell.dataset.id : null);
+    if (cell) {
+      const lk = cell.querySelector('a.cl');
+      if (t.closest('a.cl')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (in another tab: the browser's)
+      const opened = openCell({code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant}, cell.dataset.id ? +cell.dataset.id : null);
+      focusIn($('#detail'), {opener: lk});  // (in sight once loaded: applyReveal)
+      return opened;
+    }
     const hb = t.closest('.hist [data-b]');
     if (hb) { app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; renderDetail(); return syncRoute({push: true}); }  // (another build: #/build/ID, or the cell's own for the one it opens on)
     const tb = t.closest('[data-tab]');

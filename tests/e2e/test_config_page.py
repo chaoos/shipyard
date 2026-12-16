@@ -1376,6 +1376,40 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     pg.locator('#cfg-list a.item[href="#/config/codes/tomlcode"]').click()
     expect(pg.locator(f'{EDITOR} .tabs [data-ctab="form"]')).to_have_class(ON)
 
+  def test_tabs_by_keyboard(self):
+    """The arrows in the steps (down and up too) and in Form, TOML, History: the tab there, shown, the focus on it; one
+    refused (changes not saved, kept): on the one shown. Commands: the focus in the drawer, back on its button."""
+    pg = self.open("#/config/codes/demo", wait=EDITOR)
+    step = lambda k: pg.locator(f'{EDITOR} .csteps [data-cstep="{k}"]')
+    tab = lambda k: pg.locator(f'{EDITOR} [data-ctab="{k}"]')
+    step("code").focus()
+    for _ in range(3):
+      pg.keyboard.press("ArrowDown")
+    expect(step("build")).to_have_attribute("aria-selected", "true")
+    expect(step("build")).to_be_focused()
+    expect(pg.locator(f'{EDITOR} [data-cpanel="build"]')).to_be_visible()
+    expect(step("code")).to_have_attribute("tabindex", "-1")
+    tab("form").focus()
+    pg.keyboard.press("ArrowRight")
+    expect(pg.locator("#cfg-raw")).to_be_visible()
+    expect(tab("toml")).to_be_focused()
+    pg.keyboard.press("End")
+    expect(tab("history")).to_have_attribute("aria-selected", "true")
+    expect(tab("history")).to_be_focused()
+    pg.keyboard.press("Home")
+    expect(tab("form")).to_be_focused()
+    pg.locator(f'{EDITOR} [data-cmd-open]').press("Enter")
+    expect(pg.locator("#cmdpanel b").first).to_be_focused()
+    pg.locator("[data-cmd-close]").press("Enter")
+    expect(pg.locator(f'{EDITOR} [data-cmd-open]')).to_be_focused()
+    step("code").click()
+    pg.locator(f'{EDITOR} [data-f="description"]').first.fill("typed")
+    tab("form").focus()
+    pg.once("dialog", lambda d: d.dismiss())
+    pg.keyboard.press("End")
+    expect(tab("form")).to_be_focused()
+    expect(pg.locator(f'{EDITOR} [data-f="description"]').first).to_have_value("typed")
+
   def test_step_kept_across_machines(self):
     """Another machine (another code) clicked in the list: on the same step, the URL too, Back and Forward each as it
     was; a code after a machine, a new one, a link without a step: the first step."""

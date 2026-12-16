@@ -1,5 +1,6 @@
 // The study form's HTML: its steps and tabs, the placeholders' chips and where they flow
 import {app} from '../app.js';
+import {tabsHtml} from '../lib/keys.js';
 import {placeholder} from '../lib/load.js';
 import {cT, inOrder, mT, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
@@ -259,7 +260,7 @@ export function studyEditorHtml(isNew) {
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
     <div class="shead"><div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}<span class="unsaved" data-sfdirty>${dirty && !isNew ? NOT_SAVED : ''}</span>
       <span class="row" data-sfacts="${actsKey(dirty, ch.length)}" style="margin-left:auto">${formActsHtml(isNew, dirty, ch.length)}</span></div>
-    <div class="tabs stabs">${sections.map(([k, short, title], i) => `<a class="${k === app.runFormTab ? 'on' : ''}" data-sftab="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="chg" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span></a>`).join('')}</div></div>
+    ${tabsHtml(sections.map(([k, short, title], i) => [k, `<span class="num">${i + 1}</span>${short}<span class="chg" ${changed.has(k) ? '' : 'hidden'} title="changed since it was saved">•</span>`, title]), app.runFormTab, 'sftab', {cls: 'tabs stabs', label: 'The steps of the study'})}</div>
     ${restoreBanner()}${conflictBox()}
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}
     <div class="sgrid"><div class="smain">

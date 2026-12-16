@@ -1,5 +1,6 @@
 // The code form's Commands drawer, its blocks (open, closed, scrolled to) and Customise
 import {app} from '../app.js';
+import {focusBack, focusIn} from '../lib/keys.js';
 import {tT} from '../lib/names.js';
 import {listReveal} from '../lib/reveal.js';
 import {toast} from '../lib/toast.js';
@@ -17,7 +18,7 @@ export let cmdOpen = false;
 let cmdWant = {machine: null, variant: null}, cmdTimer = null, cmdSeq = 0;
 let cmdHand = cmdWant, cmdFor = null, cmdSub = null;  // (the build chosen by hand last, also in the next code; the code cmdWant is of; the block last followed)
 export function cmdPanelHtml() {
-  return `<div id="cmdpanel"><div class="cmdgrip" title="drag: wider or narrower; double click: as it was"></div><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
+  return `<div id="cmdpanel"><div class="cmdgrip" title="drag: wider or narrower; double click: as it was"></div><div class="row"><b tabindex="-1">Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
       `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
     <span class="meta" id="cmd-state"></span><span class="meta" id="cmd-change"></span><span style="margin-left:auto">${closeBtn('data-cmd-close', 'Close', 'small', 'Close (Esc)')}</span></div>
     <p class="help">With the settings as they are in the form, not saved yet: how the commands of this build come about.</p>
@@ -156,7 +157,7 @@ function wireCmdGrip() {
   document.addEventListener('dblclick', ev => { if (ev.target.closest('.cmdgrip')) cmdWidth(0, true); });
 }
 // The Commands drawer closed (✕, Escape)
-export function closeCmd() { cmdOpen = false; toggleCmdPanel(); }
+export function closeCmd() { cmdOpen = false; toggleCmdPanel(); focusBack('cmdpanel', '#cfg-editor [data-cmd-open]'); }
 export function wireCommands() {
   wireCmdGrip();
   for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
@@ -171,7 +172,8 @@ export function wireCommands() {
   });
   document.addEventListener('click', ev => {
     const t = ev.target;
-    if (t.closest('[data-cmd-open]')) { cmdOpen = !cmdOpen; toggleCmdPanel(); return; }
+    const op = t.closest('[data-cmd-open]');
+    if (op) { if (cmdOpen) return closeCmd(); cmdOpen = true; toggleCmdPanel(); return focusIn($('#cmdpanel'), {opener: op}); }
     if (t.closest('[data-cmd-close]')) return closeCmd();
     const xp = !t.closest('[data-jenv], [data-jblk], .jfile') && t.closest('.xpl [data-xph]');  // (a caret in it, or the file it opened: theirs only)
     if (xp) {  // (a placeholder in a command: its row under Placeholders, highlighted)

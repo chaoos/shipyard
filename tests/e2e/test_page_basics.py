@@ -290,6 +290,14 @@ class ShortcutsTest(PageTest):
     expect(pg.locator("#detail")).to_be_empty()
     expect(pg.locator(CELL)).not_to_have_class(re.compile(r"\bsel\b"))
     self.assertEqual(pg.evaluate("location.hash"), "")
+    expect(pg.locator(f"{CELL} a.cl")).to_be_focused()  # (back on its cell; one the filter hides: the filter)
+    pg.locator("#mq").fill("nothing-like-it")
+    pg.evaluate("location.hash = '#demo@local%25default'")
+    expect(d).to_be_visible()
+    expect(pg.locator(CELL)).to_have_count(0)
+    pg.evaluate("document.activeElement.blur()")
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#detail")).to_be_empty()
     expect(pg.locator("#mq")).to_be_focused()
 
   def test_escape_closes_the_commands_drawer_only(self):
@@ -343,6 +351,157 @@ class ShortcutsTest(PageTest):
     pg.wait_for_timeout(300)
     self.assertEqual(downloads, [])
 
+
+class KeyboardTest(PageTest):
+  """By keyboard: the tabs of a strip, the cells of the matrix, the items of a list and a table's headers; the focus
+  goes into what is opened, and back where it was once that is closed."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("demo2")
+    f = sb.cfg_dir / "machines/local.toml"  # (a second environment: two columns)
+    f.write_text(f.read_text().rstrip("\n") + '\n\n[machines.local.envs.other]\nenv = ""\n')
+
+  def tab_to(self, pg, sel, most=60):
+    """Tab until the focus is on sel."""
+    for _ in range(most):
+      pg.keyboard.press("Tab")
+      if pg.evaluate("sel => document.activeElement.matches(sel)", sel):
+        return
+    self.fail(f"{most} times Tab: {sel} not reached")
+
+  def test_tabs_of_a_study(self):
+    pg = self.open("#/runs/demo")
+    tab = lambda k: pg.locator(f'#run-view [data-rtab="{k}"]')
+    expect(tab("runs")).to_have_attribute("aria-selected", "true")
+    pg.locator("#run-q").focus()
+    self.tab_to(pg, "[data-rtab]")
+    expect(tab("runs")).to_be_focused()
+    for k in ("builds", "verify", "process", "plot"):
+      pg.keyboard.press("ArrowRight")
+      expect(tab(k)).to_have_attribute("aria-selected", "true")  # (shown at once)
+      expect(tab(k)).to_be_focused()
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/demo/plot")
+    expect(pg.locator("#pl")).to_be_visible()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#run-view .pulse")).to_have_count(0)
+    expect(tab("plot")).to_be_focused()  # (its data in, the study drawn anew)
+    pg.keyboard.press("Home")
+    expect(tab("runs")).to_have_attribute("aria-selected", "true")
+    pg.keyboard.press("ArrowLeft")  # (from the first: the last)
+    expect(tab("settings")).to_be_focused()
+    pg.wait_for_selector("#study-form .stabs")
+    pg.keyboard.press("Tab")
+    self.assertFalse(pg.evaluate("document.activeElement.matches('[data-rtab]')"), "Tab: out of the strip")
+    # the steps of the form, up and down too; one of the study's tabs refused (changes not saved, kept): still on Settings
+    pg.locator('.stabs [data-sftab="where"]').focus()
+    pg.keyboard.press("ArrowDown")
+    pg.keyboard.press("ArrowRight")
+    expect(pg.locator('[data-sfpanel="varies"]')).to_be_visible()
+    expect(pg.locator('.stabs [data-sftab="varies"]')).to_be_focused()
+    self.assertEqual(pg.evaluate("[...document.querySelectorAll('.stabs [role=tab]')].filter(t => t.tabIndex === 0 || t.ariaSelected === 'true').map(t => t.dataset.sftab)"), ["varies"])
+    pg.locator('.stabs [data-sftab="where"]').click()
+    pg.locator('#study-form [data-s="title"]').fill("another title")
+    tab("settings").focus()
+    pg.once("dialog", lambda d: d.dismiss())
+    pg.keyboard.press("ArrowLeft")
+    expect(tab("settings")).to_be_focused()
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/demo/settings")
+    expect(pg.locator('#study-form [data-s="title"]')).to_have_value("another title")
+
+  def test_matrix(self):
+    pg = self.open("")
+    link = lambda m: pg.locator(f'#matrix td.cell[data-machine="{m}"] a.cl')
+    expect(link("local%other")).to_have_attribute("aria-label", "demo@local%other: never built")
+    expect(link("local%other")).to_have_attribute("href", "#demo@local%25other")
+    self.assertEqual(pg.evaluate("[...document.querySelectorAll('#matrix a.cl')].map(a => a.tabIndex)"), [0, -1])
+    pg.locator("#mq").focus()
+    self.tab_to(pg, "#matrix a.cl")
+    expect(link("local%default")).to_be_focused()
+    self.assertEqual(pg.evaluate("getComputedStyle(document.activeElement).outlineStyle"), "solid")
+    pg.keyboard.press("ArrowRight")
+    expect(link("local%other")).to_be_focused()
+    pg.keyboard.press("ArrowRight")  # (no cell there: stays)
+    pg.keyboard.press("ArrowDown")
+    expect(link("local%other")).to_be_focused()
+    pg.keyboard.press("Enter")
+    self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25other")
+    expect(pg.locator("#detail h3")).to_be_focused()
+    expect(pg.locator("#detail .pulse")).to_have_count(0)
+    expect(pg.locator("#detail h3")).to_be_focused()  # (loaded: there still)
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#detail")).to_be_empty()
+    expect(link("local%other")).to_be_focused()
+    # in another tab, as any link: here nothing opens
+    with pg.context.expect_page() as other:
+      link("local%other").click(modifiers=["Control"])
+    self.assertTrue(other.value.url.endswith("/#demo@local%25other"), other.value.url)
+    other.value.close()
+    expect(pg.locator("#detail")).to_be_empty()
+    # the choices beside the filter; a chip
+    pg.locator('[data-mcompact="0"]').focus()
+    pg.keyboard.press("ArrowRight")
+    expect(pg.locator("#matrix td.sqc a.cl")).to_have_count(2)
+    expect(pg.locator('[data-mcompact="1"]')).to_be_focused()
+    pg.locator('[data-mst="never"]').focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator('[data-mst="never"]')).to_have_attribute("aria-pressed", "true")
+    expect(pg.locator('[data-mst="never"]')).to_be_focused()
+    pg.locator("[data-mclear]").focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#mq")).to_be_focused()
+
+  def test_recent_builds(self):
+    """A row of Recent: the link of its build; Escape: back on it. Its headers sort by Enter and space."""
+    ids = [self.build()[0]["id"], self.build()[0]["id"]]
+    pg = self.open("")
+    rows = pg.locator("#recent tr[data-id]")
+    expect(rows).to_have_count(2)
+    link = pg.locator(f'#recent a.cl[href="#/build/{ids[0]}"]')
+    expect(link).to_have_text("demo@local%default")
+    link.focus()
+    pg.keyboard.press("Enter")
+    self.assertEqual(pg.evaluate("location.hash"), f"#/build/{ids[0]}")
+    expect(pg.locator(f'#detail .hist [data-b="{ids[0]}"]')).to_have_class("on")
+    expect(pg.locator("#detail h3")).to_be_focused()
+    pg.keyboard.press("Escape")
+    expect(link).to_be_focused()
+    # (the cell opened by its route then: closed, the focus on that cell)
+    pg.evaluate("location.hash = '#demo@local%25default'")
+    expect(pg.locator("#detail h3")).to_be_visible()
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#matrix td.cell.utd a.cl")).to_be_focused()
+    th = pg.locator("#recent th").first
+    self.assertEqual(th.get_attribute("aria-sort"), None)
+    th.focus()
+    for key, way, first in (("Enter", "ascending", ids[0]), (" ", "descending", ids[1]), ("Enter", None, ids[1])):
+      pg.keyboard.press(key)
+      expect(rows.first).to_have_attribute("data-id", str(first))
+      self.assertEqual(th.get_attribute("aria-sort"), way)
+
+  def test_list_of_studies_and_of_the_configuration(self):
+    """The arrows go from item to item, Enter opens one: the focus on its heading; Escape there: back on the item."""
+    for view, one, other, pane in (("#/runs", "#/runs/demo", "#/runs/demo2", "#run-view"),
+                                   ("#/config", "#/config/machines/local", "#/config/codes/demo", "#cfg-editor")):
+      with self.subTest(view=view):
+        pg = self.open(view)
+        item = lambda h: pg.locator(f'.list a.item[href="{h}"]')
+        expect(item(other)).to_be_visible()
+        self.assertEqual(pg.evaluate("[...document.querySelectorAll('.list a.item[href]')].filter(a => a.checkVisibility() && a.tabIndex === 0).length"), 1)
+        item(one).focus()
+        pg.keyboard.press("ArrowDown")
+        expect(item(other)).to_be_focused()
+        pg.keyboard.press("Enter")
+        expect(pg.locator(f"{pane} h3").first).to_be_focused()
+        expect(pg.locator(f"{pane} h3").first).to_contain_text("demo")
+        expect(pg.locator(f"{pane} .pulse")).to_have_count(0)
+        expect(pg.locator(f"{pane} h3").first).to_be_focused()
+        self.assertEqual(pg.evaluate("location.hash"), other)
+        pg.keyboard.press("Escape")
+        expect(item(other)).to_be_focused()
+        expect(item(other)).to_have_attribute("tabindex", "0")
+        item(other).click()  # (the one shown already: its heading too)
+        expect(pg.locator(f"{pane} h3").first).to_be_focused()
 
 class ThemeTest(PageTest):
   """The header's theme: auto (the system's) → light → dark → auto, kept in this browser, on <html> before the page is

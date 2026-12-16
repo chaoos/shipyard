@@ -1,6 +1,7 @@
 // Preview and Try: the job scripts of a point, the placeholders, the source as patched, a test of the script
 import {app} from '../app.js';
 import {keepOpen, xcol} from '../config/explain.js';
+import {tabOn, tabsHtml} from '../lib/keys.js';
 import {textView} from '../lib/log.js';
 import {cT, msgT, tT} from '../lib/names.js';
 import {unpressed} from '../lib/paint.js';
@@ -109,7 +110,7 @@ export function previewHtml() {
     ${p.res.aside ? `<div class="meta" style="color:var(--warn)">${esc(p.res.aside.replace(/^; /, ''))}</div>` : ''}
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
     ${probs.length ? `<div class="banner err" style="margin:6px 0 0">${itemsHtml(probs, errHtml, 5)}</div>` : ''}
-    <div class="tabs">${tabs.map(([k, l]) => `<a class="${app.runPrevTab === k ? 'on' : ''}" data-sptab="${esc(k)}">${esc(l)}</a>`).join('')}</div>
+    ${tabsHtml(tabs.map(([k, l]) => [k, esc(l)]), app.runPrevTab, 'sptab', {label: 'What the run gets'})}
     ${app.runPrevTab === 'script' && p.job ? jobHtml(p) : app.runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : app.runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${app.runPrevTab.startsWith('file:') ? langOf(app.runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }
 // The job script as it is submitted, for the run picked on one of the study's machines, and how it comes about (like a
@@ -242,7 +243,7 @@ export function gitDiffHtml(d) {
 export function showFormTab(k) {  // (only shows another part of the form: the fields stay as they are)
   app.runFormTab = k;
   document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== app.runFormTab; });
-  document.querySelectorAll('#study-form .stabs [data-sftab]').forEach(x => x.classList.toggle('on', x.dataset.sftab === app.runFormTab));
+  tabOn($('#study-form .stabs'), 'sftab', app.runFormTab);
   if (app.runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
   if (app.runFormTab === 'patch') loadPatchFiles();
   if (app.runFormTab === 'outputs') loadOutMatches();

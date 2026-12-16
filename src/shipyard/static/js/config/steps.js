@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {phChip, step} from '../form/editor.js';
 import {insertPlaceholder} from '../form/jobs.js';
+import {tabOn, tabsHtml} from '../lib/keys.js';
 import {cT, mT, tT} from '../lib/names.js';
 import {cellHash, formatRoute} from '../lib/route.js';
 import {$, esc, fileHtml, mdBlock, sortedJson} from '../lib/util.js';
@@ -47,7 +48,7 @@ export function cfgStepsHtml(kind, isNew, parts) {
   if (!S.some(x => x[0] === app.cfgStep)) app.cfgStep = S[0][0];
   const nav = (i, label) => `<button data-cstep="${S[i][0]}">${label}</button>`;
   const save = `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`;
-  return `<div class="tabs stabs csteps">${S.map(([k, short, title], i) => `<a class="${k === app.cfgStep ? 'on' : ''}" data-cstep="${k}" title="${esc(title)}"><span class="num">${i + 1}</span>${short}<span class="chg" hidden title="changed (not saved yet)">•</span></a>`).join('')}</div>`
+  return tabsHtml(S.map(([k, short, title], i) => [k, `<span class="num">${i + 1}</span>${short}<span class="chg" hidden title="changed (not saved yet)">•</span>`, title]), app.cfgStep, 'cstep', {cls: 'tabs stabs csteps', label: `The steps of the ${kind.slice(0, -1)}`})
     + S.map(([k, , title, help, extra], i) => `<div data-cpanel="${k}" ${k === app.cfgStep ? '' : 'hidden'}>${step(i + 1, title, help, (kind === 'codes' ? `<div data-cflow="${k}"></div>` : '') + (k === 'summary' ? '<div id="cfg-summary"></div>' : parts[k] || ''), (typeof extra === 'function' ? extra() : extra) || '')}
       <div class="row" style="margin-top:14px">${i ? nav(i - 1, '← ' + S[i - 1][1]) : ''}<span style="margin-left:auto"></span>${i + 1 < S.length ? nav(i + 1, S[i + 1][1] + ' →') : noteHtml() + save}</div></div>`).join('');
 }
@@ -56,7 +57,7 @@ export function cfgGoStep(k, quiet) {
   if (!ed || !ed.querySelector(`[data-cpanel="${k}"]`)) return;
   app.cfgStep = k;
   ed.querySelectorAll('[data-cpanel]').forEach(x => { x.hidden = x.dataset.cpanel !== k; });
-  ed.querySelectorAll('.csteps [data-cstep]').forEach(x => x.classList.toggle('on', x.dataset.cstep === k));
+  tabOn(ed.querySelector('.csteps'), 'cstep', k);
   if (k === 'summary') { cfgSummary(); cfgDraft.now(); }  // (checking… until the draft check's answer of the form as it is)
   syncRoute();
   if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});

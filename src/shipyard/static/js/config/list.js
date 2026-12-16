@@ -2,9 +2,10 @@
 import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
+import {focusIn} from '../lib/keys.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
-import {paint} from '../lib/paint.js';
+import {isTextEntry, paint} from '../lib/paint.js';
 import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, closeBtn, esc, fileHtml, fmtMem, ico, mdLine, mdPlain, nfmt, setHome, shortPath} from '../lib/util.js';
@@ -28,6 +29,9 @@ export async function loadConfig(poll = false, got = null) {  // (poll: from a p
     return go({view: 'config', kind: s.kind}, {push: false});
   }
   renderCfgList(poll); renderCfgEditor();
+  const from = app.cfgFocus;  // (an item of the list opened: nav.js focusPicked)
+  app.cfgFocus = null;
+  if (from && view === 'config' && !isTextEntry(document.activeElement)) focusIn($('#cfg-editor'), {opener: from, show: true});
 }
 
 let listKey = null;  // (the one chosen when the list was last brought to it: another chosen, the list is again)
@@ -43,14 +47,17 @@ function renderCfgList(poll) {
   const nEnvs = f => nOf(Object.keys(f.envs || {}).length, 'env');
   const metaOf = (kind, f) => kind === 'machines' ? [f.host || 'this computer', mdLine(f.description), nEnvs(f)].filter(Boolean).join(' · ') : mdLine(f.description) || shortPath(f.path);
   const tipOf = (kind, n, f) => [`id ${n}`, ...kind === 'machines' ? [f.host, nEnvs(f)] : [f.path], kind === 'machines' ? mdPlain(f.description) : mdLine(f.description)].filter(Boolean).join('\n');
-  const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
+  // (where Tab stops in the list, the arrows from there: the one chosen, else the first; lib/keys.js)
+  const s = app.cfgSel, ms = inOrder(d.machines, d.order.machines), cs = inOrder(d.codes, d.order.codes), isOn = (kind, n) => !!s && s.kind === kind && s.name === n;
+  const all = [...ms.map(([n]) => ['machines', n]), ...cs.map(([n]) => ['codes', n])], [sk, sn] = all.find(x => isOn(...x)) || all[0] || [];
+  const item = (kind, n, e) => `<a class="item ${isOn(kind, n) ? 'on' : ''}" tabindex="${kind === sk && n === sn ? 0 : -1}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(metaOf(kind, e.form))}</span></a>`;
   paint($('#cfg-list'), `
     <h4>${ico('machine')}Machines <button class="small" data-cfg-new="machines">+ New</button></h4>
-    ${inOrder(d.machines, d.order.machines).map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
+    ${ms.map(([n, e]) => item('machines', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     <div class="sep"></div>
     <h4>${ico('code')}Codes <button class="small" data-cfg-new="codes" ${Object.keys(d.machines).length ? '' : 'disabled title="Add a machine first"'}>+ New</button></h4>
-    ${inOrder(d.codes, d.order.codes).map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
+    ${cs.map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
     <div class="help">Files in ${fileHtml(d.dir)}: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History. <code>shipyard.toml</code> there: where studies go, forges, include (by hand).</div>`, {poll, again: () => renderCfgList()});

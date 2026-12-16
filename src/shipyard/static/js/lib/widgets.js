@@ -280,7 +280,10 @@ function cellAt(tr, col) {
 }
 function sortTable(table, h) {
   const st = tableSorts[h.key], leaf = st && h.leaves.find(l => l.name === st.col);
-  for (const l of h.leaves) { l.th.classList.toggle('sort-asc', l === leaf && st.dir > 0); l.th.classList.toggle('sort-desc', l === leaf && st.dir < 0); }
+  for (const l of h.leaves) {
+    l.th.classList.toggle('sort-asc', l === leaf && st.dir > 0); l.th.classList.toggle('sort-desc', l === leaf && st.dir < 0);
+    if (l === leaf) l.th.setAttribute('aria-sort', st.dir > 0 ? 'ascending' : 'descending'); else l.th.removeAttribute('aria-sort');
+  }
   const head = table.rows[0], want = leaf ? `${leaf.col}:${st.dir}` : '';
   if ((head.dataset.sorted || '') === want) return;
   head.dataset.sorted = want;
@@ -299,7 +302,7 @@ function sortTables(root = document) {
     if (!h) { head.dataset.sortkey = ''; continue; }
     if (head.dataset.sortkey === undefined) {
       head.dataset.sortkey = h.key;
-      for (const l of h.leaves) { l.th.classList.add('sortable'); if (!l.th.title) l.th.title = 'sort by it (again: the other way, a third time: as it came)'; }
+      for (const l of h.leaves) { l.th.classList.add('sortable'); l.th.tabIndex = 0; if (!l.th.title) l.th.title = 'sort by it (again: the other way, a third time: as it came)'; }
     }
     if (tableSorts[h.key] || head.dataset.sorted) sortTable(table, h);
   }
@@ -332,6 +335,10 @@ export function wireEditors() {
   }).observe(document.body, {childList: true, subtree: true});
   new MutationObserver(() => { if (!sortQueued) { sortQueued = true; queueMicrotask(() => { sortQueued = false; sortTables(); }); } })
     .observe(document.body, {childList: true, subtree: true});
+  document.addEventListener('keydown', ev => {  // (a header by keyboard: Enter or space sorts by it)
+    if (!['Enter', ' '].includes(ev.key) || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat || !ev.target.matches('th.sortable')) return;
+    ev.preventDefault(); ev.target.click();
+  });
   document.addEventListener('click', ev => {
     const th = ev.target.closest && ev.target.closest('th.sortable');
     if (!th) return;

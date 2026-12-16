@@ -6,6 +6,7 @@ import {lnWidth, logAppend, logChunks, logFollow, logLine, logOptsHtml, logPlace
 import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, pathCopy, q, shaText} from '../lib/util.js';
+import {openedElsehow, tabsHtml} from '../lib/keys.js';
 import {cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {parseRoute} from '../lib/route.js';
@@ -188,7 +189,7 @@ export const defaultBuild = d => (d && (d.builds.find(x => x.state === 'running'
 // click: a matrix cell was in sight to be clicked, a Recent row's maybe off to the side)
 export async function openCell(next, id = null, {hash = true, tab = 'log', show = null} = {}) {
   const fresh = !(app.sel && q(app.sel) === q(next)) || !!id;
-  app.sel = next;
+  app.sel = next; openedElsehow('detail');  // (a click says from where: actions.js)
   if (fresh) { app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; }
   app.reveal = show || (fresh ? {key: cellKey(next), block: 'nearest', cell: !!id} : null);
   if (hash) syncRoute({push: fresh});
@@ -241,6 +242,7 @@ export function applyReveal() {
   reveal($('#detail'), {block: r.block});
 }
 
+const paneTabs = (items, pane, more = '') => tabsHtml(items, pane, 'pane', {cls: 'segs' + more, label: 'The part'});  // (of the log, of the warnings)
 export function renderDetail({poll = false} = {}) {
   if (!app.sel) { paint($('#detail'), ''); return; }
   // loading; failed: could not load it (404: no such cell, and no builds); gone: what it was asked for is not in the
@@ -267,7 +269,7 @@ export function renderDetail({poll = false} = {}) {
   else if (app.tab === 'log' && b && logLoading) {
     const where = b.state === 'running' ? ` from ${esc(tT(app.sel.machine))}` : '';
     const prog = logLoading.size ? ` · ${fmtBytes(logOffset)} of ${fmtBytes(logLoading.size)}` : '';
-    body = `<div class="segs loading">${PANES.map(([, l]) => `<a class="empty">${l}</a>`).join('')}</div>
+    body = `${paneTabs(PANES.map(([p, l]) => [p, l, '', 'empty']), null, ' loading')}
       <pre class="log loadlog"><span class="pulse">Loading the log of ${kindOf(b)} ${b.id}${where}…${prog}</span></pre>`;
   } else if (app.tab === 'log') {
     const label = (p, l) => {
@@ -276,7 +278,7 @@ export function renderDetail({poll = false} = {}) {
       const empty = !logHtml[p].trim() && !note && !other;
       const tip = p === logPhase && b && ACTIVE.includes(b.state) ? 'running now'
         : (other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : '') + (old ? `${other ? '; ' : ''}not up to date: ${oldText(old)}` : '');
-      return `<a class="${pane === p ? 'on' : ''}${empty ? ' empty' : ''}${old ? ' old' : ''}" data-pane="${p}" title="${esc(tip)}">${l}${other ? ` <span class="meta">· ${src}</span>` : note ? ` <span class="meta">(${note})</span>` : ''}${old ? ' <span class="oldmark">⚠</span>' : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}</a>`;
+      return [p, `${l}${other ? ` <span class="meta">· ${src}</span>` : note ? ` <span class="meta">(${note})</span>` : ''}${old ? ' <span class="oldmark">⚠</span>' : ''}${p === logPhase && b && ACTIVE.includes(b.state) ? ' <span class="live">●</span>' : ''}`, tip, `${empty ? 'empty' : ''}${old ? ' old' : ''}`];
     };
     // the part shown: this job's, or the version of another job (the last one that ran it, or the one chosen)
     const src = partSource(pane), srcJob = d.builds.find(x => x.id === src), vers = partVersions(pane);
@@ -294,7 +296,7 @@ export function renderDetail({poll = false} = {}) {
           <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
-    body = b ? `<div class="segs">${PANES.map(([p, l]) => label(p, l)).join('')}</div>${firstErrorBtn(srcJob, pane)}${logFileRow(srcJob, pane, b, d.full && d.full.id === b.id ? d.full : null)}${failed}${verSel}${oldNote}
+    body = b ? `${paneTabs(PANES.map(([p, l]) => label(p, l)), pane)}${firstErrorBtn(srcJob, pane)}${logFileRow(srcJob, pane, b, d.full && d.full.id === b.id ? d.full : null)}${failed}${verSel}${oldNote}
       <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
@@ -361,8 +363,7 @@ export function renderDetail({poll = false} = {}) {
       ${b.progress.mem ? `<div class="meta">memory ${memText(b.progress, true)}</div>` : ''}</div>` : ''}
     ${d.preview && d.preview.requires_env && d.preview.requires_env.length ? `<div class="meta">requires the environment variables ${d.preview.requires_env.map(v => `<code>${esc(v)}</code>`).join(' ')}${c && c.missing && c.missing.length ? ` — <span class="cellerr">not set on ${esc(tT(app.sel.machine))}: ${c.missing.map(esc).join(', ')}</span> (set them in the env of the machine or of the code)` : ''}</div>` : ''}
     ${failed ? '' : `<div class="cols"><div>
-      <div class="tabs">${[['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']].map(([k, l]) => `<a class="${app.tab === k ? 'on' : ''}" data-tab="${k}">${l}</a>`).join('')}
-</div>
+      ${tabsHtml([['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']], app.tab, 'tab', {label: 'The build'})}
       ${body}</div>
       <div><h4 class="histh">History${(mc => mc && lastDone(mc) ? ` <button class="small" data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}</h4><div class="hist">${loading ? '<p class="meta pulse">loading…</p>' : d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 10) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${agoT(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
@@ -440,12 +441,12 @@ function diagPane() {
 }
 function diagParts(b) {
   const d = app.cellData, pane = diagPane();
-  const segs = PANES.map(([p, l]) => {
+  const segs = paneTabs(PANES.map(([p, l]) => {
     const src = partSource(p), other = src !== null && src !== b.id, old = outdated(p, src), n = partCounts(p);
     const tip = (other ? `from ${kindOf(d.builds.find(x => x.id === src))} ${src}` : '') + (old ? `${other ? '; ' : ''}not up to date: ${oldText(old)}` : '');
     const count = (n && n[0] ? ` <span class="wn" title="${n[0]} distinct warnings">${n[0]}</span>` : '') + (n && n[1] ? ` <span class="wn err" title="${n[1]} errors">${n[1]}</span>` : '');
-    return `<a class="${pane === p ? 'on' : ''}${src === null || (n && !n[0] && !n[1]) ? ' empty' : ''}${old ? ' old' : ''}" data-pane="${p}" title="${esc(tip)}">${l}${other ? ` <span class="meta">· ${src}</span>` : ''}${count}${old ? ' <span class="oldmark">⚠</span>' : ''}</a>`;
-  }).join('');
+    return [p, `${l}${other ? ` <span class="meta">· ${src}</span>` : ''}${count}${old ? ' <span class="oldmark">⚠</span>' : ''}`, tip, `${src === null || (n && !n[0] && !n[1]) ? 'empty' : ''}${old ? ' old' : ''}`];
+  }), pane);
   const src = partSource(pane), srcJob = src !== null ? d.builds.find(x => x.id === src) : null, vers = partVersions(pane);
   const from = srcJob && src !== b.id ? `${kindOf(srcJob)} ${src}, ${agoT(srcJob.finished || srcJob.started)}` + (partVer[pane] ? '' : ` — ${kindOf(b)} ${b.id} did not run this part`) : '';  // (HTML)
   const verSel = vers.length > 1 || from
@@ -453,7 +454,7 @@ function diagParts(b) {
         <select data-partver="${pane}" title="the ${pane} part of other jobs">${vers.map(x => `<option value="${x.id}" ${x.id === src ? 'selected' : ''}>${kindOf(x)} ${x.id} · ${ago(x.finished || x.started || x.queued)}${x.id === b.id ? ' (this one)' : ''}</option>`).join('')}</select></div>` : '';
   const old = outdated(pane, src);
   const oldNote = old ? `<div class="partold">⚠ Not up to date: ${esc(oldText(old))}.</div>` : '';
-  return `<div class="segs">${segs}</div>${verSel}${oldNote}` + (srcJob ? diagView(srcJob, pane) : `<p class="meta">No job ran the ${pane} part yet.</p>`);
+  return `${segs}${verSel}${oldNote}` + (srcJob ? diagView(srcJob, pane) : `<p class="meta">No job ran the ${pane} part yet.</p>`);
 }
 function diagView(b, part) {
   if (ACTIVE.includes(b.state)) return `<p class="meta">Warnings and errors are counted when ${kindOf(b)} ${b.id} has ended (the badge shows the lines so far).</p>`;

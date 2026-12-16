@@ -2,9 +2,11 @@
 import {app} from '../app.js';
 import {buildBadge} from '../history.js';
 import {filterFrom, instKey, parseQuery, queryOk} from '../lib/filter.js';
+import {tabsHtml} from '../lib/keys.js';
 import {cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
+import {cellHash, formatRoute} from '../lib/route.js';
 import {$, agoT, agoTip, badge, closeBtn, cls, dur, esc, fmtMem, ico, kindOf, mdPlain, partsHtml, pulse, shaText, shortPath} from '../lib/util.js';
 import {refreshSoon, state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
@@ -180,21 +182,27 @@ function sharedNotes(row) {
 }
 const notesTip = ns => esc(ns.map(n => n.tip).join('\n'));
 
+// (a cell's link: what the click on the cell does, by keyboard, or in another tab; the one selected is where Tab stops,
+// else the first: renderMatrix)
 function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
   const key = `${c.code}@${c.machine}:${c.variant}`;
   const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
   const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
+  const state = act ? act.state : c.state, name = esc(`${cT(c.code)}${c.variant !== 'default' ? ':' + c.variant : ''}@${tT(c.machine)}`);
+  const link = html => `<a class="cl" tabindex="${issel ? 0 : -1}" href="${esc(cellHash(c))}" aria-label="${name}: ${esc(state)}">${html}</a>`;
   if (mv.compact) {
     const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${agoTip(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${cellNotes(c).map(n => ' · ' + n.text).join('')}`;
-    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}"><div class="sq ${cls(act ? act.state : c.state)}"></div></td>`;
+    return `<td class="cell sqc${issel ? ' sel' : ''}${dim ? ' dim' : ''}${c.remote_behind ? ' rbh' : ''}${isNew(c) ? ' new' : ''}" ${data} data-sort="${rank(c)}" title="${esc(tip + (c.remote_behind ? ' · ↓ the remote has commits this build has not' : '') + newTip(c))}">${link(`<div class="sq ${cls(state)}"></div>`)}</td>`;
   }
+  const onBadge = c.state !== 'stale' || !ok;  // (a stale one's badge says what changed: the link is on its build)
+  const bid = ok ? `build ${ok.id}` : '', sb = buildBadge(c.state, c.code, c.machine, c.variant, c.reasons);
   const utd = c.state === 'up to date' && !c.active.length && !pend.has('build:' + key);  // (nothing to update: its button on hover or focus)
   return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}${utd ? ' utd' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
-    <div class="row">${buildBadge(c.state, c.code, c.machine, c.variant, c.reasons)}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
-      <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : noUpdate(c) ? esc(noUpdate(c)) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || noUpdate(c) || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
+    <div class="row">${onBadge ? link(sb) : sb}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
+      <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build aria-label="Update ${name}" title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : noUpdate(c) ? esc(noUpdate(c)) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || noUpdate(c) || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
     ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
-    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}build ${ok.id} · ${agoT(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
+    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}${onBadge ? bid : link(bid)} · ${agoT(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
     ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${agoT(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
     ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
     ${c.reasons.length ? `<div class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</div>` : ''}
@@ -234,18 +242,20 @@ export function renderMatrix({poll = false} = {}) {
   // the machines' and codes' chips: each counted with the other filters (not its own kind's)
   const pick = (kind, name, n, on) => {
     const k = kind === 'ms' ? 'machines' : 'codes';
-    return `<a class="chip${on ? ' on' : ''}${n ? '' : ' zero'}" data-mpick="${kind}" data-name="${esc(name)}" title="${esc(idLine(k, name))}${on ? 'shown: click to leave out' : 'click: show it (with the others picked)'}">${ico(k.slice(0, -1))}${esc(titleOf(k, name))} ${n}</a>`;
+    return `<button type="button" class="chip${on ? ' on' : ''}${n ? '' : ' zero'}" aria-pressed="${on}" data-mpick="${kind}" data-name="${esc(name)}" title="${esc(idLine(k, name))}${on ? 'shown: click to leave out' : 'click: show it (with the others picked)'}">${ico(k.slice(0, -1))}${esc(titleOf(k, name))} ${n}</button>`;
   };
-  paint($('#mfilt'), `<span class="chips"><span class="mflabel">${ico('machine')}machines</span><a class="chip${mv.ms.length ? '' : ' on'}" data-mpick="ms" data-name="">all</a>${
+  const allOf = kind => `<button type="button" class="chip${mv[kind].length ? '' : ' on'}" aria-pressed="${!mv[kind].length}" data-mpick="${kind}" data-name="">all</button>`;
+  paint($('#mfilt'), `<span class="chips"><span class="mflabel">${ico('machine')}machines</span>${allOf('ms')}${
       machs.map(g => pick('ms', g.key, all.filter(c => base(c) && cOk(c) && mOf(c) === g.key).length, mv.ms.includes(g.key))).join('')}</span>
-    <span class="chips"><span class="mflabel">${ico('code')}codes</span><a class="chip${mv.cs.length ? '' : ' on'}" data-mpick="cs" data-name="">all</a>${
+    <span class="chips"><span class="mflabel">${ico('code')}codes</span>${allOf('cs')}${
       codes.map(g => pick('cs', g.key, all.filter(c => base(c) && mOk(c) && c.code === g.key).length, mv.cs.includes(g.key))).join('')}</span>`, {poll, again});
   // the bar: the state chips (counted within the query), the layout, compact
-  paint($('#mchips'), `<a class="chip${!chip ? ' on' : ''}" data-mst="all">all ${inQuery.length}</a>`
-    + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<a class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" data-mst="${k}">${l} ${n}</a>`; }).join('')
-    + (filtering ? '<a class="chip" data-mclear title="show everything">✕ clear</a>' : ''), {poll, again});
-  $('#mopts').innerHTML = `<span class="seg"><a class="${mv.rows === 'code' ? 'on' : ''}" data-mrows="code" title="rows: codes and their variants; columns: machines and their environments">codes × machines</a><a class="${mv.rows === 'machine' ? 'on' : ''}" data-mrows="machine" title="rows: machines and their environments; columns: codes and their variants">machines × codes</a></span>
-    <span class="seg"><a class="${mv.compact ? '' : 'on'}" data-mcompact="0">detailed</a><a class="${mv.compact ? 'on' : ''}" data-mcompact="1" title="a square per build, the details in its tooltip">compact</a></span>`;
+  paint($('#mchips'), `<button type="button" class="chip${!chip ? ' on' : ''}" aria-pressed="${!chip}" data-mst="all">all ${inQuery.length}</button>`
+    + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<button type="button" class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" aria-pressed="${mv.st === k}" data-mst="${k}">${l} ${n}</button>`; }).join('')
+    + (filtering ? '<button type="button" class="chip" data-mclear title="show everything">✕ clear</button>' : ''), {poll, again});
+  paint($('#mopts'), tabsHtml([['code', 'codes × machines', 'rows: codes and their variants; columns: machines and their environments'],
+      ['machine', 'machines × codes', 'rows: machines and their environments; columns: codes and their variants']], mv.rows === 'machine' ? 'machine' : 'code', 'mrows', {cls: 'seg', label: 'Rows and columns'})
+    + tabsHtml([['0', 'detailed'], ['1', 'compact', 'a square per build, the details in its tooltip']], mv.compact ? '1' : '0', 'mcompact', {cls: 'seg', label: 'Cells'}));
   const [R, C] = mv.rows === 'machine' ? [machs, codes] : [codes, machs];
   const get = (r, c) => { const [cl, ml] = mv.rows === 'machine' ? [c, r] : [r, c]; return cl.row.cells[ml.m.name] || null; };
   // what is shown: the leaves with a cell that passes (everything without a filter)
@@ -336,6 +346,7 @@ export function renderMatrix({poll = false} = {}) {
     }
   }
   if (s.rows.length && s.machines.length && !rows.length) h += `<tr><td colspan="${flatCols.length + (twoCols ? 2 : 1)}" class="meta">Nothing matches the filter.</td></tr>`;
+  if (!h.includes('<a class="cl" tabindex="0"')) h = h.replace('<a class="cl" tabindex="-1"', '<a class="cl" tabindex="0"');  // (none selected, or not shown)
   const t = $('#matrix');
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
@@ -384,7 +395,7 @@ export function wireMatrix() {
     const t = ev.target;
     const set = (k, v) => { if (FILTER.includes(k)) kept = null; mv[k] = v; saveMv(); renderMatrix(); syncRoute(); };
     const a = t.closest('[data-mst]'); if (a) { newShown.clear(); return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst); }
-    if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; return set('q', ''); }
+    if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; if (!ev.detail) $('#mq').focus(); return set('q', ''); }  // (by keyboard: it goes, the focus to the filter)
     const pk = t.closest('[data-mpick]');
     if (pk) {  // (a machine or code: in or out of those shown; all: none picked)
       const k = pk.dataset.mpick, n = pk.dataset.name;
@@ -423,7 +434,7 @@ function renderRecent({poll = false} = {}) {
     const k = instKey(b.variant), v = k ? k.base : b.variant;
     const of = k && [k.recipe && '+' + k.recipe, k.commit && 'commit ' + k.commit].filter(Boolean).join(', ');
     const tip = k && `a study's build${of ? ': ' + of : ''} (its own build directory)`;
-    return `${esc(cT(b.code))}${v !== 'default' ? ':' + esc(v) : ''}@${esc(tT(b.machine))}${k ? `<span class="partchip" title="${esc(tip)}">study build</span>` : ''}`;
+    return `<a class="cl" href="${formatRoute({view: 'builds', build: b.id})}">${esc(cT(b.code))}${v !== 'default' ? ':' + esc(v) : ''}@${esc(tT(b.machine))}</a>${k ? `<span class="partchip" title="${esc(tip)}">study build</span>` : ''}`;
   };
   paint($('#recent'), '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th>error</th></tr>' +
     (shown.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">

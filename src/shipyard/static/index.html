@@ -34,19 +34,19 @@
     <span id="mchips" class="chips"></span><span id="mopts" class="row" style="margin-left:auto"></span></div>
   <div class="mbar mfilt" id="mfilt"></div>
   <div id="mfirst" hidden></div>
-  <div class="wrap mwrap"><table id="matrix"><tr><td class="meta pulse">loading…</td></tr></table></div>
+  <div class="wrap mwrap"><table id="matrix" data-grid><tr><td class="meta pulse">loading…</td></tr></table></div>
   <div id="detail"></div>
   <h2 id="recent-h">Recent builds <span class="meta" id="recent-n"></span></h2>
   <div class="wrap" id="recent-wrap"><table class="recent" id="recent"></table></div>
 </main>
 <main id="v-run" hidden>
   <div id="run-banner"></div>
-  <div class="cfg-grid"><div class="list" id="run-list"><div class="lhead"><h4 id="run-h4"></h4><input id="run-q" type="search" placeholder="filter" aria-label="Filter the studies: name, title, code, machine" autocomplete="off" spellcheck="false"></div>
+  <div class="cfg-grid"><div class="list" id="run-list" data-roving="a.item[href]"><div class="lhead"><h4 id="run-h4"></h4><input id="run-q" type="search" placeholder="filter" aria-label="Filter the studies: name, title, code, machine" autocomplete="off" spellcheck="false"></div>
     <div id="run-items"><p class="meta pulse" role="status">loading…</p></div></div><div id="run-view"></div></div>
 </main>
 <main id="v-config" hidden>
   <div id="cfg-banner"></div>
-  <div class="cfg-grid"><div class="list" id="cfg-list"><p class="meta pulse" role="status">loading…</p></div><div id="cfg-editor"></div></div>
+  <div class="cfg-grid"><div class="list" id="cfg-list" data-roving="a.item[href]"><p class="meta pulse" role="status">loading…</p></div><div id="cfg-editor"></div></div>
 </main>
 <div id="pop"></div>
 <div id="toasts" class="toasts"></div>

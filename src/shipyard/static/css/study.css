@@ -205,9 +205,9 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .phfrom:hover { text-decoration: none; background: var(--accent); color: var(--accent-fg); }
 .phc code { flex: none; }
 .stabs { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
-.stabs a { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.stabs button { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .stabs .num { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--line); font-size: 11px; font-weight: 600; }
-.stabs a.on .num { background: var(--accent); color: var(--accent-fg); }
+.stabs .on .num { background: var(--accent); color: var(--accent-fg); }
 .stabs .chg { color: var(--warn); font-weight: 700; }
 /* the study's head (Save, Revert) and its step tabs, the TOML's head: in reach on a long job script; its height is --ehead
    (runs/view.js); what is scrolled or tabbed to below it: clear of it */

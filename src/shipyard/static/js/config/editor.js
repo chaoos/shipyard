@@ -3,13 +3,14 @@ import {app} from '../app.js';
 import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
+import {onTab, tabBack, tabsHtml} from '../lib/keys.js';
 import {failedHtml, isFailed} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
 import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, fileHtml, ico, pulse, sortedJson} from '../lib/util.js';
-import {canLeave, dirtyHere, go, plainClick, syncRoute, view} from '../nav.js';
+import {canLeave, dirtyHere, focusPicked, go, plainClick, syncRoute, view} from '../nav.js';
 import {BS, bsDetect, bsMode, bsOfferNow, preConfCheck} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
@@ -100,6 +101,7 @@ export function renderCfgEditor() {
       run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
   }
   const withCmd = cmdOpen && kind === 'codes' && app.cfgTab !== 'history';  // (kept open: back on the form, there again)
+  const was = onTab('ctab');
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
     <div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
@@ -111,11 +113,12 @@ export function renderCfgEditor() {
         ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}<div id="cfg-out" role="alert"></div></div>
-    <div class="tabs"><a class="${app.cfgTab === 'form' ? 'on' : ''}" data-ctab="form">Form</a><a class="${app.cfgTab === 'toml' ? 'on' : ''}" data-ctab="toml">TOML</a>${isNew ? '' : `<a class="${app.cfgTab === 'history' ? 'on' : ''}" data-ctab="history" title="Its versions: each save one, what it changed, restoring one">History</a>`}</div>
+    ${tabsHtml([['form', 'Form'], ['toml', 'TOML'], ...isNew ? [] : [['history', 'History', 'Its versions: each save one, what it changed, restoring one']]], app.cfgTab, 'ctab', {label: `The ${what}`})}
     ${app.cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
     ${app.cfgTab === 'form' && carry ? `<div class="banner info" style="margin:8px 0">From the TOML, not saved. <a data-hback>The form as saved</a></div>` : ''}
     ${kind === 'codes' && app.cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
     <div id="cfg-clean"></div><div id="cfg-test"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
+  tabBack('ctab', was);
   eheadWatch(ed);
   ed.querySelectorAll('.fields').forEach(syncSource);
   if (carry && carry.renames && app.cfgTab === 'form') {  // (renamed in the form before: still renamed, its builds go along)
@@ -393,12 +396,13 @@ export function wireConfigEditor() {
     const li = t.closest('#cfg-list a.item[href]');  // (a removed one: its history opened, nothing left; asked as one is restored)
     const lr = li && parseRoute(li.getAttribute('href')), s = app.cfgSel;
     if (lr && s && lr.kind === s.kind && lr.name === s.name) {  // (the one shown: discarded, as it is again)
+      if (!plainClick(ev)) return;
       ev.preventDefault();
-      if (cfgChanged() && leaveCfg()) { app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); }
-      return;
+      if (cfgChanged()) { if (!leaveCfg()) return; app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); }
+      focusPicked(li); return;
     }
     if (li && !leaveCfg()) { ev.preventDefault(); return; }
-    if (lr && s && s.name && lr.kind === s.kind && plainClick(ev)) { ev.preventDefault(); go({...lr, step: app.cfgStep}); return; }  // (another machine, another code: on the same step)
+    if (lr && s && s.name && lr.kind === s.kind && plainClick(ev)) { ev.preventDefault(); if (go({...lr, step: app.cfgStep})) focusPicked(li); return; }  // (another machine, another code: on the same step)
     const rh = t.closest('[data-renamed-hide]');
     if (rh) { renamedHide(rh.dataset.renamedHide); return; }
     const first = t.closest('#cfg-editor [data-cfg-first]');
@@ -416,7 +420,7 @@ export function wireConfigEditor() {
       app.cfgSel = {kind: r.kind, name: null}; app.cfgCarry = null; renderCfgEditor(); return;  // (the new one shown: begun anew)
     }
     const ct = t.closest('[data-ctab]');
-    if (ct) { cfgSwitchTab(ct.dataset.ctab); return; }
+    if (ct) { cfgSwitchTab(ct.dataset.ctab).then(() => tabBack('ctab')); return; }  // (refused: on the one shown)
     if (t.closest('#cfg-editor [data-hback]')) { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; renderCfgEditor(); } return; }
     const cf = t.closest('#cfg-editor [data-conflict]');
     if (cf && cf.dataset.conflict === 'load') { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; loadConfig(); } return; }

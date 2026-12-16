@@ -8,6 +8,7 @@ import {cleanLoad, loadConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
+import {focusIn, openedElsehow} from './lib/keys.js';
 import {isFailed} from './lib/load.js';
 import {reveal} from './lib/reveal.js';
 import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
@@ -155,7 +156,7 @@ function applyBuilds(r) {
     if (d) renderDetail();
   };
   const open = (next, id, tab) => {  // (another cell: its header and 'loading…' at once, then loaded)
-    app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; want();
+    app.sel = next; app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; want(); openedElsehow('detail');
     renderDetail();
   };
   if (r.build !== null) {  // (one build, e.g. from a study: its cell, that build shown)
@@ -191,9 +192,11 @@ function showView() {
   $('#v-builds').hidden = view !== 'builds';
   $('#v-config').hidden = view !== 'config';
   $('#v-run').hidden = view !== 'run';
-  $('#nav-run').classList.toggle('active', view === 'run');
-  $('#nav-builds').classList.toggle('active', view === 'builds');
-  $('#nav-config').classList.toggle('active', view === 'config');
+  for (const v of ['builds', 'run', 'config']) {
+    const a = $('#nav-' + v), on = view === v;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
 }
 // A run by its id alone (#/run/ID): Runs, loading, its study asked for; then its route in place of this one (not
 // found: said, and the list of studies)
@@ -295,7 +298,14 @@ function onLink(ev) {
   const a = ev.target.closest && ev.target.closest('a[href^="#"]');
   if (!a || a.target) return;
   ev.preventDefault();
-  go(parseRoute(a.getAttribute('href')));
+  const item = a.matches('.list a.item');  // (asked before: drawn anew, this one is in no list)
+  if (go(parseRoute(a.getAttribute('href'))) && item) focusPicked(a);
+}
+// An item of a list opened: the focus on the heading of what it shows, Tab goes on there (not again from the top, the
+// item as drawn anew). The configuration's is drawn once its data is in: then (config/list.js loadConfig)
+export function focusPicked(a) {
+  if (view === 'config' && !app.cfgShown) app.cfgFocus = a;
+  else focusIn($(view === 'config' ? '#cfg-editor' : '#run-view'), {opener: a, show: true});
 }
 
 export function startNav() {

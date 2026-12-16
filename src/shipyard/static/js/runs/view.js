@@ -9,6 +9,7 @@ import {startNewStudy} from '../form/model.js';
 import {runPrevBusy, schedulePreview, showFormTab} from '../form/preview.js';
 import {formDirty, updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, versionRef} from '../history.js';
+import {tabsHtml} from '../lib/keys.js';
 import {capsOf, captureHead, captureView, logFollow, logPlaces, logView, logsTo} from '../lib/log.js';
 import {buildT, cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
@@ -109,7 +110,8 @@ export function renderRunList({poll = false} = {}) {
   if (rn) rn.title = Array.isArray(runList) && !Object.keys(runMeta.codes || {}).length ? 'A study runs a code shipyard builds: add a machine and a code first (Configuration)' : 'Create a study: a directory with a study.toml';
   const q = app.runQ, shown = ph ? [] : runList.filter(st => st.name === app.runSel || studyMatch(st, q, {cT, tT}));  // (the open one stays listed)
   const none = q.trim() && !shown.some(st => st.name !== app.runSel) ? `<p class="meta" style="padding:0 8px">No study matches “${esc(q)}”</p>` : '';
-  paint($('#run-items'), `${ph ?? shown.map(runItemHtml).join('') + none}${deletedHtml((runMeta.deleted || []).filter(x => studyMatch(x, q)), {kind: false})}`,
+  const stop = shown.find(st => st.name === app.runSel) || shown[0];  // (where Tab stops in it: the arrows from there, lib/keys.js)
+  paint($('#run-items'), `${ph ?? shown.map(st => runItemHtml(st, st === stop)).join('') + none}${deletedHtml((runMeta.deleted || []).filter(x => studyMatch(x, q)), {kind: false})}`,
     {poll, again: () => renderRunList()});
   // (the study chosen, in the list's sight: once it is listed and shown; one not in the list asked for before, e.g.
   // made or restored since: when a later one lists it)
@@ -121,7 +123,7 @@ export function renderRunList({poll = false} = {}) {
 }
 // A study in the list: its title (its name too, when another; ✓: done), then its counts (its codes and machines while it has
 // only runs to run); the rest in its title: its codes and machines in full, what is new since it was looked at, its directory
-function runItemHtml(st) {
+function runItemHtml(st, stop) {
   const codes = (st.codes || [st.code]).filter(Boolean).map(cT), targets = (st.targets || []).map(tT), nw = runsNew(st.name);
   const machines = new Set((st.targets || []).map(t => t.split('%')[0])).size;
   const ran = Object.keys(st.counts || {}).some(k => k !== 'new');  // (not only runs to run)
@@ -129,7 +131,7 @@ function runItemHtml(st) {
   const tip = [st.title || st.name, st.title && st.title !== st.name ? st.name : '', ...st.error ? [] : [`codes: ${codes.join(', ')}`, `machines: ${targets.join(', ')}`],
     newText, st.dir || st.path || ''].filter(Boolean).join('\n');
   const ttl = `${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}`;
-  return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" href="${esc(formatRoute({view: 'runs', study: st.name}))}" title="${esc(tip)}"><span class="ttl">${st.done ? `<span class="tcut">${ttl}</span>${DONE_MARK}` : ttl}</span>
+  return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" tabindex="${stop ? 0 : -1}" href="${esc(formatRoute({view: 'runs', study: st.name}))}" title="${esc(tip)}"><span class="ttl">${st.done ? `<span class="tcut">${ttl}</span>${DONE_MARK}` : ttl}</span>
     <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? `${countChips(st.counts, {small: true, done: st.done})}`
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
@@ -228,7 +230,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
     <div class="meta pathline">${pathCopy(d.dir, 'the study\'s directory', 60)} → results ${d.results === d.dir + '/results' ? `<span class="mono" title="${esc(d.results)}">results/</span>` : pathCopy(d.results, 'the results directory', 60)}</div>
     ${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
     ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings, errHtml)}</div>` : ''}
-    <div class="tabs">${[['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']].map(([k, l]) => `<a class="${app.runTab === k ? 'on' : ''}" data-rtab="${k}">${l}</a>`).join('')}
+    <div class="tabbar">${tabsHtml([['runs', 'Runs'], ['builds', `Builds (${d.builds.length})`], ['verify', verifyTabLabel()], ['process', 'Post-process'], ['plot', 'Plot'], ['results', 'Results'], ['settings', 'Settings']], app.runTab, 'rtab', {label: 'The study'})}
       ${runPoints.size ? (m => `<span class="meta" style="margin-left:auto">${runPoints.size} point${runPoints.size > 1 ? 's' : ''} chosen (${m} run${m !== 1 ? 's' : ''}): the buttons act on them · <a href="#" data-run="clearpts">clear</a></span>`)(studyRuns(d, runIn)) : ''}
       ${chosenB.length ? `<span class="meta" style="${runPoints.size ? '' : 'margin-left:auto'}">${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a></span>` : ''}</div>
     ${DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `${app.runTab === 'runs' ? batchBarHtml(d) : ''}<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
@@ -493,11 +495,13 @@ function runLogFilesHtml(x, L) {
   const text = tab === 'stdout' || tab === 'stderr' ? L[tab] : L.file === tab ? L.text : null, B = brState();
   const own = (L.more || {}).own || 0, nAll = files.length + ((L.more || {}).over || 0) + ((L.more || {}).other || 0) + own, sk = scriptKey(L);
   const reasonIn = k => m && brOf(k) && brOf(k).where === 'local' && brOf(k).path === m[1];  // (where the reason it failed is)
-  const tabA = (name, label, title, pre = '') => `<a href="#" class="${name === tab ? 'on' : ''}${reasonIn(name) ? ' bad' : ''}" data-logtab="${esc(name)}" title="${esc(title)}">${pre}${esc(label)}</a>`;
-  return `<div class="tabs" style="flex-wrap:wrap">${tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output")}${tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error")}${sk ? tabA(sk, 'job.sh', `the job script it ran (its job.sh${L.script === 'local' ? ', copied back)' : ', on the machine)'}`) : ''}
-      ${B.tabs.filter(k => k !== sk).map(k => { const o = brOf(k);
-          return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])) + `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>`; }).join('')}
-      ${tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, `Browse the run's files${own ? ` (${nAll}: ${nAll - own} it wrote, ${own} shipyard's: stdout, stderr, job.sh, shipyard.*)` : ''}: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own`)}</div>
+  const tabA = (name, label, title, pre = '') => [name, pre + esc(label), title, reasonIn(name) ? 'bad' : ''], opened = B.tabs.filter(k => k !== sk);
+  return `${tabsHtml([tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output"), tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error"),
+      ...sk ? [tabA(sk, 'job.sh', `the job script it ran (its job.sh${L.script === 'local' ? ', copied back)' : ', on the machine)'}`)] : [],
+      ...opened.map(k => { const o = brOf(k);
+        return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])); }),
+      tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, `Browse the run's files${own ? ` (${nAll}: ${nAll - own} it wrote, ${own} shipyard's: stdout, stderr, job.sh, shipyard.*)` : ''}: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own`)], tab, 'logtab',
+      {label: 'The output of the run', extra: k => opened.includes(k) ? `<span class="brx" data-brclose="${esc(k)}" title="Close this tab">✕</span>` : ''})}
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) && !copyingBack(x) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
     ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : stdView(tab, L) || (text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>')}`;
 }

@@ -1,7 +1,11 @@
 // The page's shortcuts, in one registry: shortcut(spec, when, fn), spec '/', 'Escape' or 'Mod+s' (Mod: Ctrl or Cmd).
 // A key goes to the first registered whose when() holds (its default prevented then). Not ours: a key handled
 // already (defaultPrevented: #pt-text's own Ctrl+S, Escape on a toast), and any while a dialog is open (its own keys).
+// And moving about by keyboard: the tabs of a strip, the items of a list, the cells of the matrix (one of each the Tab
+// key stops at, the arrows go on from there), the focus into a panel opened and back where it was once closed.
 import {isTextEntry} from './paint.js';
+import {reveal, revealSel} from './reveal.js';
+import {esc} from './util.js';
 
 const shortcuts = [];  // ({key, mod, when, fn}), in the order registered
 export function shortcut(spec, when, fn) {
@@ -22,4 +26,97 @@ export function wireShortcuts() {  // (after wireCombo: an open list keeps its k
     ev.preventDefault();
     s.fn(ev);
   });
+}
+
+// A strip of tabs (or of choices: one of them on): items [key, HTML, title, class], cur the key of the one on (none:
+// Tab stops at the first), data-ATTR the key for the click's handler; extra(key): HTML after that tab
+export function tabsHtml(items, cur, attr, {label = '', cls = 'tabs', extra = () => ''} = {}) {
+  const stop = items.some(([k]) => k === cur) ? cur : (items[0] || [])[0];
+  return `<div class="${cls}" role="tablist" aria-label="${esc(label)}">${items.map(([k, html, title, c]) => `<button type="button" role="tab" class="${[c, k === cur && 'on'].filter(Boolean).join(' ')}" aria-selected="${k === cur}" tabindex="${k === stop ? 0 : -1}" data-${attr}="${esc(k)}"${title ? ` title="${esc(title)}"` : ''}>${html}</button>${extra(k)}`).join('')}</div>`;
+}
+const rove = (all, to) => { for (const e of all) e.tabIndex = e === to ? 0 : -1; };
+// Another tab of a strip that stays as it is (its panels shown and hidden): on
+export function tabOn(strip, attr, key) {
+  const all = [...strip.querySelectorAll('[role="tab"]')], to = all.find(t => t.dataset[attr] === key);
+  for (const t of all) { t.classList.toggle('on', t === to); t.setAttribute('aria-selected', t === to); }
+  if (to) rove(all, to);
+}
+// The focus on the tab of data-ATTR that is on, if it is on one of that strip: after one was refused (changes not
+// saved, kept), or the strip drawn anew (was: it had the focus)
+export const onTab = attr => !!document.activeElement && document.activeElement.matches(`[role="tab"][data-${attr}]`);
+export function tabBack(attr, was = onTab(attr)) {
+  const on = was && document.querySelector(`[role="tab"][data-${attr}][aria-selected="true"]`);
+  if (!on) return;
+  rove([...on.parentNode.querySelectorAll('[role="tab"]')], on);
+  on.focus({preventScroll: true});
+}
+const STEP = {ArrowRight: [0, 1], ArrowLeft: [0, -1], ArrowDown: [1, 0], ArrowUp: [-1, 0]};
+// Left and right (the steps of a form, numbered: up and down too), Home and End: the tab there, shown at once
+function tabKey(ev, tab) {
+  const strip = tab.closest('[role="tablist"]'), all = [...strip.querySelectorAll('[role="tab"]')], [dy, dx] = STEP[ev.key] || [0, 0];
+  const d = dx || (strip.matches('.stabs') ? dy : 0);
+  const to = ev.key === 'Home' ? all[0] : ev.key === 'End' ? all[all.length - 1] : d ? all[(all.indexOf(tab) + d + all.length) % all.length] : null;
+  if (!to) return;
+  ev.preventDefault();
+  if (to === tab) return;
+  rove(all, to); to.focus(); to.click();
+  if (to.isConnected) return;
+  const a = [...to.attributes].find(x => x.name.startsWith('data-'));  // (its strip drawn anew by the click: there again)
+  const now = document.querySelector(`[role="tab"][${a.name}="${CSS.escape(a.value)}"]`);
+  if (now) now.focus({preventScroll: true});
+}
+// Up and down, Home and End in a list (data-roving: its items' selector): the item there; Enter opens it, a link
+function rovingKey(ev, box) {
+  const all = [...box.querySelectorAll(box.dataset.roving)].filter(e => e.checkVisibility()), i = all.indexOf(ev.target);
+  const d = (STEP[ev.key] || [0])[0], to = i < 0 ? null : ev.key === 'Home' ? all[0] : ev.key === 'End' ? all[all.length - 1] : d ? all[i + d] || all[i] : null;
+  if (!to) return;
+  ev.preventDefault();
+  rove(all, to); to.focus();
+}
+// The arrows in the matrix: the link of the next cell that way that has one (not '—', not a folded group), Home and
+// End: the row's first and last; in sight, not under the columns and rows that stay
+function gridKey(ev, link, grid) {
+  const rows = [...grid.tBodies].flatMap(b => [...b.rows]).map(r => [...r.cells].filter(c => !c.matches('.code')).map(c => c.querySelector('a.cl')));
+  const y = rows.findIndex(r => r.includes(link)), x = y < 0 ? -1 : rows[y].indexOf(link), row = y < 0 ? [] : rows[y].filter(Boolean);
+  let to = ev.key === 'Home' ? row[0] : ev.key === 'End' ? row[row.length - 1] : null;
+  const s = STEP[ev.key];
+  if (!to && !s) return;
+  ev.preventDefault();
+  if (s) for (let r = y + s[0], c = x + s[1]; !to && rows[r] && c >= 0 && c < rows[r].length; r += s[0], c += s[1]) to = rows[r][c];
+  if (!to) return;
+  rove(rows.flat().filter(Boolean), to); to.focus({preventScroll: true});
+  const cell = to.closest('td');
+  revealSel(cell); cell.scrollIntoView({block: 'nearest', inline: 'nearest'});
+}
+export function wireKeys() {
+  document.addEventListener('keydown', ev => {
+    if (ev.defaultPrevented || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
+    const t = ev.target, grid = t.matches('a.cl') && t.closest('[data-grid]'), list = t.closest('[data-roving]');
+    if (t.matches('[role="tab"]')) tabKey(ev, t); else if (grid) gridKey(ev, t, grid); else if (list) rovingKey(ev, list);
+  });
+}
+
+// --- the focus into a panel and back
+const openers = new Map();  // (a panel's id → {el: what had the focus when it was opened, sel: a link: it as drawn anew})
+export const openedElsehow = id => openers.delete(id);  // (what it shows now was opened by a route: not from there)
+export const headOf = panel => panel && panel.querySelector('h3, b[tabindex]');
+// A panel opened (by opener: what has the focus): the focus on its heading; show: brought into sight too
+export function focusIn(panel, {opener = document.activeElement, show = false} = {}) {
+  const h = headOf(panel);
+  if (!h) return;
+  const box = opener && opener.matches('a[href]') && opener.parentElement && opener.parentElement.closest('[id]');
+  if (opener && opener !== document.body && !panel.contains(opener))
+    openers.set(panel.id, {el: opener, sel: box && `#${CSS.escape(box.id)} a[href="${CSS.escape(opener.getAttribute('href'))}"]`});
+  else openers.delete(panel.id);
+  if (!h.hasAttribute('tabindex')) h.tabIndex = -1;
+  h.focus({preventScroll: true});
+  if (show) reveal(h);
+}
+// It is closed: the focus back on what opened it, else on what the selector finds; false: neither there
+export function focusBack(id, sel) {
+  const o = openers.get(id) || {}, find = s => s ? document.querySelector(s) : null;
+  const to = [o.el, find(o.sel), find(sel)].find(e => e && e.isConnected && e.checkVisibility());
+  openers.delete(id);
+  if (to) to.focus({preventScroll: true});
+  return !!to;
 }

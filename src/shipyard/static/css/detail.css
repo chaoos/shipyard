@@ -178,27 +178,28 @@ select.psel:not(.on) { color: var(--muted); }
 #run-view > :first-child { margin-top: 0; }
 .detail h3 { margin: 0; font-size: 15px; }
 .tabs { display: flex; gap: 4px; margin: 12px 0 8px; flex-wrap: wrap; }
-.tabs a { padding: 4px 10px; border-radius: 6px; color: var(--fg); min-width: 0; overflow-wrap: anywhere; }
-.tabs a.on { background: var(--code); font-weight: 600; }
-.tabs a.bad { color: var(--err); }
+.tabbar { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }  /* (a study's tabs, what is chosen beside them) */
+.tabs :is(a, button) { padding: 4px 10px; border-radius: 6px; color: var(--fg); min-width: 0; overflow-wrap: anywhere; }
+.tabs :is(a, button).on { background: var(--code); font-weight: 600; }
+.tabs :is(a, button).bad { color: var(--err); }
 .tabs .shared, .brlist .shared { font-size: 11px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); margin-right: 4px; }
 .tabs .shared.outtag, .brlist .shared.outtag { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent); }  /* (a file an output names) */
 .tabs span.sharedfile { padding: 4px 10px; color: var(--muted); }
 .tabs .shared.heretag, .brlist .shared.heretag { border-style: dashed; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }  /* (not copied back by shipyard: made or changed here) */
 .segs { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; margin-bottom: 8px; }
-.segs a { padding: 3px 12px; color: var(--fg); font-size: 12.5px; border-right: 1px solid var(--line); }
-.segs a:last-child { border-right: none; }
-.segs a:hover { text-decoration: none; background: var(--code); }
-.segs a.on { background: var(--accent); color: var(--accent-fg); }
-.segs a.on .meta { color: inherit; opacity: .8; }
-.segs a.empty:not(.on) { color: var(--muted); }
+.segs :is(a, button) { padding: 3px 12px; color: var(--fg); font-size: 12.5px; border-right: 1px solid var(--line); }
+.segs :is(a, button):last-child { border-right: none; }
+.segs :is(a, button):hover { text-decoration: none; background: var(--code); }
+.segs :is(a, button).on { background: var(--accent); color: var(--accent-fg); }
+.segs .on .meta { color: inherit; opacity: .8; }
+.segs :is(a, button).empty:not(.on) { color: var(--muted); }
 .segs .live { color: var(--run); font-size: 10px; }
-.segs.loading a { pointer-events: none; opacity: .5; }
+.segs.loading button { pointer-events: none; opacity: .5; }
 .logfile { margin-bottom: 6px; overflow-wrap: anywhere; }
 pre.loadlog { color: var(--muted); }
 .pulse { animation: skel .8s ease-in-out infinite alternate; }
-.segs a.on .live { color: inherit; }
-.tabs a:hover { text-decoration: none; background: var(--code); }
+.segs .on .live { color: inherit; }
+.tabs :is(a, button):hover { text-decoration: none; background: var(--code); }
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 .histh { display: flex; align-items: center; gap: 8px; min-height: 29px; margin: 12px 0 8px; font-size: 12.5px; }  /* (level with the tabs beside it) */

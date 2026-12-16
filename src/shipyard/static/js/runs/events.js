@@ -9,6 +9,7 @@ import {paintPhBad} from '../form/phcheck.js';
 import {loadPreview, pickRun, runOfUnit, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
+import {tabBack} from '../lib/keys.js';
 import {mT, tT} from '../lib/names.js';
 import {findByKey, focusKey, isTextEntry, pressing, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
@@ -59,9 +60,9 @@ export function wireFormFocus() {
 // Another tab of the study (a click, Verify first): its changes not saved asked first (false: refused, it stays), then
 // in the URL, its data loaded
 export async function showRunTab(tab) {
-  if (app.runTab === 'settings' && tab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) return false;
+  if (app.runTab === 'settings' && tab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) { tabBack('rtab'); return false; }
   if (app.runTab === 'settings' && tab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
-  if (['process', 'plot'].includes(app.runTab) && !['process', 'plot'].includes(tab) && !leavePost()) return false;
+  if (['process', 'plot'].includes(app.runTab) && !['process', 'plot'].includes(tab) && !leavePost()) { tabBack('rtab'); return false; }
   app.runTab = tab; syncRoute();
   if (tab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
   if (tab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); await loadPost(); return true; }

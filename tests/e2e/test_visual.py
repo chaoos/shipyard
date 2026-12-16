@@ -323,7 +323,7 @@ class EnvHeaderTest(PageTest):
   def test_bar_one_size(self):
     """The chips, their labels, the toggles and the filter: 12px, all of the bar on one line."""
     pg = self.open("#", wait="#mchips .chip")
-    self.assertEqual(pg.evaluate("[...new Set([...document.querySelectorAll('.mbar .chip, .mbar .mflabel, .mbar .seg a, #mq')].map(e => getComputedStyle(e).fontSize))]"), ["12px"])
+    self.assertEqual(pg.evaluate("[...new Set([...document.querySelectorAll('.mbar .chip, .mbar .mflabel, .mbar .seg button, #mq')].map(e => getComputedStyle(e).fontSize))]"), ["12px"])
     self.assertLess(pg.eval_on_selector(".mbar", "e => e.offsetHeight"), 40)
 
 def patched(pg, glob, change):

@@ -29,6 +29,24 @@ class SmokeTest(PageTest):
     self.assertEqual(pg.evaluate("""[...document.querySelectorAll('button')].filter(b => !b.textContent.trim()
       && !(b.getAttribute('aria-label') || b.title).trim()).map(b => b.outerHTML.slice(0, 200))"""), [], f"{where}: a button without a name")
 
+  def assertTabs(self, pg, where, *strips):
+    """The strips of tabs (by what their tabs carry) are there; each strip shown has a name, its tabs are buttons, one
+    of them on (or none: the parts of a log loading), and Tab stops at that one alone. The chips are buttons that say
+    whether they are on; no link without a target is left in them, nor in the matrix's cells."""
+    out = pg.evaluate("""() => {
+      const bad = [], seen = new Set();
+      for (const s of document.querySelectorAll('[role=tablist]')) if (s.checkVisibility()) {
+        const ts = [...s.querySelectorAll('[role=tab]')], on = ts.filter(t => t.getAttribute('aria-selected') === 'true'), stop = ts.filter(t => t.tabIndex === 0);
+        for (const k of Object.keys(ts[0].dataset)) seen.add('data-' + k);
+        if (!s.getAttribute('aria-label') || ts.some(t => t.tagName !== 'BUTTON' || !t.hasAttribute('tabindex')) || on.length > 1 || stop.length !== 1
+            || (on.length && (on[0] !== stop[0] || !on[0].classList.contains('on')))) bad.push(s.outerHTML.slice(0, 300));
+      }
+      for (const c of document.querySelectorAll('.mbar .chip')) if (c.tagName !== 'BUTTON' || (c.dataset.mclear === undefined && !c.hasAttribute('aria-pressed'))) bad.push(c.outerHTML);
+      for (const a of document.querySelectorAll(':is(.tabs, .seg, .mbar, #matrix td.cell) a:not([href])')) bad.push(a.outerHTML);
+      return {bad, seen: [...seen]}; }""")
+    self.assertEqual(out["bad"], [], f"{where}: tabs by keyboard")
+    self.assertEqual(set(strips) - set(out["seen"]), set(), f"{where}: its tabs")
+
   def assertNoStraySub(self, pg, where):
     """.sub is a config block (a box): none elsewhere."""
     self.assertEqual(pg.evaluate("document.querySelectorAll('.sub').length"), pg.evaluate("document.querySelectorAll('#cfg-editor .sub').length"),
@@ -41,8 +59,11 @@ class SmokeTest(PageTest):
     self.assertNoJunk(pg, "builds")
     expect(pg.locator("#build-stale")).not_to_have_class(re.compile(r"\bprimary\b"))  # (nothing stale)
     self.assertNoStraySub(pg, "builds")
+    self.assertTabs(pg, "builds", "data-mrows", "data-mcompact")
+    self.assertEqual(pg.evaluate("[...document.querySelectorAll('nav a')].map(a => a.getAttribute('aria-current'))"), ["page", None, None])
     pg.locator("#matrix td.cell").first.click()
     expect(pg.locator("#detail h3")).to_be_visible()
+    self.assertTabs(pg, "a cell", "data-tab")
     self.assertNoJunk(pg, "a cell")
     self.assertClosesNamed(pg, "a cell")
     self.assertButtonsNamed(pg, "a cell")
@@ -134,6 +155,7 @@ class SmokeTest(PageTest):
         self.assertNoJunk(pg, h)
         self.assertNoStraySub(pg, h)
         self.assertButtonsNamed(pg, h)
+        self.assertTabs(pg, h, *re.findall(r"\[(data-\w+)", shown)[:1])
     self.assertEqual(pg.errors, [])
 
 

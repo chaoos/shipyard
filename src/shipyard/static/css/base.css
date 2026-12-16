@@ -90,6 +90,15 @@ h2 button { font-size: 13px; font-weight: 400; }
 button:hover { border-color: var(--muted); }
 button.lnk { border: 0; padding: 0; border-radius: 2px; background: none; color: var(--accent); font: inherit; text-align: left; white-space: inherit; }  /* (a link that does something) */
 button.lnk:hover { text-decoration: underline; }
+/* a tab, a choice in a strip, a chip: as plain as a text; their own styles come with .tabs, .segs, .seg and .chip */
+button:is([role="tab"], .chip) { border: 0; border-radius: 0; background: none; white-space: normal; text-align: left; }
+/* where the keyboard is (not after a click of the mouse); inside of a box that cuts off what is over its edge */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:focus:not(:focus-visible) { outline: none; }
+:is(.seg, .segs, .stages, .list, .runs tr, #matrix thead) :is(button, a, th):focus-visible, th:focus-visible { outline-offset: -2px; }
+.segs .on:focus-visible { outline-color: var(--accent-fg); outline-offset: -4px; }
+a.cl { color: inherit; } .cell a.cl:hover { text-decoration: none; }  /* (a cell's link, a build's in Recent) */
+.sqc a.cl { display: block; border-radius: 4px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 /* what deletes, or asks for it (filled: deletes now); not a form's Remove, which is nothing until Save */
 button.danger { color: var(--err); } button.danger:hover { border-color: var(--err); background: var(--err-bg); }
@@ -233,9 +242,9 @@ button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button
 .partchip { font-size: 12px; color: var(--muted); border: 1px dashed var(--muted); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
 button .sm.run { color: var(--run); animation: skel .8s ease-in-out infinite alternate; }
 button.primary .sm, button.primary .ic { color: inherit; }
-.segs a.old:not(.on) { color: var(--warn); }
+.segs .old:not(.on) { color: var(--warn); }
 .oldmark { color: var(--warn); }
-.segs a.on .oldmark { color: inherit; }
+.segs .on .oldmark { color: inherit; }
 .partold { background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 5px 9px; margin: 4px 0 6px; font-size: 12.5px; }
 .partver { display: flex; gap: 8px; align-items: center; margin: 4px 0 6px; flex-wrap: wrap; }
 .partver select { width: auto; padding: 2px 6px; font-size: 12.5px; }
