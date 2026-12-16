@@ -154,7 +154,14 @@ export function wireMdPreview() {
     const pv = ev.target.nextElementSibling; if (pv && pv.classList.contains('mdprev')) { pv.innerHTML = mdHtml(ev.target.value); pv.classList.toggle('plain', isPlainLine(ev.target.value)); }
   });
 }
-export function pulse(el, on) { if (el) { el.classList.toggle('busy', on); el.disabled = on; } }
+// a button busy (off meanwhile: it loses the focus, there again after, unless the user went on)
+const pulsed = new WeakSet();
+export function pulse(el, on) {
+  if (!el) return;
+  if (on && document.activeElement === el) pulsed.add(el);
+  el.classList.toggle('busy', on); el.disabled = on;
+  if (!on && pulsed.delete(el) && document.activeElement === document.body) el.focus({preventScroll: true});
+}
 export const nfmt = n => Number(n || 0).toLocaleString('en-US');
 export const fmtWhen = t => t ? new Date(t * 1000).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '';
 // node-hours; pre: what comes before the number (~, ≤), not before a '<0.01'

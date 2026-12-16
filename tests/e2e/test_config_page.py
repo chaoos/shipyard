@@ -507,6 +507,21 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     self.assertLess(pg.locator(f"{EDITOR} .ehead").bounding_box()["height"], 200)
     expect(pg.locator("#cfg-rootis")).to_contain_text(str(self.sb.root))
 
+  def test_test_in_sight(self):
+    """Test pressed on a long step: what it says, below the form, is brought into sight (it ran unseen), also its
+    answer; the focus on Test again after."""
+    pg = self.edit("#/config/machines/local")
+    self.step(pg, "summary")
+    expect(pg.locator(f"{EDITOR} .tomlview, {EDITOR} [data-cpanel=summary] pre").last).to_be_visible()
+    pg.set_viewport_size({"width": 1300, "height": 420})
+    out, test = pg.locator("#cfg-test"), pg.locator(f'{EDITOR} button[data-cfg="test"]')
+    self.assertGreater(out.evaluate("e => e.getBoundingClientRect().top"), 420)
+    test.focus()
+    pg.keyboard.press("Enter")
+    expect(out.locator('.mtest tr[data-env="default"]')).to_contain_text("✓", timeout=60000)
+    expect(out.locator("summary")).to_be_in_viewport()
+    expect(test).to_be_focused()
+
   def test_root_as_resolved(self):
     """Under the root: what it is there, once asked (Test); of a root or host changed, not saved: not that of the saved
     one, its own once tested; the saved one's again on discarding, and on opening the page anew."""

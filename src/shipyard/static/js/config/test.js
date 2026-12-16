@@ -2,6 +2,8 @@
 // saved; a new one too), one at a time, ticking while it runs; a ✓/✗ per environment, the variables the codes
 // require, the output
 import {app} from '../app.js';
+import {buildMsgT} from '../lib/names.js';
+import {reveal} from '../lib/reveal.js';
 import {$, api, esc, fmtWhen, pulse} from '../lib/util.js';
 import {view} from '../nav.js';
 import {cfgChanged, gatherForm} from './editor.js';
@@ -53,17 +55,20 @@ export async function cfgTest() {
   try {
     if (edited && app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, renames: c.renames || null};
     else if (edited && app.cfgTab === 'form') body = {form: gatherForm()};
-  } catch (e) { show(`<div class="err-inline">${esc(e.message)}</div>`); return; }
+  } catch (e) { show(`<div class="err-inline">${esc(e.message)}</div>`); reveal('#cfg-test'); return; }
   const t0 = Date.now(), tick = () => show(`<p class="meta">Testing… ${Math.round((Date.now() - t0) / 1000)} s <span class="meta">(each environment up to 3 min)</span></p>`);
-  running.add(run); tick();
+  // (below the form, a long step: brought into sight as it starts, its answer too, unless scrolled away from meanwhile)
+  const inSight = () => { const r = $('#cfg-test')?.getBoundingClientRect(); return !!r && (Date.now() - t0 < 1000 || r.top < innerHeight && r.bottom > 0); };
+  const answer = html => { const was = inSight(); show(html); if (was && run.seen) reveal('#cfg-test'); };
+  running.add(run); tick(); reveal('#cfg-test');
   const timer = setInterval(tick, 1000);
   try {
     const r = await api(`/api/machine/${encodeURIComponent(name || '_new')}/test`, body), e = name && (cfgData.machines || {})[name];
     if (r.of) run.root = {of: r.of, is: r.root};
     if (r.of && e && sameRoot(r.of, savedRoot(e))) e.root_resolved = r.root;
-    show(testHtml(r));
+    answer(testHtml(r));
   } catch (e) {
-    show(`<div class="err-inline">${esc(e.message)}</div>`);
+    answer(`<div class="err-inline">${esc(e.message)}</div>`);
   } finally {
     clearInterval(timer); running.delete(run); run.ended = Date.now() / 1000; ended.add(run);
     if (ofShown(run)) { pulse($('#cfg-editor .ehead [data-cfg="test"]'), false); cfgRootIs(); }
@@ -76,7 +81,7 @@ function testHtml(r) {
     `<tr data-env="${esc(e.env)}"><td class="mono">${esc(e.env)}</td><td>${mark(e.ok)}</td><td class="mono">${esc(e.problem || '')}</td></tr>`).join('')}</table>`
     : '<p class="cellerr">No environment yet: nothing is built on this machine until it has one.</p>';
   const req = r.requires.length ? `<p class="help">The variables the codes built here require (requires_env):</p><ul class="mtreq">${r.requires.map(q =>
-    `<li>${mark(q.ok)} <span class="mono">${esc(q.what)}</span>: ${q.missing.length ? `<b>NOT SET: ${esc(q.missing.join(', '))}</b>` : q.ok ? 'required variables set' : esc(q.lines[0] || '')}${q.ok || q.missing.length
+    `<li>${mark(q.ok)} <span class="mono">${esc(buildMsgT(q.what))}</span>: ${q.missing.length ? `<b>NOT SET: ${esc(q.missing.join(', '))}</b>` : q.ok ? 'required variables set' : esc(q.lines[0] || '')}${q.ok || q.missing.length
       ? q.lines.map(l => `<div class="meta mono">${esc(l)}</div>`).join('') : ''}</li>`).join('')}</ul>` : '';
   return `<p class="help">ssh, the root (<code>${esc(r.root)}</code>), git and each environment (with the machine's env and wrapper)${r.as_edited
     ? ': <b>as edited, not saved</b>' : ''}:</p>${envs}${req}<details><summary>output</summary><pre>${esc(r.output)}</pre></details>`;
