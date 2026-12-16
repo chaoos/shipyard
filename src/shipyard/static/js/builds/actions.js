@@ -120,7 +120,13 @@ export function wireActions() {
       return opened;
     }
     const hb = t.closest('.hist [data-b]');
-    if (hb) { app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; renderDetail(); return syncRoute({push: true}); }  // (another build: #/build/ID, or the cell's own for the one it opens on)
+    if (hb) {  // (another build: #/build/ID, or the cell's own for the one it opens on)
+      if (!plainClick(ev)) return;  // (in another tab: the browser's)
+      ev.preventDefault();
+      if (+hb.dataset.b === app.shownBuild) return;  // (shown already: no new entry)
+      app.shownBuild = +hb.dataset.b; resetLog(); app.tab = 'log'; renderDetail();
+      return syncRoute({push: true});
+    }
     const tb = t.closest('[data-tab]');
     if (tb && tb.dataset.tab) { app.tab = tb.dataset.tab; renderDetail(); return syncRoute(); }
     const la = t.closest('[data-logat]');

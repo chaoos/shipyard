@@ -121,12 +121,12 @@ function currentRoute() {
 }
 // The build the URL names (#/build/ID): one that is not the one the cell opens on (not loaded yet: any, e.g. a Recent
 // row's), or of a study (default+…#…: no cell's route)
-function routeBuild() {
+function routeBuild(id = app.shownBuild) {
   const def = defaultBuild(app.cellData);
-  return app.sel && app.shownBuild !== null && (!/^[\w.\/:-]+$/.test(app.sel.variant) || !def || app.shownBuild !== def.id) ? app.shownBuild : null;
+  return app.sel && id !== null && (!/^[\w.\/:-]+$/.test(app.sel.variant) || !def || id !== def.id) ? id : null;
 }
-// the cell or build shown, as the URL's path has it ('#' for none)
-export const shownHash = () => formatRoute({view: 'builds', cell: app.sel, build: routeBuild(), tab: 'log'});
+// the cell or build shown, as the URL's path has it ('#' for none); another build of the cell (id): as it would
+export const shownHash = (id = app.shownBuild) => formatRoute({view: 'builds', cell: app.sel, build: routeBuild(id), tab: 'log'});
 // The URL to a route (merge: over the route there now): pushed, a new entry (opening something; asked first when
 // changes would be lost), or replacing this one (looking at it differently). apply: shown as well (else only the URL,
 // what is shown already so); load: and its data fetched. false: refused

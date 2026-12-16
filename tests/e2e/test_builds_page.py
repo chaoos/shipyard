@@ -993,6 +993,14 @@ class StaleShownTest(PageTest):
     expect(btn).to_be_disabled()
     expect(btn).not_to_have_class(re.compile(r"\bprimary\b"))
 
+  def test_update_of_a_folded_group_names_its_cells(self):
+    pg = self.open("")
+    pg.locator("#matrix tbody [data-toggle]").first.click()  # (demo's variants)
+    many = pg.locator("#matrix [data-build-many]")
+    expect(many).to_have_text(["Update 1", "Update 2"])
+    expect(pg.get_by_role("button", name="Update demo@local%default, demo:other@local%default", exact=True)).to_have_text("Update 2")
+    expect(pg.get_by_role("button", name="Update demo@far%default", exact=True)).to_have_text("Update 1")
+
   def test_recent_follows_the_filter(self):
     pg = self.open("")
     rows = pg.locator("#recent tr[data-id]")

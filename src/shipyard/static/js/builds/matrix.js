@@ -182,6 +182,7 @@ function sharedNotes(row) {
 }
 const notesTip = ns => esc(ns.map(n => n.tip).join('\n'));
 
+const cellName = c => `${cT(c.code)}${c.variant !== 'default' ? ':' + c.variant : ''}@${tT(c.machine)}`;
 // (a cell's link: what the click on the cell does, by keyboard, or in another tab; the one selected is where Tab stops,
 // else the first: renderMatrix)
 function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
@@ -189,7 +190,7 @@ function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
   const ok = c.ok, act = c.active.length ? c.active[c.active.length - 1] : null;
   const issel = app.sel && key === `${app.sel.code}@${app.sel.machine}:${app.sel.variant}`;
   const data = `data-code="${esc(c.code)}" data-machine="${esc(c.machine)}" data-variant="${esc(c.variant)}"`;
-  const state = act ? act.state : c.state, name = esc(`${cT(c.code)}${c.variant !== 'default' ? ':' + c.variant : ''}@${tT(c.machine)}`);
+  const state = act ? act.state : c.state, name = esc(cellName(c));
   const link = html => `<a class="cl" tabindex="${issel ? 0 : -1}" href="${esc(cellHash(c))}" aria-label="${name}: ${esc(state)}">${html}</a>`;
   if (mv.compact) {
     const tip = `${cT(c.code)}@${tT(c.machine)}${c.variant !== 'default' ? ':' + c.variant : ''} · ${c.state}${ok ? ` · build ${ok.id}, ${agoTip(ok.finished)}` : ''}${c.reasons.length ? ' · ' + c.reasons.map(reasonText).join(', ') : ''}${cellNotes(c).map(n => ' · ' + n.text).join('')}`;
@@ -225,7 +226,7 @@ function groupCellHtml(cs, expand, na) {
   return `<td class="cell sum${nw}" data-expand="${esc(expand)}" data-sort="${rank(worst)}" title="${esc(tip + '\n(click: expand)')}">
     <div class="row"><span class="dots">${cs.map(c => `<span class="${cls(c.state)}">●</span>`).join('')}</span>
       <span class="badge ${cls(worst.state)}">${n === cs.length && cs.length > 1 ? 'all ' : n + ' '}${esc(worst.state)}</span>
-      ${stale.length ? `<span style="margin-left:auto"><button class="small" data-build-many="${specs}" title="Update the stale ones">Update ${stale.length}</button></span>` : ''}</div>
+      ${stale.length ? `<span style="margin-left:auto"><button class="small" data-build-many="${specs}" aria-label="Update ${esc(stale.map(cellName).join(', '))}" title="Update the stale ones">Update ${stale.length}</button></span>` : ''}</div>
     <div class="meta">${Object.entries(counts).filter(([k]) => k !== worst.state).map(([k, v]) => `${v} ${esc(k)}`).join(' · ')}</div></td>`;
 }
 

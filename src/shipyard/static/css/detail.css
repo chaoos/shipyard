@@ -204,8 +204,8 @@ pre.loadlog { color: var(--muted); }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 .histh { display: flex; align-items: center; gap: 8px; min-height: 29px; margin: 12px 0 8px; font-size: 12.5px; }  /* (level with the tabs beside it) */
 .hist { font-size: 12.5px; }
-.hist div { padding: 4px 6px; border-radius: 6px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-.hist div:hover, .hist div.on { background: var(--code); }
+.hist a { color: var(--fg); padding: 4px 6px; border-radius: 6px; cursor: pointer; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.hist a:hover, .hist a.on { background: var(--code); text-decoration: none; }
 .recent td { font-size: 12.5px; padding: 5px 10px; cursor: pointer; }
 .recent tr[data-id] td:is(:nth-child(-n+2), :nth-child(4), :nth-child(5), :nth-child(6)) { white-space: nowrap; }  /* (what and error wrap) */
 .recent tr[data-id] td:last-child { overflow-wrap: anywhere; }

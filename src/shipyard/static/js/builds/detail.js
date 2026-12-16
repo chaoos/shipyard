@@ -13,7 +13,7 @@ import {parseRoute} from '../lib/route.js';
 import {reveal, revealSel} from '../lib/reveal.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
 import {state} from '../live.js';
-import {syncRoute, view} from '../nav.js';
+import {shownHash, syncRoute, view} from '../nav.js';
 import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
 import {lastDone, matrixCell, remoteDetail, renderMatrix} from './matrix.js';
@@ -365,8 +365,8 @@ export function renderDetail({poll = false} = {}) {
     ${failed ? '' : `<div class="cols"><div>
       ${tabsHtml([['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']], app.tab, 'tab', {label: 'The build'})}
       ${body}</div>
-      <div><h4 class="histh">History${(mc => mc && lastDone(mc) ? ` <button class="small" data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}</h4><div class="hist">${loading ? '<p class="meta pulse">loading…</p>' : d.builds.map(x => `<div data-b="${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
-        <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 10) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${agoT(x.finished || x.started || x.queued)}</span></div>`).join('') || '<span class="meta">none</span>'}</div></div>
+      <div><h4 class="histh">History${(mc => mc && lastDone(mc) ? ` <button class="small" data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}</h4><div class="hist">${loading ? '<p class="meta pulse">loading…</p>' : d.builds.map(x => `<a href="${esc(shownHash(x.id))}" data-b="${x.id}" data-k="b${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
+        <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 10) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${agoT(x.finished || x.started || x.queued)}</span></a>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div>`}</div>`, {poll, again: () => renderDetail()});  // (a target being typed: kept, its caret too)
   if (wrote) {
     if (combo) comboRender();  // (an open list stays open)
