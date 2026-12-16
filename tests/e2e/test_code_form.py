@@ -518,6 +518,11 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(shown).to_have_value('["gpua%default","default"]')
     self.by(pg, 1).locator('[data-sys="cmake"] [data-c="options"]').focus()  # (into a block already open)
     expect(shown).to_have_value('["gpun%default","default"]')
+    row(0).click()  # (closed, opened: the focus in none; then back into the one that had it)
+    row(0).click()
+    expect(shown).to_have_value('["gpua%default","default"]')
+    self.by(pg, 1).locator('[data-sys="cmake"] [data-c="options"]').focus()
+    expect(shown).to_have_value('["gpun%default","default"]')
     # on a machine: in its first environment; in one of them: that one
     self.step(pg, "on")
     pg.locator("#cfg-add-on").select_option("gpua")

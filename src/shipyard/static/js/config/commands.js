@@ -15,7 +15,7 @@ import {buildChange} from './summary.js';
 // saved), updated as you type.
 export let cmdOpen = false;
 let cmdWant = {machine: null, variant: null}, cmdTimer = null, cmdSeq = 0;
-let cmdHand = cmdWant, cmdFor = null, cmdSub = null;  // (the build chosen by hand last, also in the next code; the code cmdWant is of; the block with the focus)
+let cmdHand = cmdWant, cmdFor = null, cmdSub = null;  // (the build chosen by hand last, also in the next code; the code cmdWant is of; the block last followed)
 export function cmdPanelHtml() {
   return `<div id="cmdpanel"><div class="cmdgrip" title="drag: wider or narrower; double click: as it was"></div><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
       `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
@@ -191,9 +191,9 @@ export function wireCommands() {
     if (!row || (ev.target.closest('input, button, select, label, textarea') && !ev.target.closest('[data-subtog]'))) return;
     const sub = row.parentElement, open = sub.classList.contains('closed');
     subToggle(sub, open);
-    if (open) cmdFollow(sub);  // (not in subToggle: the marks open blocks too)
+    if (open) { cmdSub = sub; cmdFollow(sub); }  // (not in subToggle: the marks open blocks too)
   });
-  document.addEventListener('focusin', ev => {  // (once per block, until the focus is elsewhere)
+  document.addEventListener('focusin', ev => {  // (once per block, until another is opened or has the focus)
     const sub = ev.target.closest('#cfg-editor .sub');
     if (sub === cmdSub || ev.target.closest('[data-cfg-rm]')) return;
     cmdSub = sub;
