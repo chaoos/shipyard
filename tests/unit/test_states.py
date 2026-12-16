@@ -174,8 +174,8 @@ class StatesTest(Case):
     a = self.run_()
     self.study('one_run = ["n"]', script=ONE_RUN)
     e = self.states()[a]
-    self.assertFalse(e["counts"])
-    self.assertIn(e["current"], ("outdated", "not in the study"))
+    self.assertEqual((e["counts"], e["current"], [json.loads(x["key"]) for x in e["points"].values()]), (False, "outdated", [{"n": 1}]))
+    self.assertNotIn("varies", " ".join(e["why"]))  # (its own value is known)
     self.assertEqual(len([r for r in self.y.study_plan(self.name)["runs"] if r["run"] and r["run"]["id"] == a]
                          + [r for r in self.y.study_plan(self.name)["gone"] if r["run"]["id"] == a]), 1)
 

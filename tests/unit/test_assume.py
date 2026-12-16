@@ -173,6 +173,29 @@ class AssumeTest(Case):
     with self.assertRaisesRegex(ValueError, "its own n"):
       self.y.assume(self.name, {"n": 1}, [a])
 
+  def test_put_in_one_run(self):
+    """A value added and put in one run (every run goes through its values): a run of before is outdated until it is given
+    what it had, then one of the points of such a run: only the others are still to run; accepted it counts for it."""
+    a, b = self.two()
+    self.study('one_run = ["q"]', axes="n = [1, 2]\nq = [1, 2]", script=ONE_RUN.replace("for n", "for q").replace("--n {n}", "--n {n} # {q}"))
+    e = self.states()
+    self.assertEqual([(e[i]["run"]["point"]["slug"], e[i]["current"], e[i]["why"][0], e[i]["counts"], e[i]["lacks"]) for i in (a, b)],
+                     [(p, "outdated", "the study now varies q too", False, {"q": None}) for p in ("n=1", "n=2")])
+    self.assertEqual(self.y.accept(self.name, [a])["runs"], [])
+    self.assertEqual(self.y.changes_of(self.name), {"groups": [], "other": 2, "short": 2})
+    self.assertIn("2 runs lack a value", self.sb.cli("study", "accept", self.name, "--run", a, "--run", b).stdout)
+    self.assertEqual(self.y.assume(self.name, {"q": 1}, [a])["runs"], 1)
+    e = self.states()[a]
+    self.assertEqual((e["lacks"], e["short"], [json.loads(x["key"]) for x in e["points"].values()], e["current"]), ({"q": 1}, None, [{"n": 1, "q": 1}], "outdated"))
+    self.assertNotIn("the study now varies q too", e["why"])
+    self.assertEqual(self.y.accept(self.name, [a])["count"], 1)
+    self.assertEqual([x[1] for x in self.new(only=["n=1"])], [["n=1_q=2"]])
+    [row] = [r for r in self.y.selection_results(self.name)["rows"]]
+    self.assertEqual((row["run"], row["values"], row["current"]), (a, {"n": 1, "q": 1}, "accepted"))
+    self.assertEqual([x[1] for x in self.new(ids={a})], [["n=1_q=1"]])
+    self.assertEqual(self.y.assume(self.name, {"q": 3}, [a])["now"], {"outdated": 1})
+    self.assertIn("q = 3 (given)", self.states()[a]["why"][0])
+
   def cli(self, *args):
     r = self.sb.cli("study", "assume", self.name, *args, check=False)
     return r.returncode, r.stdout, r.stderr

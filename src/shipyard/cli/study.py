@@ -333,8 +333,10 @@ def cmd_study_accept(y: Yard, args):
   titles, runs = y.config().titles(), args.run or None
   got = y.changes_of(args.study, runs, args.batch, accepted=args.undo)
   n = sum(len(g["runs"]) for g in got["groups"])
+  if got["short"] and not args.undo:
+    print(f"{got['short']} run{'s lack' if got['short'] > 1 else ' lacks'} a value the study puts in one run since: give it first (study assume {args.study})")
   if not n:
-    print("None of them is accepted as current." if args.undo else "None of them is outdated: nothing to accept.")
+    print("None of them is accepted as current." if args.undo else "None of them is outdated: nothing to accept." if not got["short"] else "Nothing to accept.")
     return 0
   for g in got["groups"]:
     print(", ".join(f"#{r['id']} {label(titles, 'targets', r['target'])} {r['slug']}" for r in g["runs"]))

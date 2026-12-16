@@ -113,12 +113,13 @@ class Accepting:
     """What changed since the outdated ones of these runs ran (accept_rows; accepted: those whose change was accepted),
     the runs of the same change together, the most first: {groups: [{runs: [{id, target, slug, rep, state, batch,
     change: to accept it (None: it cannot be)}], items: what changed (outdated_detail's), of the newest of them, of: its
-    id, sure: the others are known to have the same (their files were kept)}], other: how many runs are neither}."""
+    id, sure: the others are known to have the same (their files were kept)}], other: how many runs are neither, short: of
+    them those that lack a value put in one run since (run_states)}."""
     s = self.study(name)
     rows, states, groups, n = self.accept_rows(s, runs, batch), self.run_states(s), {}, 0
     for r in reversed(rows):
       e = states[r["id"]]
-      if not (e["accepted"] if accepted else e["current"] == "outdated"):
+      if not (e["accepted"] if accepted else e["current"] == "outdated" and not e["short"]):
         n += 1
         continue
       items = []
@@ -127,6 +128,7 @@ class Accepting:
       g = groups.setdefault(key, {"runs": [], "items": items, "row": r})
       g["runs"].append({"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": e["rep"], "state": r["state"], "batch": r["batch"],
                         "change": self.run_change(s, r, e["instance"], e["point"])})
+    short = sum(bool(states[r["id"]]["short"]) for r in rows)
     out = []
     for g in sorted(groups.values(), key=lambda g: -len(g["runs"])):
       r, sure = g.pop("row"), all(i["as"] == "recorded" for i in g["items"] if i["kind"] == "script")
@@ -134,7 +136,7 @@ class Accepting:
         g["items"] = []
         self.run_outdated(s, r, states[r["id"]]["instance"], states[r["id"]]["point"], detail=g["items"])
       out.append({**g, "of": r["id"], "sure": sure or len(g["runs"]) == 1})
-    return {"groups": out, "other": n}
+    return {"groups": out, "other": n, "short": short}
 
   def accept(self, name, runs=None, batch=None, undo=False, changes=None) -> dict:
     """The change since they ran accepted for the outdated ones of these runs (accept_rows), or (undo) not any more: at
@@ -156,7 +158,7 @@ class Accepting:
             self.x("DELETE FROM accepted WHERE run=? AND at=?", (r["id"], e["accepted"]["at"]))
             out["runs"].append(r["id"])
           continue
-        if e["current"] != "outdated":
+        if e["current"] != "outdated" or e["short"]:  # (short: nor known which point it is of)
           continue
         change = self.run_change(s, r, e["instance"], e["point"])
         if not change:

@@ -17,7 +17,7 @@ function renames(f) {
 }
 export const renamedOf = f => Object.fromEntries(Object.entries(renames(f)).map(([n, o]) => [o, n]));
 // The names added since the study was saved that runs of it lack, though their other values are all still its: {name: {n:
-// how many runs, vals, given: what some were given of it before}}
+// how many runs, vals, one, given: what some were given of it before}}
 function askedOf(f) {
   const h = !app.runNew && app.runFormOrig && (app.runFormInfo || {}).runs_had;
   if (!f || !h || !h.runs.length) return {};
@@ -25,8 +25,8 @@ function askedOf(f) {
   const orig = varied(app.runFormOrig).map(x => x.name);
   for (const {name, vals, one} of now) {
     if (was[name] || (orig.includes(name) && !moved.includes(name))) continue;
-    const n = h.runs.filter(g => g.names.every(x => names.has(x)) && ![...g.names, ...(g.more || [])].includes(name) && (g.more || !one)).reduce((a, g) => a + g.n, 0);
-    if (n) out[name] = {n, vals, given: h.given[name] || []};
+    const n = h.runs.filter(g => g.names.every(x => names.has(x)) && ![...g.names, ...(g.more || [])].includes(name)).reduce((a, g) => a + g.n, 0);
+    if (n) out[name] = {n, vals, one, given: h.given[name] || []};
   }
   return out;
 }
@@ -38,8 +38,8 @@ export function sameTyped(a, b) {
   return x === y || (x !== '' && y !== '' && Number(x) === Number(y));
 }
 function note(x, v) {
-  if (!v) return x.given.length ? `given before: ${x.given.join(', ')} (kept where this is empty)` : 'empty: not known, they are then not in the study (they stay; Runs: Give them a value…)';
-  return splitVals(x.vals).some(y => sameTyped(y, v)) ? 'they are then runs of its points with that value' : 'not one of its values: they are then not in the study (they stay)';
+  if (!v) return x.given.length ? `given before: ${x.given.join(', ')} (kept where this is empty)` : `empty: not known, they are then ${x.one ? 'none of its points' : 'not in the study'} (they stay; Runs: Give them a value…)`;
+  return splitVals(x.vals).some(y => sameTyped(y, v)) ? 'they are then runs of its points with that value' : `not one of its values: they are then ${x.one ? 'none of its points' : 'not in the study'} (they stay)`;
 }
 // the question, below the value's row (or the scaling's)
 export function hadHtml(f, name) {

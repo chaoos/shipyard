@@ -391,7 +391,7 @@ class Planning:
             "day": time.strftime("%Y-%m-%d", time.localtime(at)) if (at := row["queued"] or row["submitted"] or row["finished"]) else None,  # (as at in the results)
             "fetched": self.fetched_said(row), "fetchable": fetchable(e["missing"]),
             "outdated": e["why"] if not e["gone"] else [], "accepted": e["accepted"], "subs_gone": e["subs_gone"],
-            **({"lacks": e["lacks"]} if e["lacks"] else {})}
+            **({"lacks": e["lacks"]} if e["lacks"] else {}), **({"short": True} if e["short"] else {})}
 
   def render_params(self, s: Study, inst) -> str:
     commit = split_instance(inst or "")[2]

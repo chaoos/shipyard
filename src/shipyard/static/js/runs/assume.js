@@ -7,18 +7,19 @@ import {formatRoute} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ago, api, esc, valText} from '../lib/util.js';
 import {batchShown} from './batches.js';
-import {batchOf, batchText, ofBatch, repSay} from './facts.js';
-import {loadRun, resultsAnew} from './study.js';
+import {batchOf, batchText, isShort, ofBatch, repSay} from './facts.js';
+import {loadRun, resultsAnew, runIn} from './study.js';
 import {runBadge, runById} from './view.js';
 const lacksOf = r => (r.run && r.run.lacks) || {};
 const isGiven = r => Object.values(lacksOf(r)).some(v => v !== null);
 const givenText = r => Object.entries(lacksOf(r)).filter(([, v]) => v !== null).map(([n, v]) => `${n} = ${valText(v)}`).join(', ');
-// the button at the runs no longer in the study, if a value would make one of them a run of it
-export const giveBtn = rows => rows.some(r => Object.keys(lacksOf(r)).length) ? '<button class="small" data-assume="" title="What these runs had of a value the study varies since: they are then runs of its points with it, current or outdated">Give them a value…</button>' : '';
+// the button at the runs no longer in the study, if a value would make one of them a run of it; above the table (here): of
+// those of it that lack a value put in one run since
+export const giveBtn = (rows, here = '') => rows.some(r => Object.keys(lacksOf(r)).length) ? `<button type="button" class="small" data-assume="${here}" title="What these runs had of a value the study varies since: they are then runs of its points with it, current or outdated">Give them a value…</button>` : '';
 // in a run's view: what it was given, or that it lacks it
 export function givenLine(r) {
   const ns = Object.keys(lacksOf(r)), not = ns.filter(n => lacksOf(r)[n] === null);
-  if (!ns.length || !(r.gone || isGiven(r))) return '';
+  if (!ns.length || !(r.gone || isShort(r) || isGiven(r))) return '';
   return `<div class="meta runnow">${isGiven(r) ? `<span class="mono">${esc(givenText(r))}</span> (given: it ran before the study varied ${ns.length > 1 ? 'them' : 'it'})${not.length ? `, <span class="mono">${esc(not.join(', '))}</span> not known` : ''}` : `It ran before the study varied <span class="mono">${esc(ns.join(', '))}</span>: what it had of ${ns.length > 1 ? 'them' : 'it'} is not known`}
     <button class="small" data-assume="${r.run.id}" title="What it had: it is then a run of the study's point with that value; its own values stay as they ran">${isGiven(r) ? 'Change…' : 'Give it a value…'}</button></div>`;
 }
@@ -81,7 +82,7 @@ export function wireAssume() {
   $('#run-view').addEventListener('click', async ev => {
     const b = ev.target.closest('[data-assume]'), d = app.runData, name = app.runSel;
     if (!b || !d || d.name !== name) return;
-    const one = b.dataset.assume ? runById(d, +b.dataset.assume) : null, rows = one ? [one] : ofBatch(d, batchShown(d)).gone || [];
+    const t = b.dataset.assume, one = t && t !== 'here' ? runById(d, +t) : null, of = ofBatch(d, batchShown(d)), rows = one ? [one] : t ? of.runs.filter(r => isShort(r) && runIn(r)) : of.gone || [];
     const c = await askAssume(d, rows, !!one);
     if (!c) return;
     try {

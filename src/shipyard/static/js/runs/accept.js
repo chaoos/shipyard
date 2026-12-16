@@ -6,17 +6,17 @@ import {outdatedItems, versionRef} from '../history.js';
 import {tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, closeBtn, esc, fmtWhen} from '../lib/util.js';
-import {acceptedOf, batchOf, batchText, outdatedOf, repSay, runsN} from './facts.js';
+import {acceptedOf, batchOf, batchText, isShort, outdatedOf, repSay, runsN} from './facts.js';
 import {loadRun, resultsAnew} from './study.js';
 const COUNTS_TIP = 'it counts as the study is now; another change makes it outdated again';
 // the badge of a run (id) whose change was accepted (a: {at, why}): click, what changed, and Undo
 export const accBadge = (id, a) => `<span class="badge accepted oldb" data-outdated="${id}" title="${esc(`Accepted as current ${fmtWhen(a.at)}, though: ${a.why.join('; ')}: ${COUNTS_TIP} (click: what changed, Undo)`)}">accepted</span>`;
 // in a run's view: the button of an outdated one
-export const acceptBtn1 = r => outdatedOf(r).length ? `<button class="small" data-outdated="${r.run.id}" title="What changed since it ran, and to accept it if it does not matter: ${COUNTS_TIP}">Accept as current…</button>` : '';
+export const acceptBtn1 = r => outdatedOf(r).length && !isShort(r) ? `<button class="small" data-outdated="${r.run.id}" title="What changed since it ran, and to accept it if it does not matter: ${COUNTS_TIP}">Accept as current…</button>` : '';
 export const undoBtn1 = id => `<button class="small" data-unaccept="${id}" title="Not accepted any more: outdated again">Undo</button>`;
 // above the table: of the runs (rows) shown those outdated, and those accepted (to undo it); '' none
 export function acceptBtns(rows, of = '') {
-  const ids = ok => rows.filter(r => r.run && ok(r)).map(r => r.run.id), old = ids(r => outdatedOf(r).length), acc = ids(acceptedOf);
+  const ids = ok => rows.filter(r => r.run && ok(r)).map(r => r.run.id), old = ids(r => outdatedOf(r).length && !isShort(r)), acc = ids(acceptedOf);
   return (old.length ? `<button type="button" class="small" data-accept="${old.join(',')}" title="What changed since ${runsN(old.length)} ran, and to accept what does not matter (a comment, an echo): they count then as the study is now; any further change makes them outdated again">Accept${of} as current… (${runsN(old.length)})</button>` : '')
     + (acc.length ? `<button type="button" class="small" data-accept="${acc.join(',')}" data-undo title="What was accepted of them, and Undo">Accepted… (${runsN(acc.length)})</button>` : '');
 }
@@ -58,7 +58,7 @@ export async function openOutdated(id) {
   if (at) dl.querySelector('[data-oldtitle]').textContent = `Run ${id}: accepted as current`;
   const act = at ? `<span class="meta">Accepted ${agoT(at)}: it counts as the study is now, though this changed since it ran. Another change makes it outdated again.</span><button data-go title="Not accepted any more: outdated again">Undo</button>`
     : d.change ? '<span class="meta">This does not matter (a comment, an echo)? Accepted, it counts as the study is now; another change makes it outdated again.</span><button data-go>Accept as current</button>'
-    : d.current === 'outdated' ? '<span class="meta">It cannot be accepted as current: how it would run now does not work out (the study has a problem).</span>' : '';
+    : d.current === 'outdated' && !(d.items || []).some(i => i.kind === 'short') ? '<span class="meta">It cannot be accepted as current: how it would run now does not work out (the study has a problem).</span>' : '';
   body(dl, `<p class="meta">${esc(tT(r.target))} · <code>${esc(r.slug || '')}</code> · ${r.rep ? `repeat ${r.rep}` : `#${r.id}`}${r.submitted ? ` · submitted ${agoT(r.submitted)}` : ''}${r.settings ? ` · ${versionRef(r.settings, 'study')}` : ''}</p>`
     + (d.items.length ? outdatedItems(d.items) : '<p>Not outdated (any more): it is as it would run now.</p>') + (act ? `<div class="row oldact">${act}</div>` : ''));
   const go = dl.querySelector('[data-go]');

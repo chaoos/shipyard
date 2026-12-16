@@ -13,7 +13,7 @@ class AssumePageTest(PageTest):
 
   @classmethod
   def prepare(cls, sb):
-    for name in (NAME, "fresh"):
+    for name in (NAME, "fresh", "inone"):
       sb.add_study(name)
     y = sb.yard()
     try:
@@ -159,6 +159,43 @@ class AssumePageTest(PageTest):
         self.assertEqual(pg.evaluate("""([f, runs, orig]) => { const {app, hadOf, renamedOf} = shipyard; app.runFormOrig = orig; app.runFormInfo = {runs_had: {runs, given: {}}};
           return [hadOf(f), renamedOf(f)]; }""", [form(axes, was), runs, form(orig)]), want)
     self.assertEqual(pg.evaluate("""() => [['cg', '"cg"'], ['2', '2.0'], ['', '0'], ['2x2', '2x1']].map(([a, b]) => shipyard.sameTyped(a, b))"""), [True, True, False, False])
+
+
+  def test_g_put_in_one_run(self):
+    """A value added and put in one run: asked as well; not answered, the runs are outdated until they are given it (above
+    the table, in a run's view), not to be accepted before that."""
+    y = self.sb.yard()
+    try:
+      n = y.x("INSERT INTO batches (study, kind, created, counts) VALUES ('inone', 'run', 1765800000, 1)")[0]
+      a, b = [self.sb.add_run(y, "inone", slug, queued=1765800000, batch=n) for slug in ("n=1", "n=2")]
+    finally:
+      y.db.close()
+    job = self.sb.studies / "inone" / "job.sh"
+    job.write_text("\n".join(x if "--n {n}" not in x else "for q in {q}; do\n" + x + " --q $q\ndone" for x in job.read_text().split("\n")))
+    pg = self.form("inone")
+    self.add(pg, "q", "1, 2").locator('[data-r="one_run"]').check()
+    expect(pg.locator(".had")).to_contain_text("The 2 runs there are had:")
+    expect(pg.locator("[data-hadnote]")).to_contain_text("none of its points")
+    self.save(pg, "Saved")
+    pg = self.open(f"#/runs/inone/run/{a}", wait="#run-detail")
+    line = pg.locator("#run-detail .runnow", has=pg.locator("[data-assume]"))
+    expect(line).to_contain_text("q")
+    expect(pg.locator("#run-detail [data-accept]")).to_have_count(0)
+    pg.locator("#run-detail [data-outdated]").first.click()
+    expect(pg.locator("dialog.ask")).to_contain_text("the study now varies q too")
+    expect(pg.locator("dialog.ask")).not_to_contain_text("cannot be accepted")
+    expect(pg.locator("dialog.ask")).not_to_contain_text("has a problem")
+    pg = self.open("#/runs/inone", wait="#run-view table.runs")
+    pg.locator('#run-view [data-assume="here"]').click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("[data-arun]")).to_have_count(2)
+    dl.locator("[data-atick='all']").click()
+    dl.locator('[data-av="q"]').fill("1")
+    dl.locator('[data-av="q"]').press("Enter")
+    self.toast(pg, "2 runs given")
+    expect(pg.locator('#run-view [data-assume="here"]')).to_have_count(0)
+    d = self.sb.get("/api/study/inone")
+    self.assertEqual({r["run"]["id"]: r["run"]["lacks"] for r in d["runs"] if r["run"]}, {a: {"q": 1}, b: {"q": 1}})
 
 
 if __name__ == "__main__":

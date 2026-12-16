@@ -68,6 +68,8 @@ class States:
       (the builds it would run now), problem,
     lacks: {name: what it was given of it (assumed), None: nothing} of those the study varies since it ran, where its
       own names are all still the study's (else a value of them does not make it one of its points),
+    short: why a run of one point is none of those the study now makes in one run (what it had of a value put there is not
+      known: outdated until it is given), else None,
     current: yes, accepted (it differs, and that change was accepted for it), files missing, outdated or not in the study
       (why: [reasons]); None: it never got as far (waiting,
       submitting, its build failed); gone: why its point is not the study's now,
@@ -113,11 +115,18 @@ class States:
     """run_states of one run, but for its place. accepted: the changes accepted for it ({change: when})."""
     run, extra = points.of(self, r)
     subs = json.loads(r["points"] or "null")
-    e = {"run": run, "point": None, "instance": None, "problem": None, "current": None, "why": [], "missing": [], "gone": None, "accepted": None, "lacks": points.lacks(r)}
+    e = {"run": run, "point": None, "instance": None, "problem": None, "current": None, "why": [], "missing": [], "gone": None, "accepted": None, "lacks": points.lacks(r),
+         "short": None}
+    sub, e["short"] = points.sub_of(run, r, extra) if run is not None and subs is None else (None, None)
     if run is None:
-      e["gone"] = self.gone_why(s, r, runs)
+      e["gone"] = self.gone_why(s, r, points)
       e["points"] = {x["slug"]: {"key": None} for x in subs or [r]}
-    elif run["point"].get("subs") is None or subs is None:  # (a run of before its values were put in one run: of what the run is now)
+    elif sub:  # (a run of one point, of before its values were put in one run: of that point of what the run is now)
+      inst, problem = self.narrow_run(s, run, [sub])
+      e["point"], e["problem"] = dict(run["point"], slug=r["slug"], values=sub["values"], subs=[sub]), run["problem"] or problem
+      e["instance"] = run["instance"] if e["problem"] else inst
+      e["points"], e["lacks"] = {r["slug"]: {"key": sub["key"]}}, {k: v for k, v in e["lacks"].items() if v is not None}
+    elif run["point"].get("subs") is None or subs is None:  # (or what it had of them is not known: none of its points)
       e["point"], e["instance"], e["problem"] = dict(run["point"], slug=r["slug"]), run["instance"], run["problem"]
       # (or of several values that the study no longer puts in one run: none of its points is the study's)
       e["points"] = {x["slug"]: {"key": None} for x in subs} if subs else {r["slug"]: {"key": run["point"]["key"]}}
@@ -137,6 +146,8 @@ class States:
     e["why"] = self.run_outdated(s, r, e["instance"], point=e["point"])
     if e["why"] and (at := self.accepted_at(accepted, accepted and self.run_change(s, r, e["instance"], e["point"]))):
       e["accepted"], e["why"] = {"at": at, "why": e["why"]}, []
+    if e["short"]:  # (not a change one can accept: which of its points it is is not known)
+      e["accepted"], e["why"] = None, [e["short"], *(e["accepted"] or {"why": e["why"]})["why"]]
     if e["why"]:
       return {**e, "current": "outdated"}
     return {**e, "current": "files missing" if e["missing"] else "accepted" if e["accepted"] else "yes"}
@@ -229,10 +240,10 @@ class States:
     return [*own, *out.values(), *([it(" or ".join(tool), *tool)] if tool else []), *(it(p, p) for p in more)]
 
   @staticmethod
-  def gone_why(s: Study, row, runs) -> str:
+  def gone_why(s: Study, row, points: Points) -> str:
     """Why a run kept is not one of the study's now: its machine, its run group, a value (no longer varied, not one of
     its values, or varied since: what it had of it not given, or given and none of its points)."""
-    why = []
+    why, runs = [], points.runs
     if row["target"] not in {r["target"] for r in runs}:
       why.append(f"{row['target']} is not one of its machines now")
     inst = str(row["variant"] or "")
@@ -242,8 +253,7 @@ class States:
       if not any(set(codes) == {x.split(":")[0] for x in str(r.get("variant") or "").split("|") if x} for r in runs if "|" in str(r.get("variant") or "")):
         why.append(f"a run of {', '.join(codes)} together (a run group); the study now runs "
                    + ("each code alone" if not s.groups else "other run groups"))
-    key, now = key_values(row["pkey"])[0], [key_values(r["point"]["key"])[0] for r in runs]
-    names = set().union(*now) if now else set()
+    key, now, names = key_values(row["pkey"])[0], points.all_values(), points.names
     for k, v in key.items():
       if k not in names:
         why.append(f"{k} is no longer one of what varies")
@@ -253,7 +263,7 @@ class States:
     for k, v in given.items():
       if not any(k in x and own_value([x[k]], v) == x[k] for x in now):
         why.append(f"{k} = {value_text(v)} (given) is not one of its values")
-    more = sorted(names - set(key) - set(given) - LEAD)
+    more = sorted(names - own_names(row) - set(given) - LEAD)
     if more and (not group or not why):
       why.append(f"the study now varies {', '.join(more)} too")
     if given and not why:
@@ -266,7 +276,7 @@ class Points:
   run's key with what it is taken to have had of those added since (assumed), and its own code, variant and builds."""
 
   def __init__(self, s: Study, runs: list[dict]):
-    self.s, self.at, self.by, self.memo, self.names = s, {}, defaultdict(dict), {}, set()
+    self.s, self.runs, self.at, self.by, self.by_sub, self.memo, self.names = s, runs, {}, defaultdict(dict), defaultdict(dict), {}, set()
     self.values = s.all_values()
     for run in runs:
       t, key = run["target"], run["point"]["key"]
@@ -274,7 +284,12 @@ class Points:
         self.at[(t, key)] = run
         v, more = key_values(key)
         self.by[(t, frozenset(v))].setdefault((json.dumps(v, sort_keys=True), more), run)
-        self.names |= set(v) | {k for x in run["point"].get("subs") or [] for k in key_values(x["key"])[0]}
+        self.names |= set(v)
+        for x in run["point"].get("subs") or []:
+          v1, more = key_values(x["key"])
+          if not LEAD & (set(v1) - set(v)):  # (a run of before its values were put in one run has such a key)
+            self.by_sub[(t, frozenset(v1))].setdefault((json.dumps(v1, sort_keys=True), more), run)
+          self.names |= set(v1)
 
   def of(self, yard, r) -> tuple[dict | None, dict]:
     """(the run of the plan that is the run's point now, or None; {name: value} what its own names of points lack)."""
@@ -284,20 +299,44 @@ class Points:
     extra = {k: own_value(self.values.get(k, ()), v) for k, v in json.loads(r["assumed"] or "{}").items() if k in names and k not in have}
     if LEAD & names - set(have):
       extra.update({k: v for k, v in self.own_lead(yard, r).items() if k in names and k not in have})
-    if run is None and extra:
-      for (t, ks), at in self.by.items():
+    for by in [self.by, *([] if r["points"] else [self.by_sub])] if run is None else []:
+      for (t, ks), at in by.items():
         if t == r["target"] and set(have) <= ks:
           v = {**extra, **have}
           if ks <= set(v) and (run := at.get((json.dumps({k: v[k] for k in ks}, sort_keys=True), more))):
-            break
+            return run, extra
     return run, extra if run else {}
+
+  def sub_of(self, run, r, extra: dict) -> tuple[dict | None, str | None]:
+    """Of a run of one point that is of a run of several now (run): (which of its points, by the run's own values and those
+    it was given (extra); None: not known; why not: nothing known of the values put in one run, or none of them)."""
+    subs = run["point"].get("subs")
+    if not subs:
+      return None, None
+    axes = lambda x: x.get("axes") or key_values(x["key"])[0]  # noqa: E731
+    v, inner = {**extra, **key_values(r["pkey"])[0]}, set().union(*map(axes, subs)) - set(key_values(run["point"]["key"])[0])
+    known = [k for k in sorted(inner - LEAD) if k in v]
+    mine = [x for x in subs if all(axes(x)[k] == a for k, a in v.items() if k in axes(x))]
+    if inner <= LEAD:  # (a run group)
+      return None, None
+    if len(mine) == 1 and known:
+      return mine[0], None
+    if known and not mine:
+      return None, f"{', '.join(f'{k} = {value_text(v[k])}' for k in known)} (given) is not one of its points"
+    return None, f"the study now varies {', '.join(sorted(inner - LEAD - set(known)))} too"
+
+  def all_values(self) -> list[dict]:
+    """The values of each of the study's points, by what varies (of a run of several: each of its points)."""
+    if "all" not in self.memo:
+      self.memo["all"] = [{**key_values(r["point"]["key"])[0], **key_values(x["key"])[0]} for r in self.runs for x in r["point"].get("subs") or [r["point"]]]
+    return self.memo["all"]
 
   def lacks(self, r) -> dict:
     """What a run lacks of what the study varies (run_states)."""
     key, given = set(key_values(r["pkey"])[0]), json.loads(r["assumed"] or "{}")
     if key - self.names - LEAD:
       return {}
-    need = (self.names if r["points"] else {n for _, ks in self.by for n in ks}) - own_names(r) - LEAD
+    need = self.names - own_names(r) - LEAD
     return {k: given.get(k) for k in self.values if k in need}
 
   def own_lead(self, yard, r) -> dict:

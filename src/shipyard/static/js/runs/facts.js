@@ -46,6 +46,8 @@ export const ofBatch = (d, b) => !b ? d : {...d, runs: d.runs.filter(r => r.run 
 // a run that does not count though it is as it would run now (unticked, or of a Try or Run that is not to count)
 export const notCounted = r => !!r.run && r.run.counts === false && !r.gone && !outdatedOf(r).length && ['completed', 'waiting', 'submitting', 'pending', 'running'].includes(r.run.state);
 export const isOutdated = x => outdatedOf(x).length > 0;
+// (a run of one point of before a value was put in one run, what it had of it not known: outdated until it is given)
+export const isShort = r => !!r.run && !!r.run.short;
 // the change since it ran accepted for it (Accept as current): {at, why}, or null; of a run of the plan or of /process
 export const acceptedOf = x => (x && x.run && x.run.accepted) || (x && x.accepted) || null;
 export const runsN = n => `${n} run${n === 1 ? '' : 's'}`;

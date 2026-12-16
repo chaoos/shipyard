@@ -7,8 +7,9 @@ import {toastError} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {acceptBtns} from './accept.js';
+import {giveBtn} from './assume.js';
 import {batchLabel, machineBadge} from './chips.js';
-import {batchOf, batchText, ofBatch} from './facts.js';
+import {batchOf, batchText, isShort, ofBatch} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints} from './study.js';
 import {renderRun, runById} from './view.js';
@@ -25,6 +26,7 @@ export function batchBarHtml(d) {
     <label class="meta" title="Its runs count: repeats of their points, in the results. Unticked: none of them (they stay; Run… then runs what is missing)"><input type="checkbox" id="batch-counts" ${b.counts ? 'checked' : ''}> counts</label>`
       : app.runBatch != null ? `<span class="meta">No Try or Run #${app.runBatch} with runs here (deleted?): all runs are shown</span>` : ''}
     ${fetchBtn([...ofBatch(d, b).runs.filter(runIn), ...(b && !runPoints.size && !app.runOn ? ofBatch(d, b).gone : [])], runPoints.size || app.runOn ? 'Fetch missing files of the chosen' : undefined)}
+    ${giveBtn(ofBatch(d, b).runs.filter(r => isShort(r) && runIn(r)), 'here')}
     ${acceptBtns(ofBatch(d, b).runs.filter(runIn), runPoints.size || app.runOn ? ' the chosen' : '')}
     ${b ? `<button class="small" data-run="delbatch" ${ofBatch(d, b).runs.some(r => runIn(r) && !UNDER_WAY.includes(r.run.state)) || ofBatch(d, b).gone.length ? '' : 'disabled'} title="Delete ${runPoints.size || app.runOn ? 'the chosen of its runs' : 'its runs, and it with them'}: what each takes is listed (asks first)">Delete…</button>` : ''}</div>`;
 }

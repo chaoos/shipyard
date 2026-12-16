@@ -211,6 +211,8 @@ export function outdatedItems(items) {
         ${b.recipe ? `<div class="meta" style="margin-top:4px">The study's changes to the build (patches, CMake and make settings, …): − then, + now</div>${box(b.recipe, 'The same.')}` : ''}</div>`).join('');
     } else if (e.kind === 'unknown') {
       h = '<p class="meta">Its fingerprint (of its job script, run environment and sbatch options) was not recorded when it was submitted: whether it would run the same now is not known. Run it again to have one that is.</p>';
+    } else if (e.kind === 'short') {
+      h = '<p class="meta">A value put in one run since: which of the points of a run it is, is not known. Give it the value it had (Runs: Give them a value…, or in its view).</p>';
     } else if (e.kind === 'gone') {
       h = '<p class="meta">Its point, machine or run group is not one of the study\'s now: it stays as it ran (Delete… removes it).</p>';
     }
