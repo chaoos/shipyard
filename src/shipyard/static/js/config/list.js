@@ -38,9 +38,11 @@ function renderCfgList(poll) {
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add a machine (this computer, or one over ssh), then a code. An example to copy from: ${fileHtml(d.example)}.</div>` : '')
     + (d.renamed_outside || []).map(renamedHtml).join('');
   // under the title a machine's host, its description's first line, how many environments; a code's description, else its
-  // path's end; the link's title: the id, the host or path whole, the description
-  const metaOf = (kind, f) => kind === 'machines' ? [f.host || 'this computer', mdLine(f.description), nOf(Object.keys(f.envs || {}).length, 'env')].filter(Boolean).join(' · ') : mdLine(f.description) || shortPath(f.path);
-  const tipOf = (kind, n, f) => [`id ${n}`, kind === 'machines' ? f.host : f.path, kind === 'machines' ? mdPlain(f.description) : mdLine(f.description)].filter(Boolean).join('\n');
+  // path's end; the link's title: the id, the host (and how many environments: a long description cuts them off) or path
+  // whole, the description
+  const nEnvs = f => nOf(Object.keys(f.envs || {}).length, 'env');
+  const metaOf = (kind, f) => kind === 'machines' ? [f.host || 'this computer', mdLine(f.description), nEnvs(f)].filter(Boolean).join(' · ') : mdLine(f.description) || shortPath(f.path);
+  const tipOf = (kind, n, f) => [`id ${n}`, ...kind === 'machines' ? [f.host, nEnvs(f)] : [f.path], kind === 'machines' ? mdPlain(f.description) : mdLine(f.description)].filter(Boolean).join('\n');
   const item = (kind, n, e) => `<a class="item ${app.cfgSel && app.cfgSel.kind === kind && app.cfgSel.name === n ? 'on' : ''}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(metaOf(kind, e.form))}</span></a>`;
   paint($('#cfg-list'), `

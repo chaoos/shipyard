@@ -267,7 +267,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(pg).to_have_url(re.compile(r"#/config/machines/oldname$"))
     item = pg.locator('#cfg-list a.item[href="#/config/machines/oldname"]')
     expect(item).to_contain_text("New name")
-    expect(item).to_have_attribute("title", "id oldname")
+    expect(item).to_have_attribute("title", "id oldname\n1 env")
     expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Machine New name")
     expect(pg.locator(f"{EDITOR} .idchip")).to_have_text("id oldname")
     vs = self.history("machines", "oldname")
@@ -1170,7 +1170,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     item = lambda n: pg.locator(f'#cfg-list a.item[href="#/config/machines/{n}"]')  # noqa: E731
     expect(item("metahere").locator(".meta")).to_have_text("this computer · 1 env")
     expect(item("metabox").locator(".meta")).to_have_text("metabox.invalid · A100 box · 2 envs")
-    expect(item("metabox")).to_have_attribute("title", "id metabox\nmetabox.invalid\nA100 box\n\nbelow the desk")
+    expect(item("metabox")).to_have_attribute("title", "id metabox\nmetabox.invalid\n2 envs\nA100 box\n\nbelow the desk")
     expect(self.field(pg, "machine", "host")).to_have_attribute("placeholder", "empty: this computer")
 
   def test_description_previewed_with_marks_only(self):
