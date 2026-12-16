@@ -12,7 +12,7 @@ from ..common import ACTIVE, log
 from ..hub import NotFound
 from ..names import base_of
 from ..params import recipe_id, split_instance
-from ..studies import ENV_FILE, uenv_start
+from ..studies import ENV_FILE, split_multi, uenv_start
 from .helpers import UNDER_WAY, dir_kb, on_target
 from .states import fetchable, run_order
 
@@ -264,18 +264,22 @@ class Managing:
   def stale_instances(self, name, days) -> set[str]:
     """(prune) The study builds on machine name no study has used for days (their directories may go)."""
     cutoff = time.time() - days * 86400
-    out = set()
+    out, used = set(), {}
+    for r in self.q("SELECT target, variant, MAX(COALESCE(finished, submitted, queued)) AS t, "
+                    f"MAX(state IN ({','.join('?' * len(UNDER_WAY))})) AS busy FROM runs GROUP BY target, variant", UNDER_WAY):
+      for c, inst in split_multi(r["variant"]) or [(None, r["variant"])]:  # (a run group: each of its builds)
+        busy, t = used.get((r["target"], c, inst), (0, 0))
+        used[(r["target"], c, inst)] = (busy or r["busy"], max(t, r["t"] or 0))
     for r in self.q("SELECT DISTINCT code, machine, variant FROM builds WHERE variant LIKE '%[%'"):
       if base_of(r["machine"]) != name:
         continue
       if self.q(f"SELECT 1 FROM builds WHERE code=? AND machine=? AND variant=? AND state IN ({','.join('?' * len(ACTIVE))})",
                 (r["code"], r["machine"], r["variant"], *ACTIVE)):
         continue
-      if self.q(f"SELECT 1 FROM runs WHERE target=? AND variant=? AND state IN ({','.join('?' * len(UNDER_WAY))})",
-                (r["machine"], r["variant"], *UNDER_WAY)):
+      runs = [used[k] for c in (None, r["code"]) if (k := (r["machine"], c, r["variant"])) in used]
+      if any(busy for busy, _ in runs):
         continue
-      last = max([x["t"] or 0 for x in self.q("SELECT MAX(COALESCE(finished, submitted, queued)) AS t FROM runs WHERE target=? "
-                                              "AND variant=?", (r["machine"], r["variant"]))]
+      last = max([t for _, t in runs]
                  + [x["t"] or 0 for x in self.q("SELECT MAX(COALESCE(finished, queued)) AS t FROM builds WHERE code=? AND "
                                                 "machine=? AND variant=?", (r["code"], r["machine"], r["variant"]))])
       if last < cutoff:

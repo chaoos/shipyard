@@ -1066,6 +1066,23 @@ class OrphansTest(YardCase):
     self.y.x("UPDATE runs SET state='completed', finished=0")
     self.assertEqual([i["dir"] for i in self.y.orphans("local") if i["kind"] == "snapshot"], ["snapshots/b3"])
 
+  def test_builds_of_a_run_group(self):
+    """Each of the builds a run group runs is used by its runs, not only the first; and what they were built against."""
+    inst = "default[+aaaaaaaaaaaa]"
+    for k in (3, 4, 5, 6):
+      self.mk(f"snapshots/b{k}")
+    self.mk(f"envs/default/params/build/demo/default/{instance_dir(inst)}")
+    for k, deps in ((3, {}), (4, {"a": 3}), (5, {"b": 4})):
+      self.build_row("demo", "local%default", inst, id=k, deps=deps, age=60 * 86400)
+    now = time.time()
+    self.y.x("INSERT INTO runs (study, target, pkey, rep, variant, build, builds, state, queued) VALUES ('demo', 'local%default', 'x', 1, ?, 6, ?, 'running', ?)",
+             (f"other:default|demo:{inst}", json.dumps({"other": 6, "demo": 5}), now))
+    self.assertEqual(self.y.orphans("local"), [])
+    self.y.x("UPDATE runs SET state='completed', finished=?", (now,))
+    self.assertEqual(self.y.orphans("local"), [])  # (used a moment ago)
+    self.y.x("UPDATE runs SET queued=1, finished=2")
+    self.assertEqual({i["dir"] for i in self.y.orphans("local")}, {*(f"snapshots/b{k}" for k in (3, 4, 5, 6)), f"default/{instance_dir(inst)}"})
+
   def test_study_builds(self):
     p = "envs/default/params/build/demo"
     self.mk(f"{p}/default/{instance_dir(INSTANCE)}")  # (known, used lately: stays)

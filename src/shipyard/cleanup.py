@@ -172,14 +172,10 @@ true""", timeout=60).decode("utf-8", "replace")
     cutoff = time.time() - days * 86400
     items += [{"code": None, "dir": path, "env": None, "variant": None, "whole": False, "kind": "snapshot", "build": bid, "partial": True,
                "paths": [path]} for bid, path in left]
+    used = self.builds_used() if snaps else {}
     for bid, path in snaps:  # (snapshots: of builds no run under way uses, not used for days)
-      used = self.q("SELECT MAX(COALESCE(finished, submitted, queued)) AS t, SUM(state IN ('waiting', 'submitting', 'pending', "
-                    "'running')) AS busy FROM runs WHERE build=?", (bid,))[0]
-      deps_of = [r["id"] for r in self.q("SELECT id, deps FROM builds WHERE deps LIKE ?", (f"%{bid}%",))
-                 if bid in json.loads(r["deps"] or "{}").values()]
-      busy_dep = any(self.q("SELECT 1 FROM runs WHERE build=? AND state IN ('waiting', 'submitting', 'pending', 'running')", (d,))
-                     for d in deps_of)
-      if not used["busy"] and not busy_dep and (used["t"] or 0) < cutoff:
+      busy, t = used.get(bid, (False, 0))
+      if not busy and t < cutoff:
         items.append({"code": None, "dir": path, "env": None, "variant": None, "whole": False, "kind": "snapshot",
                       "build": bid, "paths": [path]})
     paths = [p for i in items for p in i["paths"]]
@@ -217,6 +213,22 @@ true""", timeout=60).decode("utf-8", "replace")
       last = self.q(f"SELECT id, finished, state FROM builds WHERE {sql} ORDER BY id DESC LIMIT 1", args)
       i["last"] = dict(last[0]) if last else None
     return items
+
+  def builds_used(self) -> dict[int, tuple[bool, float]]:
+    """{build: (whether a run under way uses its snapshot, when one last did)}: each build of a run (a run group's: several),
+    and those they were built against, all levels."""
+    deps, out = {r["id"]: json.loads(r["deps"] or "{}").values() for r in self.q("SELECT id, deps FROM builds")}, {}
+    for r in self.q("SELECT build, builds, state IN ('waiting', 'submitting', 'pending', 'running') AS busy, "
+                    "MAX(COALESCE(finished, submitted, queued, 0)) AS t FROM runs WHERE build IS NOT NULL GROUP BY build, builds, busy"):
+      todo, seen = [r["build"], *json.loads(r["builds"] or "{}").values()], set()
+      while todo:
+        if (b := todo.pop()) not in seen:
+          seen.add(b)
+          todo += deps.get(b, ())
+      for b in seen:
+        busy, t = out.get(b, (False, 0))
+        out[b] = (busy or bool(r["busy"]), max(t, r["t"] or 0))
+    return out
 
   def prune_check(self, name):
     """Raises ValueError: builds are queued or running on machine name (no clean-up then)."""
