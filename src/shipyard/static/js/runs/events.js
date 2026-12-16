@@ -6,7 +6,7 @@ import {PROFILERS, autoPrograms, insertIntoScript, insertPlaceholder, jobToggle,
 import {paintCounts} from '../form/marks.js';
 import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
 import {paintPhBad} from '../form/phcheck.js';
-import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
+import {loadPreview, pickRun, runOfUnit, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
 import {mT, tT} from '../lib/names.js';
@@ -34,6 +34,7 @@ function deferRender() { clearTimeout(app.sfPending); app.sfPending = setTimeout
 // Several job scripts (a code's builds that run alone, a run group): this one's shown
 export function showScriptUnit(key) {
   app.runForm = readStudyForm(); app.sfScriptCode = key;
+  pickRun(runOfUnit(app.runPrev, curUnit(app.runForm), app.runPrev && app.runPrev.pick));
   app.runProgs.build = null; app.runProgs.out = null; app.runProgs.key = null;
   app.runForm.script = (app.runForm.scripts || {})[key] ?? app.runForm.script;
   renderRunInnerKeep(); autoPrograms(); return schedulePreview(100);

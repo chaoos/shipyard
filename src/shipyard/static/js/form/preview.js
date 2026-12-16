@@ -9,7 +9,7 @@ import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
 import {phCatalog, phFrom} from './editor.js';
-import {errHtml, formRuns, jobErrs, rangeNoteHtml} from './fields.js';
+import {curUnit, errHtml, formRuns, formUnits, jobErrs, rangeNoteHtml} from './fields.js';
 import {autoPrograms, loadBuilds, profWarnHtml} from './jobs.js';
 import {markFields} from './marks.js';
 import {PH_GROUPS, PH_HELP, callPreviewHtml, runTry, srcCheckHtml} from './model.js';
@@ -56,10 +56,31 @@ function phEach(name) {
   if (name !== 'launcher' || ms.length < 2) return '';
   return ms.map(m => `<div class="phc part" title="{launcher} on ${esc(tT(m.target))} (${m.launcher === 'slurm' ? 'Slurm' : 'no scheduler'})${m.launch_error ? ': ' + esc(msgT(m.launch_error)) : ''}"><span class="meta mono">${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}</span><span class="mono">${m.launch === undefined ? '–' : esc(m.launch) || '<i class="meta">empty</i>'}</span></div>`).join('');
 }
+// Several job scripts (a code's builds that run alone, a run group: formUnits): the run previewed is one of the job
+// script shown, in the tab Job script; in Preview any can be picked
+const manyScripts = f => !!f && !f.one_script && formUnits(f).length > 1;
+const isOf = (r, u) => !!(r && (r.builds || []).length && r.builds.every(b => u.builds.includes(b)));
+const pickedRun = p => ((p && p.pick && p.runs) || []).find(r => r.target === p.pick.target && r.slug === p.pick.slug && r.rep === p.pick.rep);
+export function runOfUnit(p, u, near) {  // (the first without a problem: at near's point, else on its machine)
+  const rs = ((p && p.runs) || []).filter(r => r.target && !r.problem && isOf(r, u)), n = near || {};
+  return rs.find(r => r.target === n.target && r.slug === n.slug) || rs.find(r => r.target === n.target) || rs[0] || null;
+}
+const toFollow = f => app.runFormTab === 'script' && manyScripts(f) && pickedRun(app.runPrev) && !isOf(pickedRun(app.runPrev), curUnit(f)) ? runOfUnit(app.runPrev, curUnit(f), app.runPrev.pick) : null;
+export function pickRun(r) { app.runPrevPick = r && {target: r.target, slug: r.slug, rep: r.rep}; app.runTest = null; }
+function followUnit(f) {  // (a run of the job script shown picked, unless it was already)
+  const r = toFollow(f), k = app.runPrevPick;
+  if (!r || (k && k.target === r.target && k.slug === r.slug && k.rep === r.rep)) return;
+  pickRun(r); schedulePreview(0);
+}
+function valuesOfHtml(f, p) {
+  if (toFollow(f)) return '<span class="pulse">working out the values…</span>';
+  const run = manyScripts(f) && pickedRun(p), u = run && formUnits(f).find(x => isOf(run, x));
+  return `Values: of ${esc(p.pick.slug)} on ${esc(tT(p.pick.target))}${u ? ` (the runs of ${esc(u.label)}${app.runFormTab === 'script' && u.key !== curUnit(f).key ? `: ${esc(curUnit(f).label)} has none without a problem` : ''})` : ''}.`;
+}
 export function placeholdersHtml(f = app.runForm) {
   const p = app.runPrev, cat = phCatalog(f), has = !!(p && p.placeholders && p.placeholders.length);
   const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by the run's value in the job script and the files. Click one to write it where the cursor is; the number is the tab that defines it.
-    ${has ? `Values: of ${esc(p.pick.slug)} on ${esc(tT(p.pick.target))}.` : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
+    ${has ? valuesOfHtml(f, p) : runPrevBusy ? '<span class="pulse">working out the values…</span>' : 'Values: once the form gives a run (see Preview).'}</div>`;
   const syntax = `<div class="help" style="margin-top:10px">${helpFold('ph', '', `<ul><li><code>{NAME[0]}</code>, <code>{NAME[1]}</code>, …: the parts of a value like <code>2x3x4</code>, counted from 0 (<code>{nodes_grid[0]}</code> is 2, <code>{nodes_grid[2]}</code> is 4); listed under each such value below. In a script on the source, the whole value is <code>$VALUE</code>: <code>IFS=x read PX PY PZ &lt;&lt;&lt; "$VALUE"</code></li><li><code>{nodes_grid[0] * node_ranks[0]}</code>, <code>{size[3] / nodes_grid[3]}</code>, <code>{max(nodes, 2)}</code>: arithmetic of values and their parts (<code>+ - * / // % **</code>, <code>( )</code>, prod, sum, min, max, round …), worked out for each run; grids part by part (<code>{nodes_grid * node_ranks}</code>: <code>1x1x2x2 * 1x2x2x2</code> = <code>1x2x4x4</code>). To name one: a computed value (What varies)</li><li><code>{sbatch:cpus_per_task}</code>: an sbatch option the configuration sets (of the machine, its environment or the code: under Machine), also in arithmetic: <code>{min(ntasks, sbatch:ntasks_per_node)}</code></li><li><code>{{NAME}}</code>: writes <code>{NAME}</code> itself</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>`, 'syntax: <code>{NAME[0]}</code>, arithmetic, <code>{{NAME}}</code>')}</div>`;  // (after the chips: what you look for first)
   return head + PH_GROUPS.map(([g, title]) => {
     const items = cat.filter(x => x.group === g);
@@ -227,6 +248,7 @@ export function showFormTab(k) {  // (only shows another part of the form: the f
   if (app.runFormTab === 'outputs') loadOutMatches();
   if (['build', 'script', 'summary'].includes(app.runFormTab) && !app.runBuilds.busy && (!app.runBuilds.out || app.runBuilds.sent !== JSON.stringify(readStudyForm()) || app.runFormTab === 'build')) loadBuilds();
   else if (app.runFormTab === 'script') autoPrograms();
+  if (app.runFormTab === 'script') { const f = readStudyForm(); followUnit(f); $('#sf-ph').innerHTML = placeholdersHtml(f); }
   syncRoute();
   const g = $('#study-form .sgrid'), h = $('#study-form > .shead');  // (the tab's top, under the sticky head: in sight)
   if (g.getBoundingClientRect().top < h.getBoundingClientRect().bottom) g.scrollIntoView({block: 'start'});
@@ -326,6 +348,7 @@ export async function loadPreview() {
   runPrevBusy = false;
   if ((app.runNew ? null : app.runSel) === body.name && $('#study-form')) { setKnown(readStudyForm(), app.runPrev); phRepaint($('#study-form')); }  // (what is known now: the editors marked again; not of another study)
   if (JSON.stringify({name: app.runNew ? null : app.runSel, location: app.runLoc, form: readStudyForm(), pick: app.runPrevPick}) !== sent) return schedulePreview(300);
+  followUnit(f);
   updatePreviewParts();
 }
 export async function testScript(btn) {

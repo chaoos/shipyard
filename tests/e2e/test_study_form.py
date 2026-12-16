@@ -659,6 +659,17 @@ class StudyFormTest(PageTest):
     expect(tab).not_to_have_class(HASERR)
     expect(pg.locator("#study-form [data-fmark]")).to_have_count(0)
 
+  def test_shared_directory_in_the_grid(self):
+    """Its label and help as those of the repeats, what the machines have in the fields' column."""
+    pg = self.settings("edit", "repeats")
+    self.assertEqual(pg.evaluate("""() => {
+      const panel = document.querySelector('[data-sfpanel="repeats"]'), [a, b] = ['repeats', 'shared.scope'].map(k => panel.querySelector(`[data-s="${k}"]`));
+      const label = [...panel.querySelectorAll('label')].find(l => l.textContent === 'shared directory');
+      const cell = e => { while (!e.parentElement.matches('.fields')) e = e.parentElement; return e; }, size = e => getComputedStyle(cell(e).querySelector('.hint')).fontSize;
+      const x = e => Math.round(e.getBoundingClientRect().left);
+      return [label.parentElement === a.closest('.fields'), cell(b).previousElementSibling === label, size(a) === size(b), x(cell(a)) === x(cell(b)), x(document.querySelector('#sf-shared')) === x(cell(b))];
+    }"""), [True] * 5)
+
   def test_duplicate_value_name_marks_it(self):
     """A second value named n as well: the first row named n is marked on its name, a message says 'twice'."""
     pg = self.settings("mark3", "varies")
@@ -2018,6 +2029,89 @@ class TwoCodesTest(PageTest):
     expect(title).to_have_value("Typed")
     expect(title).to_be_focused()
     self.assertEqual(title.evaluate("e => e.selectionStart"), 2)
+
+
+GROUP_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+# shipyard: for demo
+(
+{demo.env}
+{launcher} {demo.prefix}/bin/demo --n {n}
+)
+# shipyard: end
+"""
+
+
+class UnitsTest(PageTest):
+  """A job script of its own for demo's build alone (opt) and for run group 1 (default + dbg): the placeholders' values
+  and the preview are of a run of the one shown."""
+  study = False
+  tab, settings = StudyFormTest.tab, StudyFormTest.settings
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("codes/demo.toml", (sb.cfg_dir / "codes/demo.toml").read_text() + "[codes.demo.variants.dbg]\n[codes.demo.variants.opt]\n")
+    d = sb.add_study("units", """\
+      name = "units"
+      code = "demo"
+      variant = ["default", "dbg", "opt"]
+      targets = ["local%default"]
+      run_groups = [{ builds = ["demo:default", "demo:dbg"], script = "group.sh" }]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2]
+      """)
+    (d / "group.sh").write_text(GROUP_JOB)
+
+  def shows(self, pg, unit, env):
+    """Job script: the panel's values are of unit's runs; {env} (a placeholder of theirs) has one."""
+    ph = pg.locator("#sf-ph")
+    expect(ph).to_contain_text(re.compile(rf"Values: of \S+ on local\S* \(the runs of {unit}\)\."))
+    expect(ph.locator(f'[data-ph="{env}"] > .mono')).to_contain_text("source ")
+    (self.assertIn if "group" in unit else self.assertNotIn)("run_group=", ph.inner_text())
+
+  def test_placeholders_of_the_job_script_shown(self):
+    pg = self.settings("units", "script")
+    self.shows(pg, "demo", "env")  # (the first shown)
+    pg.locator("[data-sfscode='group:1']").click()
+    self.shows(pg, "run group 1", "demo:default.env")
+    pg.locator("[data-sfscode='demo']").click()
+    self.shows(pg, "demo", "env")
+    expect(pg.locator('#sf-ph [data-ph="demo:default.env"]')).to_have_count(0)
+
+  def test_preview_of_the_job_script_shown(self):
+    """Preview: a run of it; another picked there stays, until Job script is opened again."""
+    pg = self.settings("units", "script")
+    pg.locator("[data-sfscode='group:1']").click()
+    self.shows(pg, "run group 1", "demo:default.env")
+    self.tab(pg, "preview")
+    pick = pg.locator("#sf-pick")
+    expect(pick).to_have_value(re.compile("run_group"))
+    pick.select_option(index=next(i for i, t in enumerate(pick.locator("option").all_inner_texts()) if "run_group=" not in t))
+    expect(pg.locator("#sf-ph")).to_contain_text("(the runs of demo)")
+    expect(pick).not_to_have_value(re.compile("run_group"))
+    self.tab(pg, "script")
+    self.shows(pg, "run group 1", "demo:default.env")
+
+  def test_job_script_whose_runs_have_a_problem(self):
+    """Every run of demo's has one: said; shown again after the other's, the values are the other's and say so; mended:
+    of its own again."""
+    pg = self.settings("units", "script")
+    self.shows(pg, "demo", "env")
+    script, ph = pg.locator('#study-form textarea[data-s="script"]'), pg.locator("#sf-ph")
+    good = script.input_value()
+    script.fill(good.replace("--nodes=1", "--gpus=4").replace("{launcher}", "mpirun -n {ntasks}"))
+    expect(pg.locator("#sf-preview")).to_contain_text("needs the number of tasks")
+    expect(ph).to_contain_text("once the form gives a run")
+    pg.locator("[data-sfscode='group:1']").click()
+    self.shows(pg, "run group 1", "demo:default.env")
+    pg.locator("[data-sfscode='demo']").click()
+    expect(ph).to_contain_text("(the runs of run group 1: demo has none without a problem)")
+    script.fill(good)
+    self.shows(pg, "demo", "env")
 
 
 if __name__ == "__main__":

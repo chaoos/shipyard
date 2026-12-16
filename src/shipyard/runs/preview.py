@@ -30,13 +30,17 @@ class Previews:
 
   def preview_run(self, s: Study, pick: dict | None) -> tuple:
     """(the chosen run, or the first without a problem; how it runs; its array; all runs (brief); problems) of a study
-    (for the page: before it is saved). Where on the machine: its root as configured (not asked for)."""
+    (for the page: before it is saved). Where on the machine: its root as configured (not asked for). Each of all runs
+    names its builds (CODE:VARIANT: a run group's each): whose job script it has."""
     runs, problems = self.runs_of(s)
     brief = [{"code": r["code"], "unit": r["unit"], "target": r["target"], "slug": r["point"]["slug"], "rep": r["rep"], "values": r["point"]["values"],
-              "problem": r["problem"], "node_hours": r["node_hours"], "instance": r["instance"]} for r in runs]
+              "builds": list(r.get("builds_of") or [build_id(r["code"], r["variant"])]), "problem": r["problem"], "node_hours": r["node_hours"], "instance": r["instance"]} for r in runs]
     pick = pick or {}
     run = next((r for r in runs if r["target"] == pick.get("target") and r["point"]["slug"] == pick.get("slug")
                 and r["rep"] == int(pick.get("rep") or 1)), None)
+    if run and run["problem"]:  # (it has one since it was picked: another run of its job script, if one has none)
+      ok = [r for r in runs if r["unit"] == run["unit"] and not r["problem"]]
+      run = next((r for r in ok if r["target"] == run["target"]), ok[0] if ok else run)
     run = run or next((r for r in runs if not r["problem"]), None) or (runs[0] if runs else None)
     if run is None:
       raise ValueError("no runs: choose targets")

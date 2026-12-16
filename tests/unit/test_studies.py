@@ -11,6 +11,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.support import Sandbox
 
@@ -816,6 +817,7 @@ class StudyPlanTest(unittest.TestCase):
                              'run_groups = [["7:default", "demo:default"]]\n[axes]\nn = [1, 2]\n',
                  "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=10\n{7.env}\n{demo.env}\n"
                  "{launcher} {7.prefix}/bin/seven --n {n} | python3 -c \"print('{0.real}'.format(2))\"\n{launcher} {demo.prefix}/bin/demo\n")
+    sb.add_study("apart", 'code = ["7", "demo"]\ntargets = ["local%default"]\nscript = "job.sh"\n[axes]\nn = [1, 2]\n', JOB)
     with sb.patched_env():
       cls.y = sb.yard()
 
@@ -951,6 +953,28 @@ class StudyPlanTest(unittest.TestCase):
       _, rr, *_ = self.y.preview_run(self.y.study("optgroup"), None)
     self.assertEqual(rr["script"].count("--n 8\n"), 2)  # (a copy of the block for each build)
     self.assertEqual(rr["groups"]["options"]["sbatch:mem"], "environment big of machine local")
+
+  def test_preview_runs_name_their_builds(self):
+    """Whose job script a run of the preview has: its build, a run group's each."""
+    for name, builds in (("variants", [["demo:default"]] * 2 + [["demo:dbg"]] * 2), ("group", [["demo:default", "demo:dbg"]] * 2)):
+      with self.subTest(name=name), self.sb.patched_env():
+        self.assertEqual([r["builds"] for r in self.y.study_preview(name, self.y.study_form(name)["form"])["runs"]], builds)
+
+  def test_preview_of_a_picked_run_with_a_problem(self):
+    """Picked, then it got a problem: another run of its job script; none without one: said, not a run of another's."""
+    with self.sb.patched_env():
+      s = self.y.study("apart")
+      runs, problems = self.y.runs_of(s)
+      pick = lambda r: {"target": r["target"], "slug": r["point"]["slug"], "rep": r["rep"]}
+      def shown(*bad):
+        rs = [{**r, "problem": "no" if i in bad else None} for i, r in enumerate(runs)]
+        with mock.patch.object(self.y, "runs_of", return_value=(rs, problems)):
+          run = self.y.preview_run(s, pick(runs[2]))[0]
+        return run["code"], run["point"]["values"]["n"]
+      self.assertEqual([r["code"] for r in runs], ["7", "7", "demo", "demo"])
+      self.assertEqual((shown(), shown(2), shown(0, 2)), (("demo", 1), ("demo", 2), ("demo", 2)))
+      with self.assertRaisesRegex(ValueError, "no$"):
+        shown(2, 3)
 
   def test_tasks_nothing_gives_is_a_problem(self):
     p = self.plan("notasks")
