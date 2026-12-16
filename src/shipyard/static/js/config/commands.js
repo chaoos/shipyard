@@ -1,6 +1,7 @@
 // The code form's Commands drawer, its blocks (open, closed, scrolled to) and Customise
 import {app} from '../app.js';
 import {tT} from '../lib/names.js';
+import {listReveal} from '../lib/reveal.js';
 import {toast} from '../lib/toast.js';
 import {$, api, closeBtn, esc} from '../lib/util.js';
 import {bsMode} from './buildsys.js';
@@ -16,7 +17,7 @@ export let cmdOpen = false;
 let cmdWant = {machine: null, variant: null}, cmdTimer = null, cmdSeq = 0;
 let cmdHand = cmdWant, cmdFor = null, cmdSub = null;  // (the build chosen by hand last, also in the next code; the code cmdWant is of; the block with the focus)
 export function cmdPanelHtml() {
-  return `<div id="cmdpanel"><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
+  return `<div id="cmdpanel"><div class="cmdgrip" title="drag: wider or narrower; double click: as it was"></div><div class="row"><b>Commands</b><select id="cmd-target" title="the build shown">${(app.cmdData && app.cmdData.targets || []).map(([m, v]) =>
       `<option value="${esc(JSON.stringify([m, v]))}" ${app.cmdData.machine === m && app.cmdData.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>
     <span class="meta" id="cmd-state"></span><span class="meta" id="cmd-change"></span><span style="margin-left:auto">${closeBtn('data-cmd-close', 'Close', 'small', 'Close (Esc)')}</span></div>
     <p class="help">With the settings as they are in the form, not saved yet: how the commands of this build come about.</p>
@@ -83,7 +84,10 @@ function toggleCmdPanel() {
   ed.classList.toggle('withcmd', cmdOpen);
   const p = $('#cmdpanel');
   if (cmdOpen && !p) { ed.insertAdjacentHTML('beforeend', cmdPanelHtml()); app.cmdData = null; cmdRefresh(); }
-  if (!cmdOpen && p) p.remove();
+  if (!cmdOpen && p) {
+    const list = $('#cfg-list'), away = !list.offsetParent;
+    p.remove(); if (away) listReveal(list);  // (there again: the one chosen in sight)
+  }
   const b = ed.querySelector('[data-cmd-open]'); if (b) b.classList.toggle('on', cmdOpen);
 }
 export function subToggle(sub, open) {
@@ -129,9 +133,32 @@ function xcustomise(cmd) {
   xgoto(['on', d.machine]);
   toast(`The generated ${cmd} command is now in “on ${tT(d.machine)}”: change it there (Save to keep it)`, 6000);
 }
+// The drawer's width (--cmdw), dragged at its left edge: kept for the next time (no w: as it was)
+const CMDW_KEY = 'shipyard.cmdw';
+function cmdWidth(w, keep) {
+  const s = document.documentElement.style;
+  if (w) s.setProperty('--cmdw', w + 'px'); else s.removeProperty('--cmdw');
+  if (keep) try { w ? localStorage.setItem(CMDW_KEY, w) : localStorage.removeItem(CMDW_KEY); } catch { }
+}
+function wireCmdGrip() {
+  try { cmdWidth(parseInt(localStorage.getItem(CMDW_KEY), 10) || 0); } catch { }
+  let drag = null;  // (from where: the pointer, the width; w: as dragged)
+  document.addEventListener('pointerdown', ev => {
+    if (ev.button || !ev.target.closest('.cmdgrip')) return;
+    ev.preventDefault(); ev.target.setPointerCapture(ev.pointerId);  // (no text chosen; also over what is beside it)
+    drag = {x: ev.clientX, from: $('#cmdpanel').offsetWidth, w: 0};
+  });
+  document.addEventListener('pointermove', ev => {
+    const dx = drag ? drag.x - ev.clientX : 0;
+    if (drag && (drag.w || Math.abs(dx) > 2)) cmdWidth(drag.w = Math.round(Math.max(320, Math.min(innerWidth * .7, drag.from + dx))));  // (a click: no drag)
+  });
+  for (const evn of ['pointerup', 'pointercancel']) document.addEventListener(evn, () => { if (drag && drag.w) cmdWidth(drag.w, true); drag = null; });
+  document.addEventListener('dblclick', ev => { if (ev.target.closest('.cmdgrip')) cmdWidth(0, true); });
+}
 // The Commands drawer closed (✕, Escape)
 export function closeCmd() { cmdOpen = false; toggleCmdPanel(); }
 export function wireCommands() {
+  wireCmdGrip();
   for (const evn of ['input', 'change']) document.addEventListener(evn, ev => {
     if (ev.target.id === 'cmd-target' || ev.target.id === 'cph-target') {
       const [machine, variant] = JSON.parse(ev.target.value);

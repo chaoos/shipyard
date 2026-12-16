@@ -37,6 +37,8 @@ nav a:hover { text-decoration: none; background: var(--code); }
 .cfg-grid > .list { position: sticky; top: calc(var(--hdr, 52px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - 24px); overflow-y: auto; overscroll-behavior: contain; }
 /* (narrow: stacked, a short box above what is shown, not sticking) */
 @media (max-width: 800px) { .cfg-grid { grid-template-columns: minmax(0, 1fr); } .cfg-grid > .list { position: static; max-height: 35vh; } }
+/* (Commands open beside the form: the list's room for the form, unless there is enough for all) */
+@media (max-width: 1499px) { #v-config:has(#cmdpanel) .cfg-grid { grid-template-columns: minmax(0, 1fr); } #v-config:has(#cmdpanel) #cfg-list { display: none; } }
 /* the editor's head (title, Save, the file, what Save said) stays in reach on a long step; its height is --ehead */
 #cfg-editor .ehead { position: sticky; top: var(--hdr, 52px); z-index: 3; background: var(--panel); padding-bottom: 6px; }
 #cfg-editor .ehead #cfg-out { max-height: 25vh; overflow: auto; }

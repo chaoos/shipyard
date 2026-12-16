@@ -579,6 +579,61 @@ class CodeFormTest(ConfigHelpers, PageTest):
     expect(line).to_have_attribute("title", f"CMake: options HIP=true LONG={long}\npre build: echo one\necho two")
     self.assertNoPageErrors(pg)
 
+  def test_commands_drawer_leaves_room(self):
+    """Commands open on a narrower page: the list makes room for the form; its width dragged at its left edge, kept; on
+    a narrow one over the form; closed, the list is there again."""
+    pg = self.edit("#/config/codes/bycode")
+    width = lambda s: pg.locator(s).bounding_box()["width"]  # noqa: E731
+    kept = lambda: pg.evaluate("localStorage.getItem('shipyard.cmdw')")  # noqa: E731
+    def drag(dx):
+      b = pg.locator(".cmdgrip").bounding_box()
+      x, y = b["x"] + b["width"] / 2, b["y"] + 300
+      pg.mouse.move(x, y)
+      pg.mouse.down()
+      pg.mouse.move(x + dx / 2, y)
+      pg.mouse.move(x + dx, y)
+      pg.mouse.up()
+    pg.set_viewport_size({"width": 1280, "height": 850})
+    btn, lst, panel = pg.locator(f"{EDITOR} [data-cmd-open]"), pg.locator("#cfg-list"), pg.locator("#cmdpanel")
+    expect(lst).to_be_visible()
+    btn.click()
+    expect(panel).to_be_visible()
+    expect(lst).to_be_hidden()
+    self.assertGreaterEqual(width(f"{EDITOR} .smain"), 560)
+    w = width("#cmdpanel")
+    drag(0)  # (a click: nothing)
+    self.assertIsNone(kept())
+    drag(-100)
+    self.assertAlmostEqual(width("#cmdpanel"), w + 100, delta=3)
+    self.assertEqual(int(kept()), round(width("#cmdpanel")))
+    right = pg.locator("#cfg-editor").bounding_box()
+    self.assertLessEqual(right["x"] + right["width"], panel.bounding_box()["x"])  # (the form beside it, not under it)
+    pg.reload()
+    btn.click()
+    expect(panel).to_be_visible()
+    self.assertAlmostEqual(width("#cmdpanel"), w + 100, delta=3)
+    drag(900)  # (not below 320)
+    self.assertAlmostEqual(width("#cmdpanel"), 320, delta=1)
+    drag(-1000)  # (nor over 70 %)
+    self.assertAlmostEqual(width("#cmdpanel"), 1280 * .7, delta=1)
+    pg.locator(".cmdgrip").dblclick(position={"x": 4, "y": 300})
+    self.assertAlmostEqual(width("#cmdpanel"), w, delta=1)
+    self.assertIsNone(kept())
+    # another view: its own width, the drawer is the form's
+    pg.locator("#nav-builds").click()
+    expect(pg.locator("#v-builds")).to_be_visible()
+    self.assertEqual(pg.locator("#v-builds").evaluate("e => getComputedStyle(e).marginRight"), "0px")
+    pg.go_back()
+    expect(panel).to_be_visible()
+    pg.set_viewport_size({"width": 1600, "height": 850})
+    expect(lst).to_be_visible()
+    pg.set_viewport_size({"width": 1000, "height": 850})
+    self.assertGreater(width("#cfg-editor"), 900)
+    pg.keyboard.press("Escape")
+    expect(panel).to_have_count(0)
+    expect(lst).to_be_visible()
+    self.assertNoPageErrors(pg)
+
   def test_save_says_which_builds_go_stale(self):
     pg = self.edit("#/config/codes/savedcode")
     self.amd_option(pg, "A = 3")

@@ -74,11 +74,15 @@ textarea.mdta { font-family: inherit; font-size: 14px; line-height: 1.45; resize
 .xcpop th { text-align: left; font-weight: normal; color: var(--muted); padding: 1px 10px 1px 0; vertical-align: top; }
 .xcpop td { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
 .xtable { font-size: 12px; word-break: break-all; }
-#cmdpanel { position: fixed; top: var(--hdr, 56px); right: 0; bottom: 0; width: min(46vw, 720px); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -6px 0 18px rgba(0,0,0,.08); padding: 12px 14px; display: flex; flex-direction: column; z-index: 4; }
+/* Commands beside the form: --cmdw its width as dragged (config/commands.js); over the form on a narrow page, all of a phone's */
+#cmdpanel { position: fixed; top: var(--hdr, 56px); right: 0; bottom: 0; width: min(var(--cmdw, min(46vw, 720px)), 70vw); background: var(--panel); border-left: 1px solid var(--line); box-shadow: -6px 0 18px rgba(0,0,0,.08); padding: 12px 14px; display: flex; flex-direction: column; z-index: 4; }
 #cmdpanel #cmd-body { overflow: auto; flex: 1; }
 #cmdpanel select { max-width: 60%; }
-body:has(#cmdpanel) main { max-width: none; margin-right: min(46vw, 720px); }
-@media (max-width: 900px) { #cmdpanel { width: 100vw; } body:has(#cmdpanel) main { margin-right: 0; } }
+main:has(#cmdpanel) { max-width: none; margin-right: min(var(--cmdw, min(46vw, 720px)), 70vw); }
+.cmdgrip { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.cmdgrip:is(:hover, :active) { background: linear-gradient(to right, transparent 3px, var(--accent) 3px 5px, transparent 5px); }
+@media (max-width: 1099px) { main:has(#cmdpanel) { margin-right: 0; } }
+@media (max-width: 900px) { #cmdpanel { width: 100vw; } .cmdgrip { display: none; } }
 button[data-cmd-open].on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
 details.bsys:not(.has):not(.on) { display: none; }
 details.bsys { border-left: 3px solid var(--line); padding-left: 10px; margin: 6px 0; }
