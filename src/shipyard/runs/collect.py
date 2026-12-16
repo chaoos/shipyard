@@ -11,6 +11,7 @@ import shlex
 import shutil
 import tarfile
 import tempfile
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -338,7 +339,18 @@ class Collecting:
   def write_results(self, s: Study, again=False) -> bool:
     """The results folder, of the selection current (results_of): results.csv (a row per finished run that is current and not
     left out), summary.csv and files/TARGET/POINT/ID/… (the files kept whole, by their run's id; their column has the path
-    in the folder). again: the values are taken anew from the runs' copied-back files (after the values taken changed)."""
+    in the folder). again: the values are taken anew from the runs' copied-back files (after the values taken changed).
+    One at a time of a study: the last one written has what is there last."""
+    with self.lock:
+      turn = self.__dict__.setdefault("_results_turn", {}).setdefault(s.name, threading.RLock())
+    got = turn.acquire(blocking=not self.lock._is_owned())  # (not waited for with the lock held: the other one needs it)
+    try:
+      return self._write_results(s, again)
+    finally:
+      if got:
+        turn.release()
+
+  def _write_results(self, s: Study, again) -> bool:
     keep = self.files_kept(s, [r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,)) if not self.local_run_dir(s, r).is_dir()])
 
     def put(src: Path, path: str):
@@ -348,10 +360,11 @@ class Collecting:
     files = s.results_dir / "files"
     if files.is_dir():  # (what is no longer kept: away)
       for p in sorted(files.rglob("*"), key=lambda p: -len(p.parts)):
-        if p.is_file() and p not in keep:
-          p.unlink()
-        elif p.is_dir() and not any(p.iterdir()):
-          p.rmdir()
+        with contextlib.suppress(FileNotFoundError):  # (another shipyard, the server or the CLI, writes them too)
+          if p.is_file() and p not in keep:
+            p.unlink()
+          elif p.is_dir() and not any(p.iterdir()):
+            p.rmdir()
     summary = s.results_dir / "summary.csv"
     if s.combine:
       write_if_changed(summary, summary_csv(s, out, s.combine))

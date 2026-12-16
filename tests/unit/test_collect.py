@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -378,6 +379,40 @@ class CopyBackTest(unittest.TestCase):
       with mock.patch.object(m, "sh_stream", side_effect=RuntimeError("local: gone")):
         y.run_finished(m, rid)
       self.assertEqual(probs(), ["collect: local: gone"])
+
+  def test_results_one_at_a_time(self):
+    """Two threads writing a study's results (a run copied back, the results anew): the later one has what is there then
+    and is written last; with the lock of the yard held (a machine renamed) it is not waited for."""
+    with contextlib.closing(Sandbox()) as sb, sb.patched_env():
+      y = sb.yard()
+      self.addCleanup(y.db.close)
+      s, order, begun, go = y.study("demo"), [], threading.Event(), threading.Event()
+      def write(s, again):
+        n = sum(x.endswith("begins") for x in order)
+        order.append(f"{n} begins")
+        if not n:
+          begun.set()
+          go.wait(10)
+        order.append(f"{n} ends")
+      with mock.patch.object(y, "_write_results", write):
+        one, two = (threading.Thread(target=y.write_results, args=(s,), daemon=True) for _ in range(2))
+        one.start()
+        begun.wait(10)
+        two.start()
+        two.join(0.3)
+        self.assertEqual(order, ["0 begins"])
+        go.set()
+        one.join(10), two.join(10)
+        self.assertEqual(order, ["0 begins", "0 ends", "1 begins", "1 ends"])
+        order.clear(), begun.clear(), go.clear()
+        one = threading.Thread(target=y.write_results, args=(s,), daemon=True)
+        one.start()
+        begun.wait(10)
+        with y.lock:
+          y.write_results(s)
+        self.assertEqual(order, ["0 begins", "1 begins", "1 ends"])
+        go.set()
+        one.join(10)
 
   def test_preview_of_a_long_file(self):
     """Post-process shows the start of a run's long output, said so; its values are of the whole."""
