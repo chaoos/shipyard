@@ -16,8 +16,8 @@ import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
 const isUnderWay = r => UNDER_WAY.includes(r.run.state);
 const runRoute = (id, batch = app.runBatch) => formatRoute({view: 'runs', study: app.runSel, run: id, batch});
-// a run's name, a link to it: its place among those of its point that count (r2), or #ID
-const runLink = r => `<a class="rclink" href="${esc(runRoute(r.run.id))}" title="run ${r.run.id}: its output, files and values">${repSay(r)}</a>`;
+// a run's name, a link to it: its place among those of its point that count (r2), or #ID; read out: its id and state too
+const runLink = r => `<a class="rclink" href="${esc(runRoute(r.run.id))}" aria-label="${esc(`${repSay(r)}, run ${r.run.id}: ${runStateLabel(r.run.state)}`)}" title="run ${r.run.id}: its output, files and values">${repSay(r)}</a>`;
 // the older runs of a point on a machine, shown below its row: app.runOlder has olderKey(r) once opened
 const olderKey = (target, slug) => target + ' ' + slug;
 // (a run opened that is not the newest there, by a link: its row shown, once)

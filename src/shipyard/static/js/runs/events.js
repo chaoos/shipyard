@@ -15,7 +15,7 @@ import {findByKey, focusKey, isTextEntry, pressing, unpressed} from '../lib/pain
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
-import {go, syncRoute, view} from '../nav.js';
+import {go, plainClick, syncRoute, view} from '../nav.js';
 import {plotsDirty} from '../plot/data.js';
 import {leavePost, loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {batchShown} from './batches.js';
@@ -394,7 +394,7 @@ export function wireRunView() {
     if (rc && ln && rc.contains(ln)) return;  // (a link in a run's cell, to its build: it goes there, the run not opened)
     const ol = t.closest('[data-older]');
     if (ol) { const k = ol.dataset.older; if (!app.runOlder.delete(k)) app.runOlder.add(k); return renderRun(); }  // (the older runs of a point, shown or hidden)
-    if (rc && t.closest('a.rclink')) { if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return; ev.preventDefault(); }  // (another tab or window: the link's own)
+    if (rc && t.closest('a.rclink')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (another tab or window: the link's own)
     if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }

@@ -560,6 +560,58 @@ class RunsPageTest(Runs, PageTest):
     self.assertTrue(self.focus_in_cell(pg, rid))
     self.assertNotIn("/run/", pg.evaluate("location.hash"))
 
+  def test_keyboard_reaches_runs(self):
+    """Tab from the list's filter: the study's tabs, then the link of each cell's run, read out with its id and state;
+    Enter opens the run by its route, Escape closes it. Back by Shift+Tab: none under the table's head, which stays."""
+    self.viewport = {"width": 1280, "height": 500}
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg.locator("#run-q").focus()
+    seen, links = [], pg.locator("#run-view a.rclink")
+    expect(links).to_have_count(6)
+    for _ in range(80):
+      pg.keyboard.press("Tab")
+      seen.append(pg.evaluate("(e => e.dataset.rtab ? `${e.role} ${e.dataset.rtab}` : e.matches('a.rclink') ? e.hash : '')(document.activeElement)"))
+      if seen[-1] == links.last.evaluate("e => e.hash"):
+        break
+    self.assertEqual([x for x in seen if x], ["tab runs", *links.evaluate_all("as => as.map(a => a.hash)")])
+    table = pg.locator("#run-view .wrap").last
+    self.assertGreater(table.evaluate("e => e.scrollTop"), 0)
+    for _ in range(40):
+      pg.keyboard.press("Shift+Tab")
+      top = pg.evaluate("""() => { const e = document.activeElement, w = e.closest('td') && e.closest('.wrap');
+        return w ? e.getBoundingClientRect().top - w.querySelector('th').getBoundingClientRect().bottom : null; }""")
+      if top is None:
+        break
+      self.assertGreaterEqual(top, 0, pg.evaluate("document.activeElement.outerHTML"))
+    self.assertIsNone(top, "out of the table's rows")
+    rid = self.run_id("n=1", 2)
+    link = pg.locator(f'#run-view td.rc[data-rid="{rid}"] a.rclink')
+    expect(link).to_have_accessible_name(f"r2, run {rid}: completed")
+    link.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#run-detail")).to_be_visible()
+    expect(pg.locator("#run-head")).to_be_focused()
+    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/rp/run/{rid}")
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    expect(link).to_be_focused()
+
+  def test_run_link_new_tab(self):
+    """A run's link has its route: in another tab with Ctrl, the run shown there; here nothing opens, nor with Alt (the
+    browser's own too)."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    link = pg.locator("#run-view a.rclink").first
+    rid = link.evaluate("a => a.closest('[data-rid]').dataset.rid")
+    expect(link).to_have_attribute("href", f"#/runs/rp/run/{rid}")
+    with pg.context.expect_page() as other:
+      link.click(modifiers=["Control"])
+    expect(other.value.locator("#run-detail")).to_contain_text(f"run {rid}")
+    other.value.close()
+    self.assertFalse(link.evaluate("""a => { let taken; addEventListener('click', ev => { taken = ev.defaultPrevented; ev.preventDefault(); }, {once: true});
+      a.dispatchEvent(new MouseEvent('click', {altKey: true, bubbles: true, cancelable: true})); return taken; }"""))
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/rp")
+
   def test_detail_when_and_values(self):
     """A run's detail: when it ended (its times in the title), the values it gave; the cell's values in a title too."""
     pg = self.open("#/runs/rp", wait="#run-view td.rc")
