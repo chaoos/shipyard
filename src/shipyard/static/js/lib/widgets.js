@@ -366,8 +366,9 @@ export function wireEditors() {
   new MutationObserver(() => { if (!sortQueued) { sortQueued = true; queueMicrotask(() => { sortQueued = false; sortTables(); }); } })
     .observe(document.body, {childList: true, subtree: true});
   document.addEventListener('keydown', ev => {  // (a header by keyboard: Enter or space sorts by it)
-    if (!['Enter', ' '].includes(ev.key) || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat || !ev.target.matches('th.sortable')) return;
-    ev.preventDefault(); ev.target.click();
+    if (!['Enter', ' '].includes(ev.key) || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || !ev.target.matches('th.sortable')) return;
+    ev.preventDefault();  // (held down too: space scrolls the page)
+    if (!ev.repeat) ev.target.click();
   });
   document.addEventListener('click', ev => {
     const th = ev.target.closest && ev.target.closest('th.sortable');

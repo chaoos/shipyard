@@ -823,3 +823,64 @@ class LabelsTest(PageTest):
     pg.keyboard.press("Escape")
     expect(other).to_have_attribute("aria-expanded", "false")
     self.assertIsNone(other.get_attribute("aria-activedescendant"))
+
+
+class SortTest(PageTest):
+  """A table's headers by keyboard: Enter and space sort by one, the order said (aria-sort)."""
+  study = False
+  viewport = {"width": 1200, "height": 400}  # (low: the page scrolls)
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.old, cls.new = (cls.build(cls)[0]["id"] for _ in range(2))
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def recent(self):
+    pg = self.open("", wait="#recent tr[data-id]")
+    expect(pg.locator("#recent tr[data-id]")).to_have_count(2)
+    return pg, pg.locator("#recent th", has_text="#")
+
+  def sorted(self, pg, way, first):
+    """The header '#': this way, the only one; the build that comes first."""
+    expect(pg.locator("#recent tr[data-id]").first).to_have_attribute("data-id", str(first))
+    self.assertEqual(pg.evaluate("[...document.querySelectorAll('#recent th')].map(t => [t.getAttribute('aria-sort'), t.className, t.tabIndex])")[:2],
+                     [[way, "sortable" + {"ascending": " sort-asc", "descending": " sort-desc", None: ""}[way], 0], [None, "sortable", 0]])
+
+  def test_by_keyboard(self):
+    """Enter: up, again: down, space: as it came; the page stays where it is, also with the key held down."""
+    pg, th = self.recent()
+    self.sorted(pg, None, self.new)
+    th.focus()
+    y = pg.evaluate("document.body.style.paddingBottom = '900px', scrollY")
+    for key, way, first in (("Enter", "ascending", self.old), ("Enter", "descending", self.new), (" ", None, self.new)):
+      pg.keyboard.press(key)
+      self.sorted(pg, way, first)
+      expect(th).to_be_focused()
+    for _ in range(3):  # (held down: once)
+      pg.keyboard.down(" ")
+    pg.keyboard.up(" ")
+    self.sorted(pg, "ascending", self.old)
+    td = pg.locator("#recent tr[data-id] td").first  # (what else is clicked: the same)
+    td.evaluate("e => { e.tabIndex = 0; e.onclick = ev => { ev.stopPropagation(); e.dataset.n = (+e.dataset.n || 0) + 1; }; e.focus(); }")
+    y2 = pg.evaluate("scrollY")
+    for _ in range(3):
+      pg.keyboard.down(" ")
+    pg.keyboard.up(" ")
+    expect(td).to_have_attribute("data-n", "1")
+    pg.wait_for_timeout(300)  # (a scroll, by now)
+    self.assertEqual(pg.evaluate("scrollY"), y2)
+    self.assertEqual(y2, y)
+
+  def test_kept(self):
+    """The order kept in this browser: said after a reload too."""
+    pg, th = self.recent()
+    th.focus()
+    pg.keyboard.press("Enter")
+    self.sorted(pg, "ascending", self.old)
+    pg.reload()
+    expect(pg.locator("#recent tr[data-id]")).to_have_count(2)
+    self.sorted(pg, "ascending", self.old)

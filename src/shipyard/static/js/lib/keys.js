@@ -104,9 +104,10 @@ export function wireActKeys() {  // (after wireCombo: an open list keeps its key
   document.addEventListener('focusin', ev => { if (back && focusKey(ev.target, document.body).sel !== back.sel) done(); });
   document.addEventListener('keydown', ev => {
     const t = ev.target;
-    if (ev.defaultPrevented || !['Enter', ' '].includes(ev.key) || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey || ev.repeat) return;
+    if (ev.defaultPrevented || !['Enter', ' '].includes(ev.key) || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
     if (!t.matches('[role="button"]:not(button, input), tr[tabindex], td[tabindex]') || t.closest('[contenteditable]')) return;
-    ev.preventDefault();
+    ev.preventDefault();  // (held down too: space scrolls the page)
+    if (ev.repeat) return;
     back = focusKey(t, document.body);
     again.observe(document.body, {childList: true, subtree: true});
     t.click();
