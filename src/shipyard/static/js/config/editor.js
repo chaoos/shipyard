@@ -9,7 +9,7 @@ import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, CHANGED, MEANWHILE, api, conflictHtml, esc, ico, pulse, sortedJson} from '../lib/util.js';
-import {canLeave, dirtyHere, go, syncRoute, view} from '../nav.js';
+import {canLeave, dirtyHere, go, plainClick, syncRoute, view} from '../nav.js';
 import {BS, bsDetect, bsMode, bsOfferNow} from './buildsys.js';
 import {checkCfgFields, dropSrvMarks, markCfgErrors, setMark} from './check.js';
 import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
@@ -42,7 +42,6 @@ export function renderCfgEditor() {
     eheadWatch(ed); app.cfgOrig = ''; app.cfgPrefill = null; app.cfgShown = null; return;  // (drawn again: a machine added meanwhile, the form)
   }
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
-  if (app.cfgStepOf !== kind + '/' + name) { app.cfgStep = ''; app.cfgStepOf = kind + '/' + name; }
   const f = carry ? carry.form : e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file <code>${esc(e.file)}</code></div>`
@@ -392,6 +391,7 @@ export function wireConfigEditor() {
       return;
     }
     if (li && !leaveCfg()) { ev.preventDefault(); return; }
+    if (lr && s && s.name && lr.kind === s.kind && plainClick(ev)) { ev.preventDefault(); go({...lr, step: app.cfgStep}); return; }  // (another machine, another code: on the same step)
     const rh = t.closest('[data-renamed-hide]');
     if (rh) { renamedHide(rh.dataset.renamedHide); return; }
     const first = t.closest('#cfg-editor [data-cfg-first]');

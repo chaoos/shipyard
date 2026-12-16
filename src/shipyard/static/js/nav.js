@@ -233,7 +233,7 @@ function applyRoute(r, {load = true} = {}) {
     view = 'config';
     app.cfgSel = r.kind && (r.name || r.isNew) ? {kind: r.kind, name: r.name} : null;
     app.cfgTab = r.tab; app.cfgCarry = null;  // (what was carried over: discarded, as leaving)
-    if (app.cfgSel) { app.cfgStep = r.step || ''; app.cfgStepOf = r.kind + '/' + r.name; }  // ('': its first)
+    if (app.cfgSel) app.cfgStep = r.step || '';  // ('': its first)
   }
   showView();
   if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
@@ -289,8 +289,9 @@ function onNavigate() {
 }
 // A link to a route (href="#…") clicked as it is (no new tab or window asked for): through go(), so its entry is
 // numbered and leaving is asked before
+export const plainClick = ev => ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey;
 function onLink(ev) {
-  if (ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
+  if (ev.defaultPrevented || !plainClick(ev)) return;
   const a = ev.target.closest && ev.target.closest('a[href^="#"]');
   if (!a || a.target) return;
   ev.preventDefault();

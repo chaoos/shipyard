@@ -1250,6 +1250,51 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     pg.locator('#cfg-list a.item[href="#/config/codes/tomlcode"]').click()
     expect(pg.locator(f'{EDITOR} .tabs [data-ctab="form"]')).to_have_class(ON)
 
+  def test_step_kept_across_machines(self):
+    """Another machine (another code) clicked in the list: on the same step, the URL too, Back and Forward each as it
+    was; a code after a machine, a new one, a link without a step: the first step."""
+    item = lambda x: pg.locator(f'#cfg-list a.item[href="#/config/{x}"]')  # noqa: E731
+    panel = lambda s: pg.locator(f'{EDITOR} [data-cpanel="{s}"]')  # noqa: E731
+    pg = self.edit("#/config/machines/spare")
+    self.step(pg, "envs")
+    item("machines/outside").click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Machine outside")
+    expect(panel("envs")).to_be_visible()
+    expect(pg.locator(f'{EDITOR} .csteps [data-cstep="envs"]')).to_have_class(ON)
+    expect(pg).to_have_url(re.compile(r"#/config/machines/outside/envs$"))
+    self.step(pg, "run")  # (a step both kinds have: kept among machines only)
+    pg.go_back()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Machine spare")
+    expect(panel("envs")).to_be_visible()
+    pg.go_forward()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Machine outside")
+    expect(panel("run")).to_be_visible()
+    item("codes/formcode").click()
+    expect(panel("code")).to_be_visible()
+    self.step(pg, "build")
+    item("codes/tomlcode").click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Code tomlcode")
+    expect(panel("build")).to_be_visible()
+    # changes not saved: asked once, then on the step
+    self.field(pg, "build", "build_type").fill("Debug")
+    asked = []
+    pg.once("dialog", lambda d: (asked.append(d.message), d.accept()))
+    item("codes/formcode").click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Code formcode")
+    expect(panel("build")).to_be_visible()
+    self.assertEqual(len(asked), 1, asked)
+    item("machines/spare").click()
+    expect(panel("machine")).to_be_visible()
+    self.step(pg, "envs")
+    pg.locator('#cfg-list [data-cfg-new="machines"]').click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("New machine")
+    expect(panel("machine")).to_be_visible()
+    self.step(pg, "envs")
+    item("machines/spare").click()  # (from a new one: its first)
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("Machine spare")
+    expect(panel("machine")).to_be_visible()
+    self.assertNoPageErrors(pg)
+
   def test_history_shows_versions_and_restores_one(self):
     f = self.cfg("machines/spare.toml")
     v1 = f.read_text()
