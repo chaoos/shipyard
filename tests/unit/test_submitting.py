@@ -534,6 +534,18 @@ class CutOffTest(SubmitCase):
     self.assertEqual(self.row(a), was)
     self.assertFalse((self.sb.root / "studies" / self.name / "jobs/a999").exists())
 
+  def test_source_of_a_run_of_before(self):
+    """Its array forgotten (its number was another's since: the migration), its job and directory known: its environment
+    can be sourced as ever; not one that was never submitted."""
+    a = self.one()
+    self.assertIsNone(self.y.run_source(self.row(a)))
+    self.go()
+    self.ran_once(a)
+    was = self.y.run_source(self.row(a))
+    self.assertIn("/shipyard.env.sh", was["lines"][0])
+    self.y.x("UPDATE runs SET array=NULL")
+    self.assertEqual(self.y.run_source(self.row(a)), was)
+
   def test_killed_before_there_was_an_array(self):
     a = self.one()
     self.y.x("UPDATE runs SET state='submitting', submitted=1 WHERE id=?", (a,))

@@ -207,9 +207,9 @@ class Managing:
   def run_source(self, r) -> dict | None:
     """What to source on the machine for a run's environment (as its job had it before the launch): {lines (its
     shipyard.env.sh), uenv (the command starting the uenv it ran in), shared_dir}. None: not submitted (or before
-    shipyard.env.sh was written; its directory another run's now)."""
+    shipyard.env.sh was written; its directory another run's now). One of before may have a job, its array not known any more."""
     rj = json.loads(r["run_env"] or "{}")
-    if not r["run_dir"] or r["dir_gone"] or r["array"] is None or not rj.get("env_file"):
+    if not r["run_dir"] or r["dir_gone"] or r["array"] is None and not r["job"] or not rj.get("env_file"):
       return None
     return {"uenv": uenv_start(rj.get("sbatch")), "shared_dir": rj.get("shared_dir"),
             "lines": [f"source {shlex.quote(r['run_dir'] + '/' + ENV_FILE)}"]}
