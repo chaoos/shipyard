@@ -33,7 +33,7 @@ function askDelete(d, rows, what, on = []) {
     const batchesOf = f => [...groups].filter(([k, rs]) => k !== '' && rs.some(r => !keptNow(r.run)) && f(batchOf(d, {batch: k}), rs)).flatMap(([, rs]) => rs);
     const KINDS = [['oldb', 'outdated Tries and Runs', () => batchesOf((b, rs) => rs.some(isOld) && rs.every(r => isOld(r) || RUN_FAILED.includes(r.run.state))), 'those none of whose runs is as it would run now'],
       ['days', null, () => batchesOf(b => b && b.created != null && b.created < Date.now() / 1000 - days * 86400), 'those submitted before'],
-      ['data', isCurrent() ? '' : `the data chosen in Results (${dataNow()})`, () => rows.filter(r => chosen.includes(r.run.id)), 'the runs Results, Post-process and Plot show now'],
+      ['data', isCurrent() ? '' : `the data chosen in Results (${dataNow()})`, () => rows.filter(r => chosen.includes(r.run.id)), 'the runs Results, Post-process and Plot show now, and the warm-up ones of them (a run of several points: if all of them are)'],
       ['outdated', 'outdated', () => rows.filter(r => !r.gone && outdatedOf(r).length), 'completed, but not as they would run now'], ['gone', 'no longer in the study', () => rows.filter(r => r.gone), 'of a point, a machine or a run group it no longer has'],
       ['failed', 'failed', () => rows.filter(r => RUN_FAILED.includes(r.run.state)), 'failed, timed out, cancelled, lost …'], ['aside', 'not to count', () => rows.filter(setAside), 'unticked, or of a Try or Run that does not count'],
       ['warm', 'warm-up', () => rows.filter(r => r.warm), ''], ['all', 'all', () => rows, '']];

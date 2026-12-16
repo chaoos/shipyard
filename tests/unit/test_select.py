@@ -171,6 +171,8 @@ class SelectTest(Case):
     self.assertEqual([r["n"] for r in self.table()], ["2"])
     self.assertEqual([r["n"] for r in self.table("all")], ["1", "2"])
     self.assertEqual([r["n"] for r in self.table("latest where n=1")], ["1"])
+    for data, want in (("all", [a]), ("all where n=1|2", [a]), ("all where n=1", []), ("current", [])):  # (Delete…: the data chosen: not a run that has other points too)
+      self.assertEqual(self.y.runs_kept(self.name, data=data)["chosen"], want, data)
 
   def test_values_of_now_nothing_written(self):
     """An outdated run has the values the study takes now; the runs' rows, the folder stay."""

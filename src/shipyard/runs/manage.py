@@ -69,7 +69,8 @@ class Managing:
     directory on the machine, its files copied back, its row in the results and its state; the shared directory
     stays), one command per machine, the results written anew once; deleted: how many. A machine not reached keeps
     their directories (said); there false: they all do, and no machine is asked. A Try or Run none of whose runs is left
-    goes with the last of them. data: which of the runs this selection (runs/select.py) takes: chosen [ids].
+    goes with the last of them. data: which of the runs this selection (runs/select.py) takes: chosen [ids]
+    (of a run of several points: only where it takes all of them: they go together).
     ids: only these runs listed."""
     s = self.study(name)
     q = shlex.quote
@@ -132,7 +133,8 @@ class Managing:
             "outdated": states[r["id"]]["why"], "accepted": states[r["id"]]["accepted"], "fetchable": fetchable(states[r["id"]]["missing"]), "npoints": len(json.loads(r["points"])) if r["points"] else None,
             "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": None if r["dir_gone"] else sizes.get((r["target"], r["run_dir"]))} for r in rows]
     try:
-      chosen = {"chosen": sorted(self.chosen_runs(s, self.selection(s, data)["sel"]))} if data else {}
+      whole = {r["id"]: len(json.loads(r["points"])) for r in rows_of() if r["points"]} if data else {}
+      chosen = {"chosen": sorted(i for i, ps in self.chosen_runs(s, self.selection(s, data)["sel"]).items() if len(ps) >= whole.get(i, 1))} if data else {}
     except (ValueError, NotFound):  # (it does not read, or is saved no more: none of them)
       chosen = {"chosen": []}
     return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()], **chosen}
