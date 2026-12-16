@@ -255,8 +255,8 @@ true""", timeout=60).decode("utf-8", "replace")
         n, _, p = text.partition(" ")
         if progress and n.isdigit():
           progress(int(n), re.sub(r"^removed (directory )?'(.*)'$", r"\2", p))
-      done = m.sh_lines(f"cd {shlex.quote(root)} || exit 1\nLC_ALL=C rm -rfv -- {' '.join(shlex.quote(p) for p in paths)} | "
-                        "awk '{n++} n % 200 == 0 {print n, $0; fflush()} END {print n + 0, \"\"}'\n", line, cancelled)
+      done = m.sh_lines(f"{{\ncd {shlex.quote(root)} || exit 1\nLC_ALL=C rm -rfv -- {' '.join(shlex.quote(p) for p in paths)} | "  # (in braces: all of it, or nothing: a line cut off with the connection ends in half a path)
+                        "awk '{n++} n % 200 == 0 {print n, $0; fflush()} END {print n + 0, \"\"}'\n}\n", line, cancelled)
       if not done:
         log.info(f"cleaning up on {name}: cancelled")
         return None
@@ -289,7 +289,7 @@ true""", timeout=60).decode("utf-8", "replace")
                   f"git --git-dir=repos/{c}.git worktree prune; }}",
                   f"rmdir {p}src/{c} {p}build/{c} {p}install/{c} 2>/dev/null"]
     lines.append("rmdir envs/*/src envs/*/build envs/*/install envs/* envs 2>/dev/null")  # (an environment left empty)
-    m.sh("\n".join(lines) + "\ntrue\n", timeout=600)
+    m.sh("{\n" + "\n".join(lines) + "\ntrue\n}\n", timeout=600)
     for i in items:  # (a study build that is gone: built again when a study needs it)
       if i.get("kind") == "params" and i["variant"]:
         self.x("UPDATE builds SET state='pruned' WHERE machine=? AND variant=? AND state='done'",

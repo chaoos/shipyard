@@ -22,6 +22,7 @@ from shipyard.common import FieldError
 from shipyard.editing import ssh_hosts
 from shipyard.forms import to_form
 from shipyard.hub import Conflict, NotFound
+from shipyard.machines import Machine
 from shipyard.params import instance_dir
 
 INSTANCE = "default[+0123456789ab]"  # (a study build of variant default)
@@ -1125,6 +1126,19 @@ class OrphansTest(YardCase):
                  "envs/default/install/demo/default"):
       self.assertTrue((self.sb.root / kept).is_dir(), kept)
     self.assertEqual([(i["code"], i["dir"], i["env"]) for i in self.y.orphans("local")], [("demo", "default", None)])
+
+  def test_prune_cut_off_on_its_way(self):
+    """Its scripts are all there or do nothing: bash runs a last line that is cut off, a variant's path then its code's."""
+    self.mk("envs/default/build/demo/oldvar")
+    with mock.patch.object(Machine, "sh", autospec=True, side_effect=Machine.sh) as sh, \
+         mock.patch.object(Machine, "sh_lines", autospec=True, side_effect=Machine.sh_lines) as lines:
+      self.y.prune("local")
+      sent = [c.args[1] for c in [*sh.call_args_list, *lines.call_args_list] if "rm -rf" in c.args[1]]
+    self.assertFalse((self.sb.root / "envs/default/build/demo/oldvar").exists())
+    self.assertEqual(len(sent), 2)
+    for x in sent:
+      for n in range(1, len(x.rstrip()), 5):
+        self.assertTrue(subprocess.run(["bash", "-n"], input=x[:n].encode(), capture_output=True).returncode, x[:n])
 
   def test_prune_counts_progress_and_can_be_cancelled(self):
     self.mk("envs/default/build/demo/oldvar", 450)

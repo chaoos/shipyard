@@ -467,10 +467,13 @@ class CutOffTest(SubmitCase):
     self.assertTrue(self.y.study(self.name).path.is_file())
     with mock.patch.object(self.y.config(), "machines", {}):  # (a machine no longer configured cannot be asked: not waited for)
       self.y.settled([self.row(a)])
-    self.down = False
+    self.down, sent, sh = False, [], Machine.sh
     self.y.look_at[self.row(a)["array"]] = 1
-    self.go()
+    with mock.patch.object(Machine, "sh", lambda m, script, *a, **kw: sent.append(script) or sh(m, script, *a, **kw)):
+      self.go()
     self.assertEqual(self.state(a), ["cancelled"])
+    [cancel] = [x for x in sent if "scancel" in x]
+    self.assertTrue(subprocess.run(["bash", "-n"], input=cancel.rstrip()[:-3].encode(), capture_output=True).returncode, cancel)  # (cut off on its way: nothing)
     self.assertIn("CANCELLED", (self.slurm / f"done_{self.n + 1}_0").read_text())
     self.y.reset_run(a)
 

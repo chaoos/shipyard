@@ -269,7 +269,7 @@ echo "shell$!" > "$d/job" """)
       log.warning(f"study {study}: array {aid}: {len(gone)} runs cancelled while submitted: their tasks cancelled")
       at = {r["task"]: r["run_dir"] for r in rows}
       try:
-        m.sh(f"scancel {' '.join(q(f'{job}_{i}') for i in gone)}" if launcher == "slurm" else
+        m.sh(f"{{ scancel {' '.join(q(f'{job}_{i}') for i in gone)}; }}\n" if launcher == "slurm" else  # (in braces: cut off on its way, half a job's number is another's)
              "\n".join(f"touch {q(at[i])}/shipyard.cancel" for i in gone if at.get(i)) + "\ntrue", timeout=60)
       except Exception as e:
         log.warning(f"study {study}: array {aid}: cancelling them: {e}")
