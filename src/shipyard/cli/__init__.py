@@ -184,7 +184,7 @@ def main() -> int:
                       else logging.WARNING, format="%(asctime)s | %(levelname)-5s | %(message)s")
   try:
     y = Yard(args.state_dir.expanduser().resolve(), args.config.expanduser().resolve())
-  except (RuntimeError, sqlite3.Error) as e:  # (its database: another shipyard has it open, …)
+  except (RuntimeError, sqlite3.Error, OSError) as e:  # (its database: another shipyard has it open, no room, …)
     print(f"shipyard: {e}", file=sys.stderr)
     return 1
   n = y.x("UPDATE builds SET state='failed', finished=?, error='interrupted while starting' WHERE state='starting' "

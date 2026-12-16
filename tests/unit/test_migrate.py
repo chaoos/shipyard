@@ -374,6 +374,17 @@ class Migrate(unittest.TestCase):
     b.migrate()
     self.assertEqual([b.all()[i]["warm"] for i in ids], [1, 1, 0, 1, 0, 0, 1, 0])
 
+  def test_kept_json_that_does_not_read(self):
+    """No reason not to start: its runs are none of the warm-up's."""
+    b = self.before()
+    b.study("s")
+    for k, text in ((1, b"\xff\xfe"), (2, b"[")):
+      b.kept("s", k)
+      (b.tmp / f"studies/s/trial/kept/{k}/kept.json").write_bytes(text)
+    ids = [b.run(f"s#kept:{k}", 1, k * 100, warm=None) for k in (1, 2)]
+    self.assertEqual(b.migrate()["errors"], [])
+    self.assertEqual([b.all()[i]["warm"] for i in ids], [0, 0])
+
   def test_warm_beyond_the_warm_up(self):
     """A batch had its own warm-up runs: with one before it that counts it is an extra one (2). Not after a change
     (the runs before are outdated), nor where that one failed or is left out."""

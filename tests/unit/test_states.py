@@ -378,6 +378,16 @@ class OpeningTest(unittest.TestCase):
     y = self.yard()
     self.assertEqual((y.pool_left, (d / "1/stdout").read_text(), y.fetch_runs("demo", [1], wait=True)["runs"]), (set(), "demo\n", []))
 
+  def test_no_room_for_the_copy(self):
+    """Said, no traceback; nothing changed."""
+    self.before("demo").close()
+    (self.sb.state / "shipyard.sqlite.before-one-pool.part").mkdir()  # (it cannot be written)
+    r = self.sb.cli("status", check=False)
+    self.assertEqual((r.returncode, r.stdout), (1, ""))
+    self.assertRegex(r.stderr, r"^shipyard: .*before-one-pool\.part")
+    self.assertNotIn("Traceback", r.stderr)
+    self.assertTrue((self.sb.studies / "demo/runs/local@default/n=1/r1/stdout").is_file())
+
   def test_where_its_files_are_now(self):
     """A path of before (a note has it): of a run, a file in it, all below one; a trial kept since was at the trial's place."""
     self.before("demo", "demo#trial", "demo#kept:4", "other").close()

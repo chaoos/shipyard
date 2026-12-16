@@ -345,8 +345,11 @@ def settle(db, name: str, file) -> bool:
   for r in db.execute("SELECT DISTINCT old_study FROM moves").fetchall():
     n, place = split_key(r["old_study"])
     if n == name and kept_of(place) is not None:
-      f = Path(file).parent / "trial" / "kept" / str(kept_of(place)) / "kept.json"
-      warm_of_place(db, r["old_study"], warmup_of(parsed(f.read_text(), {}) if f.is_file() else {}))
+      try:
+        kept = (Path(file).parent / "trial" / "kept" / str(kept_of(place)) / "kept.json").read_text()
+      except (OSError, ValueError):  # (not there, or it does not read)
+        kept = None
+      warm_of_place(db, r["old_study"], warmup_of(parsed(kept, {})))
   leave = d.get("leave_out")
   leave = {str(x) for x in leave} if isinstance(leave, list) else set()
   real = []
