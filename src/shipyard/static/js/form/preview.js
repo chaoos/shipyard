@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {keepOpen, xcol} from '../config/explain.js';
 import {textView} from '../lib/log.js';
 import {cT, msgT, tT} from '../lib/names.js';
+import {unpressed} from '../lib/paint.js';
 import {$, api, esc, fmtH, ico, itemsHtml, valText} from '../lib/util.js';
 import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
@@ -311,7 +312,7 @@ export function updatePreviewParts() {
 }
 export function schedulePreview(ms = 700) {
   clearTimeout(runPrevTimer);
-  runPrevTimer = setTimeout(loadPreview, ms);
+  runPrevTimer = setTimeout(() => unpressed(loadPreview), ms);
 }
 export async function loadPreview() {
   if (!$('#study-form') || !app.runForm) return;

@@ -1,4 +1,5 @@
 // Small helpers of every view: escaping, Markdown, badges, icons, times and sizes, the API (imports only the toast)
+import {pressing, unpressed} from './paint.js';
 import {toast} from './toast.js';
 
 export const $ = s => document.querySelector(s);
@@ -117,7 +118,10 @@ export const conflictHtml = msg => !msg ? '' : `<div class="banner warn conflict
 export class ApiError extends Error {
   constructor(msg, status, data) { super(msg); this.name = 'ApiError'; this.status = status; this.data = data || {}; }
 }
-export async function api(path, body, {signal, keepalive} = {}) {
+export async function api(path, body, opts) {
+  try { return await ask(path, body, opts); } finally { if (pressing()) await new Promise(unpressed); }  // (a button held down: its click first)
+}
+async function ask(path, body, {signal, keepalive} = {}) {
   let r;
   try {
     r = await fetch(path, body === undefined ? {signal} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal, keepalive});

@@ -1,6 +1,7 @@
 // The form read back from the page, and what changed: the tabs marked, the diffs, the matches of files
 import {app} from '../app.js';
 import {buildT, cT, tT} from '../lib/names.js';
+import {pressing} from '../lib/paint.js';
 import {$, esc, same} from '../lib/util.js';
 import {flushRender} from '../runs/events.js';
 import {runToml} from '../runs/study.js';
@@ -12,7 +13,10 @@ import {scriptTemplate, useNames, useText} from './model.js';
 import {placeholdersHtml} from './preview.js';
 import {summaryHtml} from './summary.js';
 export function readStudyForm() {
-  if (app.sfPending) flushRender();  // (app.runForm has a change the page does not show yet: drawn first)
+  if (app.sfPending) {  // (app.runForm has a change the page does not show yet: drawn first; a button held down: after its click)
+    if (pressing()) return app.runForm;
+    flushRender();
+  }
   const root = $('#study-form');
   if (!root || !app.runForm) return app.runForm;
   const f = {...app.runForm, scaling: {...(app.runForm.scaling || {})}, profile: {...(app.runForm.profile || {})}, had: {...(app.runForm.had || {})}};

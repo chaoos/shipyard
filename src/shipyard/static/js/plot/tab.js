@@ -1,5 +1,6 @@
 // The Plot tab: its plots' cards and figures, the data loaded for them, editing them
 import {app} from '../app.js';
+import {unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, badge, closeBtn, esc, itemsHtml} from '../lib/util.js';
 import {dataNow, paintDataBar} from '../runs/data.js';
@@ -261,7 +262,7 @@ export function wirePlot() {
     }
     else if (t.matches('[data-pfn] [data-fk]')) { const f = (p.functions || [])[+t.closest('[data-pfn]').dataset.pfn]; if (f) f[t.dataset.fk] = t.value; }
     app.runPlot.pick = null;
-    rerenderPlotCard(i);
+    unpressed(() => rerenderPlotCard(i));  // (a number left by a click on a button: after it)
   });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target;

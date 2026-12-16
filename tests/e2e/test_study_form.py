@@ -398,6 +398,37 @@ class StudyFormTest(PageTest):
       self.assertGreater(field["width"], 120, w)
       self.assertLessEqual(rm["x"] + rm["width"], table["x"] + table["width"] + 1, w)
 
+  def test_buttons_clicked_from_the_field_typed_in(self):
+    """The first click counts, however long the mouse is held: what the server answers meanwhile, the checks and the
+    form's drawing wait for it; the button stays where it was pressed."""
+    def press(b, ms):
+      at = b.bounding_box()
+      pg.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+      pg.mouse.down()
+      pg.wait_for_timeout(ms)
+      self.assertEqual(b.bounding_box(), at)
+      pg.mouse.up()
+    self.sb.add_study("fromfield2")
+    for tab, kind, field in (("varies", "axes", "name"), ("outputs", "outputs", "name"), ("outputs", "outputs", "path")):
+      for ms in (0, 900):  # (longer than the form waits after a change: 600, 700 ms)
+        with self.subTest(kind=kind, field=field, ms=ms):
+          pg = self.open(f"#/runs/fromfield2/settings/{tab}", wait="#study-form")
+          self.refusals_expected(pg)
+          rows = pg.locator(f'[data-srow="{kind}"]')
+          n = rows.count()
+          for k in (1, 2):  # (+: the row typed in stays, another comes)
+            if k == 2:
+              rows.last.locator(f'[data-r="{field}"]').fill("typed")
+            press(pg.locator(f'#study-form [data-sadd="{kind}"]').first, ms)
+            expect(rows).to_have_count(n + k)
+          expect(rows.nth(n).locator(f'[data-r="{field}"]')).to_have_value("typed")
+          rows.last.locator(f'[data-r="{field}"]').fill("gone")
+          press(rows.last.locator("[data-srm]"), ms)
+          expect(rows).to_have_count(n + 1)
+          expect(rows.last.locator(f'[data-r="{field}"]')).to_have_value("typed")
+          pg.close()
+          self.pages.remove(pg)
+
   def test_revert_restores_the_saved_values(self):
     """A value added, then Revert: the form as saved again, nothing changed, the file untouched."""
     pg = self.settings("revert", "varies")

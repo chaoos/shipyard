@@ -6,7 +6,7 @@ import {matchHtml, matchOf, readStudyForm} from '../form/read.js';
 import {oldBadge} from '../history.js';
 import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
-import {paint} from '../lib/paint.js';
+import {paint, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, fmtBytes, itemsHtml, sortedJson} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
@@ -95,7 +95,7 @@ let runOutM = {key: null, out: null, busy: false, remote: false, timer: null, er
 const outKey = f => JSON.stringify([app.runSel, runOutM.remote, runOutM.run, (f.outputs || []).map(o => [o.name, o.path])]);
 export function scheduleOutMatches(ms = 400) {
   clearTimeout(runOutM.timer);
-  runOutM.timer = setTimeout(loadOutMatches, ms);
+  runOutM.timer = setTimeout(() => unpressed(loadOutMatches), ms);
 }
 export async function loadOutMatches() {
   const f = readStudyForm();
@@ -514,7 +514,7 @@ export async function dontCount(runs, off) {
   if (app.runTab === 'plot') { app.runPost.out = null; loadPlotData(); } else schedulePostPreview(0);
   return loadRun(true);
 }
-function schedulePostPreview(ms = 350) { clearTimeout(app.runPost.timer); app.runPost.pending = true; app.runPost.timer = setTimeout(loadPostPreview, ms); }
+function schedulePostPreview(ms = 350) { clearTimeout(app.runPost.timer); app.runPost.pending = true; app.runPost.timer = setTimeout(() => unpressed(loadPostPreview), ms); }
 export async function loadPostPreview() {
   if (!app.runPost || !app.runPost.form || app.runPost.name !== app.runSel) return;
   clearTimeout(app.runPost.timer);

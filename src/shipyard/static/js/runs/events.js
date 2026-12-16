@@ -10,7 +10,7 @@ import {loadPreview, schedulePreview, showFormTab, sourcePreview, testScript, tr
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
 import {mT, tT} from '../lib/names.js';
-import {findByKey, focusKey, isTextEntry} from '../lib/paint.js';
+import {findByKey, focusKey, isTextEntry, pressing, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
@@ -28,9 +28,9 @@ import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHer
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
-// meanwhile, which has the change (readStudyForm draws it first).
-let pressed = false;  // (a button of the mouse held down on no field: the form is drawn after its click, which would be lost with a Save gone under it)
-function deferRender() { clearTimeout(app.sfPending); app.sfPending = setTimeout(() => { if (!pressed) flushRender(); }, 0); }
+// meanwhile, which has the change (readStudyForm draws it first). A button pressed: after its click (lib/paint.js).
+const drawPending = () => { if (app.sfPending) flushRender(); };
+function deferRender() { clearTimeout(app.sfPending); app.sfPending = setTimeout(() => unpressed(drawPending), 0); }
 // Several job scripts (a code's builds that run alone, a run group): this one's shown
 export function showScriptUnit(key) {
   app.runForm = readStudyForm(); app.sfScriptCode = key;
@@ -44,9 +44,8 @@ export function flushRender(opts = {}) {
 }
 export function wireFormFocus() {
   let downAt = 0;  // (a click in a field: its caret was put in the copy that goes: at the end of the new one instead)
-  document.addEventListener('pointerdown', ev => { pressed = !isTextEntry(ev.target); downAt = pressed ? 0 : Date.now(); }, true);
-  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { pressed = false; setTimeout(() => { if (app.sfPending) flushRender(); }, 0); }, true);
-  document.addEventListener('focusin', () => { if (app.sfPending && !pressed) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
+  document.addEventListener('pointerdown', ev => { downAt = isTextEntry(ev.target) ? Date.now() : 0; }, true);
+  document.addEventListener('focusin', () => { if (app.sfPending && !pressing()) flushRender({caretEnd: Date.now() - downAt < 300}); }, true);
   document.addEventListener('click', ev => {  // (a box clicked out of a field: the form drawn with that field's change, then the click on the box as it is now)
     const v = $('#run-view'), k = app.sfPending && /^(checkbox|radio)$/.test(ev.target.type) ? focusKey(ev.target, v) : null;
     if (!k) return;
@@ -113,7 +112,7 @@ export function wireRunView() {
       if (ta) { if (ev.target.checked) ta.dataset.hlmark = 'study'; else delete ta.dataset.hlmark; cedPaint(ta); }
     }
     if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
-      clearTimeout(app.runBuilds.timer); app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }, 700); }
+      clearTimeout(app.runBuilds.timer); app.runBuilds.timer = setTimeout(() => unpressed(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }), 700); }
     app.runFormDirty = true;  // (the head follows: updateFormTabs)
     paintCounts();
     const up = ev.target.closest('[data-upatches]');

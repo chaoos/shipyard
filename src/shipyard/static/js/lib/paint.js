@@ -7,6 +7,13 @@
 const last = new WeakMap();  // el → {html, first: its first node then (another node now: written by someone else)}
 const pending = new Map();  // el → what draws it once the user is done there: a function (drawn anew) or its HTML
 let down = null;  // (where a pointer button is held down)
+// A button, a link or a box pressed with the mouse, not let go yet: a part drawn anew now, or moved, would take it away
+// from under the mouse, its click lost. What draws by itself then (a change of the field just left, a timer, the answer
+// of a call: api) waits until after the click: unpressed(fn), else fn() at once
+let press = false;
+const onUp = new Set();
+export const pressing = () => press;
+export const unpressed = fn => { if (press) onUp.add(fn); else fn(); };
 
 // (a field that takes text: typing in it, its caret)
 export const isTextEntry = e => !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'SELECT'
@@ -100,6 +107,7 @@ export function paintAround(el, html, keep) {
   return true;
 }
 function flush() {  // (the renders that waited: drawn, where the user is done)
+  if (!press) for (const fn of onUp) { onUp.delete(fn); fn(); }
   for (const el of [...pending.keys()]) {
     const p = pending.get(el);
     if (p === undefined) continue;  // (drawn meanwhile, by another's)
@@ -110,8 +118,11 @@ function flush() {  // (the renders that waited: drawn, where the user is done)
   }
 }
 export function wirePaint() {
-  document.addEventListener('pointerdown', ev => { down = ev.target; }, true);
-  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => { down = null; setTimeout(flush, 0); }, true);  // (after its click)
+  const up = () => { down = null; press = false; setTimeout(flush, 0); };  // (after its click)
+  document.addEventListener('pointerdown', ev => { down = ev.target; press = ev.button === 0 && !isTextEntry(ev.target); }, true);
+  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, up, true);
+  document.addEventListener('pointermove', ev => { if (press && !ev.buttons) up(); }, true);  // (let go unseen: a scroll bar, a menu of the browser)
+  window.addEventListener('blur', () => { if (press) up(); });
   document.addEventListener('focusout', () => setTimeout(flush, 0));  // (once the focus has moved)
   document.addEventListener('selectionchange', () => { if (pending.size && document.getSelection().isCollapsed) flush(); });
 }

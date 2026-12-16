@@ -2,6 +2,7 @@
 // as last sent is not sent again (apply gets the answer it had); a newer one aborts the request in flight, and an older
 // answer is never applied. body() null: nothing to check (no editor); it throws: apply({fail}) with its message, as a
 // request that got no answer. Not sent while the page is hidden: once it is shown again.
+import {unpressed} from './paint.js';
 import {api} from './util.js';
 export function drafter({url, body, apply, ms = 500}) {
   let timer = 0, seq = 0, ctl = null, flying = null, last = null, waiting = false;
@@ -33,7 +34,7 @@ export function drafter({url, body, apply, ms = 500}) {
     clearTimeout(timer); timer = 0; waiting = false; drop(); last = null;
   }
   return {
-    kick() { clearTimeout(timer); timer = setTimeout(send, ms); },
+    kick() { clearTimeout(timer); timer = setTimeout(() => unpressed(send), ms); },
     now: send, cancel,
     get last() { return last; },  // ({key, body, result}: the last answer, and the body it was for)
   };
