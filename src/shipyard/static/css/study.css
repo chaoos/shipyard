@@ -357,3 +357,9 @@ dialog.ask .dbatch a { color: inherit; text-decoration: none; }
   button.busy, button .sm.run, .pulse { animation: none !important; } button.busy { opacity: .6; } .pulse { opacity: .7; }
   .pbar.busy > div { animation: none !important; width: 100% !important; margin-left: 0 !important; opacity: .45; }
 }
+/* what to type in a shell there (runs/guide.js): numbered steps, each command with its Copy */
+ol.guide { margin: 4px 0; padding-left: 24px; }
+ol.guide > li { margin: 4px 0; }
+.guidecmd { align-items: flex-start; margin: 2px 0; }
+.guidecmd pre.log { margin: 0; padding: 4px 8px; flex: 1; white-space: pre-wrap; word-break: break-all; }
+details.guidefold > summary, details.guidesec > summary { cursor: pointer; }

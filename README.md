@@ -1033,7 +1033,13 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   given by a path relative to the run directory is not checked (said so, in the table too); a `{launcher}` with no program to
   be found (`{launcher} $(which x)`) is said with its line, and never verified. What was verified is remembered per
   machine, code and build, until what the job script launches, the environment, the uenv, the `#SBATCH` options, the
-  launcher or the build changes (*outdated*). **Run…**, **Try…** and *Run again* ask first while a machine they run
+  launcher or the build changes (*outdated*). Below a check, *In a shell there* (open if it failed; `study verify` prints it for
+  those that fail, `--commands` for all) says how to do it by hand, numbered, each with its *Copy* and *Copy all*: `ssh`,
+  the uenv, `source` of its `env.sh` (the build's env.sh and the run environment, as the job loads them; a run group: one
+  per build), `command -v` of the launcher, `ldd` of each program (those that failed first), `sbatch --test-only` of its
+  `job.sh`, and on a compute node `salloc` with the job's options, then the program as the job launches it. Verify leaves
+  these two files on the machine, `<root>/studies/NAME/verify/MACHINE@ENV/CODE.VARIANT/`, written over by each check;
+  gone (a scratch emptied): Verify writes them anew. A check of before has none: Verify again. **Run…**, **Try…** and *Run again* ask first while a machine they run
   on is not verified: *Verify first* (the tab, verifying), *Run anyway* or *Cancel*;
   `study submit` and `study try` print a notice (and go on).
 - **Try and Run** submit the same runs; only what goes in differs. A study has one pool of runs, and shipyard
@@ -1296,7 +1302,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   is still missing first), using those builds;
   *Try…*, *Run…*, *Cancel* and *Delete…* act as said above, on all points or the chosen ones (*Cancel*,
   *Build* and *Delete…* on all machines or one: *on*, `--on MACHINE`). *Settings* → *Delete* removes the study:
-  its directory here, with the results and the outputs copied back (the runs' directories on the machines stay;
+  its directory here, with the results and the outputs copied back (the runs' directories on the machines stay, and
+  what Verify left there, `verify/`;
   not while runs are under way). Every change is checked as a whole before it is saved.
 - **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the study builds and
   snapshots no study has used for that many days, and snapshots cut short or replaced

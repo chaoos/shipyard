@@ -349,9 +349,32 @@ class VerifyCodesTest(PageTest):
     expect(dl.locator("h4")).to_contain_text("Mini app:default")
     expect(dl).to_contain_text("line 4: {prefix}/bin/{prog} --n 1")
     expect(dl).to_contain_text(re.compile(r"3 programs [\s\S]*✗ \S+/mini/\S+/bin/c not found\s"))
+    # in a shell there: open (it failed), the program that failed first, the others folded; Copy gives its line
+    sec = dl.locator("details.guidesec")
+    expect(sec).to_have_attribute("open", "")
+    steps = sec.locator("ol.guide > li")
+    expect(steps.first).to_contain_text("the build's env.sh and the run environment")
+    expect(steps.first.locator("pre")).to_have_text(re.compile(r"^source /\S+/studies/two/verify/local\\@default/mini\.default/env\.sh$"))
+    bad = steps.filter(has_text="line 4: {prefix}/bin/{prog}").first
+    expect(bad.locator("pre")).to_have_text(re.compile(r"^ldd /\S+/mini/\S+/bin/c$"))
+    expect(sec.locator("details.guidefold summary")).to_have_text("3 other programs (those that did not fail)")
+    expect(sec.locator("details.guidefold ol.guide > li").first).not_to_be_visible()
+    line = bad.locator("pre").inner_text()
+    bad.locator(".guidecmd button[data-copy]").click()
+    expect(pg.locator("#toasts .tmsg").last).to_have_text(f"Copied: {line}")
+    self.assertIn(f"\n{line}\n", sec.locator("button", has_text="Copy all").get_attribute("data-copy"))
+    dl.locator('button[value="close"]').click()
+    demo.locator("[data-vshow]").click()  # (verified: closed)
+    expect(dl.locator("details.guidesec")).to_be_visible()
+    expect(dl.locator("details.guidesec")).not_to_have_attribute("open", "")
     out = self.sb.cli("study", "verify", "two", "--show", check=False).stdout
     self.assertRegex(out, r"(?s)verified\S*\s+local%default  demo:default.*failed\S*\s+local%default  Mini app:default.*FAILED \{prefix\}/bin/\{prog\} "
                           r"\(line 4\): 3 programs, 1 fail\n\s+\S+/bin/c: not found")
+    self.assertEqual(out.count("in a shell there (the check by hand):"), 1)  # (the failed one's)
+    self.assertRegex(out, r"\n    in a shell there \(the check by hand\):\n      1\. the build's env.sh and the run environment, as the job loads them\n"
+                          r"         source /\S+/verify/local\\@default/mini\.default/env\.sh\n")
+    self.assertIn(f"\n         {line}\n", out)
+    self.assertEqual(self.sb.cli("study", "verify", "two", "--show", "--commands", check=False).stdout.count("in a shell there"), 2)
 
   def test_no_program(self):
     """Said in the table and in the state's dialog, before the check and after; never verified."""

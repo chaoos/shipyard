@@ -12,8 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from ..hub import EOF
-from ..names import as_word
-from ..studies import uenv_run, job_script, split_multi
+from ..names import as_word, sh_path, variant_dir
+from ..studies import uenv_run, uenv_start, job_script, split_multi, run_dir_name, option_key
 from .helpers import cells_of, view_of, on_target
 from .launched import launched, shown, written
 
@@ -25,6 +25,7 @@ NODE_ONLY = re.compile(r"^(libcuda\.so|libnvidia-|libnvcuvid|libcxi\.so|libpmi2?
 ROOT = "\x00shipyard-root"  # (the machine's root while the check is worked out: the same whether it is resolved yet)
 OF_BUILD = re.compile(r"(?:.+\.)?(?:prefix|build|src)")  # ({prefix}, {CODE.build} …)
 REPEAT = re.compile(r"\{[^{}\n]*\brepeat\b")
+NOT_SALLOC = {"--array", "--output", "--error", "--job-name", "--dependency"}  # (sbatch's options of the job array, not of an allocation)
 # On the machine: a word of the job script looked for (kind: program, script: one given to a shell, inner: a command of a
 # bash -c '…', arg: a word that is a path, a program only if it is an executable file), as launched.py's words are, quoted: it
 # is only looked for (type -P, ldd), never run
@@ -60,6 +61,69 @@ def quoted(segs, fix=lambda x: x) -> str:
     elif x[1]:
       out += shlex.quote(fix(x[1][1:] if k and segs[k - 1][0] == "~" else x[1]))
   return out or "''"
+
+
+def sh_word(segs, fix=lambda x: x) -> str:
+  """A word of the job script to type in a shell: a path as Tab types it (sh_path), one with $VAR or ~ quoted as the check has it."""
+  return sh_path(fix(shown(segs))) if all(x[0] == "t" for x in segs) else quoted(segs, fix)
+
+
+def unit_dir(unit: str) -> str:
+  """The directory of a unit's files on the machine (under verify/TARGET/): CODE.VARIANT, of a run group each, by commas."""
+  return ",".join(f"{c}.{variant_dir(i)}" for c, i in split_multi(unit) or [unit.split(":", 1)])
+
+
+def env_name(e: str, several: bool) -> str:
+  """The file of an environment of a unit there: env.sh; of a run group, one each: env-CODE.sh (env-CODE=VARIANT.sh)."""
+  return f"env-{variant_dir(e.strip(chr(0)).partition(':')[2])}.sh" if several else "env.sh"
+
+
+def env_text(e: dict, fix, name: str, several: bool) -> str:
+  """What a unit's env.sh has: the build's env.sh and the run environment, as the job loads them; a variable not set that
+  it must set (requires_run_env) said, nothing that exits (it is sourced in one's own shell)."""
+  of = f" ({e_slot})" if several and (e_slot := name[4:-3]) else ""
+  out = [f"# shipyard study verify: the environment of its runs{of}, as the job loads it (source it)", "# the build's env.sh",
+         fix(e["env_sh"]).rstrip(), "# the run environment", *map(fix, e["run_env"])]
+  out += ["# the variables it must set (requires_run_env)", *(f'[ -n "${{{v}+x}}" ] || echo "[shipyard] {v} is not set (requires_run_env)" >&2'
+                                                             for v in e["requires"])] if e["requires"] else []
+  return "\n".join(out) + "\n"
+
+
+def guide_of(items: list[dict], wrote: set, per: dict) -> list[dict]:
+  """What to type in a shell there to do the check by hand, as it went: [{what, text, why, path (a program's), failed}]: a line of
+  a file not written left out, each program by the path found (a missing one as written, one of the shell's own left out),
+  those that failed first; the launch with the first that failed (else the first)."""
+  out, progs, seen = [], [], set()
+  for g in items:
+    g = dict(g)
+    if g["what"] == "source":  # (another environment: its programs anew)
+      seen = set()
+    if any(f not in wrote for f in g.pop("files", ())):
+      continue
+    if "k" in g:
+      p = per.get(g.pop("k"))
+      pre = g.pop("pre")
+      if p is None or p.get("ok") and not p["path"].startswith("/"):  # (an argument, no program; the shell's own)
+        continue
+      path = p["path"] if p["path"].startswith("/") else None  # (found: as found; else as the check had it)
+      cmd = (f"head -n 1 {sh_path(path)}" if p.get("script") is not None else f"ldd {sh_path(path)}") if path else f"command -v {g['word']}"
+      g = {"what": "program", "text": "\n".join([*pre, cmd]), "why": g["why"], "path": path, "failed": p.get("ok") is False, "pre": pre}
+      if g["text"] in seen:
+        continue
+      seen.add(g["text"])
+      progs.append(g)
+    out.append(g)
+  for i in range(len(out)):  # (in each environment those that failed first)
+    if out[i]["what"] == "program" and (i == 0 or out[i - 1]["what"] != "program"):
+      j = next((j for j in range(i, len(out)) if out[j]["what"] != "program"), len(out))
+      out[i:j] = sorted(out[i:j], key=lambda g: not g["failed"])
+  first = next((g for g in progs if g["failed"] and g["path"]), None) or next((g for g in progs if g["path"]), None)
+  for g in out:
+    if g["what"] == "launch" and first:
+      g["text"] = "\n".join([*first["pre"], f"{g.pop('launch')} {sh_path(first['path'])}"])
+  for g in progs:
+    del g["pre"]
+  return [g for g in out if "text" in g]
 
 
 def ldd_result(text: str, rc: int) -> dict:
@@ -304,6 +368,12 @@ class Verifying:
     by = by or {tuple(rr["envs"])[:1]: {}}
     launcher = u["launcher"]
     lines, shown_, several = [CHECK_SH], [], len(rr["envs"]) > 1
+    vdir = f"{root}/studies/{u['view'].name}/verify/{run_dir_name(u['target'])}/{unit_dir(u['unit'])}"  # (the check's files, to do it by hand)
+    files = {e: env_name(e, several) for e in rr["envs"]}
+    start = uenv_start(rr["sbatch"])
+    guide = ([] if m.local else [{"what": "ssh", "text": f"ssh {shlex.quote(m.host)}", "why": f"a login node of {cfg.title('machines', m.name)}"}])
+    guide += [{"what": "uenv", "text": start, "why": "the run's uenv: a shell in it"}] if start else []
+    sources = []
     for envs, parts in by.items():  # (each environment in a subshell of its own, as the job has them)
       es = [rr["envs"][e] for e in envs]
       req = list(dict.fromkeys(v for e in es for v in e["requires"]))
@@ -317,10 +387,18 @@ class Verifying:
       shown_ += ["# the variables it must set (requires_run_env)", *[f'[ -n "${{{v}+x}}" ]' for v in req]] if req else []
       shown_ += ["# the launcher", f"command -v {fix(shown(launcher['word'].segs))}"] if launcher else []
       shown_ += ["# each program launched: found, and its libraries (a script: its interpreter)"] if parts else []
+      src = {"what": "source", "text": "\n".join(f"source {sh_path(vdir + '/' + files[e])}" for e in envs), "files": [files[e] for e in envs],
+             "why": "the build's env.sh and the run environment, as the job loads them" + (f"{of}, each in a shell of its own" if several and len(by) > 1 else "")}
+      sources.append(src)
+      guide.append(src)
+      if launcher and len(sources) == 1:
+        guide.append({"what": "launcher", "text": f"command -v {sh_word(launcher['word'].segs, fix)}", "why": "the launcher"})
       for (more, sets), ps in parts.items():
         own = [*map(fix, more), *(f"export {n}={quoted(v, fix)}" for n, v in sets)]
         lines += (["(", *own] if own else []) + [f"shipyard_prog {k} {p['kind']} {quoted(p['segs'], fix)}" for k, p in ps] + ([")"] if own else [])
         shown_ += own + [x for _, p in ps for q in [quoted(p["segs"], fix)] for x in ([f"command -v {q}", f"ldd {q}"] if p["kind"] != "arg" else [f"[ ! -x {q} ] || ldd {q}"])]
+        guide += [{"what": "program", "k": k, "pre": own, "word": sh_word(p["segs"], fix), "why": f"line {p['line']}: {p['word']}" if p["line"] else p["word"]}
+                  for k, p in ps]
       lines.append(")")
     body = "\n".join(lines)
     slurm = rr["launcher"] == "slurm"
@@ -329,16 +407,31 @@ class Verifying:
            "sbatch": [fix(o) for o in rr["sbatch"]], "env_sh": f"{root}/snapshots/b…/env.sh",
            "requires_run_env": rr["requires_run_env"], "launcher": "slurm"}
       array = fix(job_script(u["view"], a))
-    test = (f"""cat > "$d/job.sh" <<'{EOF}'
+      opts = [fix(o) for o in rr["sbatch"] if option_key(o) not in NOT_SALLOC]
+      guide += [{"what": "sbatch", "text": f"sbatch --test-only {sh_path(vdir + '/job.sh')}", "files": ["job.sh"],
+                 "why": "Slurm accepts the job array? (its script as the check had it; nothing is submitted)"},
+                {"what": "salloc", "text": " ".join(["salloc", *opts]), "why": "on a compute node: an allocation with the job's options (not --array, --output, --error, --job-name, --dependency)"},
+                *([{"what": "uenv", "text": start, "why": "in the allocation's shell: the uenv again"}] if start else []),
+                {**sources[0], "why": "in the allocation's shell: the environment again"},
+                *([{"what": "launch", "launch": fix(u["launch"]), "why": "the program on a compute node, as the job launches it"}] if u["launch"] else [])]
+    # the files of the guide: written by a temporary name, then renamed; one that is not (a root read-only, full): its line not shown
+    put = lambda name, how: (f"""{{ mkdir -p -- "$v" && {how.format(f'"$v/.{name}.$$"')} && mv -f -- "$v/.{name}.$$" "$v/{name}" && echo "@@wrote {name}"; }} """  # noqa: E731
+                             f"""2>/dev/null || rm -f -- "$v/.{name}.$$" 2>/dev/null""")
+    keep = "".join(f"""{put(files[e], f"cat > {{}} <<'{EOF}'")}
+{env_text(rr["envs"][e], fix, files[e], several)}{EOF}
+""" for e in rr["envs"])
+    job, test = (f"""cat > "$d/job.sh" <<'{EOF}'
 {array}
 {EOF}
-echo '@@sbatch'; (cd "$d" && sbatch --test-only job.sh 2>&1); echo "@@sbatch-rc $?"
-""" if slurm else "")
+{put("job.sh", 'cp -- "$d/job.sh" {}')}
+""", """echo '@@sbatch'; (cd "$d" && sbatch --test-only job.sh 2>&1); echo "@@sbatch-rc $?"
+""") if slurm else ("", "")
     script = f"""d=$(mktemp -d) || exit 0
 cat > "$d/check.sh" <<'{EOF}'
 {body}
 {EOF}
-(cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1)
+v={shlex.quote(vdir)}
+{keep}{job}(cd "$d" && {wrap + ' ' if wrap else ''}bash -l "$d/check.sh" 2>&1)
 {test}rm -rf "$d"
 """
     shown_ = [f"# on a login node of {cfg.title('machines', m.name)}" + (f", in the run's uenv: {wrap} bash -l" if wrap else ": bash -l"), *shown_]
@@ -346,7 +439,7 @@ cat > "$d/check.sh" <<'{EOF}'
                "sbatch --test-only job.sh"] if slurm else []
     shown_ += ["# for each build: the environment now, against the one it was built with (shipyard check)"]
     return {"target": u["target"], "script": script, "programs": progs, "unchecked": unchecked, "wrap": wrap, "commands": "\n".join(shown_),
-            "launcher": fix(shown(launcher["word"].segs)) if launcher else None, "slurm": slurm, "envs": len(by),
+            "launcher": fix(shown(launcher["word"].segs)) if launcher else None, "slurm": slurm, "envs": len(by), "guide": guide,
             "cells": [k for k in cells_of(u["code"], u["target"], u["instance"])]}
 
   def verify_env(self, cell) -> dict:
@@ -380,13 +473,15 @@ cat > "$d/check.sh" <<'{EOF}'
     if isinstance(text, Exception):
       out["error"] = str(text)
       return out
-    env_lines, cur, loaded, unset, section, sb, sb_rc = [], None, 0, [], None, [], None
+    env_lines, cur, loaded, unset, section, sb, sb_rc, wrote = [], None, 0, [], None, [], None, set()
     if prep["launcher"]:
       out["launcher"] = {"command": prep["launcher"], "path": None, "ok": None}
     per = {k: {"word": p["word"], "line": p.get("line"), "text": p.get("text"), "path": p["path"], "found": False, "ldd": "", "why": None}
            for k, p in enumerate(prep["programs"])}
     for line in text.splitlines():
-      if line == "@@env":
+      if line.startswith("@@wrote "):  # (a file of the guide written)
+        wrote.add(line[8:])
+      elif line == "@@env":
         section = "env"
       elif line == "@@env-ok":
         loaded, section = loaded + 1, None
@@ -441,6 +536,8 @@ cat > "$d/check.sh" <<'{EOF}'
                       "summary": (f"Slurm accepts it; it would start at {when[1].replace('T', ' ')}" if sb_rc == 0 and when else
                                   "Slurm accepts it" if sb_rc == 0 else "Slurm rejects it")}
     out["warnings"] = len(out["changed"]) + sum(1 for p in out["programs"] if p.get("node_only"))
+    if "guide" in prep:
+      out["guide"] = guide_of(prep["guide"], wrote, per)
     if env_ok and not per and not any(p["ok"] is False for p in ps):
       out["error"] = "none of the programs launched can be checked before the run (why: below)"
     out["ok"] = (out["env"]["ok"] and bool(per) and all(p["ok"] for p in out["programs"] if p["ok"] is not None)

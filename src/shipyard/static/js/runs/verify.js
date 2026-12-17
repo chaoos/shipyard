@@ -12,6 +12,7 @@ import {openDialog} from '../lib/widgets.js';
 import {connLost, outage} from '../live.js';
 import {view} from '../nav.js';
 import {showRunTab} from './events.js';
+import {guideHtml} from './guide.js';
 import {studyTitle, worked} from './study.js';
 import {renderRun} from './view.js';
 const VERIFY_TIP = {verified: 'verified: the environment loads, the programs are there, ldd finds every library (click: what ran)',
@@ -99,6 +100,14 @@ function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
       ${(p.node_only || []).length ? `<div class="meta">not found on the login node (often only on compute nodes: the GPU driver, the network): ${p.node_only.map(x => `<code>${esc(x)}</code>`).join(', ')}</div>` : ''}
       ${p.ldd ? verifyPre(p.ldd) : ''}</div>`).join('')}`;
 }
+// the check by hand: what to type in a shell there (open if it failed); of a check of before, none: Verify again; the machine not
+// connected: the last check's, with when
+function guideSecHtml(u, last) {
+  const r = u.result || {};
+  if (!r.guide) return r.env ? '<h5 style="margin:10px 0 2px">In a shell there</h5><p class="meta">Verify again to have the commands.</p>' : '';
+  return `<details class="guidesec"${r.ok ? '' : ' open'}><summary><h5 style="display:inline-block;margin:10px 0 2px">In a shell there</h5> <span class="meta">the check by hand${last && u.at ? `, as the last check had it (${agoT(u.at)})` : ''}</span></summary>
+    <p class="meta" style="margin:2px 0">Its env.sh and job.sh are those Verify left on the machine (in the study's directory there, <code>verify/</code>); gone (a scratch emptied): Verify writes them anew.</p>${guideHtml(r.guide)}</details>`;
+}
 // what of the study a unit is: CODE:VARIANT, of a run group its builds
 const whatT = u => u.code ? buildT(`${u.code}:${u.instance}`) : `${u.label}: ${instT(u.instance)}`;
 function verifyShow(u) {  // (a state clicked: all of it, in a modal)
@@ -106,8 +115,8 @@ function verifyShow(u) {  // (a state clicked: all of it, in a modal)
   const last = u.at ? `<span class="meta">checked ${agoT(u.at)}</span>` : '';
   const body = o ? `<p>${esc(mT(m))} is not connected (${esc(o.state)}): nothing is checked there until it is.${u.at ? ` The last check there (${agoT(u.at)}): <span class="badge ${cls(u.state)}">${esc(u.state)}</span>.` : ''}</p>
       ${o.error ? `<h5 style="margin:10px 0 2px">The error</h5>${verifyPre(o.error)}` : ''}
-      <p>Connect it: the page's connections (the machine, Connect), or in a terminal <code>shipyard connect ${esc(specWord('machines', m))}</code>${o.hint ? `; a host that asks for a password or MFA: <code>${esc(o.hint)}</code>` : ''}. Then Verify.</p>`
-    : u.result ? `${u.state === 'outdated' ? '<p class="meta">The job script, the environment or the build changed since this check: Verify again.</p>' : ''}${verifyResultHtml(u.result)}`
+      <p>Connect it: the page's connections (the machine, Connect), or in a terminal <code>shipyard connect ${esc(specWord('machines', m))}</code>${o.hint ? `; a host that asks for a password or MFA: <code>${esc(o.hint)}</code>` : ''}. Then Verify.</p>${guideSecHtml(u, true)}`
+    : u.result ? `${u.state === 'outdated' ? '<p class="meta">The job script, the environment or the build changed since this check: Verify again.</p>' : ''}${verifyResultHtml(u.result)}${guideSecHtml(u)}`
     : `<p>${esc(VERIFY_TIP[u.state] || '')}${u.not_built.length ? ` It is not built yet (${esc(u.not_built.map(buildT).join(', '))}): build it first (tab Builds).` : ''}</p>
       ${u.programs.length ? `<div>What it would check${u.script ? ` (of <code>${esc(u.script)}</code>)` : ''}:</div>${u.programs.map(p => `<div style="margin-top:4px">${wordHtml(p)}${p.n > 1 ? ` <span class="meta">${p.n} programs (by the values of the points)</span>` : ''} ${lineHtml(p)}${p.why ? ` <span class="${p.bad ? 'cellerr' : 'meta'}">${p.bad ? '' : 'not checked: '}${esc(msgT(p.why))}</span>` : ''}</div>`).join('')}` : `<p class="cellerr">${esc(msgT(u.problem || 'no program found').replace(/\*([^*]+)\*/g, '$1'))}</p>`}`;
   openDialog(`<form method="dialog"><h4>${targetHtml(u.target)} <span class="mono meta">${esc(whatT(u))}</span> <span class="badge ${cls(st)}">${esc(st)}</span> ${last}</h4>

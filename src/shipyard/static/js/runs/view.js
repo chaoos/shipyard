@@ -29,6 +29,7 @@ import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
 import {errorsAfter, errorsHtml} from './errors.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, missingText, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, stepText, stepTip, studyMatch} from './facts.js';
 import {fetchBtn1, missBadge} from './fetch.js';
+import {guideHtml} from './guide.js';
 import {headHtml} from './head.js';
 import {headNow, planOld} from './parts.js';
 import {postHtml} from './post.js';
@@ -369,10 +370,10 @@ function logAskHtml(x) {
 // an allocation); a uenv it ran in: started first
 function runSourceHtml(r, src, L) {
   if (!src || !src.lines) return '';
-  const text = src.lines.join('\n'), m = esc(mT(String(r.target || '').split(/[%@]/)[0]));
+  const m = esc(mT(String(r.target || '').split(/[%@]/)[0]));
+  const g = [...src.uenv ? [{text: src.uenv, why: 'it ran in a uenv: start it first (it opens a shell in the uenv)'}] : [], {text: src.lines.join('\n'), why: 'its environment: source it'}];
   return `<div class="runsrc" style="margin-top:6px"><div class="meta">Its environment, as its job had it before the launch: source it on ${m} (a login node, or your own allocation; it runs nothing)</div>
-    ${src.uenv ? `<div class="row" style="margin:3px 0"><span class="meta">1. it ran in a uenv: start it first</span> <code>${esc(src.uenv)}</code> <button class="small" data-copy="${esc(src.uenv)}" title="Copy: run it first (it opens a shell in the uenv)">Copy</button></div>` : ''}
-    <div class="row" style="margin:3px 0;align-items:flex-start">${src.uenv ? '<span class="meta">2.</span> ' : ''}<pre class="log" data-lang="sh" data-bare style="margin:0;padding:4px 8px;flex:1;white-space:pre-wrap;word-break:break-all">${esc(text)}</pre><button class="small" data-copy="${esc(text)}" title="Copy, to paste into your shell on ${m}">Copy</button></div>
+    ${guideHtml(g)}
     ${src.shared_dir ? `<div class="meta">its shared directory (<code>{shared_dir}</code>, <code>$SHIPYARD_SHARED_DIR</code>): ${pathCopy(src.shared_dir, 'the shared directory')}</div>` : ''}
     <div class="meta">then e.g. <code>ldd</code> the program; <code>$SHIPYARD_LAUNCH</code> is what the job ran in its directory (<code>bash job.sh</code>: the launch is in its ${scriptKey(L) ? `<a href="#" data-logtab="${esc(scriptKey(L))}">job.sh</a>` : '<code>job.sh</code>'})</div></div>`;
 }

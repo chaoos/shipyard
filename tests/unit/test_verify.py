@@ -2,8 +2,11 @@
 of one, machines and codes by title, and what was verified kept: over a title changed, as a shipyard of before wrote it, not
 over an environment renamed or the study deleted."""
 
+import json
+import os
 import shutil
 import sqlite3
+import subprocess
 import textwrap
 import time
 import unittest
@@ -11,7 +14,8 @@ from pathlib import Path
 
 from tests.support import Sandbox  # (src on sys.path)
 from shipyard.hub import NotFound
-from shipyard.runs.verify import Verifying, ldd_result
+from shipyard.names import sh_path
+from shipyard.runs.verify import Verifying, guide_of, ldd_result
 
 class LddTest(unittest.TestCase):
   def test_missing_and_node_only(self):
@@ -134,9 +138,9 @@ class KeptTest(unittest.TestCase):
 MISSING = ["libq.so.6"]
 
 
-class MachineTest(unittest.TestCase):
-  """The check itself, on this machine: a study's job scripts with builds as if done, programs put into their prefix: a
-  binary (a copy of /bin/true), one whose library is missing, scripts."""
+class OnMachine(unittest.TestCase):
+  """A study's job scripts with builds as if done, programs put into their prefix: a binary (a copy of /bin/true), one whose
+  library is missing, scripts; checked on this machine."""
 
   def setUp(self):
     self.sb = Sandbox(study=False)
@@ -179,6 +183,11 @@ class MachineTest(unittest.TestCase):
     got = us[0]
     self.assertEqual((got["state"], [(p["word"], p["ok"]) for p in got["result"]["programs"]]), (state, list(want)), got["result"])
     return {p["word"]: p for p in got["result"]["programs"]}
+
+
+
+class MachineTest(OnMachine):
+  """The check itself, on this machine."""
 
   def test_continued_lines_and_wrapper(self):
     """(a, e) Study 3: the program below the launcher's line, through bash -c '…' --, the profiler in the runs that have it."""
@@ -388,6 +397,103 @@ class MachineTest(unittest.TestCase):
     self.assertEqual(self.y.verify_state("t")["units"][0]["state"], "outdated")
 
 
+class GuideTest(OnMachine):
+  """In a shell there: the check by hand. Its env.sh and job.sh left on the machine, what to type to do it, each program by its
+  path as Tab types it; nothing of it in the fingerprint."""
+
+  def run_env(self, *lines, req=()):
+    f = self.sb.cfg_dir / "machines" / "local.toml"
+    f.write_text(f.read_text() + "[machines.local.envs.default.run]\n" + f"env = {json.dumps(list(lines))}\nrequires_run_env = {json.dumps(list(req))}\n"
+                 + 'sbatch = ["--account=abc", "-J mine", "--time=10"]\n')
+
+  def vdir(self, unit="demo.default"):
+    return self.sb.root / "studies" / "t" / "verify" / "local@default" / unit
+
+  def test_files_and_commands(self):
+    """Its env.sh sourced in bash sets what the check had (a variable not set: said, nothing exits); its job.sh the array's;
+    the commands, the failed program first, the launch with it; salloc without the array's own options."""
+    self.study("{launcher} {prefix}/bin/prog --n 1\n{launcher} {prefix}/bin/gone\n")
+    self.run_env("export FOO=bar", req=["FOO", "NOPE"])
+    self.put("prog")
+    u = self.verify()[0]
+    self.assertEqual(u["state"], "failed")
+    env = self.vdir() / "env.sh"
+    got = subprocess.run(["bash", "-c", f"source {env}; echo \"FOO=$FOO\"; echo end"], capture_output=True, text=True)
+    self.assertEqual((got.stdout, got.returncode), ("FOO=bar\nend\n", 0))
+    self.assertIn("NOPE is not set (requires_run_env)", got.stderr)
+    self.assertIn("#SBATCH --array=", (self.vdir() / "job.sh").read_text())
+    self.assertEqual(sorted(p.name for p in self.vdir().iterdir()), ["env.sh", "job.sh"])  # (no temporary one left)
+    g = u["result"]["guide"]
+    raw = str(self.put("prog").parent)
+    v, prefix = sh_path(str(self.vdir())), sh_path(raw)
+    self.assertEqual([(x["what"], x["text"]) for x in g], [
+      ("source", f"source {v}/env.sh"), ("launcher", "command -v srun"), ("program", f"ldd {prefix}/gone"), ("program", f"ldd {prefix}/prog"),
+      ("sbatch", f"sbatch --test-only {v}/job.sh"), ("salloc", "salloc --account=abc --time=10 --nodes=1"), ("source", f"source {v}/env.sh"),
+      ("launch", f"srun {prefix}/gone")])
+    self.assertEqual([(x["failed"], x["path"], x["why"]) for x in g if x["what"] == "program"],
+                     [(True, f"{raw}/gone", "line 5: {prefix}/bin/gone"), (False, f"{raw}/prog", "line 4: {prefix}/bin/prog")])
+    self.put("gone")
+    self.assertEqual(self.verify()[0]["result"]["guide"][-1]["text"], f"srun {prefix}/prog")  # (none failed: the first)
+
+  def test_path_escaped(self):
+    """A path with = and @ as Tab types it; the directory of a machine's environment by its name there."""
+    self.study("{launcher} {prefix}/bin/a=b@c\n")
+    p = self.put("a=b@c")
+    g = {x["what"]: x for x in self.check("verified", ("{prefix}/bin/a=b@c", True)) and self.verify()[0]["result"]["guide"]}
+    self.assertEqual((g["program"]["text"], g["program"]["path"]), (f"ldd {str(p.parent)}/a\\=b\\@c", str(p)))
+    self.assertTrue(g["source"]["text"].endswith("/studies/t/verify/local\\@default/demo.default/env.sh"), g["source"])
+
+  def test_two_environments(self):
+    """A run group with two builds of a code: an env.sh each, each sourced before its programs."""
+    f = self.sb.cfg_dir / "codes" / "demo.toml"
+    f.write_text(f.read_text() + '[codes.demo.variants.two]\nenv = "export WHICH=two"\n')
+    self.study("# shipyard: for demo\n(\n  {demo.env}\n  {launcher} {demo.prefix}/bin/prog\n)\n# shipyard: end\n", "",
+               head='code = "demo"\nvariant = ["default", "two"]\ntargets = ["local%default"]\nrun_groups = [["demo:default", "demo:two"]]\n',
+               builds=(("demo", "default"), ("demo", "two")))
+    self.put("prog")
+    self.put("prog", variant="two")
+    u = self.verify()[0]
+    self.assertEqual(u["state"], "verified", u["result"])
+    d = self.vdir("demo.default,demo.two")
+    self.assertEqual(sorted(p.name for p in d.iterdir()), ["env-demo=default.sh", "env-demo=two.sh", "job.sh"])
+    got = subprocess.run(["bash", "-c", f"source {d}/env-demo=two.sh; echo \"$WHICH\""], capture_output=True, text=True)
+    self.assertEqual(got.stdout, "two\n")
+    g = [(x["what"], x["text"].rsplit("/", 1)[-1]) for x in u["result"]["guide"]]
+    self.assertEqual(g[:5], [("source", "env-demo\\=default.sh"), ("launcher", "command -v srun"), ("program", "prog"), ("source", "env-demo\\=two.sh"),
+                             ("program", "prog")])
+
+  def test_read_only_root(self):
+    """Its files not written: the check as before, verified; no line for them."""
+    self.study("{launcher} {prefix}/bin/prog\n")
+    self.put("prog")
+    d = self.sb.root / "studies" / "t"
+    d.mkdir(parents=True, exist_ok=True)
+    d.chmod(0o555)
+    self.addCleanup(d.chmod, 0o755)
+    if os.access(d, os.W_OK):
+      self.skipTest("written anyway (root)")
+    u = self.verify()[0]
+    self.assertEqual(u["state"], "verified", u["result"])
+    self.assertEqual([x["what"] for x in u["result"]["guide"]], ["launcher", "program", "salloc", "launch"])
+    self.assertFalse((d / "verify").exists())
+
+  def test_fingerprint_as_before(self):
+    """The guide is not in the fingerprint: a check stored without it (a shipyard of before) stays verified, and one with it is as one
+    without."""
+    self.study("{launcher} {prefix}/bin/prog\n")
+    self.put("prog")
+    before = self.y.verify_units(self.y.study("t"))[0]["fingerprint"]
+    self.assertEqual(self.verify()[0]["state"], "verified")
+    row = self.y.q("SELECT * FROM verifications WHERE study='t'")[0]
+    self.assertEqual(row["fingerprint"], before)
+    res = json.loads(row["result"])
+    self.assertTrue(res["guide"])
+    del res["guide"]
+    self.y.x("UPDATE verifications SET result=? WHERE study='t'", (json.dumps(res),))
+    u = self.y.verify_state("t")["units"][0]
+    self.assertEqual((u["state"], "guide" in u["result"]), ("verified", False))
+
+
 class ResultTest(unittest.TestCase):
   """verify_result: what the check printed on the machine."""
   PREP = {"wrap": None, "commands": "…", "programs": [{"word": "{prefix}/bin/x", "path": "/r/bin/x"}], "unchecked": [],
@@ -416,6 +522,18 @@ class ResultTest(unittest.TestCase):
     r = Verifying.verify_result(self.OK, {**self.PREP, "slurm": False})
     self.assertTrue(r["ok"])
     self.assertIsNone(r["slurm"])
+
+  def test_guide(self):
+    """The guide as it went: a line of a file not written left out; a program by the path found, one not found as written."""
+    guide = [{"what": "source", "text": "source /v/env.sh", "files": ["env.sh"], "why": "env"},
+             {"what": "program", "k": 0, "pre": [], "word": "{prefix}/bin/x", "why": "line 3"},
+             {"what": "sbatch", "text": "sbatch --test-only /v/job.sh", "files": ["job.sh"], "why": "Slurm"},
+             {"what": "launch", "launch": "srun -n 2", "why": "on a node"}]
+    r = Verifying.verify_result("@@wrote env.sh\n" + self.OK.replace("/r/bin/x", "/r/a=b/x") + self.ACCEPT, {**self.PREP, "guide": guide})
+    self.assertEqual([(g["what"], g["text"]) for g in r["guide"]], [("source", "source /v/env.sh"), ("program", "ldd /r/a\\=b/x"),
+                                                                   ("launch", "srun -n 2 /r/a\\=b/x")])
+    self.assertEqual(guide_of(guide, set(), {0: {"path": "x", "found": False, "ok": False}})[0]["text"], "command -v {prefix}/bin/x")
+    self.assertNotIn("guide", Verifying.verify_result(self.OK, self.PREP))  # (no guide asked: none)
 
   def test_environment_changed_a_warning(self):
     env = [{"build": "x:default", "id": 3, "diff": ["module cray-mpich: 8.1.28 -> 8.1.30"], "missing": [], "error": None},

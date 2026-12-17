@@ -385,7 +385,7 @@ export function wireRunView() {
       }}});
     }
     if (t.closest('[data-sdelete]')) {
-      if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${app.runFormInfo.path || ''}). The runs' directories on the machines stay.`)) return;
+      if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${app.runFormInfo.path || ''}). The runs' directories on the machines stay, and what Verify left there (verify/).`)) return;
       try { await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); go({view: 'runs'}, {push: false}); }
       catch (e) { toastError(e); }
       return;

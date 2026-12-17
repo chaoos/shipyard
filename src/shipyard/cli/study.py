@@ -161,9 +161,24 @@ def cmd_study_verify(y: Yard, args):
         print(paint(f"             not found here: {lib} (often only on compute nodes)", "stale"))
       if p.get("error"):
         print(paint(f"             {p['error']}", "failed"))
+    if res and (args.commands or state == "failed"):  # (the check by hand)
+      guide_print(res)
   if not st["units"]:
     print("nothing to verify (no runs without problems)")
   return 0 if st["ok"] else 1
+
+
+def guide_print(res: dict):
+  """What to type in a shell on the machine to do a check of Verify by hand (its guide), numbered."""
+  if not res.get("guide"):  # (a check of before; one that did not run: nothing)
+    if res.get("env"):
+      print(paint("    in a shell there: verify again to have the commands", "stale"))
+    return
+  print("    in a shell there (the check by hand):")
+  for n, g in enumerate(res["guide"], 1):
+    print(paint(f"      {n}. {g['why']}", "failed") if g.get("failed") else f"      {n}. {g['why']}")
+    for line in g["text"].splitlines():
+      print(f"         {line}")
 
 
 def wait_submitted(y: Yard, args, r):
@@ -643,6 +658,8 @@ def add_study_parser(sub):
   q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (its id or title; several: repeat; "
                  "default: all).")
   q.add_argument("--show", action="store_true", help="Only show what is verified (asks the machines nothing).")
+  q.add_argument("--commands", action="store_true", help="What to type in a shell on the machine to do the check by hand, for each "
+                 "(without: for those that failed).")
   q.set_defaults(fn=cmd_study_verify)
   q = ss.add_parser("trials")  # (of before: says what is so now)
   q.add_argument("study")
