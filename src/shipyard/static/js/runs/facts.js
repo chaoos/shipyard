@@ -55,6 +55,20 @@ export function nodeHours(d) {
   }
   return {toRun: d.node_hours || {}, used};
 }
+// The run a point's cell shows of its runs on a machine (runs: the newest first, each counting by the server: those under
+// way too): the newest that counts and is no warm-up, else the newest that counts, else the newest
+export const shownOf = runs => runs.find(r => r.run.counts && !r.warm) || runs.find(r => r.run.counts) || runs[0];
+// why a run counts for nothing whatever its own tick (its Try or Run), or by hand
+const NO_COUNT = 'no repeat of its point, not in the results: ';
+export const noCountWhy = r => NO_COUNT + (r.run.aside || 'set so by hand (Don\'t count, or its tick in Post-process)');
+// why a run of a point is not the one its cell shows (shown: shownOf): outdated, not to count, failed (its state), a warm-up
+// run, it counts too (r2), else older (newer)
+export function whyNotShown(r, shown) {
+  if (r === shown) return '';
+  const x = r.run;
+  return isOutdated(r) ? 'outdated' : x.counts === false && (x.off || asideOf(r)) ? 'does not count' : RUN_FAILED.includes(x.state) ? runStateLabel(x.state)
+    : r.warm ? 'a warm-up run' : x.counts ? `counts too (${repSay(r)})` : x.id < shown.run.id ? 'older' : 'newer';
+}
 // the Try or Run a run is of (d.batches: those there, each as the server's batch_list has it): 'Try #12'
 export const batchOf = (d, x) => (d.batches || []).find(b => b.id === x.batch);
 export const batchText = b => b ? `${b.kind === 'try' ? 'Try' : 'Run'} #${b.id}` : '';

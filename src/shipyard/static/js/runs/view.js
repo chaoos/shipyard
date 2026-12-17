@@ -26,13 +26,13 @@ import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink} from './batches.js';
 import {DONE_MARK, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
-import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, fetching, isOutdated, missingText, neverRan, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, fetching, isOutdated, missingText, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch} from './facts.js';
 import {fetchBtn1, fetchedText} from './fetch.js';
 import {headHtml} from './head.js';
 import {headNow, planOld} from './parts.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
-import {copyingBack, noCountWhy, runWhen, runsTable, submitStep, submitTick, waitsHtml} from './table.js';
+import {copyingBack, runWhen, runsTable, submitStep, submitTick, waitsHtml} from './table.js';
 import {verifyHtml} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)

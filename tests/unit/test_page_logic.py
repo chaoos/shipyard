@@ -408,6 +408,24 @@ class RunFactsTest(unittest.TestCase):
       {slug: 'n=1_Q=1', point: 'n=1_Q=1', target: 'b', run: null}, {slug: 'n=1_Q=1', point: 'n=1_Q=1', target: 'b', run: null}, {slug: 'n=2', target: 'a', run: null}]))""")
     self.assertEqual(got, [["n=1_Q=1", {"a": [[4, 9], 0], "b": [[], 2]}], ["n=2", {"a": [[], 1]}]])
 
+  def test_the_run_a_cell_shows(self):
+    """Of a point's runs (the newest first): the newest that counts and is no warm-up, else the newest that counts (one under
+    way does), else the newest; each other with why it is not shown."""
+    runs = """[{run: {id: 322, state: 'completed', counts: false, off: true, outdated: ['the job script changed']}},
+      {run: {id: 300, state: 'failed', counts: false}}, {run: {id: 253, state: 'completed', counts: true}, rep: 1},
+      {run: {id: 250, state: 'completed', counts: true}, rep: null, warm: true}, {run: {id: 240, state: 'completed', counts: false, aside: 'of a Try that is not to count'}},
+      {run: {id: 230, state: 'completed', counts: true}, rep: 2}, {run: {id: 220, state: 'completed', counts: false}}]"""
+    got = run_js("runs/facts.js", f"(rs => {{ const x = m.shownOf(rs); return [x.run.id, rs.map(r => m.whyNotShown(r, x))]; }})({runs})")
+    self.assertEqual(got, [253, ["outdated", "failed", "", "a warm-up run", "does not count", "counts too (r2)", "older"]])
+    got = run_js("runs/facts.js", """[
+      [{run: {id: 3, state: 'failed', counts: false}}, {run: {id: 2, state: 'completed', counts: false, outdated: ['x']}}],
+      [{run: {id: 3, state: 'running', counts: true}}, {run: {id: 2, state: 'completed', counts: true}, rep: 1}],
+      [{run: {id: 3, state: 'pending', counts: true}, warm: true}, {run: {id: 2, state: 'completed', counts: true}, warm: true}],
+      [{run: {id: 3, state: 'completed', counts: false, off: true}}, {run: {id: 2, state: 'completed', counts: false, off: true}}],
+      [{run: {id: 3, state: 'completed', counts: false}}, {run: {id: 2, state: 'completed', counts: true}}]].map(rs => m.shownOf(rs).run.id)""")
+    self.assertEqual(got, [3, 3, 3, 3, 2])  # (none counts: the newest; under way counts; warm-ups only: the newest of them)
+    self.assertEqual(run_js("runs/facts.js", "(rs => m.whyNotShown(rs[0], rs[1]))([{run: {id: 3, state: 'completed', counts: false}}, {run: {id: 2, state: 'completed', counts: true}}])"), "newer")
+
   def test_how_many_count(self):
     """Of those the study wants but its warm-up; of a run of several points: the fewest of theirs."""
     got = run_js("runs/facts.js", """[m.countsOf({have: {'': 2}, warmed: {'': 1}}, {repeats: 4, warmup: 1}), m.countsOf({have: {x: 3, y: 1}, warmed: {x: 0, y: 0}}, {repeats: 2, warmup: 0}),

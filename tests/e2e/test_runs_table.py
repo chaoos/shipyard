@@ -1,5 +1,5 @@
-"""The table of a study's runs: a row per point, a cell the newest run there, how many count and the older ones, opened
-below the row (Try twice with a change between, then Run…); Try again in a run's view; what a run is against the study
+"""The table of a study's runs: a row per point, a cell the run there that counts (else the newest), how many count and the
+others, opened below the row (Try twice with a change between, then Run…); Try again in a run's view; what a run is against the study
 as it is now, there and in its cell."""
 
 import re
@@ -45,15 +45,15 @@ class RunsTableTest(TryMixin, PageTest):
     return pg.locator(f'#run-view tr:has(> td > input[data-ptsel="{slug}"]) > td').last
 
   def test_a_the_newest_and_the_older(self):
-    """A row per point; n=1: the second try, 1 of 2; n=2: to run. 1 older, by the keyboard: both, the newest first, the
-    first outdated, its Try named."""
+    """A row per point; n=1: the second try, 1 of 2; n=2: to run. 1 other, by the keyboard: both, the one shown first, the
+    other outdated, its Try named."""
     pg = self.table()
     expect(pg.locator("#run-view input[data-ptsel]")).to_have_count(2)
     expect(pg.locator("#run-view .detail")).to_contain_text("4 runs (2 repeats)")
     cell = self.cell(pg)
     expect(cell).to_have_attribute("data-rid", str(self.new))
     expect(cell.locator(".badge")).to_have_text("completed")
-    expect(cell.locator(".rcnt")).to_have_text(re.compile(r"^r1 · 1/2 · 1 older ▸$"))
+    expect(cell.locator(".rcnt")).to_have_text(re.compile(r"^r1 · 1/2 · 1 other ▸$"))
     expect(self.cell(pg, "n=2").locator(".badge")).to_have_text("to run")
     expect(self.cell(pg, "n=2").locator(".rcnt")).to_have_text("0/2")
     older = cell.locator("[data-older]")
@@ -74,6 +74,7 @@ class RunsTableTest(TryMixin, PageTest):
       expect(row).to_contain_text("time=0.5")
     expect(rows.nth(0).locator("[data-outdated]")).to_have_count(0)
     expect(rows.nth(1).locator("[data-outdated]")).to_have_text("outdated")
+    expect(pg.locator("#run-view tr.older td[data-why]")).to_have_text(["shown", "outdated"])
     older.press("Enter")
     expect(pg.locator("#run-view tr.older")).to_have_count(0)
 
@@ -123,6 +124,35 @@ class RunsTableTest(TryMixin, PageTest):
     expect(self.cell(pg).locator(".rcnt")).to_contain_text("r1 · 1/2")
     expect(pg.locator("#run-detail .runnow")).to_contain_text("trace/*: not asked for then")
 
+  def test_d_the_one_that_counts(self):
+    """Study 3's #253 and #322: the newer run not to count, the older one accepted as current: the cell shows the older one, the
+    newer behind '1 other', said why; none counts: the newest, said so. Opened by its route: its row shown."""
+    self.addCleanup(self.sb.post, f"/api/study/{self.name}/dont_count", {"runs": [[self.new, None]], "off": False})
+    pg = self.table(f"/run/{self.new}")
+    pg.locator('#run-detail [data-run="count1"]').click()
+    cell = self.cell(pg)
+    expect(cell.locator(".rcnt")).to_have_text(re.compile(rf"^#{self.new} · 0/2 · 1 other ▸$"))  # (none counts: the newest)
+    expect(cell.locator(".badge")).to_have_text(["completed", "does not count"])
+    self.addCleanup(self.sb.post, f"/api/study/{self.name}/accept", {"runs": [self.old], "undo": True})
+    self.sb.post(f"/api/study/{self.name}/accept", {"runs": [self.old]})
+    pg = self.table()
+    cell = self.cell(pg)
+    expect(cell).to_have_attribute("data-rid", str(self.old))
+    expect(cell.locator(".badge")).to_have_text(["completed", "accepted"])
+    other = cell.locator("[data-older]")
+    expect(other).to_have_text("1 other ▸")
+    self.assertIn("not shown: 1 does not count", other.get_attribute("title"))
+    expect(pg.locator("#run-view .mstates a .badge")).to_have_text("✓ ok")  # (how it went there: by that run too)
+    expect(pg.locator("#run-view .mstates a")).to_have_attribute("href", re.compile(rf"/run/{self.old}$"))
+    other.click()
+    rows = pg.locator("#run-view tr.older tr[data-rid]")
+    self.assertEqual([r.get_attribute("data-rid") for r in rows.all()], [str(self.old), str(self.new)])
+    expect(rows.locator("td[data-why]")).to_have_text(["shown", "does not count"])
+    self.assertIn("set so by hand", rows.nth(1).locator("td[data-why]").get_attribute("title"))
+    pg = self.table(f"/run/{self.new}")
+    expect(pg.locator(f'#run-view tr.older tr.sel[data-rid="{self.new}"]')).to_be_visible()
+    expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
+
   def test_e_try_again_then_run(self):
     """Try again in the first try's view, nothing asked (verified): a new run, the two before as they ran. Run… counts
     the tries: only n=2 is short."""
@@ -135,7 +165,7 @@ class RunsTableTest(TryMixin, PageTest):
     self.wait_state("n=1", ("completed",), also=lambda x: x["id"] not in (self.old, self.new))
     self.assertEqual(self.runs()[:2], before)
     self.assertEqual([b["kind"] for b in self.plan()["batches"]], ["try"] * 3)
-    expect(self.cell(pg).locator(".rcnt")).to_have_text(re.compile("^r2 · 2/2 · 2 older"), timeout=30000)
+    expect(self.cell(pg).locator(".rcnt")).to_have_text(re.compile("^r2 · 2/2 · 2 others"), timeout=30000)
     expect(self.cell(pg).locator(".badge")).to_have_text("completed", timeout=30000)
     pg.locator('button[data-run="run"]').click()
     dl = pg.locator("dialog.ask")
@@ -144,7 +174,7 @@ class RunsTableTest(TryMixin, PageTest):
     dl.locator("[data-rgo]").click()
     self.wait_state("n=2", ("completed",), also=lambda _: all(r["run"] and r["run"]["state"] == "completed" for r in self.plan()["runs"]))
     self.assertEqual(self.plan()["batches"][0]["kind"], "run")
-    expect(self.cell(pg, "n=2").locator(".rcnt")).to_have_text(re.compile("^r2 · 2/2 · 1 older"), timeout=30000)
+    expect(self.cell(pg, "n=2").locator(".rcnt")).to_have_text(re.compile("^r2 · 2/2 · 1 other"), timeout=30000)
     self.cell(pg, "n=2").locator(".badge").first.click()
     expect(pg.locator('#run-detail [data-run="again1"]')).to_have_text("Run again")
 

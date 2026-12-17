@@ -186,7 +186,24 @@ class MachineStatesTest(Case):
     self.assertEqual(self.state(), ("ok", "1 of 2 points completed as the study is now", a))
     b = self.run_("n=2", "failed", 4, error="exit code 3")
     self.run_("n=2", "cancelled", 5)
+    self.assertEqual(self.state(), ("ok", "1 of 2 points completed as the study is now", a))  # (a counts: the one its row shows)
+    self.y.x("UPDATE runs SET dont_count=1 WHERE id=?", (a,))
     self.assertEqual(self.state(), ("failed", "n=2: exit code 3", b))
+
+  def test_the_run_that_counts(self):
+    """By the run of each point its row shows: an older one accepted as current, the newer one outdated and not to count
+    (study 3's #253 and #322); the newest only where none counts."""
+    self.study("repeats = 3", axes="n = [1]")
+    a = self.run_()
+    self.study("repeats = 3", axes="n = [1]", script=MORE)
+    b = self.run_(queued=2)
+    self.study("repeats = 3", axes="n = [1]", script=MORE.replace("echo more", "echo other"))
+    self.assertEqual(self.state()[::2], ("outdated", b))
+    self.y.accept(self.name, [a])
+    self.y.x("UPDATE runs SET dont_count=1 WHERE id=?", (b,))
+    self.assertEqual(self.state(), ("ok", "its point completed as the study is now (1 accepted as current)", a))
+    self.y.x("UPDATE runs SET dont_count=1 WHERE id=?", (a,))
+    self.assertEqual(self.state()[::2], ("outdated", b))
 
   def test_no_values(self):
     """Completed as the study is now, with none of the values it takes; one that gave them: ok."""

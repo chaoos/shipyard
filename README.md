@@ -29,7 +29,7 @@ shipyard study plan strong-daint   # a study: its runs, the builds they need, no
 shipyard study try strong-daint --point nodes=1 --on daint  # one run first: does it run, do its values come back?
 shipyard study verify strong-daint # its job scripts on the machines: run env loads, programs there, ldd finds their libraries
 shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--again, --point)
-shipyard study status strong-daint # each point's newest run (pending, failed, outdated …), how many count; results: the table
+shipyard study status strong-daint # each point's run that counts, else its newest (pending, failed, outdated …), how many count; results: the table
 shipyard study batches strong-daint # its Tries and Runs: which values, where, how their runs are now, their notes
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
 ```
@@ -1060,9 +1060,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   Those are the repeats of their point: what *Run…* counts and the results have. They are named `r1`, `r2` …, the oldest
   first (the first *warm-up repeats* of them its warm-up); any other run is `#ID`. The names move when an
   older one stops counting; the number stays, and so does the `{repeat}` a run was submitted with.
-  The table (tab *Runs*) has a row per point and a column per machine: the newest run there, how many count of the study's, and
-  *n older*, which opens all of them. Under the study's buttons, how each machine went by the newest run of
-  each point: *✓ ok* (completed as the study is now, values found), *no values*, *outdated*, *failed*, *under way*, *not run*.
+  The table (tab *Runs*) has a row per point and a column per machine: the run there that counts (the newest, a warm-up
+  one only where no other counts; none counts: the newest, with what it is), how many count of the study's, and *n others*
+  (newer ones that failed said in red), which opens all of them, the one shown first, each with why it is not.
+  Under the study's buttons, how each machine went by that run of each point: *✓ ok* (completed as the study is now, values found), *no values*, *outdated*, *failed*, *under way*, *not run*.
   `shipyard study status NAME` says the same (`--batch N`, `--all`).
 - **What a run is now** is worked out against the study as it is now, whenever either changes:
 

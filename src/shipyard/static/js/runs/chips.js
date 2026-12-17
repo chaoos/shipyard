@@ -32,7 +32,7 @@ export function buildMark(rel, all, building, chosen) {
 }
 // A Try or Run in a line: #12 · Try · P=2 · Beverin mi300 · 1 run ✓ · 15 Dec 14:02 · “its note” · does not count
 export const batchLabel = b => [`#${b.id}`, b.kind === 'try' ? 'Try' : 'Run', b.what, fmtWhen(b.created), b.note ? `“${b.note}”` : '', b.counts ? '' : 'does not count'].filter(Boolean).join(' · ');
-// how the study went on a machine (d.machines: the server's machine_states), by the newest run of each of its points there
+// how the study went on a machine (d.machines: the server's machine_states), by the run each of its points there shows (that counts, else the newest)
 const MACHINE_STATE = {ok: ['done', '✓ ok'], outdated: ['outdated', 'outdated'], failed: ['failed', 'failed'], 'no values': ['failed', 'no values'], 'under way': ['running', 'under way'], none: ['new', 'not run']};
 export const machineText = m => buildMsgT(msgT(m.text));  // (what is said of it, by titles)
 export const machineBadge = m => (([c, l]) => `<span class="badge ${cls(c)}${c === 'new' ? ' hollow' : ''}" title="${esc(machineText(m))}">${esc(l)}</span>`)(MACHINE_STATE[m.state] || ['new', m.state]);

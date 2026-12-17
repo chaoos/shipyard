@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from ..common import POLL_SECONDS
 from ..names import base_of, sh_path
 from ..params import value_text
+from ..runs.helpers import shown_run
 from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
 from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
@@ -295,8 +296,9 @@ def cmd_study_status(y: Yard, args):
   at = defaultdict(list)  # (a point on a target: its runs, the newest last)
   for r in sorted(runs, key=lambda r: (r["run"]["queued"] or 0, r["run"]["id"])):
     at[(r["target"], r["point"])].append(r)
-  print_runs([dict(rs[-1], slug=k[1]) for k, rs in at.items()], args, titles=titles,
-             note=lambda rs: f"  ({min(rs[0]['have'].values())}/{max(1, p['repeats'] - p['warmup'])}" + (f", {n} older" if (n := len(at[(rs[0]['target'], rs[0]['slug'])]) - 1) else "") + ")")
+  print_runs([dict(shown_run(rs, lambda r: r["run"]["counts"], lambda r: r["warm"]), slug=k[1]) for k, rs in at.items()], args, titles=titles,
+             note=lambda rs: f"  ({min(rs[0]['have'].values())}/{max(1, p['repeats'] - p['warmup'])}"
+             + (f", {n} other{'s' if n > 1 else ''}" if (n := len(at[(rs[0]['target'], rs[0]['slug'])]) - 1) else "") + ")")
   if gone:
     off = sum(r["run"]["state"] in FINAL and bool(r["run"]["off"] or r["run"]["aside"]) for r in gone)  # (the line above leaves them out)
     print(f"no longer in the study: {len(gone)} run{'s' if len(gone) > 1 else ''}" + (f", {off} of them not to count" if off else "") + " (--all)")
@@ -550,8 +552,8 @@ def add_study_parser(sub):
                  "default: all), e.g. not again on the others.")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds go on).")
   q.set_defaults(fn=cmd_study_build)
-  q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics: of each point the newest, how "
-                    "many count of the study's repeats, how many are older.")
+  q = ss.add_parser("status", help="Its runs (asks the machines now), with their state and metrics: of each point the one that counts "
+                    "(else the newest), how many count of the study's repeats, how many others it has.")
   q.add_argument("study")
   q.add_argument("--batch", type=int, metavar="N", help="The runs of this Try or Run only (its number in study batches).")
   q.add_argument("--all", action="store_true", help="Every run, also those no longer in the study.")

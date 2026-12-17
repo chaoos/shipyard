@@ -748,11 +748,11 @@ class CliBatchesTest(unittest.TestCase):
     return self.sb.cli("study", *args).stdout
 
   def test_a_status(self):
-    """Of each point the newest, how many count, how many are older; --batch: one's runs; --all: each."""
+    """Of each point the run that counts (else the newest), how many count, how many others; --batch: one's runs; --all: each."""
     out = self.out("status", "bt")
     self.assertTrue(out.startswith("bt: 2 completed, 1 failed, 2 to run\n"), out)
     self.assertRegex(out, rf"(?m)^local%default: failed: n=2: failed \(Run #{self.run_}\)$")
-    self.assertRegex(out, r"(?m)^\s+n=1\s+completed\b.*  \(2/2, 1 older\)$")
+    self.assertRegex(out, r"(?m)^\s+n=1\s+completed\b.*  \(2/2, 1 other\)$")
     self.assertRegex(out, r"(?m)^\s+n=2\s+#\d+ failed  \(0/2\)$")
     out = self.out("status", "bt", "--batch", str(self.tri))
     self.assertTrue(out.startswith(f"#{self.tri} · Try · n=1 · local default · 1 run ✓ · "), out)
@@ -766,7 +766,7 @@ class CliBatchesTest(unittest.TestCase):
     out = self.out("batches", "bt", "--note", str(self.tri), "after the fix", "--dont-count", str(self.tri)).splitlines()
     self.assertEqual([x.split(" · ")[:2] for x in out], [[f"#{self.tri}", "Try"], [f"#{self.run_}", "Run"]])
     self.assertTrue(out[0].endswith('· "after the fix" · does not count'), out[0])
-    self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+#\d+ completed\b.*\(1/2, 1 older\)$")
+    self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+completed\b.*\(1/2, 1 other\)$")  # (the Run's, that counts: not the newer Try's)
     self.assertNotIn("does not count", self.out("batches", "bt", "--count", str(self.tri)))
 
   def test_b_accept(self):

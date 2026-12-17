@@ -11,7 +11,7 @@ from ..hub import NotFound
 from ..names import base_of, env_of
 from ..params import value_text
 from ..studies import FAILED, point_rows
-from .helpers import UNDER_WAY
+from .helpers import UNDER_WAY, shown_run
 from .states import key_values, run_order
 
 if TYPE_CHECKING:
@@ -145,19 +145,21 @@ class Batches:
     return {"runs": runs, "machines": [m for m in kept["machines"] if m["machine"] in {base_of(r["target"]) for r in runs}]}
 
   def machine_states(self, s: Study, plan, rows, states) -> dict:
-    """How the study went on each of its targets, by the newest run of each of its points there (a cancelled one only
-    where there is no other): {target: {state, text, run and batch: those of the run that says so (None: none)}}. state:
+    """How the study went on each of its targets, by the run of each of its points there its row shows (shown_run: the one
+    that counts, else the newest; a cancelled one only where there is no other): {target: {state, text, run and batch:
+    those of the run that says so (None: none)}}. state:
     failed, no values (it ran as the study is now: one of them did), else ok (some completed as the study is now), else
     under way, else outdated (completed, the study changed since) or failed (then too, or cancelled), none (no run of
     its points)."""
-    newest, points = {}, defaultdict(set)
+    at, points = defaultdict(list), defaultdict(set)
     for run in plan:
       points[run["target"]].add(run["point"]["key"])
     for r in sorted(rows, key=run_order):
       if run := states[r["id"]]["run"]:
-        k = (r["target"], run["point"]["key"])
-        if r["state"] != "cancelled" or k not in newest:  # (cancelled: it says nothing of how the one before it went)
-          newest[k] = r
+        at[(r["target"], run["point"]["key"])].append(r)
+    # (cancelled: it says nothing of how the one before it went; it never counts)
+    newest = {k: shown_run([r for r in rs if r["state"] != "cancelled"] or rs, lambda r: states[r["id"]]["counts"], lambda r: states[r["id"]]["warm"])
+              for k, rs in at.items()}
     kinds = {b["id"]: b["kind"].capitalize() for b in self.q("SELECT id, kind FROM batches WHERE study=?", (s.name,))}
     gone = {r["target"] for r in rows}
     out = {}

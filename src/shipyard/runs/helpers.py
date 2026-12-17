@@ -67,6 +67,12 @@ def run_limited(fn, timeout: float):
 PROGRAM_RE = re.compile(r"\{(?:prefix|build|(?:[A-Za-z_][\w-]*|\d+)\.(?:prefix|build))\}/[^\s;|&<>()'\"`]+")
 
 
+def shown_run(runs: list, counts, warm):
+  """Of a point's runs on a machine (the newest last) the one its row shows: the newest that counts (counts(r); one under
+  way does) and is no warm-up (warm(r)), else the newest that counts, else the newest (as the page's shownOf)."""
+  return next((r for r in reversed(runs) if counts(r) and not warm(r)), None) or next((r for r in reversed(runs) if counts(r)), None) or runs[-1]
+
+
 def dir_kb(d: Path) -> int:
   """The size of the files in directory d, in kB (a file with several links in it: once)."""
   seen, n = set(), 0
