@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from ..hub import git
 from ..common import MARK
 from ..logs import fingerprint_diff
+from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..render import build_paths
 from ..studies import split_multi
@@ -202,7 +203,7 @@ class Outdated:
     """The files of a run (names) as written into its directory on the machine when it was submitted: {name: text
     (none: not there)}; None: its directory is not there (or another run's now: dir_gone), or the machine not
     reachable."""
-    if row["dir_gone"] or not row["run_dir"] or not names:
+    if row["dir_gone"] or not row["run_dir"] or not names or self.left_alone(base_of(row["target"])):  # (one that did not answer: asked again later)
       return None
     q = shlex.quote
     try:

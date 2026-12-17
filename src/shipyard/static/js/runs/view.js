@@ -12,7 +12,7 @@ import {buildBadge, deletedHtml, oldBadge, versionRef} from '../history.js';
 import {tabsHtml} from '../lib/keys.js';
 import {capsOf, captureHead, captureView, logFollow, logPlaces, logView, logsTo} from '../lib/log.js';
 import {buildMsgT, cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
-import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
+import {askingHtml, failedHtml, isFailed, loadingHtml, noAnswerHtml, noAnswerText, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
 import {DATA_TABS, formatRoute} from '../lib/route.js';
@@ -43,21 +43,25 @@ function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, job.sh, the files op
   const failed = RUN_FAILED.includes(x.state);
   return failed && L.stderr ? 'stderr' : !L.stdout && L.stderr ? 'stderr' : 'stdout';
 }
-// plan: the study's, when it is still asked for: which of its output is shown depends on how the run went
-export async function loadRunLog(plan = null) {
+// plan: the study's, when it is still asked for: which of its output is shown depends on how the run went. Asked of its machine
+// (a run under way): the pane says whom it waits for; its error above what was shown (now: asked though the machine did not
+// answer a moment ago, Retry now)
+export async function loadRunLog(plan = null, now = false) {
   const pick = app.runPick, runOf = () => (runById(app.runData, pick) || {}).run, here = () => app.runPick === pick;  // (another opened meanwhile: that one's)
   if (neverRan(runOf())) { app.runLog = {never: true}; return; }  // (nothing on the machine to ask for)
+  const url = f => `/api/run/${pick}/log${logFileQ(f)}${now ? (logFileQ(f) ? '&' : '?') + 'now=1' : ''}`;
+  const opts = {onwait: w => { if (!here()) return; app.runLogWait = {...w, pick}; renderRunInnerKeep({poll: true}); }};
   try {
     let L;
-    try { L = await api(`/api/run/${pick}/log${logFileQ(app.runLogTab)}`); }
-    catch (e) { if (!logFileQ(app.runLogTab) || !here()) throw e; app.runLogTab = null; L = await api(`/api/run/${pick}/log`); }
+    try { L = await api(url(app.runLogTab), undefined, opts); }
+    catch (e) { if (!logFileQ(app.runLogTab) || !here() || (e.data || {}).again_at) throw e; app.runLogTab = null; L = await api(url(null), undefined, opts); }
     if (!runOf()) await plan;
     if (!here()) return;
     const x = runOf(), tab = x ? runLogTabOf(x, L) : 'stdout';
     if (neverRan(x)) { app.runLog = {never: true}; return; }
-    if (logFileQ(tab) && L.file !== tab) L = await api(`/api/run/${pick}/log${logFileQ(tab)}`);
+    if (logFileQ(tab) && L.file !== tab) L = await api(url(tab), undefined, opts);
     if (!here()) return;
-    app.runLog = L;
+    app.runLog = L; app.runLogErr = null;
     // (a failed run whose reason is in a file of it: that file opened, once, as from Files)
     const m = x && RUN_FAILED.includes(x.state) && /\(in (.+)\)$/.exec(x.error || ''), B = x && brState();
     if (m && !B.auto && (L.files || []).some(f => f.name === m[1])) {
@@ -78,8 +82,11 @@ export async function loadRunLog(plan = null) {
     }
   } catch (e) {
     if (!runOf()) await plan;
-    if (here()) app.runLog = neverRan(runOf()) ? {never: true} : {error: e.message};
-  }
+    if (!here()) return;
+    if (neverRan(runOf())) app.runLog = {never: true};
+    else if (app.runLog && !app.runLog.error && !app.runLog.never) app.runLogErr = {pick, e};  // (what was shown stays, the error above it)
+    else app.runLog = {error: e.message, failed: e};
+  } finally { if (app.runLogWait && app.runLogWait.pick === pick) app.runLogWait = null; }
 }
 // The list and the study, drawn anew after a click or an answer, which may come once the user is elsewhere in it: its form,
 // being filled in, is left alone. What changes the form itself draws it: renderRunInnerKeep
@@ -234,7 +241,7 @@ export function wireRunList() {
     if (canLeave()) { startNewStudy(); renderRun(); }  // (the new one shown: started again)
   });
 
-  setInterval(() => document.querySelectorAll('[data-since]').forEach(e => { e.textContent = `${fmtSecs(Date.now() / 1000 - +e.dataset.since)} · ${e.dataset.post}`; }), 1000);
+  setInterval(() => document.querySelectorAll('[data-since]').forEach(e => { e.textContent = (t => e.dataset.post == null ? t : `${t} · ${e.dataset.post}`)(fmtSecs(Date.now() / 1000 - +e.dataset.since)); }), 1000);
 }
 
 // a run's state: 'new' (not run yet) a hollow 'to run' (a cancelled one keeps its filled grey)
@@ -351,7 +358,12 @@ function runLogHtml(d) {
     ${never ? '' : runSourceHtml(r, L.source, L)}
     ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(buildMsgT(msgT(x.error)))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
     ${!never && RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
-    ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : L.error ? `<div class="banner err">${esc(L.error)}</div>` : app.runLog ? runLogFilesHtml(x, L) : '<p class="meta pulse">loading…</p>'}</div>`;
+    ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : `${logAskHtml(x)}${L.error ? noAnswerHtml(L.failed || new Error(L.error), 'runlog') : app.runLog ? runLogFilesHtml(x, L) : app.runLogWait ? '' : '<p class="meta pulse">loading…</p>'}`}</div>`;
+}
+// its output being asked of its machine (for a while), or what that said, above the output as last seen
+function logAskHtml(x) {
+  const W = app.runLogWait, E = app.runLogErr;
+  return W && W.pick === x.id ? askingHtml(W.on, W.since) : E && E.pick === x.id && !(app.runLog || {}).error ? noAnswerHtml(E.e, 'runlog') : '';
 }
 // what to source on the machine for a run's environment as its job had it (in a shell of one's own: a login node or
 // an allocation); a uenv it ran in: started first
@@ -381,21 +393,23 @@ export function brState() {
   if (!app.runBr || app.runBr.run !== app.runPick) app.runBr = {run: app.runPick, where: null, dir: '', q: '', deep: false, data: null, busy: false, err: null, files: {}, tabs: []};
   return app.runBr;
 }
+// (asked of the machine, for a while: whom it waits for, x.wait, said where it is shown)
+const waitOn = x => ({onwait: w => { x.wait = w; if (app.runBr && app.runBr.run === app.runPick) renderRunInnerKeep({poll: true}); }});
 export async function brList() {
   const B = brState(), q = B.q.trim();
   B.busy = true;
   try {
-    const d = await api(`/api/run/${B.run}/ls?${new URLSearchParams({dir: B.dir, ...(B.where ? {where: B.where} : {}), ...(B.deep && q ? {q, deep: '1'} : {})})}`);
+    const d = await api(`/api/run/${B.run}/ls?${new URLSearchParams({dir: B.dir, ...(B.where ? {where: B.where} : {}), ...(B.deep && q ? {q, deep: '1'} : {})})}`, undefined, waitOn(B));
     if (app.runBr === B) Object.assign(B, {data: d, where: d.where, dir: d.dir, err: null});
-  } catch (e) { if (app.runBr === B) B.err = e.message; }
-  finally { B.busy = false; }
+  } catch (e) { if (app.runBr === B) B.err = noAnswerText(e); }
+  finally { B.busy = false; B.wait = null; }
 }
 export async function brLoadFile(k, opts = {}) {
   const B = brState(), o = brOf(k), f = B.files[k] = Object.assign(B.files[k] || {bytes: 20000, start: false}, opts);
   f.busy = true;
-  try { const x = await api(`/api/run/${B.run}/file?${new URLSearchParams({where: o.where, path: o.path, bytes: f.bytes, ...(f.start ? {from: 'start'} : {})})}`); Object.assign(f, {text: undefined, binary: false, kind: ''}, x, {err: null}); }
-  catch (e) { f.err = e.message; }
-  finally { f.busy = false; }
+  try { const x = await api(`/api/run/${B.run}/file?${new URLSearchParams({where: o.where, path: o.path, bytes: f.bytes, ...(f.start ? {from: 'start'} : {})})}`, undefined, waitOn(f)); Object.assign(f, {text: undefined, binary: false, kind: ''}, x, {err: null}); }
+  catch (e) { f.err = noAnswerText(e); }
+  finally { f.busy = false; f.wait = null; }
 }
 export async function brRefresh() {  // (a run under way: the directory shown and the file open, anew; the server keeps a listing 10 s)
   const r = runById(app.runData, app.runPick);
@@ -407,7 +421,7 @@ export async function brRefresh() {  // (a run under way: the directory shown an
 function brPanelHtml(x) {  // (the tab Files)
   const B = brState();
   const d = B.data;
-  if (!d) return `<div class="brpanel">${B.err ? `<div class="banner err" style="margin:0">${esc(B.err)}</div>` : '<p class="meta pulse" style="margin:0">listing…</p>'}</div>`;
+  if (!d) return `<div class="brpanel">${B.err ? `<div class="banner err" style="margin:0">${esc(B.err)}</div>` : B.wait ? askingHtml(B.wait.on, B.wait.since) : '<p class="meta pulse" style="margin:0">listing…</p>'}</div>`;
   const parts = d.dir ? d.dir.split('/') : [], top = d.root.split('/').filter(Boolean).pop() || d.root;
   const path = [`<a${asBtn()} data-brdir="" title="${esc(d.root)}">${esc(top)}</a>`, ...parts.map((p, i) => `<a${asBtn()} data-brdir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ') + ' /';
   return `<div class="brpanel"><div class="brbar">${d.wheres.length > 1 ? d.wheres.map(w => `<button class="small${w === d.where ? ' on' : ''}" data-brwhere="${w}" title="${esc(BR_WHY[w])}">${BR_WHERE[w]}</button>`).join('') : `<span class="meta" title="${esc(BR_WHY[d.where])}">${BR_WHERE[d.where]}:</span>`}
@@ -416,7 +430,7 @@ function brPanelHtml(x) {  // (the tab Files)
       <label class="meta" title="search the directories below too (the first ${500} names found)"><input type="checkbox" id="br-deep" ${B.deep ? 'checked' : ''}> below too</label>
       <button class="small" data-brref title="List it anew" aria-label="List it anew">⟳</button></span></div>
     <div class="brfull">${pathCopy(d.root.replace(/\/+$/, '') + (d.dir ? '/' + d.dir : ''), `the directory (${BR_WHERE[d.where]}${d.where === 'local' ? ', on this computer' : ''})`)}</div>
-    ${B.err ? `<div class="banner err" style="margin:4px 0">${esc(B.err)}</div>` : ''}<div class="brlist" id="br-list" data-keep="br:${B.run}:${esc(d.where)}:${esc(d.dir)}">${brListHtml()}</div></div>`;  // (where it was scrolled to: kept as it is listed anew)
+    ${B.wait ? askingHtml(B.wait.on, B.wait.since) : B.err ? `<div class="banner err" style="margin:4px 0">${esc(B.err)}</div>` : ''}<div class="brlist" id="br-list" data-keep="br:${B.run}:${esc(d.where)}:${esc(d.dir)}">${brListHtml()}</div></div>`;  // (where it was scrolled to: kept as it is listed anew)
 }
 export function brListHtml() {
   const B = app.runBr, d = B && B.data;
@@ -438,11 +452,12 @@ const brTags = (where, e) => (where === 'shared' ? `<span class="shared" title="
   + (e && e.here ? `<span class="shared heretag" title="${e.here === 'made' ? (e.dir ? 'nothing in it was copied back by shipyard: made here, after the run (by a script of yours …)' : 'not copied back by shipyard: made here, after the run (by a script of yours …); not on the machine') : 'copied back by shipyard, changed here since'}">${e.here === 'made' ? 'made here' : 'changed here'}</span>` : '');
 function brFileHtml(k) {
   const B = app.runBr, o = brOf(k), f = B && B.files[k];
-  if (!f || (f.busy && f.text === undefined && !f.binary)) return '<p class="meta pulse">loading…</p>';
-  if (f.err) return `<div class="banner err">${esc(f.err)}</div>`;
+  if (!f || (f.busy && f.text === undefined && !f.binary)) return f && f.wait ? askingHtml(f.wait.on, f.wait.since) : '<p class="meta pulse">loading…</p>';
+  const err = f.err ? `<div class="banner err">${esc(f.err)}</div>` : '';  // (above what was shown of it, if anything)
+  if (err && f.text === undefined && !f.binary) return err;
   const dl = o.where === 'local' ? `<a href="/api/run/${B.run}/download?${new URLSearchParams({path: o.path})}" download><button class="small" tabindex="-1">Download</button></a>` : '';
   const shown = f.text === undefined ? 0 : new Blob([f.text]).size;
-  const head = `<div class="row meta" style="margin-bottom:4px"><code>${esc(o.path)}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
+  const head = `${err}<div class="row meta" style="margin-bottom:4px"><code>${esc(o.path)}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
     ${f.cut ? `<button class="small" data-brfrom="${f.start ? 'end' : 'start'}">${f.start ? 'the end' : 'the start'}</button>${f.bytes < 4000000 ? `<button class="small" data-brmore title="4 times as much">more</button>` : ''}` : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}${dl}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
   const caps = o.where === 'shared' ? [] : capsOf(app.runLog, o.path), at = `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`;

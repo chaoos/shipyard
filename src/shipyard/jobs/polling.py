@@ -307,7 +307,7 @@ class Polling:
     if b["state"] == "running" and b["jobdir"]:
       log_ = shlex.quote(b["jobdir"]) + "/log"
       out = self.machine(b["machine"]).sh(f'echo "$(wc -c < {log_} 2>/dev/null || echo 0)"; '
-                                          f"tail -c +{int(offset) + 1} {log_} 2>/dev/null | head -c {LOG_CHUNK}; true", timeout=60)
+                                          f"tail -c +{int(offset) + 1} {log_} 2>/dev/null | head -c {LOG_CHUNK}; true", timeout=20)
       head, _, data = out.partition(b"\n")
       size = int(head) if head.strip().isdigit() else 0
     elif f.exists():

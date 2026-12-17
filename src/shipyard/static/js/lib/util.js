@@ -134,17 +134,38 @@ export class ApiError extends Error {
 export async function api(path, body, opts) {
   try { return await ask(path, body, opts); } finally { if (pressing()) await new Promise(unpressed); }  // (a button held down: its click first)
 }
-async function ask(path, body, {signal, keepalive} = {}) {
+// What asks a machine is asked in the background (asks.py): the server says whom it waits for (202 {ask, on, since}), and it
+// is asked for again until it is there: the caller gets it as if it had been the answer. onwait({on, since, what}): told it
+// waits. Aborted: no longer followed (the machine's work goes on)
+async function ask(path, body, {signal, keepalive, onwait} = {}, again = false) {
+  const [j, asked] = await answerOf(fetch(path, body === undefined ? {signal, headers: ASKS} : {method: 'POST', headers: {'Content-Type': 'application/json', ...ASKS}, body: JSON.stringify(body), signal, keepalive}));
+  if (!asked) return j;
+  if (onwait) onwait({on: j.on, since: j.since, what: j.what});
+  for (let i = 0; ; i++) {
+    await new Promise((ok, no) => {
+      const t = setTimeout(ok, ASK_AGAIN[i] ?? 2000);
+      if (signal) signal.addEventListener('abort', () => { clearTimeout(t); no(Object.assign(new Error('Aborted'), {name: 'AbortError'})); }, {once: true});
+    });
+    try {
+      const [x, still] = await answerOf(fetch(`/api/ask/${j.ask}`, {signal}));
+      if (!still) return x;
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 404 || !e.data.ask_gone) throw e;
+      if (body === undefined && !again) return ask(path, body, {signal, onwait}, true);  // (shipyard was restarted: asked once more)
+      throw new ApiError('shipyard was restarted meanwhile: whether it was done is not known', 404, e.data);
+    }
+  }
+}
+const ASKS = {'X-Shipyard-Ask': '1'}, ASK_AGAIN = [300, 600, 1000];  // (ms; then every 2 s)
+async function answerOf(fetching) {  // ([its JSON, whether it says whom it waits for]; an error said by the server, or none: an ApiError)
   let r;
-  try {
-    r = await fetch(path, body === undefined ? {signal} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal, keepalive});
-  } catch (e) {
+  try { r = await fetching; } catch (e) {
     if (e.name === 'AbortError') throw e;  // (aborted: as it was)
     throw new ApiError('No answer from shipyard serve', 0, {});
   }
   const j = await r.json().catch(() => ({error: `HTTP ${r.status}`}));
   if (!r.ok) throw new ApiError(j.error || `HTTP ${r.status}`, r.status, j);
-  return j;
+  return [j, r.status === 202 && !!j.ask];
 }
 // An answer the server keeps (kept.py): {data (null: none known yet), same: it is the one had of it (304: the same object),
 // working: it is being worked out anew, at: as of when}; its ETag sent along. now: after an action of the user's, waited for longer

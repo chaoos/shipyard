@@ -38,6 +38,7 @@ export const app = {
   runKept: new Map(),  // (the last plans of the studies seen last, by study: runs/parts.js keepPlan)
   runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
   runBr: null,  // (the picked run's files, browsed: brState)
+  runLogWait: null, runLogErr: null,  // (its output asked of its machine, waited for: {pick, on, since}; what that said, the output as last seen kept: {pick, e})
   runNew: false,
   formCheckRes: null, formCheckSent: null,  // (the study form's draft check: its last answer, and what it was of: form/check.js)
   runReveal: false,  // (the run opened, by a click or a route: its detail brought into sight and focused once drawn with its output)

@@ -66,6 +66,22 @@ DEMO_JOB = """\
 """
 
 
+# ssh of a machine that does not answer (slow_ssh): the shared connection asked about (-O) is not there; a login waits until
+# the file go is there, then fails as ssh does; with a file answer, that is what the machine prints (file: of what asks for a
+# file of a run). Each login is a line of calls
+SLOW_SSH = """\
+#!/bin/sh
+d=$(dirname "$0")
+for a in "$@"; do [ "$a" = "-O" ] && { echo "Control socket connect(x): No such file or directory" >&2; exit 255; }; done
+echo login >> "$d/calls"
+case "$(cat)" in *NOFILE*) a="$d/file";; *) a="$d/answer";; esac  # (a run's file; the rest)
+[ -e "$a" ] && { cat "$a"; exit 0; }
+while [ ! -e "$d/go" ]; do sleep 0.05; done
+echo "ssh: connect to host far.invalid port 22: Connection timed out" >&2
+exit 255
+"""
+
+
 def free_port() -> int:
   with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
@@ -85,6 +101,7 @@ class Sandbox:
     self.home, self.state, self.cfg_dir = self.tmp / "home", self.tmp / "state", self.tmp / "cfg"
     self.root, self.code, self.slurm = self.tmp / "root", self.tmp / "demo", self.tmp / "slurm"
     self.studies = self.cfg_dir / "studies"
+    self.path_first: list[str] = []  # (directories before the fake Slurm in PATH: slow_ssh)
     for d in (self.home, self.state, self.cfg_dir / "machines", self.cfg_dir / "codes", self.root, self.slurm,
               self.studies):
       d.mkdir(parents=True)
@@ -165,8 +182,22 @@ class Sandbox:
   def env(self, **extra) -> dict:
     """The environment for shipyard in this sandbox: its HOME, the fake Slurm first in PATH."""
     return {**os.environ, **GIT_ENV, "HOME": str(self.home), "FAKESLURM_STATE": str(self.slurm),
-            "PATH": f"{FAKESLURM}:{os.environ.get('PATH', '/usr/bin:/bin')}", "SHIPYARD_CONFIG": str(self.config),
+            "PATH": ":".join([*self.path_first, str(FAKESLURM), os.environ.get("PATH", "/usr/bin:/bin")]), "SHIPYARD_CONFIG": str(self.config),
             "PYTHONPATH": str(SRC), "PYTHONDONTWRITEBYTECODE": "1", **extra}
+
+  def slow_ssh(self) -> Path:
+    """An ssh first in PATH of a machine that does not answer (SLOW_SSH): its directory (go, answer, calls)."""
+    d = self.tmp / "slowssh"
+    d.mkdir(exist_ok=True)
+    (d / "ssh").write_text(SLOW_SSH)
+    (d / "ssh").chmod(0o755)
+    self.path_first.insert(0, str(d))
+    return d
+
+  def logins(self) -> int:
+    """How many times slow_ssh's machine was logged into."""
+    f = self.tmp / "slowssh" / "calls"
+    return len(f.read_text().splitlines()) if f.exists() else 0
 
   def argv(self, *args) -> list[str]:
     return [sys.executable, "-m", "shipyard", "-c", str(self.config), "--state-dir", str(self.state), *map(str, args)]

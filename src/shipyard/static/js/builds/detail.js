@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
 import {lnWidth, logAppend, logChunks, logFollow, logLine, logOptsHtml, logPlace, logPreCls, logTo, scriptView, textView} from '../lib/log.js';
+import {askingHtml, noAnswerHtml} from '../lib/load.js';
 import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, asBtn, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, pathCopy, q, shaText} from '../lib/util.js';
@@ -18,6 +19,7 @@ import {instancesHtml} from '../runs/study.js';
 import {cellKey, pend, runTests, settle, stage} from './actions.js';
 import {lastDone, matrixCell, remoteDetail, renderMatrix} from './matrix.js';
 let logOffset = 0, logBusy = false;
+let logWait = null, logErr = null;  // (a running build's log asked of its machine, for a while: {id, on, since}; what that said: {id, e})
 // The log of the shown build, split at shipyard's markers into its phases: prep (checkout, clean, environment),
 // configure ([shipyard] configure (…)) and build ([shipyard] build). logPane: the part chosen (null: the current one).
 const PANES = [['prep', 'Preparation'], ['configure', 'Configure'], ['build', 'Build'], ['install', 'Install'], ['test', 'Test']];
@@ -91,6 +93,8 @@ async function loadOther(id, p) {
   renderDetail();
 }
 
+// its log asked of its machine (a running build's), or what that said, above the log as far as it came
+const buildLogAskHtml = b => logWait && logWait.id === b.id ? askingHtml(logWait.on, logWait.since) : logErr && logErr.id === b.id ? noAnswerHtml(logErr.e, 'buildlog') : '';
 export function resetLog() {
   logOffset = 0; logLoading = {size: null}; logHtml = emptyLog(); logPhase = 'prep'; logPending = ''; app.logPane = null; logNote = ''; app.ansiState = {}; app.tsDays = {};
   partVer = {}; logHit = null;
@@ -304,7 +308,7 @@ export function renderDetail({poll = false} = {}) {
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
     body = b ? `${paneTabs(PANES.map(([p, l]) => label(p, l)), pane)}${firstErrorBtn(srcJob, pane)}${logFileRow(srcJob, pane, b, d.full && d.full.id === b.id ? d.full : null)}${failed}${verSel}${oldNote}
-      <div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
+      ${buildLogAskHtml(b)}<div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
   else if (['env', 'configure', 'build', 'install', 'test'].includes(app.tab)) {
@@ -576,12 +580,14 @@ async function loadFull(id, asked) {  // (asked: its state then)
   if (loadFull.busy === k) loadFull.busy = null;
 }
 
-export async function pollLog() {
+// (now: asked though its machine did not answer a moment ago, Retry now)
+export async function pollLog(now = false) {
   if (logBusy || app.shownBuild === null) return;
   logBusy = true;
-  const id = app.shownBuild;
+  const id = app.shownBuild, onwait = w => { logWait = {...w, id}; if (id === app.shownBuild) renderDetail({poll: true}); };
   try {
-    const r = await api(`/api/build/${id}/log?offset=${logOffset}`);
+    const r = await api(`/api/build/${id}/log?offset=${logOffset}${now ? '&now=1' : ''}`, undefined, {onwait});
+    if (logErr) { logErr = null; renderDetail({poll: true}); }
     if (id === app.shownBuild && (r.text || (logPending && !ACTIVE.includes(r.state)))) {
       const paneBefore = paneNow(), phaseBefore = logPhase, noteBefore = logNote, srcBefore = partSource(paneBefore);
       // complete lines go to the part of the phase they are in (the last one, of a running log or cut off here, waits for its end)
@@ -615,6 +621,7 @@ export async function pollLog() {
       if (was || logLoading) renderDetail({poll: true});
       if (behind) setTimeout(pollLog, 0);
     }
-  } catch (e) { /* the machine may be unreachable: try again later */ }
+  } catch (e) { logErr = {id, e}; if (id === app.shownBuild) renderDetail({poll: true}); }  // (the machine may not answer: asked again later)
+  if (logWait) { logWait = null; renderDetail({poll: true}); }
   logBusy = false;
 }

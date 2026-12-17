@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from ..hub import NotFound
+from ..names import base_of
 from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
@@ -21,6 +22,7 @@ class Browsing:
   """Yard: a run's logs and files."""
 
   SHARED_TAB = "@shared/"  # (a file of the run's shared directory, as run_log names it)
+  PANE_SSH = 20  # s what a pane shows waits for the machine (ConnectTimeout is 15)
 
   def run_info(self, run_id) -> dict:
     """A run by its id alone (#/run/ID): {id, study, target, slug, rep (its place among those of its point that count;
@@ -90,7 +92,7 @@ class Browsing:
         text = m.sh(f"cd {q(sd)} 2>/dev/null || exit 0\necho \"total $(find . -type f 2>/dev/null | wc -l)\"\n"
                     "find . -maxdepth 4 -type f 2>/dev/null | head -300 | while IFS= read -r f; do "
                     "z=$(stat -c %s \"$f\" 2>/dev/null); t=0; [ \"${z:-0}\" -gt 0 ] && grep -Iq . \"$f\" 2>/dev/null && t=1; "
-                    "printf '%s\\t%s\\t%s\\n' \"$z\" \"$t\" \"${f#./}\"; done\ntrue\n", timeout=60).decode("utf-8", "replace")
+                    "printf '%s\\t%s\\t%s\\n' \"$z\" \"$t\" \"${f#./}\"; done\ntrue\n", timeout=self.PANE_SSH).decode("utf-8", "replace")
         for ln in text.splitlines():
           if ln.startswith("total ") and ln[6:].strip().isdigit():
             e["total"] = int(ln[6:])
@@ -106,10 +108,29 @@ class Browsing:
       self._shared_ls = cache
       out["shared"] = e
     if shared is not None:
-      data = m.sh(f"tail -c {int(nbytes)} {q(sd + '/' + shared)} 2>/dev/null; true", timeout=60)
+      data = m.sh(f"tail -c {int(nbytes)} {q(sd + '/' + shared)} 2>/dev/null; true", timeout=self.PANE_SSH)
       size = next((f["size"] for f in out["shared"]["files"] if f["name"] == shared), len(data))
       out.update(file=self.SHARED_TAB + shared, text=data.decode("utf-8", "replace"), cut=size > nbytes)
     return out
+
+  def asks_machine(self, run_id, where=None, file=None) -> str | None:
+    """The machine a run's log (where None; file: of it), its files (where: as run_ls) are asked of, when they are; None: what
+    is here (a run that ended, copied back), or no such run (then its error, at once)."""
+    rows = self.q("SELECT target, state, copying, run_dir, dir_gone, study, slug, rep, id FROM runs WHERE id=?", (run_id,))
+    if not rows:
+      return None
+    r, on = rows[0], base_of(rows[0]["target"])
+    if where in ("machine", "shared") or file and file.startswith(self.SHARED_TAB):
+      return on
+    if r["state"] not in FINAL or r["copying"]:
+      return on if r["run_dir"] and not r["dir_gone"] and where != "local" else None
+    if where == "local":
+      return None
+    try:
+      here = self.local_run_dir(self.study(r["study"]), r).is_dir()
+    except (ValueError, NotFound):
+      here = False
+    return None if here or not r["run_dir"] or r["dir_gone"] else on
 
   BROWSE_MAX = 2000  # (the entries of a directory a run's file browser lists; more: cut, said)
 
@@ -234,7 +255,7 @@ class Browsing:
     else:
       body = (f"find . -mindepth 1 -maxdepth 1 {fmt} 2>/dev/null | head -{self.BROWSE_MAX + 1}; echo '{MARK}'; "
               "find . -mindepth 2 -maxdepth 2 -printf '%h\\n' 2>/dev/null | head -200000 | sort | uniq -c")
-    text = m.sh(f"cd {d} 2>/dev/null || {{ echo NODIR; exit 0; }}\n{body}\ntrue\n", timeout=60).decode("utf-8", "replace")
+    text = m.sh(f"cd {d} 2>/dev/null || {{ echo NODIR; exit 0; }}\n{body}\ntrue\n", timeout=self.PANE_SSH).decode("utf-8", "replace")
     if text.startswith("NODIR"):
       raise NotFound(f"no directory {rel or '.'} on the machine (any more)")
     listing, _, counts = text.partition(MARK + "\n")
@@ -294,7 +315,7 @@ class Browsing:
     text = m.sh(f"f={f}; [ -f \"$f\" ] || {{ echo NOFILE; exit 0; }}\n"
                 "z=$(stat -c %s \"$f\"); a=$(head -c 4096 \"$f\" | wc -c); b=$(head -c 4096 \"$f\" | tr -d '\\000' | wc -c)\n"
                 "if [ \"$a\" != \"$b\" ]; then echo \"$z bin $(file -b \"$f\" 2>/dev/null | head -c 200)\"; exit 0; fi\n"
-                f"echo \"$z text\"; {'head' if start else 'tail'} -c {nbytes} \"$f\"\n", timeout=60)
+                f"echo \"$z text\"; {'head' if start else 'tail'} -c {nbytes} \"$f\"\n", timeout=self.PANE_SSH)
     first, _, data = text.partition(b"\n")
     first = first.decode("utf-8", "replace")
     if first.startswith("NOFILE") and empty:
@@ -361,7 +382,7 @@ class Browsing:
     tail = f'tail -c {int(nbytes)} {d}/{shlex.quote(file)} 2>/dev/null; ' if file else ""
     text = self.machine(r["target"]).sh(f'tail -c {int(nbytes)} {d}/stdout 2>/dev/null; echo "{MARK}"; '
                                         f'tail -c {int(nbytes)} {d}/stderr 2>/dev/null; echo "{MARK}"; ({ls}); echo "{MARK}"; '
-                                        f'tail -c 1000000 {d}/{CAPTURES} 2>/dev/null; echo "{MARK}"; {tail}true', timeout=60).decode("utf-8", "replace")
+                                        f'tail -c 1000000 {d}/{CAPTURES} 2>/dev/null; echo "{MARK}"; {tail}true', timeout=self.PANE_SSH).decode("utf-8", "replace")
     out["stdout"], out["stderr"], listing, caps, ftext = (text.split(MARK + "\n", 4) + ["", "", "", ""])[:5]
     if caps.strip():
       out["captures"] = parse_captures(caps)

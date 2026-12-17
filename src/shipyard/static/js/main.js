@@ -1,7 +1,7 @@
 // The page: its parts wired up (listeners, observers, the DOM) in the order the one script had them, then started
 import {app} from './app.js';
 import {closeCell, wireActions} from './builds/actions.js';
-import {wireDiagFlags, wireTargetFields} from './builds/detail.js';
+import {pollLog, wireDiagFlags, wireTargetFields} from './builds/detail.js';
 import {wireFilter, wireMatrix} from './builds/matrix.js';
 import {wireBuildSys} from './config/buildsys.js';
 import {closeCmd, wireCommands} from './config/commands.js';
@@ -35,7 +35,7 @@ import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
 import {wireFetch} from './runs/fetch.js';
 import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
-import {wireRunList} from './runs/view.js';
+import {loadRunLog, renderRun, wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
 wireHeader();  // (--hdr: the header's height, kept)
 wireOutdatedBadges();
@@ -99,6 +99,8 @@ onRetry('verify', () => loadVerify());
 onRetry('results', () => loadDataTab());
 onRetry('config', () => loadConfig());
 onRetry('refresh', () => refresh());  // (the connection's banner: Retry now)
+onRetry('runlog', () => loadRunLog(null, true).then(renderRun));  // (a machine that did not answer: asked now all the same)
+onRetry('buildlog', () => pollLog(true));
 
 startNav();  // fromHash(); app.lastHash = location.hash; popstate, hashchange; links to routes
 if (view === 'config') loadConfig();

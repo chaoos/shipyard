@@ -559,17 +559,21 @@ class BaseHandler(BaseHTTPRequestHandler):
         if m == method and (match := re.fullmatch(pattern, url.path)):
           return fn(self, arg, *map(unquote, match.groups()))
       raise NotFound(f"No such address: {url.path}")
-    except NotFound as e:
-      self.send_json({"error": str(e)}, 404)
-    except Conflict as e:
-      self.send_json({"error": str(e), "conflict": True, **e.extra}, 409)
-    except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:  # (a FieldError: where, too)
-      self.send_json({"error": str(e), **{k: v for k in ("path", "step") if (v := getattr(e, k, None)) is not None}}, 400)
     except (BrokenPipeError, ConnectionResetError):
       pass
     except Exception as e:
-      logging.getLogger(self.server_version).exception(f"{method} {self.path}")
-      self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+      self.send_json(*self.error_answer(e))
+
+  def error_answer(self, e: Exception, where=None) -> tuple[dict, int]:
+    """What an error of a route is answered with: (its JSON, its status); one not foreseen logged (a 500), where: of what."""
+    if isinstance(e, NotFound):
+      return {"error": str(e)}, 404
+    if isinstance(e, Conflict):
+      return {"error": str(e), "conflict": True, **e.extra}, 409
+    if isinstance(e, (ValueError, RuntimeError, subprocess.TimeoutExpired)):  # (a FieldError: where, too)
+      return {"error": str(e), **{k: v for k in ("path", "step") if (v := getattr(e, k, None)) is not None}}, 400
+    logging.getLogger(self.server_version).error(where or f"{self.command} {self.path}", exc_info=e)
+    return {"error": f"{type(e).__name__}: {e}"}, 500
 
 
 def access_token(state_dir: Path, new=False) -> str:

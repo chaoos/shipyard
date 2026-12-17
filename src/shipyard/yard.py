@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 from .hub import MASTER_HINT, NotFound
+from .asks import Asks
 from .cleanup import Cleanup
 from .clones import clone_root, snapshot_look
 from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL, VERSION
@@ -32,7 +33,7 @@ from .studies import study_files
 from .tunnel import Tunnels
 
 
-class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels, Kept, Looks):
+class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels, Kept, Looks, Asks):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
@@ -60,6 +61,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self._readers = queue.LifoQueue(8)  # (connections that only read: reading)
     self.cleanups_lock = threading.RLock()
     self.kept_init()
+    self.asks_init()
     self.looks_init()
     self._render_all = None  # (the saved configuration, its roots, render_all of it, the scans it read)
     # (a database of before: its runs in one pool per study first; the studies with files still to move: studies())

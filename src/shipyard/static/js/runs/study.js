@@ -173,7 +173,7 @@ function drawStudy(turn, {main = false, form = false} = {}) {
   if (app.runNew || formBusy && !form && shown) return;  // (the form loaded again: drawn with it)
   if (now === true && app.runData && !turn.planned) return;  // (an action's outcome, not before it is in)
   const ae = document.activeElement, V = app.runVerify, R = app.runRes, d = app.runData;
-  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d ? 0 : app.runHead, app.runLog, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
+  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d ? 0 : app.runHead, app.runLog, app.runLogErr, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = d && d.runs && [...d.runs, ...(d.gone || [])].some(r => r.run && r.run.state === 'running');
   // (a failure drawn in place of Post-process or Plot, as the poll found it, and they again once it is over: unless changes

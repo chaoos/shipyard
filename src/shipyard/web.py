@@ -8,14 +8,17 @@ import json
 import logging
 import mimetypes
 import re
+import subprocess
 import time
 import zipfile
 from pathlib import Path
+from urllib.parse import urlparse
 
 from .buildsys import configured_targets, path_check
 from .clones import clone_root
-from .hub import BaseHandler, NotFound, body_etag
+from .hub import BaseHandler, NoAnswer, NotFound, body_etag
 from .logs import project_targets
+from .names import base_of
 from .common import ICONS, INDEX_FILE, STATIC_DIR, static_version
 from .status import AllJobs, brief
 
@@ -25,6 +28,11 @@ from .status import AllJobs, brief
 def repin_arg(x):
   """repin: true (all the study's pins), a list of them (CODE:VARIANT[@REF]), or none."""
   return [str(k) for k in x] if isinstance(x, list) else bool(x)
+
+
+def nothing(_) -> dict:
+  """The answer of an action that says nothing (what it returns is not for the page)."""
+  return {}
 
 
 def shows(fn):
@@ -86,6 +94,49 @@ class Handler(BaseHandler):
     if a.error is not None:
       raise a.error.with_traceback(None)
     self.send_body(a.data, "application/json", "no-store", etag=a.etag, gz=a.gz, headers=self.kept_headers(a.at, working))
+
+  ASK_WAIT = 0.3  # s a request that asks a machine waits for its answer before it says whom it waits for
+
+  def send_asked(self, arg, what, on, fn):
+    """An answer that asks a machine (on: its name; None: several, or none), asked in the background (asks.py). The page (header
+    X-Shipyard-Ask: 1): the answer if it is there within ASK_WAIT, else 202 {ask, what, on, since}, and GET /api/ask/ID until it
+    is; what only shows, of a machine whose last contact failed a moment ago: that error at once, with when it is asked again
+    (again_at; now=1, a click: asked all the same). Without the header (a page of before, curl): waited for, as ever."""
+    y = self.hub
+    if self.headers.get("X-Shipyard-Ask") != "1":
+      return self.send_json(fn())
+    get, shows, where = self.command == "GET", y.only_shows(), f"{self.command} {self.path}"
+    if get and on and arg.get("now") != "1" and (alone := y.left_alone(on)):
+      return self.send_json(alone, 400)
+
+    def run():
+      try:
+        with y.showing() if shows else contextlib.nullcontext():  # (as the request: a thread of its own)
+          return json.dumps(fn()).encode(), 200
+      except Exception as e:
+        out, status = self.error_answer(e, where)
+        if isinstance(e, (subprocess.TimeoutExpired, NoAnswer)) and on and (alone := y.left_alone(on)):
+          out = {**out, **alone}  # (said as the next asks will say it)
+        return json.dumps(out).encode(), status
+    key = (urlparse(self.path).path, tuple(sorted((k, v) for k, v in arg.items() if k != "now"))) if get else None
+    a = y.ask(what, on, run, key)
+    if a.done.wait(self.ASK_WAIT):
+      return self.send_body(a.data, "application/json", "no-store", code=a.status)
+    self.send_json(a.said(), 202)
+
+  def get_ask(self, arg, ask_id):
+    """What send_asked said it waits for: still (202), or its answer."""
+    a = self.hub.asked(ask_id)
+    if a is None:  # (not the 404 of an answer)
+      return self.send_json({"error": "Not known: shipyard was restarted meanwhile?", "ask_gone": True}, 404)
+    if not a.done.is_set():
+      return self.send_json(a.said(), 202)
+    self.send_body(a.data, "application/json", "no-store", code=a.status)
+
+  def machine_of(self, table, row_id) -> str | None:
+    """The machine of a run or build (None: there is none such: its route says so)."""
+    rows = self.hub.q(f"SELECT {'target' if table == 'runs' else 'machine'} AS m FROM {table} WHERE id=?", (int(row_id),))
+    return base_of(rows[0]["m"]) if rows else None
 
   def kept_how(self, arg) -> dict:
     kept = arg.get("kept") == "1"
@@ -193,8 +244,13 @@ class Handler(BaseHandler):
     self.send_json(self.hub.config_log(int(bid)))
 
   def get_log(self, arg, bid):
-    text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
-    self.send_json({"text": text, "offset": offset, "state": state, "size": size})
+    def log_():
+      text, offset, state, size = self.hub.read_log(int(bid), int(arg.get("offset", 0)), arg.get("part"))
+      return {"text": text, "offset": offset, "state": state, "size": size}
+    running = not arg.get("part") and self.hub.q("SELECT 1 FROM builds WHERE id=? AND state='running'", (int(bid),))  # (read on its machine)
+    if not running:
+      return self.send_json(log_())
+    self.send_asked(arg, "the build's log", self.machine_of("builds", bid), log_)
 
   def get_log_text(self, arg, bid):  # (as text, for another tab, a download or curl)
     part = arg.get("part")
@@ -271,20 +327,19 @@ class Handler(BaseHandler):
     self.send_json({"ids": self.hub.request_tests(specs, arg.get("target") or None)})
 
   def post_cancel(self, arg, bid):
-    self.hub.cancel(int(bid))
-    self.send_json({})
+    self.send_asked(arg, "Cancel", self.machine_of("builds", bid), lambda: nothing(self.hub.cancel(int(bid))))
 
   def post_list(self, arg):  # (the targets and tests of a build, as its list_targets and list_tests print them)
-    self.send_json(self.hub.list_names(arg["code"], arg["machine"], arg.get("variant", "default")))
+    self.send_asked(arg, "List", base_of(arg["machine"]), lambda: self.hub.list_names(arg["code"], arg["machine"], arg.get("variant", "default")))
 
   def post_check(self, arg):
-    self.send_json(self.hub.check(arg["code"], arg["machine"], arg.get("variant", "default")))
+    self.send_asked(arg, "Check", base_of(arg["machine"]), lambda: self.hub.check(arg["code"], arg["machine"], arg.get("variant", "default")))
 
-  def post_remotes_check(self, arg):
-    self.send_json({"results": self.hub.check_remotes(arg.get("codes") or None)})
+  def post_remotes_check(self, arg):  # (the codes' remotes: git, maybe over the network)
+    self.send_asked(arg, "the remotes", None, lambda: {"results": self.hub.check_remotes(arg.get("codes") or None)})
 
   def post_remote_fetch(self, arg):
-    self.send_json({"remote": self.hub.fetch_remote(arg["code"], arg.get("variant", "default"))})
+    self.send_asked(arg, "Fetch", None, lambda: {"remote": self.hub.fetch_remote(arg["code"], arg.get("variant", "default"))})
 
   def get_config(self, arg):
     mtime = self.hub.config_mtime()  # (before it is read: a change meanwhile is seen as one)
@@ -304,8 +359,10 @@ class Handler(BaseHandler):
 
   def post_cmake_cache(self, arg):
     """Read CMake's cache in a build's directory on the machine now."""
-    r = self.hub.read_cmake_cache(arg["code"], arg["machine"], arg.get("variant", "default"))
-    self.send_json({"at": r["at"], "build": r["build"], "entries": len(r["entries"])})
+    def read():
+      r = self.hub.read_cmake_cache(arg["code"], arg["machine"], arg.get("variant", "default"))
+      return {"at": r["at"], "build": r["build"], "entries": len(r["entries"])}
+    self.send_asked(arg, "CMake's cache", base_of(arg["machine"]), read)
 
   def get_project_names(self, arg):  # (a code not saved yet: of its path)
     self.send_json(self.hub.project_names(arg.get("code") or None, arg.get("system"), arg.get("path")))
@@ -346,8 +403,8 @@ class Handler(BaseHandler):
     self.send_json(self.hub.name_version(name, int(n), arg.get("name")))
 
   def post_machine_test(self, arg, name):  # (the form or TOML as edited, not saved: a new one's, _new)
-    self.send_json(self.hub.test_machine(None if name == "_new" else name, form=arg.get("form"), raw=arg.get("raw"),
-                                         renames=arg.get("renames") or (arg.get("form") or {}).get("renames")))
+    self.send_asked(arg, "Test", None if name == "_new" else name, lambda: self.hub.test_machine(
+      None if name == "_new" else name, form=arg.get("form"), raw=arg.get("raw"), renames=arg.get("renames") or (arg.get("form") or {}).get("renames")))
 
   def post_orphans(self, arg, name):  # (the clean-up: in the background; its state, as get_cleanup)
     self.send_json(self.hub.cleanup_look(name, int(arg.get("days", 30))))
@@ -453,7 +510,7 @@ class Handler(BaseHandler):
 
   @shows
   def post_study_programs(self, arg):
-    self.send_json(self.hub.build_programs(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick"), arg.get("build")))
+    self.send_asked(arg, "the programs", None, lambda: self.hub.build_programs(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick"), arg.get("build")))
 
   @shows
   def post_study_source_preview(self, arg):
@@ -472,7 +529,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.patch_diff(arg.get("name") or None, arg.get("form") or {}, arg.get("file"), arg.get("text") or ""))
 
   def post_study_test(self, arg):
-    self.send_json(self.hub.test_study_script(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
+    self.send_asked(arg, "Test", None, lambda: self.hub.test_study_script(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
 
   def post_studies_glob(self, arg):
     self.send_json(self.hub.add_studies_glob(arg.get("glob", "")))
@@ -582,7 +639,9 @@ class Handler(BaseHandler):
     self.send_kept(arg, f"verify:{name}:{','.join(on)}", lambda: self.hub.verify_state(name, on or None))
 
   def post_study_verify(self, arg, name):  # (verify the job scripts on the machines: env, programs, ldd; units: [[target, instance, code]])
-    self.send_json(self.hub.verify_study(name, arg.get("on") or None, [list(x) for x in arg.get("units") or []] or None))
+    units = [list(x) for x in arg.get("units") or []] or None
+    on = {base_of(str(x[0])) for x in units or []} | {base_of(str(x)) for x in arg.get("on") or []}
+    self.send_asked(arg, "Verify", on.pop() if len(on) == 1 else None, lambda: self.hub.verify_study(name, arg.get("on") or None, units))
 
   def post_study_build_runs(self, arg, name):
     self.send_json(self.hub.build_runs(name, repin_arg(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
@@ -597,14 +656,17 @@ class Handler(BaseHandler):
                                             arg.get("sets") or None))
 
   def post_study_shared(self, arg, name):
-    self.send_json(self.hub.study_shared(name, arg.get("delete") or None))
+    self.send_asked(arg, "the shared directories", None, lambda: self.hub.study_shared(name, arg.get("delete") or None))
 
   def get_study_captured(self, arg, name):
     self.send_kept(arg, f"captured:{name}", lambda: self.hub.captured_files(name))
 
   @shows
   def post_study_outputs(self, arg, name):
-    self.send_json(self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote")), arg.get("run")))
+    out = lambda: self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote")), arg.get("run"))  # noqa: E731
+    if not arg.get("remote"):
+      return self.send_json(out())
+    self.send_asked(arg, "the run's files", self.machine_of("runs", arg["run"]) if arg.get("run") else None, out)
 
   def post_study_plots(self, arg, name):
     self.send_json(self.hub.save_plots(name, arg.get("plots") or [], arg.get("show_repeats")))
@@ -613,12 +675,14 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
 
   def post_study_cancel(self, arg, name):
-    self.send_json({"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None,
-                                                       [int(x) for x in arg.get("ids") or []] or None)})
+    ids = [int(x) for x in arg.get("ids") or []] or None
+    self.send_asked(arg, "Cancel", self.machine_of("runs", ids[0]) if ids and len(ids) == 1 else None,
+                    lambda: {"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, ids)})
 
   def post_study_runs(self, arg, name):  # (delete: [ids], those first; there false: not their directories on the machines; runs: [ids] listed, none: all; data: a selection)
     d = arg.get("delete")
-    self.send_json(self.hub.runs_kept(name, [int(x) for x in d] if isinstance(d, list) else None, there=bool(arg.get("there", True)), data=arg.get("data"), ids=arg.get("runs")))
+    self.send_asked(arg, "Delete" if d else "the runs' directories", None, lambda: self.hub.runs_kept(
+      name, [int(x) for x in d] if isinstance(d, list) else None, there=bool(arg.get("there", True)), data=arg.get("data"), ids=arg.get("runs")))
 
   def post_study_dont_count(self, arg, name):  # (runs: [[id, a point of it or null]]; off: not to count any more)
     self.send_json({"changed": self.hub.dont_count(name, arg.get("runs") or [], bool(arg.get("off", True)))})
@@ -631,10 +695,10 @@ class Handler(BaseHandler):
 
   @shows
   def post_study_outdated(self, arg, name):  # (what changed since runs ran, those of the same change together; accepted: of those accepted)
-    self.send_json(self.hub.changes_of(name, arg.get("runs"), arg.get("batch"), bool(arg.get("accepted"))))
+    self.send_asked(arg, "what changed", None, lambda: self.hub.changes_of(name, arg.get("runs"), arg.get("batch"), bool(arg.get("accepted"))))
 
   def post_study_accept(self, arg, name):  # (Accept as current; changes: {run: the change as shown}; undo: not any more)
-    self.send_json(self.hub.accept(name, arg.get("runs"), arg.get("batch"), bool(arg.get("undo")), arg.get("changes")))
+    self.send_asked(arg, "Accept", None, lambda: self.hub.accept(name, arg.get("runs"), arg.get("batch"), bool(arg.get("undo")), arg.get("changes")))
 
   def get_study_batches(self, arg, name):  # (its Tries and Runs, each with what it was of and how its runs are)
     self.send_kept(arg, f"batches:{name}", lambda: {"batches": self.hub.study_batches(name)})
@@ -643,27 +707,33 @@ class Handler(BaseHandler):
     self.send_json(self.hub.set_batch(name, int(arg.get("id") or 0), arg.get("note"), arg.get("counts")))
 
   def post_study_poll(self, arg, name):
-    self.hub.poll_runs(name)
-    self.send_json({})
+    self.send_asked(arg, "⟳", None, lambda: nothing(self.hub.poll_runs(name)))
 
   def post_run_reset(self, arg, rid):
-    self.send_json(self.hub.reset_run(int(rid)))
+    self.send_asked(arg, "Delete", self.machine_of("runs", rid), lambda: self.hub.reset_run(int(rid)))
 
   def get_run(self, arg, rid):
     self.send_json(self.hub.run_info(int(rid)))
 
-  def get_run_log(self, arg, rid):
-    self.send_json(self.hub.run_log(int(rid), int(arg.get("bytes", 20000)), arg.get("file") or None))
+  def send_run(self, arg, rid, what, where, fn, file=None):
+    """What of a run is asked of its machine (asked in the background), or is here (answered now)."""
+    on = self.hub.asks_machine(int(rid), where, file)
+    self.send_asked(arg, what, on, fn) if on else self.send_json(fn())
 
-  def get_run_outdated(self, arg, rid):
-    self.send_json(self.hub.outdated_detail(int(rid)))
+  def get_run_log(self, arg, rid):
+    file = arg.get("file") or None
+    self.send_run(arg, rid, "the run's output", None, lambda: self.hub.run_log(int(rid), int(arg.get("bytes", 20000)), file), file)
+
+  def get_run_outdated(self, arg, rid):  # (its files as written then, on the machine: not of one left alone, outdated.py)
+    self.send_asked(arg, "what changed", None, lambda: self.hub.outdated_detail(int(rid)))
 
   def get_run_ls(self, arg, rid):
-    self.send_json(self.hub.run_ls(int(rid), arg.get("where") or None, arg.get("dir") or "", arg.get("q") or "", arg.get("deep") in ("1", "true")))
+    where = arg.get("where") or None
+    self.send_run(arg, rid, "the run's files", where, lambda: self.hub.run_ls(int(rid), where, arg.get("dir") or "", arg.get("q") or "", arg.get("deep") in ("1", "true")))
 
   def get_run_file(self, arg, rid):
-    self.send_json(self.hub.run_file(int(rid), arg.get("where") or "local", arg.get("path") or "", arg.get("from") == "start",
-                                     int(arg.get("bytes", 20000))))
+    where = arg.get("where") or "local"
+    self.send_run(arg, rid, "the file", where, lambda: self.hub.run_file(int(rid), where, arg.get("path") or "", arg.get("from") == "start", int(arg.get("bytes", 20000))))
 
   def get_run_download(self, arg, rid):
     """A file of a run copied back, to save."""
@@ -674,7 +744,7 @@ class Handler(BaseHandler):
     self.send_json({"instances": self.hub.instances(arg["code"], arg["machine"], arg.get("variant", "default"))})
 
   def post_connection(self, arg, name, action):
-    self.send_json({"output": self.hub.connection(name, action)})
+    self.send_asked(arg, action.capitalize(), base_of(name), lambda: {"output": self.hub.connection(name, action)})
 
 
 Handler.PUBLIC = [
@@ -686,6 +756,7 @@ Handler.ROUTES = [
   ("GET", r"/api/matrix", Handler.get_matrix),
   ("GET", r"/api/counts", Handler.get_counts),
   ("GET", r"/api/events", Handler.get_events),
+  ("GET", r"/api/ask/(\w+)", Handler.get_ask),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
   ("GET", r"/api/build/(\d+)/log\.txt", Handler.get_log_text),

@@ -347,6 +347,10 @@ A commit or an edit in a code's clone shows within some seconds: while a page is
 clones in the background; what a build or a run is made from is looked at when it is asked for, as ever.
 Whether the connection to each machine is open is looked at in the background too, every 5 s (a pale dot: not
 looked at yet); no page waits for a machine to know it.
+What the page asks a machine (a run's output and files, a running build's log, Verify, Connect, Cancel, Delete …)
+is asked in the background: the pane says whom it waits for (*asking eiger… 4s*) and the rest of the page goes on;
+what it showed before stays, the error above it. A pane waits 20 s for the machine; one that did not answer is asked
+again by what only shows a minute later (*asked again at …*; *Retry now* asks at once), an action of yours always asks.
 The browser tab's title starts with what runs and what failed since you last looked (*▶2 ✕1 …*), also while
 the tab is in the background: it then asks for these counts alone, once a minute (no machine is asked for
 them), and nothing counts as looked at until you are back.
