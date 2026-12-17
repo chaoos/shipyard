@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..config import SCHEDULERS, TARGET_NAME
+from ..config import SCHEDULERS
 from ..capture import capture_problem
 from .keys import (STUDY_KEYS, STD_FILES, COMBINE, NAME_RE, ANY_PH, SCALING_KINDS, SHARED_SCOPES, RESERVED_FILES,
                    ALWAYS_COLLECT)
@@ -19,12 +19,14 @@ from .extract import check_extract, check_outputs, check_columns, collect_globs
 from .views import StudyViews
 from .checks import StudyChecks
 from .points import StudyPoints
+from .build import StudyBuild
+from .old import StudyOld
 
 if TYPE_CHECKING:
   from ..config import Config
 
 
-class Study(StudyViews, StudyChecks, StudyPoints):
+class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld):
   """A study as its files define it. Raises ValueError for what is wrong with the definition itself; problems
   of single points (a check that fails, a value that does not divide) are collected in problems."""
 
@@ -103,26 +105,6 @@ class Study(StudyViews, StudyChecks, StudyPoints):
           raise ValueError(f"{self.name}: {c}:{v} is built on none of {', '.join(targets)}")
         self.targets_of[c][v] = list(dict.fromkeys(ts))
     self.variants, self.targets = self.variants_of[self.code], self.targets_of[self.code]  # variant -> [targets]
-    bt = d.get("build_target", [])  # (only these targets of the code are built: its build_target command; several codes: of each)
-    if isinstance(bt, dict):
-      bad = sorted(set(bt) - set(self.codes))
-      if bad:
-        raise ValueError(f"{self.name}: build_target: {', '.join(bad)} is not a code of the study ({', '.join(self.codes)})")
-    elif self.multi and bt:
-      raise ValueError(f"{self.name}: build_target: the study has several codes ({', '.join(self.codes)}), each with its own targets: "
-                       f"build_target = {{ {self.codes[0]} = [\"…\"] }}")
-    self.build_targets = {}  # (code: the targets it builds; none: everything)
-    for c, x in (bt.items() if isinstance(bt, dict) else [(self.code, bt)]):
-      x = re.split(r"[,\s]+", x) if isinstance(x, str) else x
-      if not isinstance(x, list) or not all(isinstance(y, str) for y in x):
-        raise ValueError(f"{self.name}: build_target = [the targets of the code it builds, e.g. \"check2\"]")
-      x = list(dict.fromkeys(y.strip() for y in x if y.strip()))
-      bad = [y for y in x if not re.fullmatch(TARGET_NAME, y)]
-      if bad:
-        raise ValueError(f"{self.name}: build_target{' of ' + c if self.multi else ''}: {', '.join(bad)} is no target name")
-      if x:
-        self.build_targets[c] = x
-    self.build_target = self.build_targets.get(self.code, [])
     self.commit = d.get("commit", "pin")
     if self.commit not in ("pin", "follow"):
       raise ValueError(f"{self.name}: commit = \"pin\" (the commit the study started with; default) or \"follow\" (the variant's)")
@@ -241,14 +223,9 @@ class Study(StudyViews, StudyChecks, StudyPoints):
       if any(x["name"] == n and (fc is None or x.get("code") in (None, fc)) for x in self.files):
         raise ValueError(f"{self.name}: file {n} twice")
       self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False} | ({"code": fc} if fc else {}))
-    self.uses = self.check_uses(d.get("use", []))
     self.patches = self.check_patches(d.get("patch", []))
-    for u in self.uses:
-      for x in u.get("patches", []):
-        if x not in [p["file"] for p in self.patches]:
-          raise ValueError(f"{self.name}: {u['value']} used as patch: no patch of {x} ({', '.join(p['file'] for p in self.patches) or 'none yet'}: tab Patch)")
-        if not any(p["file"] == x and p.get("code") == u.get("code") for p in self.patches):
-          raise ValueError(f"{self.name}: {u['value']} used as patch of {x}: that patch is of another code")
+    self.build = self.read_build(d)  # (the changes to the build of each code: [build], build_target of before)
+    self.read_uses(d.get("use", []), set(d.get("build") or {}) if self.multi else {self.code} if d.get("build") else set())  # ([[use]], of before)
     self.profile = self.check_profile(d.get("profile"))
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:

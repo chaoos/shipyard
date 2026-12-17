@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from ..hub import EOF, git
 from ..params import split_instance, value_text
 from ..render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from ..studies import (build_id, split_multi, uenv_run, point_rows, patch_names, source_path, RUN_SCRIPT,
+from ..studies import (build_id, split_multi, uenv_run, point_rows, source_path, RUN_SCRIPT,
                        check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics,
                        job_script, merge_options, merge_run, task_file, own_options, point_dir_of, study_sources, study_to_form,
                        study_toml, point_values, runs_dropped)
@@ -403,10 +403,7 @@ class Previews:
           for ref in self.study_refs(s.view(c)):
             self.ref_snapshot(c, ref, fresh=True)
       runs, problems = self.runs_of(s)
-      names = [n for u in s.uses if u["as"] in ("cmake", "make", "template", "script", "branch")
-               for n in (u.get("values") or [u["value"]])]
-      names += [m for x in s.patches for m in patch_names(x["diff"])]  # (values in the patches: compile time)
-      names = list(dict.fromkeys(names))
+      names = list(s.build_names())  # (the values compiled in: [build]'s fields, the patches' lines)
       builds = {}
       for run in runs:
         if not run["instance"] or run["problem"]:

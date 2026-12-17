@@ -39,6 +39,89 @@ STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "co
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
 
+def split_words(x) -> list[str]:
+  """The words of a text ("a b", "a, b") or list, each once."""
+  return list(dict.fromkeys(y for y in (re.split(r"[,\s]+", x) if isinstance(x, str) else [str(z) for z in x or []]) if y))
+
+
+def build_form(data: dict, codes: list[str]) -> dict:
+  """The form of [build] (several codes: [build.CODE]): {code: {ref, markers, scripts, cmake_args, make_args, target (its
+  text), order}} of the codes it has a table of."""
+  b = data.get("build") if isinstance(data.get("build"), dict) else {}
+  raw = ({c: b[c] for c in codes if isinstance(b.get(c), dict)} if isinstance(data.get("code"), list) and len(data["code"]) > 1
+         else {codes[0]: b} if b else {})
+  rows = lambda x, k: [r for r in x.get(k) or [] if isinstance(r, dict)]  # noqa: E731
+  args = lambda x, k: [str(a) for a in ([x[k]] if isinstance(x.get(k), str) else x.get(k) or [])]  # noqa: E731
+  return {c: {"ref": str(x.get("ref") or ""),
+              "markers": [{"file": str(m.get("file", "")), "marker": str(m.get("marker", "")), "text": str(m.get("text", ""))} for m in rows(x, "marker")],
+              "scripts": [{"src": "repo" if r.get("file") else "here", "lang": str(r.get("lang") or ("python" if str(r.get("file", "")).endswith(".py") else "shell")),
+                           "text": str(r.get("text") or ""), "file": str(r.get("file") or ""), "args": str(r.get("args") or ""),
+                           "values": [str(v) for v in ([r["values"]] if isinstance(r.get("values"), str) else r.get("values") or [])]} for r in rows(x, "script")],
+              "cmake_args": args(x, "cmake_args"), "make_args": args(x, "make_args"), "target": " ".join(split_words(x.get("target"))),
+              **({"order": [str(k) for k in x["order"]]} if isinstance(x.get("order"), list) and x["order"] else {})} for c, x in raw.items()}
+
+
+def build_from_form(f: dict, old: dict, codes: list[str]) -> tuple[dict, dict]:
+  """({code: its [build] table}, {code: its build_target}) of the form's build (a form without it, of a page of before:
+  study.toml's, as it is) and its field build_target: a code with changes to the build takes it as [build] target, another
+  as build_target (as before)."""
+  if isinstance(f.get("build"), dict):
+    form = f["build"]
+  else:
+    form = build_form(old, [str(c) for c in old["code"]] if isinstance(old.get("code"), list) else codes)
+  out = {}
+  for c in codes:
+    x = form.get(c) if isinstance(form.get(c), dict) else {}
+    t = lambda k, src=x: str(src.get(k) or "").strip()  # noqa: E731
+    at = ["build", c]
+    item = {"ref": t("ref")} if t("ref") else {}
+    for k in ("cmake_args", "make_args"):
+      xs = [str(a).strip() for a in x.get(k) or [] if str(a).strip()]
+      if xs:
+        item[k] = xs
+    ts = split_words(x.get("target") or "")
+    if ts:
+      item["target"] = ts
+    if x.get("order"):
+      item["order"] = list(x["order"])
+    markers = []
+    for i, m in enumerate(x.get("markers") or []):
+      if not any(t(k, m) for k in ("file", "marker", "text")):
+        continue
+      for k, what in (("file", "the file of the source it is in (e.g. include/config.h.in)"), ("marker", "the marker the file has (e.g. @BLOCK@)")):
+        if not t(k, m):
+          raise FieldError(f"marker in a file: {what}", [*at, "markers", i, k], "build")
+      markers.append({"file": t("file", m), "marker": t("marker", m), "text": str(m.get("text") or "").strip()})
+    if markers:
+      item["marker"] = markers
+    scripts = []
+    for i, r in enumerate(x.get("scripts") or []):
+      repo, vals = t("src", r) == "repo", list(dict.fromkeys(str(v).strip() for v in r.get("values") or [] if str(v).strip()))
+      text = str(r.get("text") or "").replace("\r\n", "\n")
+      if not (t("file", r) if repo else text.strip()):
+        if vals or t("args", r):
+          raise FieldError("a script on the source: " + ("its path in the code's repository (e.g. tools/set_size.py)" if repo else "its text"),
+                           [*at, "scripts", i, "file" if repo else "text"], "build")
+        continue
+      lang = t("lang", r) or ("python" if repo and t("file", r).endswith(".py") else "shell")
+      row = {"file": t("file", r), **({"args": t("args", r)} if t("args", r) else {})} if repo else {"text": text}
+      scripts.append(({"lang": lang} if lang != ("python" if repo and t("file", r).endswith(".py") else "shell") else {}) | row | ({"values": vals} if vals else {}))
+    if scripts:
+      item["script"] = scripts
+    out[c] = item
+  legacy = {}
+  if "build_target" in f or "build_targets" in f:  # (the field of the targets built: a page of before, and of today)
+    bts = f.get("build_targets") if isinstance(f.get("build_targets"), dict) else {}
+    for c in codes:
+      ts = split_words(str((bts.get(c) if len(codes) > 1 else f.get("build_target")) or ""))
+      if out[c]:
+        out[c].pop("target", None)
+        out[c] |= {"target": ts} if ts else {}
+      elif ts:
+        legacy[c] = ts
+  return {c: x for c, x in out.items() if x}, legacy
+
+
 def study_to_form(data: dict, d: Path) -> dict:
   """The form of a study (its study.toml's data, its directory: the texts of its job script, files and hooks).
   A study written before the job script gets one made of its resources, run settings and command."""
@@ -97,16 +180,17 @@ def study_to_form(data: dict, d: Path) -> dict:
   keep = set(data.get("keep", list(STD_FILES) + [o["name"] for o in outputs]))
   by_path = {o["path"]: o["name"] for o in outputs}
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731  (a value's file stays as written, a path: not this)
+  build, bt = build_form(data, codes), data.get("build_target")
+  targets = {c: " ".join(split_words(bt.get(c) if isinstance(bt, dict) else bt if c == codes[0] else "")) or (build.get(c) or {}).get("target", "") for c in codes}
   return {
     "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": codes[0],
     "codes": codes, "variants_of": variants_of, "run_groups": together, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
     "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
-    "build_target": (lambda x: " ".join(x) if isinstance(x, list) else str(x or ""))(
-      data["build_target"].get(codes[0], "") if isinstance(data.get("build_target"), dict) else data.get("build_target", "")),
-    **({"build_targets": {c: " ".join(x) if isinstance(x, list) else str(x) for c, x in data["build_target"].items()}}
-       if isinstance(data.get("build_target"), dict) else {}),
+    "build": build,  # ([build], [build.CODE]: of the codes it has a table of)
+    "build_target": targets.get(codes[0], ""),  # (the targets built: build_target of before, or [build] target)
+    **({"build_targets": {c: x for c, x in targets.items() if x}} if len(codes) > 1 and targets else {}),
     "tasks": str(data.get("tasks", "")),
     "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")),
     "outputs": [dict(o, keep=o["name"] in keep or any(out_name(e.get("file") or "stdout") == o["name"] for e in whole)) for o in outputs],
@@ -144,7 +228,8 @@ def study_to_form(data: dict, d: Path) -> dict:
     "combine": str(data.get("combine", "") or ""),
     "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])),
-    "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else "", **of(x)} for x in data.get("patch", [])],
+    "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else "", **of(x),
+                 **({"values": [str(v) for v in x["values"]]} if isinstance(x.get("values"), list) else {})} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
 
@@ -288,15 +373,11 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     except ValueError as e:
       raise FieldError(str(e), ["tasks"], "script") from None
     data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
-  if multi:  # (each code its own targets: { CODE = [targets] }, the codes that build everything left out)
-    bts = f.get("build_targets") if isinstance(f.get("build_targets"), dict) else {}
-    bd = {c: list(dict.fromkeys(x for x in re.split(r"[,\s]+", str(bts.get(c) or "")) if x)) for c in codes}
-    if any(bd.values()):
-      data["build_target"] = {c: x for c, x in bd.items() if x}
-  else:
-    bt = [x for x in re.split(r"[,\s]+", t("build_target")) if x]
-    if bt:
-      data["build_target"] = list(dict.fromkeys(bt))
+  build, bt = build_from_form(f, old, codes)
+  if build:  # ([build.CODE] of each code that has changes)
+    data["build"] = build if multi else build[codes[0]]
+  if bt:  # (the targets built of a code without them: as before)
+    data["build_target"] = bt if multi else bt[codes[0]]
   if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
     data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
   files = {}
@@ -558,7 +639,11 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     if any(p["file"] == src and p.get("code", "") == pc for p in patches):
       raise FieldError(f"patch: {src} twice", ["patches", i], "patch")
     pf = patch_file(src, pc)
-    patches.append({"file": src, "diff": pf} | ({"code": pc} if pc else {}))
+    was = next((p for p in old.get("patch") or [] if isinstance(p, dict) and str(p.get("file") or "").removeprefix("./") == src
+                and str(p.get("code") or "") == pc), {})
+    vals = x["values"] if isinstance(x.get("values"), list) else was.get("values")  # (a page that does not show them: as they were)
+    patches.append({"file": src, "diff": pf} | ({"code": pc} if pc else {})
+                   | ({"values": list(dict.fromkeys(str(v).strip() for v in vals if str(v).strip()))} if isinstance(vals, list) else {}))
     files[pf] = str(x["diff"]) if str(x["diff"]).endswith("\n") else str(x["diff"]) + "\n"
   if patches:
     data["patch"] = patches
@@ -647,6 +732,15 @@ def study_toml(data: dict) -> str:
     lines += ["", "[[job]]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j.items() if k != "profile"]
     if j.get("profile"):
       lines += ["", "[job.profile]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j["profile"].items()]
+  b = data.get("build") or {}
+  for c, x in (b.items() if isinstance(data.get("code"), list) else [(None, b)] if b else []):  # ([build], [build.CODE])
+    head = "build" + (f".{toml_key(c)}" if c is not None else "")
+    plain = {k: v for k, v in x.items() if k not in ("marker", "script")}
+    if plain or not any(x.get(k) for k in ("marker", "script")):
+      lines += ["", f"[{head}]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in plain.items()]
+    for k in ("marker", "script"):
+      for e in x.get(k) or []:
+        lines += ["", f"[[{head}.{k}]]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in e.items()]
   for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
     for e in data.get(t, []):
       subs = {k: v for k, v in e.items() if t == "plot" and k == "functions" and isinstance(v, list) and all(isinstance(x, dict) for x in v)}

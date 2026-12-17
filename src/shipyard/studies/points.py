@@ -8,7 +8,7 @@ import re
 
 from ..config import not_a_code
 from ..params import instance_name, value_text
-from .keys import REF_RE, ANY_PH, EXPR_NAME, ENV_TOKEN
+from .keys import ANY_PH, EXPR_NAME, ENV_TOKEN
 from .values import parts_of, number, size_value, grid_parts, counts_of, time_hours_or_none
 from .exprs import UnknownName, Unmet, grid_text, calc, calc_names, is_calc, expr_value, unknown_ph
 from .script import (script_blocks, SKIP_LINE, drop_skipped, script_header_end, sbatch_options, sbatch_templates, option_values,
@@ -124,17 +124,6 @@ class StudyPoints:
     return s if len(s) <= 80 else s[:60] + "-" + hashlib.sha1(s.encode()).hexdigest()[:10]
 
   # what a point needs and how it runs
-  def ref_of(self, values: dict) -> str | None:
-    """The branch, tag or commit of the code a point's build is of (a value used as the branch), or None: the
-    variant's."""
-    u = next((u for u in self.uses if u["as"] == "branch"), None)
-    if u is None or u["value"] not in values:
-      return None
-    ref = self.fill(u["text"].replace("{}", value_text(values[u["value"]])), values, f"{u['value']} used as the branch").strip()
-    if not REF_RE.fullmatch(ref) or ".." in ref:
-      raise ValueError(f"{u['value']} used as the branch: {ref!r} is not a branch, tag or commit")
-    return ref
-
   def instance(self, variant: str, p: dict, commit: str | None) -> str:
     """The build a point runs: an instance of the variant (the study changes the build: +RECIPE, or a value is the
     branch: #COMMIT, always), else the variant."""
@@ -453,7 +442,7 @@ class StudyPoints:
     own |= {k for x in subs or [] for k in x if k not in values or value_text(values[k]) != value_text(x[k])}
     for k, e in self.computed.items() if own else ():  # (in their order)
       own |= {k} if own & set(calc_names(e)) else set()
-    if any(u["as"] == "flag" and u["value"] in own for u in self.uses):
+    if self.flag_values() & own:
       own.add("args")
     conf.own = frozenset(own)
     conf.update(self.later_vars(values, runvars, conf, own))

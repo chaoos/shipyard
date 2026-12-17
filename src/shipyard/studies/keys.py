@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
               "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "shared",
-              "show_repeats", "one_run", "run_groups", "job"}
+              "show_repeats", "one_run", "run_groups", "job", "build"}
 JOB_KEYS = {"machines", "script", "tasks", "profile"}  # ([[job]]: a job script of its own for some of the machines)
 OUTPUT_KEYS = {"name", "path", "about", "when"}  # (when: copied back only where it holds, studies/when.py)
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
@@ -25,7 +25,16 @@ EXTRACT_FILES = ("all", "first", "last", "newest")
 BIG_FILE = 100_000_000  # (a file copied back this big: the page warns of it)  # (a pattern that matches several files: which the value is read from)  # (unit: e.g. s, GB/s)
 EXTRACT_HOW = ("regex", "csv", "json", "file")  # (file: kept whole, in the results folder)
 COMBINE = ("mean", "median", "min", "max")  # (the repeats of a point combined: results/summary.csv)
-# How a value gets into the runs ([[use]]): at run time (the same build for every value), or at compile time (a build
+# The study's changes to the build ([build]; several codes: [build.CODE]): a value in any of them makes a build per value
+# (studies/build.py). ref: the branch, tag or commit; [[build.marker]] a marker in a file of the source replaced; [[build.script]]
+# a script on the source (written here, or a file of the code with its arguments); CMake and make arguments; the targets built.
+# order: the kinds in the order their entries are taken (a study converted from [[use]] only), the rest after in BUILD_ORDER
+BUILD_KEYS = {"ref", "marker", "script", "cmake_args", "make_args", "target", "order"}
+MARKER_KEYS = {"file", "marker", "text"}
+SCRIPT_KEYS = {"lang", "text", "file", "args", "values"}
+BUILD_ORDER = ("marker", "script", "cmake", "make")
+PATCH_KEYS = {"file", "diff", "code", "values"}  # (values: only these are filled into it; without: all)
+# How a value gets into the runs ([[use]], of before: studies/old.py): at run time (the same build for every value), or at compile time (a build
 # per value: the study's recipe, see params.py). {} in a text is the value.
 RUNTIME_USES = ("flag", "file", "env")
 COMPILE_USES = ("cmake", "make", "template", "script", "branch", "patch")  # (branch: the code's branch, tag or commit;

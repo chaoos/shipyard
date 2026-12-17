@@ -17,7 +17,7 @@ from ..params import split_instance, value_text
 from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
                        ph_names, calc_names, RUN_SCRIPT, merge_options, option_values, option_key, group_run, run_dir_name,
-                       RUNTIME_USES, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
+                       set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
                        drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME, alias_size, Unmet, UnknownName, calc, grid_text)
 from ..studies.exprs import unknown_ph
 from ..studies.when import when_env
@@ -121,7 +121,7 @@ class Resolving:
 
     def commit_of(c, v, p):
       sv = base.view(c)
-      ref = sv.ref_of(p["values"]) if any(u["as"] == "branch" for u in sv.uses) else None
+      ref = sv.ref_of(p["values"]) if sv.has_ref() else None
       if (c, v, ref) not in commits:
         try:
           sha = self.pin_of(sv, v, ref=ref)[0]
@@ -161,7 +161,7 @@ class Resolving:
     """The runs of a variant of a code (s: the study as the code sees it) at points."""
     out, launches = [], {}  # (launches: by target, what uses {ntasks} there)
     cfg = self.config()
-    branch = any(u["as"] == "branch" for u in s.uses)
+    branch = s.has_ref()
     commits, missing = {}, {}  # (by the branch of a point: its commit, or the problem; what is not in the source)
 
     def commit_of(p):
@@ -213,8 +213,8 @@ class Resolving:
 
   @staticmethod
   def study_refs(s: Study) -> list[str]:
-    """The branches, tags or commits of the code the study's points are of (a value used as the branch)."""
-    if not any(u["as"] == "branch" for u in s.uses):
+    """The branches, tags or commits of the code the study's points are of ([build] ref)."""
+    if not s.has_ref():
       return []
     out = []
     for p in s.points()[0]:
@@ -230,7 +230,7 @@ class Resolving:
     """Whether the scripts of the code the study runs (a value used as a script of the code: its path) are in the
     code's repository at the commit its builds use (pinned, else the clone's now); what is not, or None. Each look
     goes to s.source_checks: [{variant, file, ok, sha}]."""
-    files = [u["file"] for u in s.uses if u["as"] == "script" and u.get("file")]
+    files = s.repo_scripts()
     if not files:
       return None
     sha = commit or self.snapshot(s.code, variant).get("sha")
@@ -332,7 +332,7 @@ class Resolving:
           return f"the file {x['name']}"
       except OSError:  # (said where the run is worked out)
         pass
-    u = next((u for u in s.uses if u["as"] in RUNTIME_USES and uses(u.get("text"))), None)
+    u = next((u for u in s.run_uses if uses(u.get("text"))), None)
     if u:
       return f"the value {u['value']}, used as {u['as']} ({u['text']}),"
     lines = script.splitlines(keepends=True)
@@ -384,7 +384,7 @@ class Resolving:
     lines = script.splitlines(keepends=True)
     own = {option_key(o) for o in sbatch_templates("".join(lines[:script_header_end(lines)]))}  # (the script's win: that option is not the job's)
     gets = [] if launcher != "slurm" else [k for k in options if "--" + k[7:].replace("_", "-") not in own]
-    texts = [script, *(x for x, _ in env), *(options[k][0] for k in gets), *(u.get("text") or "" for u in s.uses), *(o.get("there") or "" for o in s.outputs)]
+    texts = [script, *(x for x, _ in env), *(options[k][0] for k in gets), *(u.get("text") or "" for u in s.run_uses), *s.build_texts(), *(o.get("there") or "" for o in s.outputs)]
     if s.profile:
       texts += [s.profile["command"], *s.profile["setup"]]
     for x in s.files:

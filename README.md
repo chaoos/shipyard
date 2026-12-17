@@ -726,6 +726,14 @@ examples:
      `VARIANT[+HASH]`, shared by every study
      that changes the build the same way. A compile-time use takes only its own value (another
      would make a build of every point).
+     In study.toml the changes to the build are `[build]` (several codes: `[build.CODE]`, `[[build.CODE.marker]]` …):
+     `ref = "release/{V}"` (the branch, tag or commit), `cmake_args = ["-DPROBLEM_SIZE={size}"]`, `make_args =
+     ["BLOCK={block}"]`, `target = ["check2"]`, `[[build.marker]]` `file`, `marker`, `text = "{block}"`, `[[build.script]]`
+     `text` (or `file` of the code and its `args`) and `values = ["size", "block"]` (`$size`, `$block`, `$VALUE` the first);
+     `values = ["N"]` on a `[[patch]]`: only these are filled into it (`[]`: none). A value in any of them is a build per
+     value; they take the study's values and the computed ones worked out of them, not the code, the variant, the
+     repeat or what a run has of its own (`{nodes}` of its `#SBATCH` lines): what is built is the same for each.
+     A `[[use]]` and `build_target` of before are read as they were (the same builds); *Save* keeps `[build]` as it is.
    - A table shows the points with every value they have, and how many builds they need.
 4. **Repeats:** how many times each point runs (`{repeat}`: 1, 2, …, the place a run goes in at), and the
    *warm-up repeats* (e.g. 1, when the first run tunes and writes what the others use): the first runs of each
@@ -754,7 +762,7 @@ examples:
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
    each and a link to the build view. *List of targets to build* (if the code has `build_target`): the targets to
-   build instead of all (`build_target = ["check2"]` in `study.toml`; empty: the code's `targets`, if any), much faster for a study that
+   build instead of all (`build_target = ["check2"]` in `study.toml`, `[build] target` where the study has `[build]`; empty: the code's `targets`, if any), much faster for a study that
    runs one program; such a build is a build of its own, without an install step unless the code has
    `install_target` (run the programs from `{build}`). A study of several codes has a list per
    code, a field each (`build_target = { demo = ["check2"] }`, a code left out

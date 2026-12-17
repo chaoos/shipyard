@@ -163,6 +163,7 @@ export function buildInfo(b) {
 }
 // the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
 export const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build')
+  || Object.values(f.build || {}).some(b => b.ref || ['markers', 'scripts', 'cmake_args', 'make_args'].some(k => (b[k] || []).length))  // ([build]: study.toml's)
   ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
 const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
 const BUILD_BUSY = ['queued', 'starting', 'running'];

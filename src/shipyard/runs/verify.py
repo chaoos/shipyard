@@ -185,7 +185,7 @@ class Verifying:
     """The programs of a unit (u: programs, rr, launch), of each of its runs; of those that differ in nothing but the repeat
     one. was: as a shipyard of before looked, whose profiler was in repeat 1 only: also one of repeat 2, without it."""
     cfg, vs, done = self.config(), u["view"], set()
-    every = REPEAT.search(vs.script_text) or REPEAT.search(str((vs.uses, cfg.machines, cfg.codes))) or any("repeat" in str(x) for x in vs.computed.values())
+    every = REPEAT.search(vs.script_text) or REPEAT.search(str((vs.run_uses, vs.build, cfg.machines, cfg.codes))) or any("repeat" in str(x) for x in vs.computed.values())
     lines = vs.script_raw.splitlines()
     for run in runs:
       for rep in [run["rep"]] if every else [1, 2] if was else [1]:

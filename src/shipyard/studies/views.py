@@ -144,7 +144,7 @@ class StudyViews:
     with j.job_named(True):
       j.read_scripts(card["script"], f" for {root.job_label(k)}")
       j.tasks = card["tasks"]
-      j.check_args(j.uses)
+      j.check_args(j.run_uses)
       j.profile = j.check_profile(card["profile"])
       for pat in (j.profile or {}).get("collect", []):  # (its reports: copied back from every run, as the study's own)
         if pat not in root.collect:
@@ -229,11 +229,11 @@ class StudyViews:
       v = copy.copy(base)
       mine = lambda xs: [x for x in xs if x.get("code") in (None, code)]  # noqa: E731
       v.base, v.code, v.view_code, v.variants, v.targets = base, code, code, base.variants_of[code], base.targets_of[code]
-      v.script_text, v.build_target = base.scripts[code], base.build_targets.get(code, [])
+      v.script_text, v.build = base.scripts[code], {c: b for c, b in base.build.items() if c == code}
       v.script_raw = v.script_text
       with v.job_named():
         v.set_unit_script()
-      v.uses, v.patches, v.extract, v.files = mine(base.uses), mine(base.patches), mine(base.extract), mine(base.files)
+      v.run_uses, v.patches, v.extract, v.files = mine(base.run_uses), mine(base.patches), mine(base.extract), mine(base.files)
       v.script_problem = getattr(base, "script_problems", {}).get(code)
       base.views[code] = v
     return base.views[code]
@@ -255,7 +255,8 @@ class StudyViews:
       v.several = {c for c in gc if n[c] > 1}
       v.code, v.variants = gc[0], [x for c, x in g["builds"] if c == gc[0]]
       v.script_text = v.script_raw = g["script"]
-      v.uses, v.patches, v.extract, v.files = mine(base.uses), mine(base.patches), mine(base.extract), mine(base.files)
+      v.run_uses, v.patches, v.extract, v.files = mine(base.run_uses), mine(base.patches), mine(base.extract), mine(base.files)
+      v.build = {c: b for c, b in base.build.items() if c in gc}
       base.views[key] = v
       try:
         v.check_one_run(base.one_run_names)

@@ -1,7 +1,6 @@
-"""The study's checks: uses, profile, patches, hooks, values in one run."""
+"""The study's checks: profile, patches, hooks, values in one run, output files, values not used."""
 
 from __future__ import annotations
-import hashlib
 import importlib.util
 import json
 import re
@@ -12,10 +11,9 @@ from ..capture import code_lines
 from ..config import as_lines
 from ..outputs import ends_in_exec
 from ..params import split_instance, value_text
-from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PROFILE_RUNS, PER_RANK,
-                   profile_command, ENV_NAME, RESERVED_FILES, ANY_PH)
+from .keys import PROFILERS, PROFILE_KEYS, PROFILE_RUNS, PER_RANK, PATCH_KEYS, profile_command, ANY_PH
 from .exprs import calc_names
-from .patches import source_path, fill_patch, patch_names
+from .patches import source_path, patch_names
 from .script import script_blocks, block_names, ph_names, script_header_end
 from .envs import build_id, unit_script
 from .extract import VAR_RE, where_text
@@ -43,7 +41,7 @@ def set_vars(path: str, scripts: list[str]) -> str:
 
 
 class StudyChecks:
-  """Study: the checks of uses, profile, patches and one-run values; the recipe, the hooks."""
+  """Study: the checks of profile, patches and one-run values; the hooks."""
 
   def check_ph(self, text: str, where: str, more=()):
     """A text's placeholders checked: each a value of the study ({N}, {N[0]}; more: these too), or arithmetic of them
@@ -100,89 +98,6 @@ class StudyChecks:
                       "why": f"is taken from {pat}, which has no {{{miss[0]}}} in its path: each {miss[0]} of a run reads the same file "
                              f"(give each its own: an output file with {{{miss[0]}}} in its path, written in its # shipyard: for block)"})
     return out
-
-  def check_uses(self, rows) -> list[dict]:
-    """[[use]]: how values get into the runs. Each: value (its name), as (flag, file, env: at run time; cmake, make,
-    template, script, branch: at compile time), text (what is written, {} the value), file (file, template), lang
-    (script). branch: the value (or text, e.g. release/{}) is the branch, tag or commit of the code a build is of."""
-    if not isinstance(rows, list):
-      raise ValueError(f"{self.name}: [[use]] tables (value, as, text, file, lang)")
-    names, out = self.value_names(), []
-    for k, what in (("args", "the flags of the values used as flags"), ("profile", "the profiler")):
-      if k in names:
-        raise ValueError(f"{self.name}: {k}: {{{k}}} is {what} (rename the value)")
-    for u in rows:
-      if not isinstance(u, dict) or set(u) - USE_KEYS:
-        raise ValueError(f"{self.name}: [[use]]: value, as, text, file, lang, patches: {u}")
-      kind, raw = u.get("as"), u.get("value", "")
-      vals = list(dict.fromkeys(str(x) for x in raw)) if isinstance(raw, list) else [str(raw)]
-      n = vals[0] if vals else ""
-      where = f"{self.name}: {', '.join(vals)} used as {kind}"
-      for x in vals or [""]:
-        if x not in names:
-          raise ValueError(f"{self.name}: [[use]] value = {x!r}: not a value of the study ({', '.join(names) or 'none yet'})")
-      if len(vals) > 1 and kind != "script":
-        raise ValueError(f"{where}: only a script on the source takes several values (it sets them in one go)")
-      if kind not in RUNTIME_USES + COMPILE_USES:
-        raise ValueError(f"{self.name}: {n}: as = {', '.join(RUNTIME_USES + COMPILE_USES)}")
-      text = str(u.get("text") if u.get("text") is not None else "")
-      repo_file = str(u.get("file", "")).strip().removeprefix("./") if kind == "script" else ""
-      if not text.strip():
-        if kind == "script" and not repo_file:
-          raise ValueError(f"{where}: the script (written here, or file = its path in the code's repository)")
-        text = "{}" if kind == "script" else USE_DEFAULT_TEXT[kind].replace("{name}", n)
-      item = {"value": n, "as": kind, "text": text}
-      uc = self.code_key(u, f"{', '.join(vals)} used as {kind}")
-      if uc:
-        item["code"] = uc
-      elif self.multi and kind in COMPILE_USES:
-        raise ValueError(f"{where}: code = the code it is compiled into (the study has several: {', '.join(self.codes)})")
-      if n in ("code", "variant") and kind in COMPILE_USES:
-        raise ValueError(f"{where}: the {n} is what is built, not a value compiled in")
-      if kind == "patch":  # (the files of the study's patches it is filled into: checked with the patches)
-        ps = u.get("patches")
-        if not isinstance(ps, list) or not ps or not all(isinstance(x, str) and x.strip() for x in ps):
-          raise ValueError(f"{where}: patches = [the files of the study's patches it is filled into, one or more]")
-        item["patches"] = list(dict.fromkeys(x.strip().removeprefix("./") for x in ps))
-      if kind in ("file", "template"):
-        f = str(u.get("file", "")).strip()
-        if not f or f.startswith(("/", "~")) or ".." in Path(f).parts:
-          raise ValueError(f"{where}: the file (a path in the {'run' if kind == 'file' else 'source'}'s directory)")
-        if kind == "file" and f in RESERVED_FILES:
-          raise ValueError(f"{where}: {f} is shipyard's ({', '.join(sorted(RESERVED_FILES))})")
-        item["file"] = f
-      if kind == "env" and not ENV_NAME.fullmatch(text.strip()):
-        raise ValueError(f"{where}: {text!r} is not the name of an environment variable")
-      if kind == "script":
-        item["lang"] = u.get("lang") or ("python" if repo_file.endswith(".py") else "shell")
-        if item["lang"] not in ("shell", "python"):
-          raise ValueError(f"{where}: lang = shell or python")
-        if repo_file:  # (a script of the code itself: file is its path in the repository, text its arguments)
-          if repo_file.startswith(("/", "~")) or ".." in Path(repo_file).parts:
-            raise ValueError(f"{where}: file = {repo_file!r}: a path in the code's repository (e.g. tools/set_size.py)")
-          item["file"] = repo_file
-      if kind in ("cmake", "make", "branch") or repo_file:  # (a compile-time use knows only its own value: else every point is a build)
-        try:
-          self.fill(text.replace("{}", "1"), {x: "1x1x1x1x1x1x1x1" for x in vals}, where, lenient=False)
-        except ValueError:
-          own = ", ".join(f"{{{x}}}" for x in vals)
-          raise ValueError(f"{where}: {text!r}: it takes only its own value{'s' if len(vals) > 1 else ''} ({{}}, {own}, "
-                           f"{{{n}[0]}} …): another value would make a build of every point") from None
-      if len(vals) > 1:
-        item["values"] = vals
-      out.append(item)
-    for c in self.codes:
-      if sum(u["as"] == "branch" and u.get("code") in (None, c) for u in out) > 1:
-        raise ValueError(f"{self.name}: only one value can be {c}'s branch (a build is of one commit)")
-    self.check_args(out)
-    return out
-
-  def check_args(self, uses):
-    """Values used as flags: each job script with {args} (where they go)."""
-    for c in self.codes:
-      if any(u["as"] == "flag" and u.get("code") in (None, c) for u in uses) and "{args}" not in self.scripts[c]:
-        raise ValueError(self.job_said(f"{self.name}: values are used as flags, but the job script{self.unit_said(c) or (' of ' + c if self.multi else '')} has no "
-                                       f"{{args}} (where they go: e.g. {{launcher}} {{prefix}}/bin/program {{args}})"))
 
   def check_profile(self, d) -> dict | None:
     """[profile]: tool (nsys, ncu, custom), command (the whole: the tool and its options; empty: the tool's default;
@@ -413,21 +328,6 @@ class StudyChecks:
     out += [(n, [n], vs) for n, vs in {**self.axes, **self.zip}.items()]
     return [(n, ns, vals) for n, ns, vs in out if len(vals := list(dict.fromkeys(value_text(v) for v in vs))) > 1]
 
-  @staticmethod
-  def use_refs(u: dict, patches: list[dict]) -> set[str]:
-    """The values a [[use]] puts into the runs (form/summary.js useRefs): env, template: its value; a patch: those in the
-    lines the edits chosen add; a script written here: $NAME (the first: $VALUE too); else {NAME}, {NAME[i]} ({}: the
-    first) in its text, at run time any other value there too."""
-    vals, t = u.get("values") or [u["value"]], u.get("text") or ""
-    if u["as"] in ("env", "template"):
-      return set(vals)
-    if u["as"] == "patch":
-      return set(vals) & {n for p in patches if p["file"] in u.get("patches", []) for n in patch_names(p["diff"])}
-    if u["as"] == "script" and not u.get("file"):
-      return {n for k, n in enumerate(vals) if re.search(rf"\$\{{?{n}\b|[\"']{n}[\"']", t) or (not k and re.search(r"\$\{?VALUE\b|[\"']VALUE[\"']", t))}
-    names = ph_names(t)
-    return {n for k, n in enumerate(vals) if n in names or (not k and "{}" in t)} | (set(names) if u["as"] in RUNTIME_USES else set())
-
   def unused_values(self, config=None) -> list[dict]:
     """The values of two or more (varying_values) that change nothing in the runs of a job script (of a code or run group,
     on its machines): [{name, names, unit (a code, a run group's index; None: of all), job (its index in all_jobs; None:
@@ -468,7 +368,7 @@ class StudyChecks:
         except ValueError:  # (said where the job script is checked)
           own = set(everything)
         own |= sv.tasks_names() | {n for x in [*(sv.profile or {}).get("setup", []), (sv.profile or {}).get("command", "")] for n in ph_names(x)}
-        own |= {n for u in sv.uses if u["as"] != "flag" or "{args}" in text for n in self.use_refs(u, sv.patches)}
+        own |= {n for u in sv.run_uses if u["as"] != "flag" or "{args}" in text for n in self.use_refs(u)} | set(sv.build_names(patches=False))
         for t in ts if config else []:
           got = config(g, t, bs)
           own |= everything if got is None else got
@@ -516,8 +416,11 @@ class StudyChecks:
       raise ValueError(f"{self.name}: [[patch]] tables (file, diff)")
     out = []
     for x in rows:
-      if not isinstance(x, dict) or set(x) - {"file", "diff", "code"} or not x.get("file") or not x.get("diff"):
-        raise ValueError(f"{self.name}: [[patch]] file (in the source) and diff (its git diff: a file of the study)")
+      if not isinstance(x, dict) or set(x) - PATCH_KEYS or not x.get("file") or not x.get("diff"):
+        raise ValueError(f"{self.name}: [[patch]] file (in the source), diff (its git diff: a file of the study), values (only these filled into it)")
+      vals = x.get("values", [])
+      if not isinstance(vals, list) or not all(isinstance(v, str) and re.fullmatch(r"[A-Za-z_]\w*", v) for v in vals):
+        raise ValueError(f"{self.name}: patch of {x['file']}: values = [the names filled into it, e.g. \"N\"] (none: [], without: all)")
       f = source_path(x["file"], f"{self.name}: patch")
       pc = self.code_key(x, f"patch of {f}")
       if self.multi and not pc:
@@ -529,63 +432,9 @@ class StudyChecks:
         self.read.append(self.dir / x["diff"])
       except OSError as e:
         raise ValueError(f"{self.name}: patch of {f}: {x['diff']}: {e.strerror}") from None
-      out.append({"file": f, "diff": text if text.endswith("\n") else text + "\n", "path": str(x["diff"])} | ({"code": pc} if pc else {}))
+      out.append({"file": f, "diff": text if text.endswith("\n") else text + "\n", "path": str(x["diff"])} | ({"code": pc} if pc else {})
+                 | ({"values": list(dict.fromkeys(vals))} if "values" in x else {}))
     return out
-
-  def recipe(self, p: dict) -> tuple[str | None, list]:
-    """(hash, recipe) of a point's compile-time uses: what a build of it changes (none: (None, [])). The study's
-    patches first (every point: they were made on the source as it is; the point's values filled in)."""
-    rec, into = [], {}  # (a value used as patch: only into the patches named; else into every patch)
-    for u in self.uses:
-      if u["as"] == "patch":
-        into.setdefault(u["value"], set()).update(u["patches"])
-    for x in self.patches:  # (a point's values in the lines they add: {NAME}, {NAME[i]}; a build per value)
-      diff, used = fill_patch(x["diff"], {k: v for k, v in p.items() if k not in into or x["file"] in into[k]}, f"patch of {x['file']}")
-      rec.append({"as": "patch", "file": x["file"], "diff": diff} | ({"values": used} if used else {}))
-    for u in self.uses:
-      if u["as"] not in COMPILE_USES or u["as"] in ("branch", "patch"):
-        continue
-      n, v = u["value"], p.get(u["value"])
-      for m in u.get("values") or [n]:
-        if p.get(m) is None:
-          raise ValueError(f"{m} (used as {u['as']}): this point has no value {m}")
-      vt = value_text(v)
-      own = {m: p[m] for m in u.get("values") or [n]}
-      more = {m: value_text(p[m]) for m in (u.get("values") or [])[1:]}  # (a script that sets several values)
-      if u["as"] in ("cmake", "make"):
-        rec.append({"as": u["as"], "arg": self.fill(u["text"].replace("{}", vt), {n: v}, f"{n} used as {u['as']}")})
-      elif u["as"] == "template":
-        rec.append({"as": "template", "file": u["file"], "marker": u["text"], "value": vt})
-      elif u.get("file"):
-        rec.append({"as": "script", "lang": u["lang"], "file": u["file"], "name": n, "value": vt,
-                    "args": self.fill(u["text"].replace("{}", vt), own, f"{n} used as a script")} | ({"more": more} if more else {}))
-      else:
-        rec.append({"as": "script", "lang": u["lang"], "text": u["text"], "name": n, "value": vt} | ({"more": more} if more else {}))
-    if self.build_target:  # (only these targets: a build of its own)
-      rec.append({"as": "build_target", "targets": self.build_target})
-    if not rec:
-      return None, []
-    return hashlib.sha1(json.dumps(rec, sort_keys=True).encode()).hexdigest()[:12], rec
-
-  def runtime_of(self, values: dict, lenient=False) -> dict:
-    """What a run's values give at run time: {args (the flags, for {args}), env [export lines], lines {file: [(start,
-    line)]}}: a line replaces the file's lines that begin with its start (its text up to the value), else is added."""
-    args, env, lines, env_from = [], [], {}, []
-    for u in self.uses:
-      if u["as"] not in RUNTIME_USES or u["value"] not in values:
-        continue
-      vt = value_text(values[u["value"]])
-      if u["as"] == "env":
-        env.append(f"export {u['text'].strip()}={shlex.quote(vt)}")
-        env_from.append(u["value"])
-        continue
-      t = self.fill(u["text"].replace("{}", vt), values, f"{u['value']} used as {u['as']}", lenient)
-      if u["as"] == "flag":
-        args.append(t)
-      else:
-        start = self.fill(u["text"].split("{}")[0], values, f"{u['value']} used as a line", lenient).strip() if "{}" in u["text"] else ""
-        lines.setdefault(u["file"], []).append((start, t))
-    return {"args": " ".join(args), "env": env, "lines": lines, "env_from": env_from}
 
   def load_hooks(self, name):
     """The study's Python hooks (optional): point(p) -> p or None, check(p) -> problem or None,
@@ -641,7 +490,7 @@ class StudyChecks:
     self.one_run = {n for dim in dims for n in dim}
     self.codes_in_run = self.group is not None  # (each run has several builds)
     if self.codes_in_run and len(self.group_codes) > 1:
-      for x, what in [(u, f"{u['value']} used as {u['as']}") for u in self.uses if u["as"] in RUNTIME_USES] + [(f, f"file {f['name']}") for f in self.files]:
+      for x, what in [(u, f"{u['value']} used as {u['as']}") for u in self.run_uses] + [(f, f"file {f['name']}") for f in self.files]:
         if x.get("code"):
           raise ValueError(f"{self.name}: {what}: code = {x['code']}: each run runs {' and '.join(self.group_codes)} (a run group), in one directory; "
                            "not yet of one code (write it in the job script, by that code's lines)")
@@ -664,16 +513,14 @@ class StudyChecks:
                        f"of the study ({', '.join(sorted(known)) or 'none'}) nor one of its codes ({', '.join(base.codes)})")
     if not dims:
       return
-    for u in self.uses:
-      for v in [u["value"], *u.get("values", [])]:
-        if v not in self.one_run:
-          continue
-        if u["as"] in COMPILE_USES:
-          raise ValueError(f"{self.name}: {v} is in one run, but used at compile time ({u['as']}): a build per value cannot "
-                           "be in one run (yet)")
-        if u["as"] in ("env", "file"):
-          raise ValueError(f"{self.name}: {v} is in one run, but used as {'an environment variable' if u['as'] == 'env' else 'a line of a file'}: "
-                           f"that is one per run; write it in the job script inside a # shipyard: for {v} block instead")
+    for v, where in self.build_names(patches=False).items():  # (a patch's: as before, the placeholder stays in its line)
+      if v in self.one_run:
+        raise ValueError(f"{self.name}: {v} is in one run, but used at compile time ({where[0]}): a build per value cannot "
+                         "be in one run (yet)")
+    for u in self.run_uses:
+      if u["value"] in self.one_run and u["as"] in ("env", "file"):
+        raise ValueError(f"{self.name}: {u['value']} is in one run, but used as {'an environment variable' if u['as'] == 'env' else 'a line of a file'}: "
+                         f"that is one per run; write it in the job script inside a # shipyard: for {u['value']} block instead")
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     bad = sorted(ph_names("".join(lines[:i])) & dep)
@@ -737,7 +584,7 @@ class StudyChecks:
       for k, expr in self.computed.items():
         if set(calc_names(expr)) & mine:
           mine.add(k)
-      if any(u["as"] == "flag" and u["value"] in dim for u in self.uses):
+      if self.flag_values() & set(dim):
         mine.add("args")
       if not (blocks & set(dim)) and not (used & mine):
         n = dim[0]
