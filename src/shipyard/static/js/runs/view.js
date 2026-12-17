@@ -28,7 +28,7 @@ import {DONE_MARK, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
 import {errorsAfter, errorsHtml} from './errors.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, missingText, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, stepText, stepTip, studyMatch} from './facts.js';
-import {fetchBtn1} from './fetch.js';
+import {fetchBtn1, missBadge} from './fetch.js';
 import {headHtml} from './head.js';
 import {headNow, planOld} from './parts.js';
 import {postHtml} from './post.js';
@@ -321,7 +321,7 @@ function nowLine(r) {
   if (isOutdated(r)) line.push(`${oldBadge(x.id, outdatedOf(r))} ${buildLinks(esc(outdatedOf(r).join('; ')))} (<a href="#" data-outdated="${x.id}">what changed</a>)`);
   else if (acceptedOf(r)) line.push(`${accBadge(x.id, acceptedOf(r))} as current, though ${buildLinks(esc(acceptedOf(r).why.join('; ')))} (<a href="#" data-outdated="${x.id}">what changed</a>) ${undoBtn1(x.id)}`);
   else if (!r.gone && x.current && x.state === 'completed' && !miss.length) line.push('current: as the study would run it now');
-  if (miss.length) line.push(`<span class="badge s-stale">${miss.length} file${miss.length > 1 ? 's' : ''} missing</span> the study copies back, not here: ${esc(miss.join('; '))}`);
+  if (miss.length) line.push(`${missBadge(x)} the study copies back, not here: ${esc(miss.join('; '))}`);
   if ((x.stay || []).length) line.push(`files of it are still where they were before, not moved to its directory (shipyard's log says why): ${x.stay.map(p => pathCopy(p, 'where files of this run still are', 70)).join(', ')}`);
   if (notCounted(r)) line.push(`<span class="badge gone">does not count</span> ${esc(noCountWhy(r))}`);
   return line.map(l => `<div class="meta runnow">${l}</div>`).join('');

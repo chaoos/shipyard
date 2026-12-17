@@ -187,7 +187,8 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
 .badge.oldb, .badge.staleb { cursor: pointer; }
 .badge.accepted { background: transparent; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); }  /* (a change accepted by hand: Accept as current) */
-.badge.oldb:hover, .badge.staleb:hover { text-decoration: underline; }
+.badge.oldb:hover, .badge.staleb:hover, button.badge:hover { text-decoration: underline; }
+button.badge { border: 0; }  /* (a badge that opens something: 'N files missing') */
 #old-dlg { width: 900px; max-width: min(900px, calc(100vw - 32px)); }
 #old-dlg .olditem { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 #old-dlg .oldwhy { font-weight: 600; margin-bottom: 4px; }

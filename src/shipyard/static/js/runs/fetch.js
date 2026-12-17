@@ -20,6 +20,13 @@ export function fetchBtn(rows, text = 'Fetch missing files') {
 // a run's own, in its view (also of files said not to be there: looked for again)
 export const fetchBtn1 = x => !(x.missing || []).length && !fetching(x) ? ''
   : `<button class="small${fetching(x) ? ' busy' : ''}" data-fetch="${fetching(x) ? '' : x.id}" title="${esc(fetching(x) ? 'its missing files are being copied' : `Its ${x.missing.length} missing: ${FETCH_TIP}`)}">Fetch</button>`;
+// a run's badge 'N files missing': a click, Fetch's dialog of it (also of files said not to be there: looked for again), the
+// run not opened; while they are being fetched, only said
+export function missBadge(x) {
+  const n = (x.missing || []).length, t = `${n} file${n > 1 ? 's' : ''} missing`, tip = 'What the study copies back, and this run has not here:\n' + missingText(x).join('\n');
+  return fetching(x) ? `<span class="badge s-stale" title="${esc(tip + '\n(being fetched)')}">${t}</span>`
+    : `<button type="button" class="badge s-stale missb" data-fetch="${x.id}" title="${esc(tip + '\n(click: whether it is on the machine, and Fetch)')}">${t}</button>`;
+}
 // what the last one did, for the run's history: fetched 16 Dec 10:02 (2 of 3; out.json: the one here stays)
 export function fetchedText(x) {
   const f = x.fetched;
@@ -127,13 +134,15 @@ function fetchDialog(ids) {
   });
 }
 export function wireFetch() {
-  $('#run-view').addEventListener('click', async ev => {
+  $('#run-view').addEventListener('click', async ev => {  // (on the way down: before the click of a run's cell or row)
     const b = ev.target.closest('[data-fetch]');
-    if (!b || !b.dataset.fetch || !app.runData || app.runData.name !== app.runSel) return;
+    if (!b || !b.dataset.fetch) return;
+    if (b.closest('[data-rid]')) ev.stopPropagation();  // (its badge: the run not opened too)
+    if (!app.runData || app.runData.name !== app.runSel) return;
     const ids = await fetchDialog(b.dataset.fetch.split(',').map(Number));
     if (!ids || !app.runData || app.runData.name !== app.runSel) return;
     if (b.isConnected) b.dataset.fetch = '';  // (until it is drawn again: once)
     await fetchRuns(ids);
     if (document.activeElement === document.body && app.runPick != null && ids.includes(app.runPick) && $('#run-head')) $('#run-head').focus({preventScroll: true});  // (its button is gone)
-  });
+  }, true);
 }

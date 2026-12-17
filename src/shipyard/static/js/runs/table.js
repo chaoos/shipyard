@@ -10,8 +10,8 @@ import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, acceptedOf, batchOf, batchText, buildLinks, buildsByPoint, countsOf, fetching, missingText, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside, shownOf, stepText, stepTip, stepsText, whyNotShown} from './facts.js';
-import {fetchBtn} from './fetch.js';
+import {RUN_FAILED, acceptedOf, batchOf, batchText, buildLinks, buildsByPoint, countsOf, fetching, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside, shownOf, stepText, stepTip, stepsText, whyNotShown} from './facts.js';
+import {fetchBtn, missBadge} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
 const isUnderWay = r => UNDER_WAY.includes(r.run.state);
@@ -126,7 +126,7 @@ export function stepsBadge(x, attrs = '') {  // (attrs: of the badge; in the run
 function nowHtml(r) {
   const x = r.run, n = x.current === 'files missing' ? x.missing.length : 0;
   return [stepsBadge(x).trim(), outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '', acceptedOf(r) ? accBadge(x.id, acceptedOf(r)) : '',
-    n ? `<span class="badge s-stale" title="${esc('What the study copies back, and this run has not here:\n' + missingText(x).join('\n'))}">${n} file${n > 1 ? 's' : ''} missing</span>` : '',
+    n ? missBadge(x) : '',
     notCounted(r) ? `<span class="badge gone" title="${esc(noCountWhy(r))}">does not count</span>` : ''].filter(Boolean).join(' ');
 }
 const stateHtml = r => `${runBadge(r.run.state)}${warmBadge(r)}${(b => b ? ' ' + b : '')(nowHtml(r))}

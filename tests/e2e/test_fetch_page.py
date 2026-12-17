@@ -12,6 +12,7 @@ from tests.e2e.base import PageTest, expect
 STUDY = 'name = "{}"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\nrepeats = 2\n\n[axes]\nn = [1, 2]\n{}'
 OUT = ('\n[[output]]\nname = "o"\npath = "out.json"\n\n[[output]]\nname = "log"\npath = "log.txt"\n\n'
        '[[extract]]\nname = "t"\nfile = "o"\nhow = "json"\nkey = "t"\n')
+FETCH1 = "[data-fetch]:not(.badge)"  # (a Fetch button; the badge 'N files missing' opens it too)
 
 
 class FetchPageTest(PageTest):
@@ -63,7 +64,7 @@ class FetchPageTest(PageTest):
     expect(pg.locator("#run-view .chips.counts").first).to_contain_text("3 with files missing")
     view = pg.locator("#run-detail")
     expect(view.locator(".runnow")).to_have_text("2 files missing the study copies back, not here: o: not asked for then; log: not asked for then")
-    btn = view.locator("[data-fetch]")
+    btn = view.locator(FETCH1)
     expect(btn).to_have_text("Fetch")
     btn.press("Enter")
     dl = pg.locator("dialog.ask")
@@ -83,14 +84,14 @@ class FetchPageTest(PageTest):
     view.get_by_text("Files (").click()
     expect(view.locator("#br-list")).to_contain_text("stdout")
     expect(view.locator("#br-list")).not_to_contain_text("out.json")
-    view.locator("[data-fetch]").click()
+    view.locator(FETCH1).click()
     expect(pg.locator('dialog.ask [data-fwhat="log"]')).to_have_text("log: not asked for then → not there")
     self.go(pg, "Fetch 1 file (10 B) of 1 run")
     expect(self.toast(pg)).to_have_text("1 run still misses some: log: not there")
     expect(view.locator(".runnow")).to_have_text("1 file missing the study copies back, not here: log: not there")
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "1 file missing"])
     expect(view.locator("#br-list")).to_contain_text("out.json")
-    expect(view.locator("[data-fetch]")).to_have_text("Fetch")  # (looked for again, if asked)
+    expect(view.locator(FETCH1)).to_have_text("Fetch")  # (looked for again, if asked)
     expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (1 run)")  # (the Try's: not what is said not to be there)
 
   def test_b_of_those_shown(self):
@@ -114,7 +115,7 @@ class FetchPageTest(PageTest):
     expect(self.toast(pg)).to_have_text("1 run has all its files now")
     pg.locator("#run-batch").select_option("")
     pg.locator("#run-view [data-older]").click()
-    pg.locator("#run-view tr.older [data-fetch]").click()
+    pg.locator(f"#run-view tr.older {FETCH1}").click()
     self.go(pg)
     expect(pg.locator("#run-view tr.older .badge.s-stale")).to_have_count(0)
     self.assertEqual(asked, [[two], [tri], [one]])
@@ -126,13 +127,13 @@ class FetchPageTest(PageTest):
     (self.sb.state / "fetch").mkdir(exist_ok=True)
     with open(self.sb.state / "fetch/local.lock", "w") as f:
       fcntl.flock(f, fcntl.LOCK_EX)
-      pg.locator("#run-detail [data-fetch]").click()
+      pg.locator(f"#run-detail {FETCH1}").click()
       self.go(pg)  # (looking takes no lock)
       expect(pg.locator("#run-detail .badge.pulse")).to_have_text("fetching")
-      expect(pg.locator("#run-detail [data-fetch]")).to_have_class(re.compile("busy"))
+      expect(pg.locator(f"#run-detail {FETCH1}")).to_have_class(re.compile("busy"))
       expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (2 runs)")
       expect(pg.locator(f'#run-view tr.older tr[data-rid="{one}"]')).to_contain_text(re.compile(r"\ds · fetching its missing files…"))
-      pg.locator("#run-detail [data-fetch]").click()  # (nothing asked twice)
+      pg.locator(f"#run-detail {FETCH1}").click()  # (nothing asked twice)
     expect(self.toast(pg)).to_have_text("1 run has all its files now")
     expect(pg.locator("#run-detail .badge.pulse")).to_have_count(0)
 
@@ -194,12 +195,12 @@ class FetchPageTest(PageTest):
     self.sb.add_study(self.name, STUDY.format(self.name, OUT + '\n[[output]]\nname = "s"\npath = "stdout2"\n'))
     pg = self.page(f"/run/{one}")
     dl = pg.locator("dialog.ask")
-    pg.locator("#run-detail [data-fetch]").click()
+    pg.locator(f"#run-detail {FETCH1}").click()
     expect(dl.locator('[data-fwhat="s"]')).to_have_text("s: not asked for then → not there")
     expect(dl.locator("[data-fgo]")).to_be_disabled()
     expect(dl.locator("[data-fsum]")).to_have_text("Nothing to copy")
     dl.locator('button[value="no"]').click()
-    expect(pg.locator("#run-detail [data-fetch]")).to_be_focused()
+    expect(pg.locator(f"#run-detail {FETCH1}")).to_be_focused()
 
   def test_g_not_connected(self):
     """A machine not connected: said, with Connect; then it is looked at."""
@@ -208,7 +209,7 @@ class FetchPageTest(PageTest):
     self.connected(False)
     pg.route("**/api/machine/local/connect", lambda r: (self.connected(True), r.fulfill(json={"output": "connected"})))  # (local: no connection of its own)
     try:
-      pg.locator("#run-detail [data-fetch]").click()
+      pg.locator(f"#run-detail {FETCH1}").click()
       dl = pg.locator("dialog.ask")
       expect(dl.locator(".banner.warn")).to_contain_text("is not connected (disconnected: connect it first)")
       expect(dl.locator(f'[data-fkey="r{one}"] [data-fshort]')).to_have_text("not asked")
@@ -219,6 +220,43 @@ class FetchPageTest(PageTest):
       expect(self.toast(pg)).to_have_text("1 run has all its files now")
     finally:
       self.connected(True)
+
+  def test_h_badge(self):
+    """The badge 'N files missing' opens Fetch's dialog of its run, the run not opened: from the table, from a point's other
+    runs, by the keyboard, in the run's view; closed, the focus back on it."""
+    one, two, _ = self.ran("fh")
+    pg = self.page()
+    dl = pg.locator("dialog.ask")
+    badge = pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge[data-fetch]')
+    expect(badge).to_have_text("2 files missing")
+    badge.click()
+    expect(dl.locator("h4")).to_have_text("Fetch missing files")
+    expect(dl.locator(f'[data-fkey="r{two}"] [data-fwhat="log"]')).to_have_text("log: not asked for then → not there")
+    expect(dl.locator("[data-fgo]")).to_have_text("Fetch 1 file (10 B) of 1 run")
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    self.assertNotIn("/run/", pg.url)
+    dl.locator('button[value="no"]').click()
+    expect(dl).to_have_count(0)
+    expect(badge).to_be_focused()
+    pg.locator("#run-view [data-older]").click()
+    older = pg.locator(f'#run-view tr.older tr[data-rid="{one}"] .badge[data-fetch]')
+    older.focus()
+    pg.keyboard.press("Enter")
+    expect(dl.locator(f'[data-fkey="r{one}"] [data-fshort]')).to_have_text("2 files (13 B) to copy")
+    pg.keyboard.press("Escape")
+    expect(dl).to_have_count(0)
+    expect(older).to_be_focused()
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    pg.keyboard.press("Enter")
+    self.go(pg, "Fetch 2 files (13 B) of 1 run")
+    expect(self.toast(pg)).to_have_text("1 run has all its files now")
+    expect(older).to_have_count(0)
+    expect(pg.locator("#run-detail")).to_have_count(0)
+    pg.locator(f'#run-view td.rc[data-rid="{two}"] a.rclink').click()
+    pg.locator("#run-detail .runnow .badge[data-fetch]").click()
+    expect(dl.locator(f'[data-fkey="r{two}"] [data-fwhat="o"]')).to_contain_text("→ there, copied")
+    dl.locator('button[value="no"]').click()
+    expect(pg.locator("#run-detail .runnow .badge[data-fetch]")).to_be_focused()
 
   def connected(self, yes):
     y = self.sb.yard()
@@ -231,7 +269,7 @@ class FetchPageTest(PageTest):
     one, *_ = self.ran("fe")
     pg = self.page(f"/run/{one}")
     pg.set_viewport_size({"width": 420, "height": 900})
-    expect(pg.locator("#run-detail [data-fetch]")).to_be_visible()
+    expect(pg.locator(f"#run-detail {FETCH1}")).to_be_visible()
     self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 420)
 
 
