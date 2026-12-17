@@ -1,6 +1,7 @@
 """A failed run's errors in its view: its failed step with the error of its file, a link to its line (the file's tab,
 loaded around it far from its end, the line marked, its number right; also in stderr), a long one folded (its caret by
-keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only."""
+keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only. The red block
+closed when the run is opened: one line."""
 import copy
 import re
 import unittest
@@ -56,6 +57,9 @@ class RunErrorsPageTest(Runs, PageTest):
     pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]').click()
     box = pg.locator("#run-detail .runerrs")
     expect(box).to_contain_text("error: the solver diverged at n=1")
+    expect(box).not_to_have_attribute("open", "")  # (closed: its line)
+    box.locator("> summary").click()
+    expect(box.locator(".errstep").first).to_be_visible()
     return pg, box
 
   def hit_line(self, pg, keep):
@@ -89,6 +93,50 @@ class RunErrorsPageTest(Runs, PageTest):
     self.assertEqual(self.hit_line(pg, keep)[0], 4001)
     pg.locator("#run-detail [data-brfrom='end']").click()  # (its end, as before)
     expect(pg.locator("#run-detail .brat")).to_have_count(0)
+    self.assertEqual(pg.errors, [])
+
+  ONE_LINE = "e => e.offsetHeight < 1.6 * parseFloat(getComputedStyle(e).lineHeight)"
+
+  def test_closed_one_line(self):
+    """Its red block closed when the run is opened, one line with its caret (how it failed · its failed steps · how many error
+    messages), nothing of it below, also in a narrow window (the whole line in its title); opened by a click or by keyboard it
+    stays so when drawn anew and when the run is opened again, closed the same. The shape of 435 (its steps as Slurm numbers
+    them, 42 error messages)."""
+    def steps(d):
+      next(r for r in d["runs"] if r["run"] and r["run"]["id"] == self.rid)["run"]["steps"] = {"of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures"}
+    def errors(d):
+      d.update(how="aborted (exit 134)", errors=(d["errors"] * 42)[:42], more=0, ask_slurm=False)
+    line = "failed: aborted (exit 134) · 6 of 12 steps failed · 42 error messages"
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: (patched(pg, "**/api/study/rerr?*", steps), patched(pg, f"**/api/run/{self.rid}/errors*", errors)))
+    page_modules(pg)
+    pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]').click()
+    box = pg.locator("#run-detail .runerrs")
+    head = box.locator("> summary")
+    expect(head).to_have_text(line)
+    expect(box).to_have_class(re.compile(r"\berr\b"))
+    expect(box).not_to_have_attribute("open", "")
+    expect(box.locator(".errstep").first).to_be_hidden()
+    expect(box.locator(".errrow").first).to_be_hidden()
+    self.assertTrue(head.evaluate(self.ONE_LINE))
+    head.focus()
+    pg.keyboard.press("Enter")  # (by keyboard: open)
+    expect(box).to_have_attribute("open", "")
+    expect(box.locator(".errstep").first).to_contain_text(re.compile(r"step \d+ · .+ · exit 3"))
+    expect(box.locator(".errstep").first).to_be_visible()
+    pg.evaluate("shipyard.loadRun(true)")  # (drawn anew: still open)
+    pg.wait_for_timeout(500)
+    expect(box).to_have_attribute("open", "")
+    pg.locator('#run-detail [data-run="closelog"]').click()
+    pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]').click()  # (opened again: as it was left)
+    expect(box).to_have_attribute("open", "")
+    head.click()  # (closed)
+    expect(box.locator(".errstep").first).to_be_hidden()
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    expect(box).not_to_have_attribute("open", "")
+    pg.set_viewport_size({"width": 520, "height": 800})  # (narrow: still one line, the whole of it in its title)
+    expect(head).to_have_attribute("title", line)
+    self.assertTrue(head.evaluate(self.ONE_LINE))
     self.assertEqual(pg.errors, [])
 
   def test_the_matrix_says_its_state_not_its_error(self):

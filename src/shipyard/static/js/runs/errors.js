@@ -1,14 +1,16 @@
 // What went wrong in a run (GET /api/run/ID/errors: studies/errors.py): each error once, with a link to its line (its file's
 // tab, loaded around it, the line marked), long ones folded (a caret; those opened in app.runErrOpen, kept over a repaint);
 // its failed job steps, each with the errors of its file (folded where there are more than 5), the program's own first.
-// A failed run: red; one that completed with failed steps: yellow, behind its badge (app.runErrShow). Loaded once the run is
-// opened, anew when it changed (errKey); meanwhile, and where its files say nothing, the reason kept with the run (x.error)
+// A failed run: red; one that completed with failed steps: yellow, behind its badge (app.runErrShow). Closed, one line: how it
+// failed, its failed steps, how many error messages; opened (its caret, its badge) it shows them, kept open over a repaint
+// (app.runErrOpen). Loaded once the run is opened, anew when it changed (errKey); meanwhile, and where its files say nothing,
+// the reason kept with the run (x.error)
 import {app} from '../app.js';
 import {logLine, logTo} from '../lib/log.js';
 import {buildMsgT, msgT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, esc, foldBtn, shPath} from '../lib/util.js';
-import {RUN_FAILED, buildLinks, runStateLabel, stepsText} from './facts.js';
+import {RUN_FAILED, buildLinks, errorsLine, stepsText} from './facts.js';
 import {brKey, brLoadFile, brState, renderRun, renderRunInnerKeep, shownKey} from './view.js';
 // what makes what its files say another: its state, its files copied back or fetched, its steps known
 const errKey = x => JSON.stringify([x.id, x.state, x.copying, x.copied_at, x.fetched && x.fetched.at, x.steps && x.steps.from, x.steps && x.steps.failed]);
@@ -24,6 +26,12 @@ async function loadErrors(x) {
 // the reason kept with the run, as before (its file a link: that tab)
 const reasonHtml = x => `<div class="banner err runerr" style="margin-top:6px;white-space:pre-wrap">${buildLinks(esc(buildMsgT(msgT(x.error)))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>`;
 const isOpen = k => (app.runErrOpen || (app.runErrOpen = new Set())).has(k);
+const boxK = id => `${id}:box`;
+// its badge 'N steps failed' (its cell's, its head's): its errors shown (those of a completed run), the block open
+export function showErrors(id, on) {
+  app.runErrShow = on;
+  if (on) isOpen(boxK(id)) || app.runErrOpen.add(boxK(id));
+}
 const caret = (k, open, what) => `<a class="jcaret" ${foldBtn(open, what)} data-errfold="${esc(k)}" title="${open ? 'Fold it' : `Open it: ${what}`}">${open ? '▾' : '▸'}</a>`;
 const fileName = f => f.split('/').pop();
 // a link to the line of a file (copied back): its tab, there
@@ -58,12 +66,12 @@ export function errorsHtml(x) {
   if (!d) return old || (E && E.err ? `<div class="banner err">${esc(E.err)}</div>` : '<p class="meta pulse">its errors: loading…</p>');
   if (!d.errors.length && !d.steps.length) return `${old}${notHere(x, d)}${askSlurm(x, d) ? `<div class="row" style="margin:4px 0">${askSlurm(x, d)}</div>` : ''}`;
   const inSteps = new Set(d.steps.flatMap(s => s.errors.map(e => e[0]))), rest = d.errors.map((e, i) => [e, i]).filter(([, i]) => !inSteps.has(i));
-  const head = [failed ? `${esc(runStateLabel(x.state))}${d.how ? ': ' + esc(d.how) : ''}` : 'completed', stepsText(x), d.not_launched ? `${d.not_launched} of its launches did not run` : '',
-    `${d.errors.length}${d.more ? '+' : ''} error message${d.errors.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
-  return `<div class="banner ${failed ? 'err' : 'warn'} runerrs${stale ? ' pulse' : ''}" style="margin-top:6px" aria-label="its errors"><div class="row"><b>${head}</b>${askSlurm(x, d)}</div>
+  const head = errorsLine(x, d), open = isOpen(boxK(x.id));
+  return `<details class="banner ${failed ? 'err' : 'warn'} runerrs${stale ? ' pulse' : ''}" data-errbox="${x.id}" style="margin-top:6px" aria-label="its errors"${open ? ' open' : ''}>
+    <summary class="row" title="${esc(head)}"><b class="errhead">${esc(head)}</b>${askSlurm(x, d)}</summary>
     ${d.steps.map(s => stepHtml(x, d, s, d.steps.length > 5)).join('')}
     ${rest.length ? `${d.steps.length ? '<div class="errsteph"><b>other errors</b></div>' : ''}${rest.map(([e, i]) => errRow(e, e.file, e.line, e.at, `${x.id}:e${i}`)).join('')}` : ''}
-    ${d.more ? `<div class="meta">and ${d.more} more, not shown (Files)</div>` : ''}</div>`;
+    ${d.more ? `<div class="meta">and ${d.more} more, not shown (Files)</div>` : ''}</details>`;
 }
 // an error's line: its file's tab, the file loaded around it (at: its byte), the line marked and in sight (changed here
 // since: the line found again by its text, in what was loaded)
@@ -96,9 +104,20 @@ export function errorsAfter(v) {
   logTo(pre, {at: f.hit, off: 60});
 }
 export function wireErrors() {
+  document.addEventListener('toggle', ev => {  // (its red block opened or closed, also by the browser's Find: so it stays)
+    const b = ev.target;
+    if (!b.matches || !b.matches('#run-detail details[data-errbox]')) return;
+    if (b.open) isOpen(boxK(b.dataset.errbox)) || app.runErrOpen.add(boxK(b.dataset.errbox)); else app.runErrOpen.delete(boxK(b.dataset.errbox));
+  }, true);
   document.addEventListener('click', async ev => {
     const t = ev.target;
     if (!t.closest || !t.closest('#run-detail')) return;
+    const sm = t.closest('details[data-errbox] > summary');
+    if (sm && !t.closest('button')) {  // (its red block, before it opens or closes: so it stays when drawn anew at once)
+      const k = boxK(sm.parentElement.dataset.errbox);
+      if (sm.parentElement.open) app.runErrOpen.delete(k); else isOpen(k) || app.runErrOpen.add(k);
+      return;
+    }
     const fo = t.closest('[data-errfold]');
     if (fo) {
       ev.preventDefault();
@@ -110,7 +129,7 @@ export function wireErrors() {
     }
     const go = t.closest('[data-errline]');
     if (go) { ev.preventDefault(); return openError(go.dataset.errline, +go.dataset.at, go.dataset.text); }
-    if (t.closest('#run-detail > .row .stepsb')) { app.runErrShow = !app.runErrShow; return renderRun(); }  // (a completed run's: its errors, or not)
+    if (t.closest('#run-detail > .row .stepsb')) { showErrors(app.runPick, !app.runErrShow); return renderRun(); }  // (a completed run's: its errors, or not)
     const sl = t.closest('[data-errslurm]');
     if (sl) {
       sl.disabled = true;

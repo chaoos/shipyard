@@ -346,6 +346,11 @@ details.inh { font-size: 12px; }
 .runtl .h-failed td:last-child, .runtl .h-lost td:last-child, .runtl .h-timeout td:last-child, .runtl .h-oom td:last-child, .runtl .h-node_fail td:last-child { color: var(--err); }
 /* a run's errors (runs/errors.js): its failed steps, each error with a caret where long, a link to its line */
 .banner.runerrs { white-space: normal; padding: 8px 10px; }
+.runerrs > summary { cursor: pointer; list-style: none; flex-wrap: nowrap; gap: 0 8px; }  /* (closed: one line, its caret) */
+.runerrs > summary::-webkit-details-marker { display: none; }
+.runerrs > summary::before { content: '▸'; display: inline-block; width: 0.9em; flex: none; transition: transform .15s; }
+.runerrs[open] > summary::before { transform: rotate(90deg); }
+.runerrs .errhead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .runerrs .errstep { margin-top: 4px; } .runerrs .errsteph { gap: 0 4px; margin-top: 4px; }
 .runerrs .errrow { display: flex; gap: 0; align-items: baseline; margin: 1px 0 1px 1em; }
 .runerrs .errbody { min-width: 0; flex: 1; overflow-wrap: anywhere; }

@@ -110,6 +110,10 @@ export function stepsText(x) {
   if (!s || !s.failed || (s.n === 1 && s.failed === 1 && RUN_FAILED.includes(x.state))) return '';
   return `${s.failed} of ${s.n} step${s.n !== 1 ? 's' : ''} failed`;
 }
+// the one line of a run's red block (its errors: GET /api/run/ID/errors), what it shows closed: 'failed: aborted (exit 134) ·
+// 6 of 12 steps failed · 42 error messages'; a completed run with failed steps: 'completed · 2 of 28 steps failed · …'
+export const errorsLine = (x, d) => [RUN_FAILED.includes(x.state) ? `${runStateLabel(x.state)}${d.how ? ': ' + d.how : ''}` : 'completed', stepsText(x),
+  d.not_launched ? `${d.not_launched} of its launches did not run` : '', `${d.errors.length}${d.more ? '+' : ''} error message${d.errors.length === 1 && !d.more ? '' : 's'}`].filter(Boolean).join(' · ');
 // whether the matrix says beside a run's state why it is so (how far, how long, the values it could not take): not of one that
 // failed, its state says it (with the badge of its failed steps); its error is in its view's red block, a click away
 export const saysWhy = x => !!x && !RUN_FAILED.includes(x.state);

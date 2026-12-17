@@ -23,6 +23,7 @@ import {batchShown} from './batches.js';
 import {loadDataTab} from './data.js';
 import {deletable, deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
+import {showErrors} from './errors.js';
 import {buildsOf, countOff, ofBatch, repSay} from './facts.js';
 import {loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
@@ -395,7 +396,7 @@ export function wireRunView() {
     const ol = t.closest('[data-older]');
     if (ol) { const k = ol.dataset.older; if (!app.runOlder.delete(k)) app.runOlder.add(k); return renderRun(); }  // (the older runs of a point, shown or hidden)
     if (rc && t.closest('a.rclink')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (another tab or window: the link's own)
-    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; app.runErrShow = !!t.closest('.stepsb'); syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }  // (by its badge 'N steps failed': its errors open)
+    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; showErrors(+rc.dataset.rid, !!t.closest('.stepsb')); syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }  // (by its badge 'N steps failed': its errors shown, open)
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
     const bd = t.closest('[data-brdir]');

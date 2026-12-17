@@ -528,6 +528,33 @@ class RunFactsTest(unittest.TestCase):
                            "running": [True, ""], "pending": [True, ""]})
     self.assertFalse(run_js("runs/facts.js", "m.saysWhy(null)"))
 
+  def test_the_line_of_the_red_block(self):
+    """A run's red block closed says one line: how it failed, its failed steps, how many error messages. The shapes of 435
+    (its steps as Slurm numbers them: 6 of 12), 334, 433 (completed, two steps failed: its yellow one), 330 (steps of its
+    captures), one error, a set -e that ended early, more than the reader keeps."""
+    errs = lambda n: [{"text": f"e{i}"} for i in range(n)]  # noqa: E731
+    cases = {
+      "435": [{"state": "failed", "exit_code": "134:0", "steps": {"of": 12, "n": 12, "failed": 6, "from": "slurm+captures"}},
+              {"how": "aborted (exit 134)", "errors": errs(42), "more": 0, "not_launched": 0}],
+      "334": [{"state": "failed", "exit_code": "143:0", "steps": {"of": 93, "n": 103, "failed": 24, "from": "slurm+captures"}},
+              {"how": "terminated (exit 143)", "errors": errs(10), "more": 0, "not_launched": 0}],
+      "433": [{"state": "completed", "exit_code": "0:0", "steps": {"of": 12, "n": 28, "failed": 2, "from": "slurm"}},
+              {"how": "exit 0", "errors": errs(2), "more": 0, "not_launched": 0}],
+      "330": [{"state": "completed", "exit_code": "0:0", "steps": {"n": 93, "failed": 15, "from": "captures"}},
+              {"how": "exit 0", "errors": errs(2), "more": 0, "not_launched": 0}],
+      "one": [{"state": "timeout", "exit_code": "0:15", "steps": {"n": 1, "failed": 1, "from": "slurm"}}, {"how": "", "errors": errs(1)}],
+      "set -e": [{"state": "failed", "exit_code": "1:0", "steps": {"of": 93, "n": 12, "failed": 1, "from": "slurm"}},
+                 {"how": "exit 1", "errors": errs(3), "not_launched": 81}],
+      "many": [{"state": "failed", "exit_code": "1:0"}, {"how": "exit 1", "errors": errs(100), "more": 7}]}
+    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(cases)}).map(([k, [x, d]]) => [k, m.errorsLine(x, d)]))")
+    self.assertEqual(got, {"435": "failed: aborted (exit 134) · 6 of 12 steps failed · 42 error messages",
+                           "334": "failed: terminated (exit 143) · 24 of 103 steps failed · 10 error messages",
+                           "433": "completed · 2 of 28 steps failed · 2 error messages",
+                           "330": "completed · 15 of 93 steps failed · 2 error messages",
+                           "one": "timeout · 1 error message",
+                           "set -e": "failed: exit 1 · 1 of 12 steps failed · 81 of its launches did not run · 3 error messages",
+                           "many": "failed: exit 1 · 100+ error messages"})
+
   def test_build_links(self):
     """'build N' in an escaped text: a link to that build in Builds; other words as they were."""
     got = run_js("runs/facts.js", "m.buildLinks('build 242 of demo@x failed')")
