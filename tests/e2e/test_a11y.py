@@ -4,7 +4,7 @@ failed."""
 
 import re
 
-from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.e2e.test_builds_page import SLOW_CMAKE, git_code, kill_sleep
 
 
@@ -314,15 +314,12 @@ class CompactTest(PageTest):
       raise
 
   def test_names(self):
-    def failed(r):  # (one, on other: failed)
-      a = r.fetch()
-      s = a.json()
-      for row in s.get("rows", []):
+    def failed(s):  # (one, on other: failed)
+      for row in s["rows"]:
         if row["code"] == "one":
           for c in row["cells"].values():
             c.update(state="failed")
-      r.fulfill(response=a, json=s)
-    pg = self.open("#", wait="#matrix td.cell", setup=lambda p: p.route("**/api/state*", failed))
+    pg = self.open("#", wait="#matrix td.cell", setup=lambda p: patched(p, "**/api/matrix*", failed))
     cell = lambda env, code="demo": pg.locator(f'#matrix td.cell[data-code="{code}"][data-machine="local%{env}"]')
     expect(cell("other").locator("a.cl")).to_have_attribute("aria-label", "demo@local%other: never built")
     pg.locator('[data-mcompact="1"]').click()

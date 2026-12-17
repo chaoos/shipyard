@@ -202,8 +202,7 @@ class Resolving:
       return None  # (no snapshot: that problem is reported on its own)
     path, bad = Path(self.config().codes[s.code]["path"]).expanduser(), []
     for f in dict.fromkeys(files):
-      if not (ok := self.commit_has(path, sha, f)):
-        self.saw("commit", (str(path), sha, f), False)  # (the commit may come, e.g. fetched; one that has it has it for good)
+      if not (ok := self.clone_look("commit", (str(path), sha, f)) if self.recording() else self.commit_has(path, sha, f)):
         bad.append(f)
       s.source_checks.append({"variant": variant, "file": f, "ok": ok, "sha": sha[:12]})
     return f"{', '.join(bad)}: not in {s.code}'s repository at {sha[:10]} (a script of the code the study runs)" if bad else None

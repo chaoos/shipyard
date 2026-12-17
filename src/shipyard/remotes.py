@@ -6,7 +6,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from .clones import LOCAL_TTL, commits_between, git_ok, git_run, local_state, ls_remote, remote_call, remote_source
+from .clones import LOCAL_TTL, build_behind, commits_between, compare_commits, local_look, ls_remote, remote_call, remote_source
 
 
 class Remotes:
@@ -25,25 +25,20 @@ class Remotes:
     out.update(changed=len(st.get("changed", [])), untracked=len(st.get("untracked", [])),
                builds_changes="all" if current else "tracked" if not branch else "none")
     if st.get("remote") and st.get("ref"):
-      rows = self.q("SELECT * FROM remote_checks WHERE path=? AND remote=? AND ref=?", (str(root), st["remote"], st["ref"]))
+      rows = [x for x in self.q("SELECT * FROM remote_checks") if (x["path"], x["remote"], x["ref"]) == (str(root), st["remote"], st["ref"])]
       if rows:
         r = json.loads(rows[0]["data"])
         out.update(checked=rows[0]["at"], remote_sha=r.get("sha"), absent=bool(not r.get("error") and not r.get("sha")),
                    **{k: r[k] for k in ("error", "need", "missing", "login", "via", "host") if k in r})
     tip, rs = st.get("tip"), out.get("remote_sha")
     if tip and rs:
-      ck = (str(root), tip, rs)
-      if ck not in self.compared:
-        have = git_ok(root, "cat-file", "-e", rs + "^{commit}") is not None
-        self.compared[ck] = {"in_clone": have, "behind": int(git_ok(root, "rev-list", "--count", f"{tip}..{rs}") or 0) if have else None,
-                             "ahead": int(git_ok(root, "rev-list", "--count", f"{rs}..{tip}") or 0) if have else None}
-      cmp_ = self.compared[ck]
+      cmp_ = self.comparison("compared", (str(root), tip, rs))
       out["in_clone"] = cmp_["in_clone"]
       if cmp_["in_clone"]:
         out["behind"] = cmp_["behind"]
         if st.get("local"):
           out["ahead"] = cmp_["ahead"]  # (against the remote as it is now)
-      else:
+      elif cmp_["in_clone"] is not None:  # (None: being looked at)
         out["moved"] = rs != tip
     if detail:
       if tip and rs and out.get("in_clone") and out.get("behind"):
@@ -54,17 +49,27 @@ class Remotes:
       out["changed_files"], out["untracked_files"] = st.get("changed", [])[:40], st.get("untracked", [])[:40]
     return out
 
+  def comparison(self, kind, key) -> dict:
+    """What git says of two commits of a clone (compared: compare_commits, behind: build_behind): once, if it has both."""
+    if self.recording():
+      return self.clone_look(kind, key)
+    if (kind, key) in self.compared:
+      return self.compared[(kind, key)]
+    out = (compare_commits if kind == "compared" else build_behind)(*key)
+    if out["in_clone"]:
+      self.compared[(kind, key)] = out
+    return out
+
   def local_of(self, path: str, branch, current) -> dict:
-    """local_state of a clone, kept a few seconds."""
-    key, root = (path, branch, current), Path(path)
+    """local_state of a clone, kept a few seconds; for an answer of the page that is kept the last look there is (looks.py)."""
+    key = (path, branch, current)
+    if self.recording():
+      return self.clone_look("local", key)
     t, st = self.locals.get(key, (0, None))
     if st is None or time.time() - t > LOCAL_TTL:
-      try:
-        st = local_state(root, remote_source(root, branch, current)) if (root / ".git").exists() else {"kind": "none", "why": "not a git clone"}
-      except Exception as e:
-        st = {"kind": "none", "why": str(e)}
+      at = self.kept_clock()
+      st = self.looked("local", key, at, local_look(*key), known=True)
       self.locals[key] = (time.time(), st)
-    self.saw("local", key, st)
     return st
 
   def remote_behind(self, code, variant, built) -> bool | None:
@@ -78,12 +83,7 @@ class Remotes:
     base = built.get("base") or built["sha"]
     if rs == base:
       return False
-    root = Path(self.config().codes[code]["path"]).expanduser()
-    ck = (str(root), "ancestor", rs, base)
-    if ck not in self.compared:
-      have = git_ok(root, "cat-file", "-e", rs + "^{commit}") is not None
-      self.compared[ck] = not have or git_run(root, "merge-base", "--is-ancestor", rs, base)[0] != 0
-    return self.compared[ck]
+    return self.comparison("behind", (self.clone_path(code), rs, base))["behind"]
 
   def check_remotes(self, codes=None) -> list[dict]:
     """Ask the remotes (git ls-remote: changes nothing) for the branches and tags the codes' variants build
@@ -127,5 +127,6 @@ class Remotes:
     if info.get("error"):
       raise ValueError(info["error"])
     self.snapshots.clear()  # (a variant built from origin/BRANCH: that moved)
+    self.forget_looks(root)
     self.check_remotes([code])
     return self.remote_info(code, variant, detail=True)

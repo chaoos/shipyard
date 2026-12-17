@@ -57,6 +57,7 @@ from .study import (cmd_study_list, cmd_study_plan, cmd_study_submit, cmd_study_
 
 def cmd_serve(y: Yard, args):
   start_engine(y)
+  y.start_looks()
   serve(Handler, y, args, "Shipyard", "shipyard")
 
 

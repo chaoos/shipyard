@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.support import git
 from shipyard.common import ACTIVE
 
@@ -110,10 +110,10 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#recent")).to_contain_text("No builds yet.")  # (no builds: said so, not just the header)
 
   def test_toolbar_disabled_before_state(self):
-    """Before /api/state: Update all stale and Check remotes off, the matrix 'loading…'. After it: still off (nothing
+    """Before /api/matrix: Update all stale and Check remotes off, the matrix 'loading…'. After it: still off (nothing
     stale; the demo builds from no remote), Check remotes saying why."""
     held = []
-    pg = self.open("", setup=lambda p: p.route("**/api/state*", lambda r: held.append(r)))
+    pg = self.open("", setup=lambda p: p.route("**/api/matrix*", lambda r: held.append(r)))
     self.assertTrue(held)
     expect(pg.locator("#build-stale")).to_be_disabled()
     expect(pg.locator("#check-remotes")).to_be_disabled()
@@ -123,7 +123,7 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#matrix")).to_contain_text("loading…")
     for r in held:
       r.continue_()
-    pg.unroute("**/api/state*")  # (a request held meanwhile: let through)
+    pg.unroute("**/api/matrix*")  # (a request held meanwhile: let through)
     expect(cell(pg)).to_be_visible()
     expect(pg.locator("#build-stale")).to_be_disabled()
     expect(pg.locator("#check-remotes")).to_be_disabled()
@@ -132,16 +132,16 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#mq")).to_have_value("demo")
 
   def test_cell_closed_before_state(self):
-    """A cell's route opened and closed (Escape) before /api/state: no error; the matrix once it is there."""
+    """A cell's route opened and closed (Escape) before /api/matrix: no error; the matrix once it is there."""
     held = []
-    pg = self.open("#demo@local%25default", setup=lambda p: p.route("**/api/state*", lambda r: held.append(r)))
+    pg = self.open("#demo@local%25default", setup=lambda p: p.route("**/api/matrix*", lambda r: held.append(r)))
     self.assertTrue(held)
     expect(pg.locator("#detail h3")).to_be_visible()
     pg.keyboard.press("Escape")
     expect(pg.locator("#detail h3")).to_have_count(0)
     for r in held:
       r.continue_()
-    pg.unroute("**/api/state*")
+    pg.unroute("**/api/matrix*")
     expect(cell(pg)).to_be_visible()
 
   def test_click_cell_opens_detail(self):
@@ -712,13 +712,13 @@ class FinishedBuildsTest(PageTest):
   def test_unread_once_the_matrix_is_there(self):
     """A build's route whose cell is loaded before the matrix: Mark as unread once that is there, not only after a change."""
     held = []
-    pg = self.open(f"#/build/{self.f1['id']}", setup=lambda p: p.route("**/api/state?**", lambda r: held.append(r)))
+    pg = self.open(f"#/build/{self.f1['id']}", setup=lambda p: p.route("**/api/matrix?**", lambda r: held.append(r)))
     expect(pg.locator("#detail .logfile")).to_contain_text(f"/{self.f1['id']}.log")
     unread = pg.locator('#detail .histh [data-do="unread"]')
     expect(unread).to_have_count(0)
     for r in held:
       r.continue_()
-    pg.unroute("**/api/state?**")
+    pg.unroute("**/api/matrix?**")
     expect(unread).to_have_count(1)
 
   def test_target_hint_one_piece(self):
@@ -811,12 +811,13 @@ class FinishedBuildsTest(PageTest):
 
   def test_machine_in_an_error_by_title(self):
     """A build's error names its machine as the rest of the row and the cell do: by title."""
-    def state(route):
-      r = route.fetch()
-      body = json.loads(r.text().replace(json.dumps(self.f1["error"]), json.dumps("the environment (env.sh) failed on local%default: line 6: x")))
-      body["titles"]["machines"]["local"] = "Box one"
-      route.fulfill(response=r, json=body)
-    pg = self.open("", setup=lambda p: p.route("**/api/state?**", state))
+    def matrix(d):
+      d.update(json.loads(json.dumps(d).replace(json.dumps(self.f1["error"]), json.dumps("the environment (env.sh) failed on local%default: line 6: x"))))
+
+    def setup(p):
+      patched(p, "**/api/matrix?**", matrix)
+      patched(p, "**/api/state?**", lambda d: d["titles"]["machines"].update(local="Box one"))
+    pg = self.open("", setup=setup)
     said = "the environment (env.sh) failed on Box one%default: line 6: x"
     expect(pg.locator(f'#recent tr[data-id="{self.f1["id"]}"] td:nth-child(7)')).to_have_text(said)
     expect(cell(pg, "broken").locator(".cellerr").first).to_contain_text(said)
@@ -834,14 +835,11 @@ class FinishedBuildsTest(PageTest):
     """A study's build: its variant and a chip, not the key; filtered as its variant's cell."""
     key = "default[+c9b1013cf909]#ddd10e08e395"
 
-    def state(route):
-      r = route.fetch()
-      body = r.json()
-      for b in body["builds"]:
+    def matrix(d):
+      for b in d["builds"]:
         if b["id"] == self.d1["id"]:
           b["variant"] = key
-      route.fulfill(response=r, json=body)
-    pg = self.open("", setup=lambda p: p.route("**/api/state?**", state))
+    pg = self.open("", setup=lambda p: patched(p, "**/api/matrix?**", matrix))
     row = pg.locator(f'#recent tr[data-id="{self.d1["id"]}"]')
     expect(row.locator("td:nth-child(3)")).to_have_text(re.compile(r"^demo@local%default\s*study build"))
     self.assertIn("+c9b1013cf909, commit ddd10e08e395", row.locator(".partchip").get_attribute("title"))

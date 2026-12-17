@@ -12,11 +12,11 @@ import zipfile
 from pathlib import Path
 
 from .buildsys import configured_targets, path_check
-from .clones import clone_refs
+from .clones import clone_root
 from .hub import BaseHandler, NotFound, body_etag
 from .logs import project_targets
 from .common import ICONS, INDEX_FILE, STATIC_DIR, static_version
-from .status import brief
+from .status import AllJobs, brief
 
 
 # --- Web server ---------------------------------------------------------------------------------------
@@ -85,19 +85,44 @@ class Handler(BaseHandler):
     return {"X-Shipyard-At": f"{at:.3f}", **({"X-Shipyard-Working": "1"} if working else {})}
 
   def get_state(self, arg):
-    """The page's state. light=1 (every view but Builds): without the matrix (its rows are the costly part) and the
-    list of builds; the page keeps those it has until builds_stamp or config_mtime says they changed. Both are read
-    before the matrix: what changes while it is made (a code deleted: still there in all of it) is seen the next time."""
+    """The page's state. light=1 (the page): without the matrix and the list of builds (get_matrix), which it asks for when
+    builds_stamp or config_mtime says they changed. Both are read before the matrix: what changes while it is made (a code
+    deleted: still there in all of it) is seen the next time."""
     y = self.hub
     with contextlib.suppress(ValueError):
       y.config()
     mtime = y.config_mtime()  # (changed: an open editor of the configuration loaded again)
     with y.one_answer():
       out = self.state(y, arg)
+    if arg.get("light") == "1":
+      out["light"] = True
+    else:
+      a, _ = y.answer(*self.matrix_of(arg), now=True)
+      if a.error is not None:
+        raise a.error.with_traceback(None)
+      out.update(json.loads(a.data))
     self.send_json({**out, "config_mtime": mtime})
 
+  def get_matrix(self, arg):
+    """What is built where, and the last builds (limit: how many, Recent's 'older builds' asks for more)."""
+    self.send_kept(arg, *self.matrix_of(arg))
+
+  def matrix_of(self, arg) -> tuple:
+    y, limit = self.hub, max(1, min(int(arg.get("limit", 50)), 1000))
+
+    def matrix():
+      y.partly()  # (a clone on a disk that hangs: the others' cells)
+      try:
+        out = y.matrix()
+      except ValueError as e:
+        y.good_for(y.GOOD_ERROR)
+        out = {"machines": [], "rows": [], "titles": {"machines": {}, "codes": {}}, "config_error": str(e)}
+      out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
+                       for b in y.q(f"SELECT {', '.join(AllJobs.LISTED)} FROM builds ORDER BY id DESC LIMIT ?", (limit,))]
+      return out
+    return f"matrix::{limit}", matrix
+
   def state(self, y, arg) -> dict:
-    light = arg.get("light") == "1"
     b = y.one("SELECT MAX(id) AS id, MAX(finished) AS f FROM builds")
     out = {"version": y.version, "config_path": str(y.config_path), "home": str(Path.home()), "connections": y.connections(),
            "token": bool(self.server.token), "public": bool(self.server.public),  # (the header: a 'no token' chip)
@@ -107,15 +132,6 @@ class Handler(BaseHandler):
     except ValueError as e:
       out.update(titles={"machines": {}, "codes": {}}, config_error=str(e))
     out["activity"] = self.activity(arg)
-    if light:
-      return {**out, "light": True}
-    try:
-      out.update(y.matrix())
-    except ValueError as e:
-      out.update(machines=[], rows=[], titles={"machines": {}, "codes": {}}, config_error=str(e))
-    limit = max(1, min(int(arg.get("limit", 50)), 1000))  # (the last builds: Recent's 'older builds' asks for more)
-    out["builds"] = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=y.progress_of(b))
-                     for b in y.q("SELECT * FROM builds ORDER BY id DESC LIMIT ?", (limit,))]
     return out
 
   def activity(self, arg) -> dict:
@@ -336,8 +352,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.cleanup_close(name))
 
   def refs_of(self, path) -> dict:  # (refs: the names, ref_kinds: [name, branch | origin | tag])
-    rk = clone_refs(path, kinds=True)
-    self.hub.saw("refs", path, rk)
+    rk = self.hub.clone_look("refs", (clone_root(path),))
     return {"refs": [n for n, _ in rk], "ref_kinds": rk}
 
   def targets_found(self, code, c) -> dict:
@@ -347,11 +362,7 @@ class Handler(BaseHandler):
     for row in self.hub.q("SELECT targets FROM listings WHERE code=? AND targets IS NOT NULL ORDER BY at DESC", (code,)):
       listed += [t for t in json.loads(row["targets"]) if t not in listed]
     commands = [str(c.get("build_target") or c.get("build") or "")]
-    try:
-      src = project_targets(c["path"], commands)
-    except Exception:
-      src = {}
-    self.hub.saw("targets", (str(c["path"]), tuple(commands)), src)
+    src = self.hub.clone_look("targets", (clone_root(c["path"]), tuple(commands)))
     return {"listed": listed[:3000], "make": src.get("make", []), "cmake": src.get("cmake", [])}
 
   # studies
@@ -359,7 +370,11 @@ class Handler(BaseHandler):
     """The studies: what they are, and (a kept answer each: one unknown yet, kept=1: counts and done None) what their runs
     are like. working: what is as of before."""
     y, how = self.hub, self.kept_how(arg)
-    a, working = y.answer("studies", lambda: self.studies_view(y), **how)
+
+    def view():
+      y.partly()  # (a clone on a disk that hangs: its branches and targets come later)
+      return self.studies_view(y)
+    a, working = y.answer("studies", view, **how)
     if a is None:
       return self.send_json({"working": True}, 202)
     if a.error is not None:
@@ -637,6 +652,7 @@ Handler.PUBLIC = [
 Handler.ROUTES = [
   ("GET", r"/", Handler.page),
   ("GET", r"/api/state", Handler.get_state),
+  ("GET", r"/api/matrix", Handler.get_matrix),
   ("GET", r"/api/counts", Handler.get_counts),
   ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/build/(\d+)", Handler.get_build),

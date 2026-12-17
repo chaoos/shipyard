@@ -10,12 +10,13 @@ from pathlib import Path
 
 from .hub import MASTER_HINT, NotFound
 from .cleanup import Cleanup
-from .clones import pinned_snapshot, snapshot
+from .clones import clone_root, snapshot_look
 from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL, VERSION
 from .config import Config
 from .editing import Editing
 from .jobs import Jobs
 from .kept import Kept
+from .looks import Looks
 from .machines import Machine
 from .machinetest import MachineTest
 from .names import base_of
@@ -30,7 +31,7 @@ from .studies import study_files
 from .tunnel import Tunnels
 
 
-class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels, Kept):
+class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels, Kept, Looks):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
@@ -54,6 +55,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self._config, self.config_error = None, None
     self._one = threading.local()  # (one_answer: the configuration and the rows its thread answers from)
     self.kept_init()
+    self.looks_init()
     self._render_all = None  # (the saved configuration, its roots, render_all of it, the scans it read)
     # (a database of before: its runs in one pool per study first; the studies with files still to move: studies())
     self.pool_left = open_pool(state_dir / "shipyard.sqlite", lambda: study_files(Config(config_path)))
@@ -169,11 +171,13 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       return
     self._one.on, self._one.rows, self._one.changes = True, {}, None
     self._one.seen, self._one.seen_rows = ({}, {}) if record else (None, None)
+    self._one.partly = self._one.lacks = False
     try:
       yield
     finally:
       self._one.on, self._one.cfg, self._one.rows = False, None, None
       self._one.seen = self._one.seen_rows = None
+      self._one.partly = self._one.lacks = False
 
   one_config = one_answer  # (its name before)
 
@@ -251,18 +255,24 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     return self.snapshot_of(code, ("ref", ref), fresh)
 
   def snapshot_of(self, code, source, fresh=False) -> dict:
-    """That of a source: source_of's, ("pin", a commit) or ("ref", a branch, tag or commit)."""
+    """That of a source: source_of's, ("pin", a commit) or ("ref", a branch, tag or commit). For an answer of the page that is
+    kept the last look there is (looks.py), else one at most a few seconds old."""
+    try:
+      path = self.clone_path(code)
+    except KeyError as e:  # (a code no longer there)
+      return {"error": str(e)}
+    if self.recording() and not fresh:
+      return self.clone_look("clone", (path, source))
     t, snap = self.snapshots.get((code, source), (0, None))
     if fresh or time.time() - t > SNAPSHOT_TTL:
-      kind = source[0] if isinstance(source[1], str) else None  # (else a branch, and whether with its untracked files)
-      try:
-        path = self.config().codes[code]["path"]
-        snap = pinned_snapshot(path, source[1]) if kind == "pin" else snapshot(path, False, source[1]) if kind == "ref" else snapshot(path, source[1], source[0])
-      except Exception as e:
-        snap = {"error": str(e)}
+      at = self.kept_clock()
+      snap = self.looked("clone", (path, source), at, snapshot_look(path, source), known=True)
       self.snapshots[(code, source)] = (time.time(), snap)
-    self.saw("clone", (code, source), snap)
     return snap
+
+  def clone_path(self, code) -> str:
+    """A code's local clone (~ filled in)."""
+    return clone_root(self.config().codes[code]["path"])
 
   # connections
   def connections(self) -> dict:

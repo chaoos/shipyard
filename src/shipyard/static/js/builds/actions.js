@@ -225,7 +225,7 @@ export function wireActions() {
     await Promise.all(Array.from({length: Math.min(6, codes.length)}, worker));
     remChecking.clear(); remCheckTotal = 0;
     await remRefresh();
-    const bad = results.filter(x => x.error), now = new Set(state.rows.filter(x => x.remote && (x.remote.behind || x.remote.moved)).map(x => x.code));
+    const bad = results.filter(x => x.error), now = new Set((state.rows || []).filter(x => x.remote && (x.remote.behind || x.remote.moved)).map(x => x.code));
     toast(bad.length ? `${bad.length} of ${results.length} remote(s) could not be checked: ${bad[0].codes.map(cT).join(', ')}: ${buildMsgT(bad[0].error)}`
       : now.size ? `New commits on the remote of ${[...now].map(cT).join(', ')}` : `${codes.length} code(s) checked: nothing new`, bad.length ? 10000 : 5000);
     if (app.sel) await loadCell();

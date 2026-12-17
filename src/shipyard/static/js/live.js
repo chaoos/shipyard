@@ -9,32 +9,50 @@ import {cfgLive} from './config/editor.js';
 import {cfgData, loadConfig} from './config/list.js';
 import {isFailed} from './lib/load.js';
 import {setTitles} from './lib/names.js';
-import {$, api, esc, q, setHome} from './lib/util.js';
+import {$, api, apiKept, esc, q, setHome} from './lib/util.js';
 import {countTitle, fromHash, hashOpen, renderHead, renderNav, rseen, seenAnew, syncRoute, view} from './nav.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
 let lastVersion = null, cfgMtime = null;  // (the configuration's files' newest time, as last seen: changed, loaded again)
-// The state, whole for Builds; elsewhere light, without the matrix and the builds (the costly part): the last ones kept
-// (the nav counts the finished builds not looked at from them), until a build was added or ended, or the configuration
-// changed (a code renamed or gone). whole: that one in every view
-async function loadState(whole) {
-  const ask = light => api('/api/state?' + q({seen: JSON.stringify(rseen || {}), ...(light ? {light: 1} : {limit: app.recentLimit})}));
-  const a = await ask(!!state && view !== 'builds' && !whole);
-  if (!a.light) return a;
-  if (view === 'builds' || a.builds_stamp !== state.builds_stamp || a.config_mtime !== state.config_mtime) return ask(false);  // (Builds: opened meanwhile)
-  return {...state, ...a, light: undefined};
+let matrixAt = null, matrixAsked = 0, matrixHad = 0, matrixSoon = null;  // (what the state said of builds and configuration when the matrix had was asked for; null: anew)
+// The matrix and the last builds, beside the state (which is light: no clone and nothing built looked at for it), in it: for
+// Builds, and in the other views (the nav counts the finished builds not looked at from them) when a build was added or
+// ended, or the configuration changed. The last known while it is worked out anew (told when it is there); none yet: no
+// rows in the state. now: after an action of the user's
+async function loadMatrix(at, now) {
+  const n = ++matrixAsked, r = await apiKept('/api/matrix?' + q({limit: app.recentLimit}), {now});
+  if (n < matrixHad) return;  // (one asked for later is there already)
+  matrixHad = n;
+  matrixAt = r.working ? null : at;
+  if (r.data) state = {...state, ...r.data, titles: state.titles, config_error: state.config_error};
+  Object.assign($('#mworking'), {hidden: !r.working || !r.data, title: r.at ? `What is shown is as of ${new Date(r.at * 1000).toLocaleTimeString()}; what changed since is being worked out` : ''});
+  clearTimeout(matrixSoon);
+  if (r.working) matrixSoon = setTimeout(refreshSoon, 2000);
 }
+// what is drawn in every view (before the run's and the config's own)
+function drawHead() {
+  setHome(state.home); setTitles(state.titles);
+  renderConns(); renderHead(state);
+}
+// whole: the matrix waited for in every view
 export async function refresh(poll = false, whole = false) {
-  const first = !state;
+  const lacked = !state || !state.rows;
   if (counting) counting.abort();  // (its counts older than these)
-  try { state = await loadState(whole); } catch (e) { outage(e); return; }
+  try {
+    const a = await api('/api/state?' + q({seen: JSON.stringify(rseen || {}), light: 1}));
+    state = {...state, ...a};
+    const at = `${state.builds_stamp} ${state.config_mtime}`;
+    if (view === 'builds' || whole) {
+      if (lacked) { drawHead(); renderNav(); }
+      await loadMatrix(at, !poll);
+    } else if (at !== matrixAt) loadMatrix(at, false).then(renderNav, () => {});  // (not waited for)
+  } catch (e) { outage(e); return; }
   const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
   const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
   const cfgMoved = was != null && state.config_mtime !== was; cfgMtime = state.config_mtime;
-  setHome(state.home); setTitles(state.titles);
-  renderConns(); renderHead(state);  // (every view: before the run's and the config's own)
-  if (hashOpen) { fromHash(); syncRoute(); }
+  drawHead();
+  if (hashOpen && state.rows) { fromHash(); syncRoute(); }
   renderNav();
   const settled = settle();
   if (view === 'run') return loadRun(back && 'open');
@@ -42,7 +60,7 @@ export async function refresh(poll = false, whole = false) {
   if (back && view === 'config' && !app.cfgDirty) return loadConfig(true);
   if (view !== 'builds') return;
   renderMatrix({poll});  // (and Recent)
-  if ((settled || first) && app.sel && app.cellData) renderDetail({poll});  // (first: a cell of the URL, drawn before the matrix: Mark as unread)
+  if ((settled || lacked && state.rows) && app.sel && app.cellData) renderDetail({poll});  // (lacked: a cell of the URL, drawn before the matrix: Mark as unread)
   const failed = app.cellData && app.cellData.failed;  // (not loaded: again, till it is; a 404 not)
   if (app.sel && (state.version !== lastVersion || !app.cellData || (failed && failed.status !== 404))) await loadCell({poll});
   else if (app.sel && app.tab === 'log') pollLog();

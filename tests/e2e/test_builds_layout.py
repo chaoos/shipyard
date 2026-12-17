@@ -6,7 +6,7 @@ import re
 import time
 import unittest
 
-from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.base import PageTest, expect, page_modules, patched
 from shipyard.common import ACTIVE
 
 SEL = re.compile(r"\bsel\b")
@@ -212,15 +212,12 @@ class WideMatrixTest(PageTest):
     self.assertMarked(pg)
 
   def open_with(self, change, hash_=""):
-    """The page, each cell of demo in /api/state changed (change(cell)) before it gets there."""
-    def state(r):
-      a = r.fetch()
-      s = a.json()
-      for row in s.get("rows", []):
+    """The page, each cell of demo in /api/matrix changed (change(cell)) before it gets there."""
+    def matrix(s):
+      for row in s["rows"]:
         for c in row["cells"].values():
           change(c)
-      r.fulfill(response=a, json=s)
-    return self.open(hash_, setup=lambda p: p.route("**/api/state*", state))
+    return self.open(hash_, setup=lambda p: patched(p, "**/api/matrix*", matrix))
 
   def test_shared_error_once(self):
     """An error every cell of a row has: in full once, at the row (two lines, its title in full), '⚠ config' in its
@@ -295,16 +292,13 @@ class WideMatrixTest(PageTest):
 
   def test_folded_group_dash(self):
     """The '—' of a folded group: none of it is built there, or none of it is shown by the filter."""
-    def state(r):  # (demo failed on m01, solo on m01 only, other failed on multi only)
-      a = r.fetch()
-      s = a.json()
+    def matrix(s):  # (demo failed on m01, solo on m01 only, other failed on multi only)
       demo = s["rows"][0]
       for code, on, failed in (("solo", "m01", ""), ("other", "multi", "multi"), ("demo", "", "m01%default")):
         cells = {k: {**c, "code": code, "state": "failed" if failed and k.startswith(failed) else "never built"} for k, c in demo["cells"].items() if k.startswith(on)}
         s["rows"].append({**demo, "code": code, "cells": cells})
       del s["rows"][0]
-      r.fulfill(response=a, json=s)
-    pg = self.open("", setup=lambda p: p.route("**/api/state*", state))
+    pg = self.open("", setup=lambda p: patched(p, "**/api/matrix*", matrix))
     pg.locator('#matrix [data-toggle="machine:multi"]').click()
     row = lambda code: pg.locator("#matrix tbody tr").filter(has=pg.locator("td.code .name", has_text=code))
     expect(row("solo").locator('td.na[title="none of them is built here"]')).to_have_count(1)
@@ -364,13 +358,10 @@ class WideMatrixTest(PageTest):
     expect(pg.locator("#mlegend")).to_be_hidden()
 
   def open_remote(self, remote):
-    def state(r):
-      a = r.fetch()
-      s = a.json()
-      for row in s.get("rows", []):
+    def matrix(s):
+      for row in s["rows"]:
         row["remote"] = {"kind": "branch", "remote": "origin", "ref": "main", "local": "main", "checked": time.time(), **remote}
-      r.fulfill(response=a, json=s)
-    return self.open("", setup=lambda p: p.route("**/api/state*", state))
+    return self.open("", setup=lambda p: patched(p, "**/api/matrix*", matrix))
 
   def test_compact_short_badges(self):
     """Compact: a remote's badges as sign and number, the words first in their titles, the code's row one line high;

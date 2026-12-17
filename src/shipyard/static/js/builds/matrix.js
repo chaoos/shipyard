@@ -244,7 +244,7 @@ function groupCellHtml(cs, expand, na) {
 
 export function renderMatrix({poll = false} = {}) {
   const s = state, again = () => renderMatrix();  // (a poll's: once the user is done there)
-  if (!s) return;  // (before the first state: its 'loading…' stays; a filter typed or a cell closed meanwhile: drawn with it)
+  if (!s || !s.rows) return;  // (before the first matrix: its 'loading…' stays; a filter typed or a cell closed meanwhile: drawn with it)
   renderNav();  // (a cell clicked: looked at)
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
     + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${nameHtml('machines', m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');

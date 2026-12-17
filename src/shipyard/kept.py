@@ -14,14 +14,10 @@ import threading
 import time
 from pathlib import Path
 
-from .buildsys import SCAN_AGE, SCANNED, scan_cmake, scan_project
-from .clones import LOCAL_TTL, clone_refs
-from .common import SNAPSHOT_TTL, log
+from .common import log
 from .hub import NotFound, body_etag
-from .logs import TARGETS_SEEN, project_targets
+from .looks import ANEW, NotLooked
 from .studies import dirs_stamp, study_files
-
-ANEW = object()  # (seen_now: what was looked at too long ago to say, and may take a while to look at)
 
 
 def rows_hash(rows: list[dict]) -> bytes:
@@ -43,8 +39,9 @@ def mtime_of(p) -> int | None:
 
 class Answer:
   """One as it is sent: data (JSON), gz, etag, or its error (a ValueError, NotFound). at: when it was last known to be so;
-  version: the database's then; rows, seen: what it was made from; until: the time it is good for at most; took (s)."""
-  __slots__ = ("data", "gz", "etag", "error", "at", "version", "rows", "seen", "until", "made", "took")
+  version: the database's then; rows, seen: what it was made from; until: the time it is good for at most; took (s); lacks: a
+  look at a clone was not there yet (looks.py)."""
+  __slots__ = ("data", "gz", "etag", "error", "at", "version", "rows", "seen", "until", "made", "took", "lacks")
 
   def size(self) -> int:
     return len(self.data) + len(self.gz or b"")
@@ -68,12 +65,11 @@ class Kept:
   GOOD, GOOD_ERROR = 600, 60  # s one is good for at most, whatever was seen
   ANSWERS, ANSWERS_MB = 64, 200
   IDLE = 30  # s without any its thread ends
-  LOOKS = {"refs": SNAPSHOT_TTL, "commit": SNAPSHOT_TTL}  # s a look at a clone that is kept nowhere else counts as current
   kept_clock = staticmethod(time.monotonic)
 
   def kept_init(self):
     self._kept, self._asks = {}, {}  # ({key: Answer}, the one asked for longest ago first; {key: Ask})
-    self._kept_failed, self._looked = {}, {}  # ({key: (tried again at, the error)}; {(kind, key): (when, what a look at a clone gave)})
+    self._kept_failed = {}  # ({key: (tried again at, the error)})
     self._kept_cv, self._kept_worker, self._kept_order = threading.Condition(), None, 0
     self._watch, self._watch_lock = None, threading.Lock()  # (the database's version: of a connection of its own)
 
@@ -83,9 +79,7 @@ class Kept:
     what gives it. The first look counts: what changed while it is made is found changed."""
     seen = getattr(self._one, "seen", None)
     if seen is not None and (kind, key) not in seen:
-      seen[(kind, key)] = value = value() if callable(value) else value
-      if kind in self.LOOKS:
-        self._looked[(kind, key)] = self.kept_clock(), value
+      seen[(kind, key)] = value() if callable(value) else value
 
   def saw_rows(self, key, rows):
     if (seen := getattr(self._one, "seen_rows", None)) is not None and key not in seen:
@@ -126,30 +120,10 @@ class Kept:
       return self.downloads_there(Path(key))
     if kind == "progress":
       return self.progress_now(key)
-    if kind == "clone":  # (code, source)
-      t, snap = self.snapshots.get(key, (0, None))
-      age = SCAN_AGE if key[1][0] == "pin" and isinstance(key[1][1], str) and snap and "error" not in snap else SNAPSHOT_TTL  # (a commit stays what it is)
-      return snap if time.time() - t <= age else self.snapshot_of(*key, fresh=True) if look else ANEW
-    if kind == "local":
-      t, st = self.locals.get(key, (0, None))
-      return st if time.time() - t <= LOCAL_TTL else self.local_of(*key) if look else ANEW
+    if kind == "look":  # (at a clone)
+      return self.seen_look(*key, look)
     if kind == "connections":
       return self.said_of(self.connections()) if look or time.time() - self.conn_cache[0] <= 5 else ANEW
-    if kind in ("scan", "targets"):  # (key: as there)
-      t, v = (SCANNED if kind == "scan" else TARGETS_SEEN).get(key, (0, None))
-      if time.time() - t < SCAN_AGE:
-        return v
-      if not look:
-        return ANEW
-      return self.targets_declared(*key) if kind == "targets" else scan_cmake(key) if isinstance(key, str) else \
-        scan_project(key[0], key[1], json.loads(key[2]))
-    t, v = self._looked.get((kind, key), (None, None))
-    if t is None or self.kept_clock() - t > self.LOOKS[kind]:
-      if not look:
-        return ANEW
-      v = clone_refs(key, kinds=True) if kind == "refs" else self.commit_has(*key)
-      self._looked[(kind, key)] = self.kept_clock(), v
-    return v
 
   def progress_now(self, build) -> tuple:
     """What this shipyard follows of a running build (that of another is in the database)."""
@@ -159,13 +133,6 @@ class Kept:
   def said_of(conns: dict) -> dict:
     """The connections without when each answered last."""
     return {n: {k: v for k, v in c.items() if k != "ok_at"} for n, c in conns.items()}
-
-  @staticmethod
-  def targets_declared(path, commands) -> dict:
-    try:
-      return project_targets(path, [*commands])
-    except Exception:
-      return {}
 
   @contextlib.contextmanager
   def watching(self):
@@ -216,13 +183,15 @@ class Kept:
     is there), at most QUICK for one whose last is known, unless now."""
     if threading.current_thread() is self._kept_worker:
       raise RuntimeError("an answer being made asks for another")
+    if wait is None:
+      self.looks_current()
     out, waits, cv, t, seen = {}, [], self._kept_cv, time.monotonic(), {}
     for key, make in asks.items():
       with cv:
         if a := self._kept.get(key):
           self._kept[key] = self._kept.pop(key)
       if a and self.still(a, now=seen):
-        out[key] = a, False
+        out[key] = a, a.lacks
         continue
       with cv:
         ask = self.ask_for(key, make, a, now)
@@ -232,9 +201,11 @@ class Kept:
         cv.wait_for(lambda ask=ask: ask.done, None if s is None else max(0, t + s - time.monotonic()))
         if not ask.done:
           ask.told = True
-      if ask.failed is not None and (a is None or wait is None):
+      if isinstance(ask.failed, NotLooked) and a is None and wait is None:
+        raise ValueError(str(ask.failed))
+      if ask.failed is not None and not isinstance(ask.failed, NotLooked) and (a is None or wait is None):
         raise ask.failed.with_traceback(None)
-      out[ask.key] = (ask.answer, False) if ask.done and ask.failed is None else (a, True)
+      out[ask.key] = (ask.answer, ask.answer.lacks) if ask.done and ask.failed is None else (a, True)
     return out
 
   def ask_for(self, key, make, a, now) -> Ask:
@@ -248,7 +219,7 @@ class Kept:
     if ask.now or a is None and error is None:
       ask.due = 0
     elif ask.due is None:
-      ask.due = max(again, a.made + max(self.PACE, self.LOAD * a.took) if a else 0)
+      ask.due = max(again, a.made + max(self.PACE, self.LOAD * a.took) if a and not a.lacks else 0)
     if self._kept_worker is None or not self._kept_worker.is_alive():
       self._kept_worker = threading.Thread(target=self.kept_work, name="answers", daemon=True)
       self._kept_worker.start()
@@ -278,6 +249,8 @@ class Kept:
       a = failed = None
       try:
         a = was if was and self.still(was, look=True) else self.make_answer(ask.make, was)
+      except NotLooked as e:  # (its askers go on with what is known; told when that look is there: looks.py)
+        failed = e
       except BaseException as e:  # (its askers wait)
         failed = e
         log.error(f"{ask.key}: {failed}", exc_info=failed)
@@ -287,10 +260,10 @@ class Kept:
           self._kept.pop(ask.key, None)
           self._kept[ask.key] = a
           self.kept_few()
-        else:
+        elif not isinstance(failed, NotLooked):
           self._kept_failed[ask.key] = self.kept_clock() + self.AGAIN, failed
         ask.answer, ask.failed, ask.done = a, failed, True
-        told = ask.told or bool(was and a and a.etag != was.etag)
+        told = ask.told and not isinstance(failed, NotLooked) or bool(was and a and a.etag != was.etag)
         cv.notify_all()
       if told:
         self.tell()
@@ -307,7 +280,7 @@ class Kept:
       except (ValueError, NotFound) as e:
         a.error = e.with_traceback(None)
         self.good_for(self.GOOD_ERROR)
-      a.rows, a.seen, a.until = self._one.seen_rows, self._one.seen, self._one.until
+      a.rows, a.seen, a.until, a.lacks = self._one.seen_rows, self._one.seen, self._one.until, bool(self._one.lacks)
     a.data = json.dumps(obj if a.error is None else {"error": [type(a.error).__name__, str(a.error)]}).encode()
     a.etag = body_etag(a.data)
     if was and was.etag == a.etag:
@@ -325,5 +298,3 @@ class Kept:
       size -= self._kept.pop(big.pop(0)).size()
     if len(self._kept_failed) > self.ANSWERS:
       self._kept_failed = {k: v for k, v in self._kept_failed.items() if v[0] > self.kept_clock()}
-    if len(self._looked) > 2000:
-      self._looked.clear()

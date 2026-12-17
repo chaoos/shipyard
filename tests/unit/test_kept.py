@@ -15,10 +15,8 @@ from unittest import mock
 from tests.support import git
 from tests.unit.test_states import T, Case
 
-from shipyard.buildsys import SCANNED
 from shipyard.hub import NotFound
 from shipyard.kept import Kept
-from shipyard.logs import TARGETS_SEEN
 from shipyard.web import Handler
 
 JOB = ("#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\ncat {run_dir}/in.txt\n"
@@ -40,7 +38,7 @@ class KeptCase(Case):
   def setUp(self):
     y, self.made = self.y, []
     with y._kept_cv:
-      for d in (y._kept, y._asks, y._kept_failed, y._looked):
+      for d in (y._kept, y._asks, y._kept_failed, y._looks, y._clones):
         d.clear()
     make = y.make_answer
     self.enterContext(mock.patch.object(y, "make_answer", lambda f, was: (self.made.append(1), make(f, was))[1]))
@@ -99,17 +97,13 @@ class ChangesTest(KeptCase):
   def from_nothing(self) -> dict:
     """Nothing this process keeps used (but what it alone knows of: what a build under way said, the connections)."""
     y = self.y
-    with mock.patch.multiple(y, _kept={}, _studies={}, _summary={}, _selected={}, _missing={}, _fp_now={}, snapshots={}, locals={}, compared={}, create=True):
-      SCANNED.clear()
-      TARGETS_SEEN.clear()
+    with mock.patch.multiple(y, _kept={}, _studies={}, _summary={}, _selected={}, _missing={}, _fp_now={}, snapshots={}, locals={}, compared={}, _looks={}, _looker=None, create=True):
       return self.asks()
 
   def later(self):
-    """What is kept of the clones looked at too long ago to count."""
-    y = self.y
-    for d in (y.snapshots, y.locals, SCANNED, TARGETS_SEEN, y._looked):
-      for k, (t, v) in list(d.items()):
-        d[k] = t - 1000, v
+    """The clones are looked at again (without the looker: what is known of them was seen too long ago to count)."""
+    for x in self.y._looks.values():
+      x.at -= 1000
 
   def test_as_made_from_nothing(self):
     y, sb, s = self.y, self.sb, self.y.study(self.name)
@@ -185,6 +179,17 @@ class ChangesTest(KeptCase):
   def pin_anew(self):
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.sb.code, capture_output=True, text=True, check=True).stdout.strip()
     self.y.x("INSERT OR REPLACE INTO studies (name, pins) VALUES (?, ?)", (self.name, json.dumps({"demo:default": sha})))
+
+
+class ChangesLookedTest(ChangesTest):
+  """The same with the looks at the clones made beside the answers (looks.py), as serve has it."""
+  def setUp(self):
+    super().setUp()
+    self.y.start_looks()
+
+  def later(self):
+    for c in self.y._clones.values():
+      c.checked -= 1000
 
 
 class AskTest(KeptCase):

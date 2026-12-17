@@ -5,7 +5,7 @@ is only an icon, has a name. Off Builds the state asked for is the light one."""
 import re
 import unittest
 
-from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.base import PageTest, expect, page_modules, patched
 
 
 JUNK = re.compile(r"\bundefined\b|\[object Object\]|\bNaN\b")  # (a value the page did not have, written as text)
@@ -160,15 +160,15 @@ class SmokeTest(PageTest):
 
 
 class LightStateTest(PageTest):
-  """Off Builds the page asks for a light /api/state (no matrix, no builds); the whole one only once a build was added
-  or ended or the configuration changed, and on going to Builds."""
+  """The page asks for a light /api/state (no matrix, no builds); for /api/matrix on Builds, off it only once a build was
+  added or ended or the configuration changed."""
 
   def open_asking(self, hash_, **kw):
-    """The page and the URLs of /api/state it asks for."""
+    """The page and the URLs of /api/state and /api/matrix it asks for."""
     urls = []
-    pg = self.open(hash_, setup=lambda p: p.on("request", lambda r: "/api/state" in r.url and urls.append(r.url)), **kw)
+    pg = self.open(hash_, setup=lambda p: p.on("request", lambda r: re.search("/api/(state|matrix)", r.url) and urls.append(r.url)), **kw)
     page_modules(pg)
-    pg.wait_for_function("() => shipyard.state")
+    pg.wait_for_function("() => shipyard.state && shipyard.state.rows")
     return pg, urls
 
   def refresh(self, pg, urls):
@@ -183,16 +183,15 @@ class LightStateTest(PageTest):
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     self.refresh(pg, urls)
     self.refresh(pg, urls)
-    self.assertNotIn("light=1", urls[0])
-    self.assertGreaterEqual(len(urls), 3)
-    self.assertEqual([u for u in urls[1:] if "light=1" not in u], [])
+    self.assertGreaterEqual(len(urls), 4)
+    self.assertEqual(["light=1" in u for u in urls], [True, False] + [True] * (len(urls) - 2), urls)
     self.assertEqual(pg.evaluate("[shipyard.state.rows.length, shipyard.state.titles.codes.demo]"), [1, "demo"])  # (the last rows kept)
     expect(pg.locator("#cfg")).to_contain_text(str(self.sb.config))
     n = len(urls)
-    with pg.expect_request(re.compile(r"/api/state\?(?!.*light=1)")):
+    with pg.expect_request(re.compile(r"/api/matrix\?")):
       pg.locator("#nav-builds").click()
     expect(pg.locator('#matrix td.cell[data-code="demo"]')).to_have_count(1)
-    self.assertNotIn("light=1", urls[n])
+    self.assertTrue([u for u in urls[n:] if "/api/matrix" in u])
 
   def test_whole_once_something_changed(self):
     """A build that ends while a study is shown: counted in the tab Builds (the matrix fetched for it), then light
@@ -204,7 +203,7 @@ class LightStateTest(PageTest):
     expect(ok).to_have_text("✓ 1")
     self.assertEqual(pg.evaluate("shipyard.state.builds[0].id"), bid)
     pg.wait_for_function("() => shipyard.state.builds[0].state === 'done'")
-    self.assertTrue(any("light=1" not in u for u in urls[1:]))
+    self.assertTrue(any("light=1" not in u for u in urls[2:]))
     self.sb.wait_for(lambda: all("light=1" in u for u in self.refresh(pg, urls)), msg="light again")
     pg.locator("#nav-builds").click()
     cell = pg.locator('#matrix td.cell[data-code="demo"]')
@@ -227,33 +226,32 @@ class LightStateTest(PageTest):
       f.write_text(was)
 
   def test_builds_opened_while_a_light_one_is_under_way(self):
-    """Its answer comes once Builds is shown: the whole state is asked for after it, not drawn with the rows kept."""
+    """Its answer comes once Builds is shown: the matrix is asked for after it, not drawn with the rows kept."""
     pg, urls = self.open_asking("#/runs/demo")
     held = []
     pg.route("**/api/state?*light=1*", lambda r: held.append(r))
     pg.evaluate("() => { shipyard.refresh(true).then(() => { window.answered = true; }); }")
     self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, every=0, msg="the light request")
-    pg.locator("#nav-builds").click()
-    expect(pg.locator('#matrix td.cell[data-code="demo"]')).to_have_count(1)
     n = len(urls)
+    pg.locator("#nav-builds").click()
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or len(held) > 1, every=0, msg="Builds' own")
+    self.assertFalse([u for u in urls[n:] if "/api/matrix" in u])
     for r in held:
       r.continue_()
     pg.wait_for_function("() => window.answered")
-    self.assertTrue([u for u in urls[n:] if "light=1" not in u])
+    self.assertTrue([u for u in urls[n:] if "/api/matrix" in u])
+    expect(pg.locator('#matrix td.cell[data-code="demo"]')).to_have_count(1)
 
   def test_check_remotes_ends_off_builds(self):
     """Check remotes, and Runs opened before the answers: what it says at the end is of the matrix as it is then."""
     held, behind = [], [0]
 
-    def state(r):
-      a = r.fetch()
-      d = a.json()
-      for x in d.get("rows", []):
+    def matrix(d):
+      for x in d["rows"]:
         x["remote"] = {"kind": "branch", "branch": "main", "ref": "main", "remote": "origin", "behind": behind[0]}
-      r.fulfill(response=a, json=d)
 
     def setup(p):
-      p.route("**/api/state?**", state)
+      patched(p, "**/api/matrix?**", matrix)
       p.route("**/api/remotes/check", lambda r: held.append(r))
     pg = self.open("", setup=setup)
     pg.locator("#check-remotes").click()

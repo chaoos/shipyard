@@ -282,7 +282,7 @@ class ShortcutsTest(PageTest):
     expect(pg.locator("#mq")).to_have_value("de/mo")
 
   def test_escape_closes_the_cell(self):
-    pg = self.open("#demo@local%25default")
+    pg = self.open("#demo@local%25default", wait=CELL)
     d = pg.locator("#detail .detail")
     expect(d.locator('[data-do="close"]')).to_have_attribute("aria-label", "Close")
     expect(d.locator('[data-do="close"]')).to_have_attribute("title", "Close (Esc)")

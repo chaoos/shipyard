@@ -176,10 +176,10 @@ function applyBuilds(r) {
   } else if (r.cell) {
     let alts = r.alts;
     // (an older link code@machine:variant: the reading that is a cell, if the matrix is there yet)
-    if (alts.length > 1 && state) alts = alts.filter(([c, m, v]) => state.rows.some(x => x.code === c && x.variant === (v || 'default') && x.cells[m])).concat(alts);
-    const [c, m, v] = alts[alts.length > 1 && !state ? 1 : 0], next = {code: c, machine: m, variant: v || 'default'};
+    if (alts.length > 1 && state && state.rows) alts = alts.filter(([c, m, v]) => state.rows.some(x => x.code === c && x.variant === (v || 'default') && x.cells[m])).concat(alts);
+    const [c, m, v] = alts[alts.length > 1 && !(state && state.rows) ? 1 : 0], next = {code: c, machine: m, variant: v || 'default'};
     if (app.sel && q(app.sel) === q(next)) shown(null, r.tab); else open(next, null, r.tab);
-    hashOpen = alts.length > 1 && !state;  // (read again when the matrix is there)
+    hashOpen = alts.length > 1 && !(state && state.rows);  // (read again when the matrix is there)
   } else if (app.sel) {  // (Builds, no cell)
     app.sel = null; app.cellData = null; app.shownBuild = null; resetLog(); renderDetail();
     if (state) renderMatrix();

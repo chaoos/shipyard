@@ -132,6 +132,17 @@ class StaticTest(ServerTest):
     finally:
       f.write_text(was)
 
+  def test_matrix(self):
+    """/api/matrix beside the light state: the two are the whole /api/state (what a page from before asks for); as many of
+    the last builds as asked for, unchanged without its body."""
+    light, matrix, whole = (self.sb.get(f"/api/{p}") for p in ("state?light=1", "matrix", "state"))
+    self.assertEqual(sorted(matrix), ["builds", "machines", "no_envs", "remotes_checked", "rows", "titles"])
+    self.assertEqual(set(whole), {*light, *matrix} - {"light"})
+    self.assertEqual([k for k in matrix if matrix[k] != whole[k]], [])
+    self.assertEqual([r["code"] for r in matrix["rows"]], ["demo"])
+    tag = fetch(self.url + "/api/matrix")[1]["ETag"]
+    self.assertEqual(fetch(self.url + "/api/matrix", If_None_Match=tag)[::2], (304, b""))
+
   def test_events_not_gzipped(self):
     req = urllib.request.Request(self.url + "/api/events", headers={"Accept-Encoding": "gzip"})
     with urllib.request.urlopen(req, timeout=30) as r:

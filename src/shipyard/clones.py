@@ -1,12 +1,14 @@
 """The local clones of the codes: snapshots, and their remotes."""
 
 from __future__ import annotations
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from stat import S_ISDIR
 
 from .hub import git
 
@@ -58,6 +60,54 @@ def snapshot(path: str, untracked=False, branch=None) -> dict:
   sha = git("commit-tree", tree, "-p", head, "-m", f"shipyard: uncommitted changes on {branch}", cwd=root, env=who)
   git("update-ref", f"refs/shipyard/snapshots/{sha}", sha, cwd=root)  # keeps it (for diffs later)
   return {"sha": sha, "base": head, "branch": branch, "dirty": True, "checked_out": True, "current": untracked, "subject": subject}
+
+
+def clone_root(path) -> str:
+  """Where a code's clone is (~ filled in; one of nobody's stays as written: not there)."""
+  return str(Path(os.path.expanduser(str(path))))
+
+
+def snapshot_look(path: str, source: tuple) -> dict:
+  """snapshot of a source, or {error}: (a branch or None, whether with its untracked files), ("pin", a commit) or ("ref", a
+  branch, tag or commit)."""
+  kind = source[0] if isinstance(source[1], str) else None
+  try:
+    return pinned_snapshot(path, source[1]) if kind == "pin" else snapshot(path, False, source[1]) if kind == "ref" else snapshot(path, source[1], source[0])
+  except Exception as e:
+    return {"error": str(e)}
+
+
+def clone_stamp(root: Path, untracked=False) -> str:
+  """What a look at a clone depends on, hashed: what is checked out, its branches and tags (not shipyard's own refs), its settings
+  and last fetch, what git status says and when the files it names last changed. The same again: so are the looks. Writes
+  nothing. untracked: with each untracked file (one is built with them), else a directory of them as one."""
+  if not (root / ".git").exists():
+    return f"no clone {root.is_dir()}"
+
+  def ask(*args, may_fail=False) -> bytes:
+    r = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=120, env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
+    if r.returncode and not may_fail:
+      raise RuntimeError(f"git {args[0]}: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout
+
+  def when(p) -> tuple | None:
+    try:
+      st = os.lstat(os.path.join(os.fsencode(root), p))
+      return st.st_mtime_ns, st.st_size, st.st_mode
+    except OSError:
+      return None
+  head = ask("rev-parse", "--git-path", "config", "--git-path", "FETCH_HEAD", "HEAD", may_fail=True)  # (no commit yet: fails)
+  h = hashlib.sha1(repr([head, *map(when, head.split(b"\n")[:2])]).encode())
+  for ref in ask("for-each-ref", "--format=%(refname) %(objectname) %(HEAD) %(symref)").splitlines():
+    if not ref.startswith(b"refs/shipyard/"):
+      h.update(ref + b"\n")
+  for x in ask("status", "--porcelain=v1", "-z", "--no-renames", f"--untracked-files={'all' if untracked else 'normal'}").split(b"\0"):
+    f = x[3:]
+    if f:
+      h.update(repr((x, at := when(f))).encode())
+      if at and S_ISDIR(at[2]) and (sub := root / os.fsdecode(f) / ".git").exists():  # (a submodule: its commit)
+        h.update(subprocess.run(["git", "rev-parse", "HEAD"], cwd=sub.parent, capture_output=True, timeout=30).stdout)
+  return h.hexdigest()
 
 
 def clone_refs(path: str, limit=300, kinds=False) -> list:
@@ -158,6 +208,15 @@ def remote_source(root: Path, branch, current) -> dict:
           "tracking": f"refs/remotes/{remote}/{ref}", "current": current}
 
 
+def local_look(path: str, branch, current) -> dict:
+  """local_state of what a source builds, or why there is none."""
+  root = Path(path)
+  try:
+    return local_state(root, remote_source(root, branch, current)) if (root / ".git").exists() else {"kind": "none", "why": "not a git clone"}
+  except Exception as e:
+    return {"kind": "none", "why": str(e)}
+
+
 def local_state(root: Path, src: dict) -> dict:
   """The clone's side: tip (what the variant builds), tracking (as of the last fetch), ahead (commits not pushed,
   as far as the clone knows), changed and untracked files (of the working tree)."""
@@ -225,6 +284,21 @@ def ls_remote(root: Path, src: dict, forges: dict) -> dict:
     return info
   shas = dict(reversed(l.split("\t", 1)) for l in out.splitlines() if "\t" in l)
   return {"sha": shas.get(ref + "^{}") or shas.get(ref), **info}
+
+
+def compare_commits(path: str, tip: str, remote: str) -> dict:
+  """{in_clone: whether the clone has the remote's commit; then behind (how many of its commits tip does not have), ahead (the
+  other way)}."""
+  if git_ok(path, "cat-file", "-e", remote + "^{commit}") is None:
+    return {"in_clone": False, "behind": None, "ahead": None}
+  return {"in_clone": True, "behind": int(git_ok(path, "rev-list", "--count", f"{tip}..{remote}") or 0),
+          "ahead": int(git_ok(path, "rev-list", "--count", f"{remote}..{tip}") or 0)}
+
+
+def build_behind(path: str, remote: str, built: str) -> dict:
+  """{in_clone, behind: whether the remote's commit is not in what was built (one the clone does not have is not)}."""
+  have = git_ok(path, "cat-file", "-e", remote + "^{commit}") is not None
+  return {"in_clone": have, "behind": not have or git_run(path, "merge-base", "--is-ancestor", remote, built)[0] != 0}
 
 
 def commits_between(root: Path, a: str | None, b: str, n=30) -> list[dict]:

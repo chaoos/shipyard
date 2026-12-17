@@ -240,7 +240,7 @@ export async function loadCell({poll = false} = {}) {
 // detail below the header; once. Another cell chosen meanwhile: dropped
 export function applyReveal() {
   const r = app.reveal;
-  if (!r || view !== 'builds' || !state) return;
+  if (!r || view !== 'builds' || !state || !state.rows) return;
   if (!app.sel || cellKey(app.sel) !== r.key) { app.reveal = null; return; }
   if (!app.cellData || !$('#detail .detail')) return;  // (loading: its detail grows yet)
   app.reveal = null;

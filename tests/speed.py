@@ -33,13 +33,14 @@ def main():
     p.error("--state-dir: a copy, not the one in use")
   y = Yard(args.state_dir, args.config)
   y.db.set_trace_callback(asked.append)
+  y.start_looks()
   server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
   server.daemon_threads = True
   server.hub, server.public, server.allowed_hosts, server.token, server.cookie = y, False, (), None, "speed"
   threading.Thread(target=server.serve_forever, daemon=True).start()
   print(f"{'':<44}{'first':>9}{'anew':>9}{'queries':>9}{'again':>9}{'kB':>8}")
   names = args.studies or [n for n, s in y.studies().items() if not isinstance(s, dict)]
-  for path in ["state?light=1", "state", "studies", "config",
+  for path in ["state?light=1", "state", "matrix", "studies", "config",
                *(f"study/{n}{x}" for n in names for x in ("", "/results", "/results?data=all", "/captured", "/batches", "/verify"))]:
     took = []
     for k in range(5):

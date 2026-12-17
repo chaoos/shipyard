@@ -343,6 +343,8 @@ the list of studies until you open them. A study with all the data it asks for i
 that count (*Run…* would add none; runs under way do not make it done).
 The page updates when something changes: the server tells it (server-sent events, `/api/events`; a proxy in
 between must pass them through unbuffered) and it fetches the new state. Without them it asks every 2.5 s.
+A commit or an edit in a code's clone shows within some seconds: while a page is open, the server looks at the
+clones in the background; what a build or a run is made from is looked at when it is asked for, as ever.
 The browser tab's title starts with what runs and what failed since you last looked (*▶2 ✕1 …*), also while
 the tab is in the background: it then asks for these counts alone, once a minute (no machine is asked for
 them), and nothing counts as looked at until you are back.
