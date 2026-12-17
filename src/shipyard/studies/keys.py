@@ -18,7 +18,7 @@ STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "com
               "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "shared",
               "show_repeats", "one_run", "run_groups", "job"}
 JOB_KEYS = {"machines", "script", "tasks", "profile"}  # ([[job]]: a job script of its own for some of the machines)
-OUTPUT_KEYS = {"name", "path", "about"}
+OUTPUT_KEYS = {"name", "path", "about", "when"}  # (when: copied back only where it holds, studies/when.py)
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)
 EXTRACT_KEYS = {"name", "file", "files", "how", "regex", "column", "key", "type", "match", "group", "unit", "show", "code", "where"}  # (code: of that code's runs only; where: a CSV value's rows)
 EXTRACT_FILES = ("all", "first", "last", "newest")

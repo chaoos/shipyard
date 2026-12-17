@@ -225,7 +225,7 @@ class Browsing:
     if where != "shared":  # (an output file of the study: marked, as in the tabs)
       marks = self.output_of(r, [{"name": f"{rel}/{e['name']}" if rel else e["name"]} for e in out["entries"]])
       for e, x in zip(out["entries"], marks):
-        e.update({k: x[k] for k in ("output", "output_path") if k in x})
+        e.update({k: x[k] for k in ("output", "output_path", "not_expected") if k in x})
     out["entries"].sort(key=lambda e: (not e["dir"], e["name"].lower()))
     return out
 
@@ -306,7 +306,7 @@ class Browsing:
     root, m = self.browse_root(r, where)
     out = {"where": where, "path": rel, "start": bool(start)}
     if where != "shared":
-      out.update({k: v for k, v in self.output_of(r, [{"name": rel}])[0].items() if k in ("output", "output_path")})
+      out.update({k: v for k, v in self.output_of(r, [{"name": rel}])[0].items() if k in ("output", "output_path", "not_expected")})
     # (its stdout, stderr not there (yet: a run under way, nothing written): empty, as the log has them)
     empty = {**out, "size": 0, "cut": False, "text": ""} if where != "shared" and rel in ("stdout", "stderr") else None
     if m is None:
@@ -502,18 +502,20 @@ class Browsing:
 
   def output_of(self, r, files: list[dict]) -> list[dict]:
     """A run's files, each that an output file of the study names (Settings → Output; its path filled in with the values
-    of the run, of each of its points) with it: output (its name), output_path."""
+    of the run, of each of its points) with it: output (its name), output_path; not_expected: its condition, False of that
+    point (a file copied back before the condition was set: it stays)."""
     try:
       s = self.study(r["study"])
     except Exception:  # (a study that does not load: its files unmarked)
       return files
-    pats = []
+    pats, now = [], self.row_now(r, None)
     for o in s.outputs:
-      for p in point_rows(r):
+      has = self.expected(s, now, s.whens.get(o["name"]))
+      for p in point_rows(now):
         pat = file_pattern(o["path"], {**point_values(p), **json.loads(p.get("computed") or "{}")}, point_dir_of(p))
-        pats.append((o, glob_re(pat), pat))
+        pats.append((o, glob_re(pat), pat, has.get(self.slug_of(now, p)) is False))
     for f in files:
-      o = next((o for o, rx, pat in pats if path_matches(rx, f["name"], pat)), None)
+      o, _, _, off = next((x for x in pats if path_matches(x[1], f["name"], x[2])), (None,) * 4)
       if o:
-        f.update(output=o["name"], output_path=o.get("there") or o["path"])
+        f.update(output=o["name"], output_path=o.get("there") or o["path"], **({"not_expected": s.whens[o["name"]].text} if off else {}))
     return files

@@ -13,13 +13,14 @@ from ..hub import git
 from ..config import text_of, as_lines, PLACEHOLDER, run_table
 from ..capture import add_capture
 from ..outputs import add_outputs
-from ..params import value_text
+from ..params import split_instance, value_text
 from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
                        ph_names, calc_names, RUN_SCRIPT, merge_options, option_values, option_key, group_run, run_dir_name,
                        RUNTIME_USES, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
                        drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME, alias_size, Unmet, UnknownName, calc, grid_text)
 from ..studies.exprs import unknown_ph
+from ..studies.when import when_env
 from .helpers import view_of, unit_label, run_layer_name
 from .launched import LAUNCH, WRAP, mark_words, unmarked
 
@@ -551,9 +552,22 @@ class Resolving:
       with s.job_named():
         sc["text"] = put_env(sc["text"], block)
     sc["text"] = add_capture(sc["text"], script_header_end)  # (shipyard_capture: its function, if the script uses it)
-    there = [o["there"] for o in s.outputs if "there" in o]  # (the output files written elsewhere: copied into its directory when it ends, each point's into its own)
-    at_end = [(shell_path(x, {**values, **{k: v for k, v in p["values"].items() if k not in alias}, **vs}), d) for d, vs in (
-      [(x["slug"], {**x["values"], **c}) for x, c in zip(p["subs"], sc.get("points") or [{}] * len(p["subs"]))] if subs else [("", {})]) for x in there]
+    there = [o for o in s.outputs if "there" in o]  # (the output files written elsewhere: copied into its directory when it ends, each point's into its own)
+    comp = {k: values[k] for k in s.computed if k in values}
+
+    def holds(o, vs):  # (its condition (when) not False of the point: the line is there)
+      if (w := s.whens.get(o["name"])) is None:
+        return True
+      pv = {**p["values"], **comp, **vs}
+      try:
+        ref = s.ref_of(pv)
+      except ValueError:
+        ref = None
+      return s.holds(w, when_env(pv, pv.get("code") or c0, pv.get("variant") or split_instance(str(i0 or ""))[0] or None, ref, t, sc["res"], run["rep"])) is not False
+    at_end = [(o["there"], shell_path(o["there"], {**values, **{k: v for k, v in p["values"].items() if k not in alias}, **vs}), d) for d, vs in (
+      [(x["slug"], {**x["values"], **c}) for x, c in zip(p["subs"], sc.get("points") or [{}] * len(p["subs"]))] if subs else [("", {})]) for o in there if holds(o, vs)]
+    there = list(dict.fromkeys(x for x, _, _ in at_end))
+    at_end = [(x, d) for _, x, d in at_end]
     sc["text"] = add_outputs(sc["text"], script_header_end, at_end, [*sorted(RESERVED_FILES), *files])
     files[RUN_SCRIPT] = sc["text"]
     groups = {"run": list(run_vals), "launch": [*(list(dict.fromkeys([*(f"{c}.env" for c in code_at.values()), *(f"{sl}.env" for sl in many)])) if insts else ["env"]),

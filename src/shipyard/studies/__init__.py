@@ -21,7 +21,8 @@ from .values import (time_hours, zip_groups, parts_of, number, size_value, GRID_
                      RANGE_MAX, range_values, has_range, axis_values, values_text, parse_list,
                      alias_size, own_point, point_values, row_points)
 from .exprs import (DERIVE_FUNCS, GRID_FULL, GRID_LIT, REDUCE_FUNCS, PART_FUNCS, CALC_FUNCS, UnknownName, Unmet, grid_text,
-                    as_grid, calc_names, calc, is_calc, check_calc, computed_order, expr_value, check_derive, derive_values, row_env)
+                    as_grid, calc_names, Calc, grid_lits, calc, is_calc, check_calc, computed_order, expr_value, check_derive, derive_values, row_env)
+from .when import When, WhenError, when_env, run_res
 from .patches import source_path, PATCH_PH, patch_lines, patch_names, fill_patch, patch_file, study_sources
 from .selection import CURRENT, is_spec, parse_selection, selection_text, clean as clean_selection
 from .plots import (PLOT_SCALES, PLOT_NUMS, PLOT_CHOICES, PLOT_TEXT, PLOT_FLAGS, PLOT_PANEL, PLOT_KEYS, LINE_STYLES,

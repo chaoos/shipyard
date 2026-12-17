@@ -288,6 +288,41 @@ class RunTest(unittest.TestCase):
     self.y.x("UPDATE runs SET state='completed' WHERE id=?", (rid,))
     self.assertEqual(late(), [])
 
+  def test_a_condition(self):
+    """Copied back of the points where it holds (when): their job script has its line, the others none; the plan warns of
+    one no run fits, of one that cannot be worked out at a point; a code it names is one of the study's; it outdates nothing."""
+    s = self.add("o8")
+    rid = self.sb.add_run(self.y, "o8", "n=1")
+    s = self.add("o8", self.OUT + '\nwhen = "n == 2"\n[[output]]\npath = "b/*.h5"\nwhen = "code == demo and nodes > 1"')
+    self.assertEqual([(w.text, path, gs) for w, path, gs in s.collect_if],
+                     [("n == 2", "{point_dir}/out_{n}.json", ["*/out_*.json", "out_*.json"]), ("code == demo and nodes > 1", "b/*.h5", ["b/*.h5"])])
+    self.assertEqual([p for p in s.collect if "out_" in p or "h5" in p], [])
+    root = self.y.root(self.y.machine("local"), resolve=False)
+    lines = {r["point"]["slug"]: "shipyard_output " in self.y.resolve_run(s, dict(r, id="new"), root, None)["script"] for r in self.y.runs_of(s)[0]}
+    self.assertEqual(lines, {"n=1": False, "n=2": True})
+    self.assertEqual(self.outdated("o8", rid), [])
+    self.assertEqual(self.y.study_plan("o8")["warnings"], ["output file b/*.h5: no run fits its condition (code == demo and nodes > 1): it is copied back of none"])
+    self.add("o8", '[[output]]\npath = "a"\nwhen = "n / (n - 1) > 0"')
+    self.assertEqual(self.y.study_plan("o8")["warnings"], ["output file a: when = 'n / (n - 1) > 0': n / (n - 1): division by zero (there it is copied back)"])
+    self.add("o8", '[[output]]\npath = "$S/out.json"\nwhen = "n == 1"')  # (one run writes it: not the same file of two)
+    self.assertEqual(self.y.study_plan("o8")["warnings"], [])
+    for cond, why in (("code == demmo", "demmo is no code of the study \\(demo\\)"), ("nodes", "nodes is no yes or no"), ("m > 1", "m: no name")):
+      with self.subTest(cond=cond), self.assertRaisesRegex(ValueError, f"^o8: output file a: when = {cond!r}: {why}"):
+        self.add("o8", f'[[output]]\npath = "a"\nwhen = "{cond}"')
+    s = self.add("o8", self.OUT + '\nwhen = "n == 2"\n[[output]]\npath = "b/*.h5"\nwhen = "n == 2"', 'collect = ["b/*.h5"]')
+    self.assertEqual(([gs for *_, gs in s.collect_if], s.collect[-1]), ([["*/out_*.json", "out_*.json"]], "b/*.h5"))  # (copied back anyway: always)
+
+  def test_a_condition_in_the_form(self):
+    """Kept as it is; a row of a page of before (no when): the one it had."""
+    from shipyard.studies import study_from_form, study_to_form
+    s = self.add("o9", '[[output]]\nname = "big"\npath = "big.h5"\nwhen = "n > 1"\nabout = "x"')
+    f = study_to_form(s.data, s.dir)
+    self.assertEqual(f["outputs"][0]["when"], "n > 1")
+    self.assertEqual(study_from_form(f, s.data)[0]["output"], [{"name": "big", "path": "big.h5", "when": "n > 1", "about": "x"}])
+    rows = [{k: v for k, v in o.items() if k != "when"} for o in f["outputs"]]
+    self.assertEqual(study_from_form({**f, "outputs": rows}, s.data)[0]["output"][0]["when"], "n > 1")
+    self.assertNotIn("when", study_from_form({**f, "outputs": [dict(rows[0], when=" ")]}, s.data)[0]["output"][0])
+
   def test_only_the_studys_values_in_it(self):
     with self.assertRaisesRegex(ValueError, "unknown placeholder {nosuch}"):
       self.add("o5", '[[output]]\npath = "$S/{nosuch}"')

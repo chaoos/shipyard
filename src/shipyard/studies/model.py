@@ -256,6 +256,9 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     self.outputs = check_outputs(d.get("output", []), self.name, [f["name"] for f in self.files])
     self.output_paths = {k: o["path"] for o in self.outputs for k in (o.get("there"), o["name"]) if k}  # (in the run's directory; one written elsewhere by its path too)
     self.output_there = {k: o["there"] for o in self.outputs if "there" in o for k in (o["there"], o["name"])}
+    self.whens = self.check_whens(cfg)  # ({output: its condition (When)}: copied back only where it holds)
+    sure = {k for o in self.outputs if o["name"] not in self.whens for k in (o["name"], o.get("there"), o["path"]) if k}
+    self.when_of = {k: self.whens[o["name"]] for o in self.outputs if o["name"] in self.whens for k in (o["name"], o.get("there"), o["path"]) if k and k not in sure}
     self.extract = check_extract(d.get("extract", []), self.name, self.output_paths)
     for e in self.extract:  # (code: taken from that code's runs only; a name taken of each code is one column)
       self.code_key(e, e["name"])
@@ -281,20 +284,35 @@ class Study(StudyViews, StudyChecks, StudyPoints):
     twice = sorted(set(taken) & set(self.keep))
     if twice:
       raise ValueError(f"{self.name}: {', '.join(twice)}: a column twice (values taken, derived columns, files kept)")
+    cond = []  # ((its condition, path, pattern) of an output copied back only where its condition holds, and of the values taken from it)
     for o in self.outputs:
       try:
         self.check_ph(o.get("there") or o["path"], f"output file {o['name']}: {o.get('there') or o['path']!r}", ("repeat",) if "there" in o else ())
       except ValueError as x:
         raise ValueError(f"{self.name}: {x}") from None
       for glob_pat in collect_globs(o["path"]):
-        if glob_pat not in ALWAYS_COLLECT + self.collect:
+        if o["name"] in self.whens:
+          cond.append((self.whens[o["name"]], o["path"], glob_pat))
+        elif glob_pat not in ALWAYS_COLLECT + self.collect:
           self.collect.append(glob_pat)
     self.extract_stale = self.stale_extract(self.extract)  # (a placeholder of a value no longer there: no value, not an error)
-    for e in self.extract:  # (the files values are taken from: copied back, a placeholder as any name)
-      pat = self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout")
+    for e in self.extract:  # (the files values are taken from: copied back, a placeholder as any name; of an output's: as it is)
+      f = e.get("file") or "stdout"
+      pat = self.output_paths.get(f, f)
       for glob_pat in collect_globs(pat):
-        if glob_pat not in ALWAYS_COLLECT + self.collect:
+        if f in self.when_of:
+          cond.append((self.when_of[f], pat, glob_pat))
+        elif glob_pat not in ALWAYS_COLLECT + self.collect:
           self.collect.append(glob_pat)
+    self.collect_if = []  # ([(When, path, [patterns])]: copied back of a point where it is not False; one copied back anyway: not here)
+    for w, path, g in cond:
+      if g in ALWAYS_COLLECT + self.collect:
+        continue
+      x = next((x for x in self.collect_if if x[0] is w and x[1] == path), None)
+      if x is None:
+        self.collect_if.append(x := (w, path, []))
+      if g not in x[2]:
+        x[2].append(g)
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: shipyard.runs keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: shipyard.runs looks)

@@ -11,7 +11,7 @@ from pathlib import Path
 from ..capture import code_lines
 from ..config import as_lines
 from ..outputs import ends_in_exec
-from ..params import value_text
+from ..params import split_instance, value_text
 from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PER_RANK,
                    profile_command, ENV_NAME, RESERVED_FILES, ANY_PH)
 from .exprs import calc_names
@@ -21,6 +21,7 @@ from .envs import build_id, unit_script
 from .extract import VAR_RE, where_text
 from .values import point_values, row_points
 from .results import run_selected
+from .when import When, WhenError, run_res, when_env
 
 
 # in the path of an output file: what each run has of its own ($(mktemp -d), its job's id; an array's id with its task's)
@@ -253,15 +254,92 @@ class StudyChecks:
                    f"(e.g. %p, the process's id, in its name)")
     return out
 
+  # the conditions of output files (when): of which points they are copied back
+  def check_whens(self, cfg) -> dict:
+    """{an output's name: its condition (When)}; one that cannot be read, or names a code or machine the study has not: an
+    error. A code, machine or target by its id or title (a value of the study of that name: as it is)."""
+    targets = list(dict.fromkeys(t for c in self.codes for ts in self.targets_of[c].values() for t in ts))
+    machines = list(dict.fromkeys(t.partition("%")[0] for t in targets))
+    names = [*self.value_names(), *self.computed]
+    known = {"code": ("code", {**{cfg.title("codes", c): c for c in self.codes}, **{c: c for c in self.codes}}),
+             "machine": ("machine", {**{cfg.title("machines", m): m for m in machines}, **{m: m for m in machines}}),
+             "target": ("machine%environment", {**{cfg.target_title(t): t for t in targets}, **{t: t for t in targets}})}
+    self.when_names, self.when_known = names, {k: v for k, v in known.items() if k not in set(names) - set(self.lead_values())}
+    return {o["name"]: self.make_when(o["when"], f"{self.name}: output file {o['name']}: when") for o in self.outputs if "when" in o}
+
+  def make_when(self, text, where="when") -> When:
+    """A condition of an output file (When) of the names of the study's runs."""
+    return When(text, self.when_names, self.when_known, where)
+
+  def plan_when_env(self, r, k=None) -> dict:
+    """The names a condition reads (when_env) of a run of the plan (runs_of), of its point k (values in one run) or its own."""
+    x = r["point"]["subs"][k] if k is not None else r["point"]
+    vals = {**x["values"], **(r.get("computed") or {}), **(((r.get("sub_computed") or [])[k:k + 1] or [None])[0] or {} if k is not None else {})}
+    try:
+      branch = self.ref_of(x["values"])
+    except ValueError:
+      branch = None
+    return when_env(vals, x["values"].get("code") or r.get("code") or self.code, x["values"].get("variant") or (r["variant"] if r.get("code") else None),
+                    branch, r["target"], r.get("res"), r.get("rep"))
+
+  def row_when_env(self, r, x, branch=None) -> dict:
+    """when_env of a row of runs r, of its point x (point_rows); branch: its build's, where no value gives it."""
+    vals = {**point_values(x), **json.loads(x.get("computed") or "{}")}
+    try:
+      branch = self.ref_of(vals) or branch
+    except ValueError:
+      pass
+    inst = str(r["variant"] or "")
+    code = (r["code"] if "code" in r.keys() else None) or vals.get("code") or (self.base or self).code
+    return when_env(vals, code, vals.get("variant") or (split_instance(inst)[0] if inst and "|" not in inst else None), branch, r["target"],
+                    run_res(json.loads(r["run_env"] or "{}")), r["rep"])
+
+  @staticmethod
+  def holds(w, env, said=None):
+    """A condition at a point: True, False, None (not known; one that cannot be worked out there: said, a list, gets why)."""
+    try:
+      return w.test(env)
+    except WhenError as e:
+      if said is not None:
+        said.append(str(e))
+      return None
+
+  def plan_points(self, r, path=None, said=None) -> list:
+    """The points of a run of the plan (each {slug, values}) that have the output file of path (one whose condition is not False)."""
+    pts = r["point"].get("subs") or [r["point"]]
+    w = self.when_of.get(path) if path else None
+    if w is None:
+      return pts
+    subs = bool(r["point"].get("subs"))
+    return [x for k, x in enumerate(pts) if self.holds(w, self.plan_when_env(r, k if subs else None), said) is not False]
+
+  def when_warnings(self, runs: list[dict]) -> list[str]:
+    """Of the output files' conditions: one that no run of the plan fits, one that cannot be worked out at a point."""
+    out = []
+    for name, w in self.whens.items():
+      said, fits, n = [], False, 0
+      for r in runs:
+        if r.get("problem"):
+          continue
+        subs = r["point"].get("subs")
+        for k in range(len(subs)) if subs else [None]:
+          n += 1
+          fits = self.holds(w, self.plan_when_env(r, k), said) is not False or fits
+      if n and not fits:
+        out.append(f"output file {name}: no run fits its condition ({w.text}): it is copied back of none")
+      if said:
+        out.append(f"{said[0].removeprefix(f'{self.name}: ')} (there it is copied back{f'; and at {len(said) - 1} more' if len(said) > 1 else ''})")
+    return out
+
   def output_warnings(self, runs: list[dict]) -> list[str]:
     """What may go wrong with the output files written elsewhere ($SCRATCH/…), which shipyard copies into the run's
-    directory when its job script ends: runs on a machine that write the same file; a job script whose end is exec.
-    runs: of the plan (runs_of)."""
+    directory when its job script ends: runs on a machine that write the same file (of those it is expected of: when); a job
+    script whose end is exec; a condition no run fits. runs: of the plan (runs_of)."""
     there, out = [o["there"] for o in self.outputs if "there" in o], []
     for path, names in self.outputs_shared():
       same = {}
       for r in runs:
-        for k in self.output_keys(names, r["target"], r["point"].get("subs") or [r["point"]], r["rep"]):
+        for k in self.output_keys(names, r["target"], self.plan_points(r, path), r["rep"]):
           same.setdefault(k, []).append(r)
       most = max(same.values(), key=len, default=[])
       if len(most) > 1:
@@ -274,7 +352,7 @@ class StudyChecks:
         if ends_in_exec(j.unit_view(u).script_text):
           out.append(j.unit_view(u).job_said(f"the job script ends in exec: nothing runs after it, so {', '.join(there)} "
                                 f"{'is' if len(there) == 1 else 'are'} not copied into the run's directory: leave the exec out", True))
-    return list(dict.fromkeys(out))
+    return list(dict.fromkeys(out + self.when_warnings(runs)))
 
   def outputs_shared(self) -> list[tuple[str, set]]:
     """The output files written elsewhere whose path may be the same for several runs, with the names in it ({n},
@@ -300,11 +378,14 @@ class StudyChecks:
     out = []
     for path, names in self.outputs_shared() if new and old else []:
       keys, by = {}, []
+      w = self.when_of.get(path)
       for r in new:
-        for k in self.output_keys(names, r["target"], r["point"].get("subs") or [r["point"]], r["rep"]):
+        for k in self.output_keys(names, r["target"], self.plan_points(r, path), r["rep"]):
           keys.setdefault(k, r["point"]["slug"])
       for r in old:
         own = row_points(r) or [{"slug": r["slug"], "values": {**json.loads(r["computed"] or "{}"), **point_values(r)}}]
+        if w is not None:  # (of its points those it is expected of)
+          own = [x for x in own if self.holds(w, self.row_when_env(r, {"point": json.dumps(x["values"]), "computed": r["computed"]})) is not False]
         if hit := next((keys[k] for k in sorted(self.output_keys(names, r["target"], own, r["rep"]), key=str) if k in keys), None):
           by.append((r, hit))
       if by:

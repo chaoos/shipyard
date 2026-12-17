@@ -454,7 +454,7 @@ const brTimes = e => e.mtime == null ? '' : [`modified ${fmtWhenS(e.mtime)}`, ..
   : e.ctime ? [`changed ${fmtWhenS(e.ctime)}`, `created ${fmtWhenS(e.btime) || '–'}`] : []].join(' · ');
 // its marks, as the tabs have them: shared (a file of the shared directory), output (an output file of the study)
 const brTags = (where, e) => (where === 'shared' ? `<span class="shared" title="${esc(BR_WHY.shared)}">shared</span>` : '')
-  + (e && e.output ? `<span class="shared outtag" title="${esc(`the output file ${e.output} of the study (Settings → Output: ${e.output_path})`)}">output</span>` : '')
+  + (e && e.output ? `<span class="shared outtag" title="${esc(`the output file ${e.output} of the study (Settings → Output: ${e.output_path})${e.not_expected ? `: not expected of this run (${e.not_expected})` : ''}`)}">output${e.not_expected ? ', not expected' : ''}</span>` : '')
   + (e && e.here ? `<span class="shared heretag" title="${e.here === 'made' ? (e.dir ? 'nothing in it was copied back by shipyard: made here, after the run (by a script of yours …)' : 'not copied back by shipyard: made here, after the run (by a script of yours …); not on the machine') : 'copied back by shipyard, changed here since'}">${e.here === 'made' ? 'made here' : 'changed here'}</span>` : '');
 function brFileHtml(k) {
   const B = app.runBr, o = brOf(k), f = B && B.files[k];

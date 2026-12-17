@@ -101,21 +101,14 @@ def names_in(expr: str) -> tuple:
   return tuple(dict.fromkeys(n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and id(n) not in funcs))
 
 
-def calc(expr: str, env: dict, exact=True):
-  """The value of an expression of values (a number, or a grid: a list): + - * / // % **, ( ), x[0], prod, sum, len,
-  mean (a grid: one number), min, max (of a grid, or part by part), abs, round, sqrt … (part by part). exact (a
-  placeholder: sizes, counts): / of whole numbers must divide; else (a derived column) / is as usual (5 / 2: 2.5)."""
-  lits = {}
+class Calc:
+  """The arithmetic of values (calc): an expression's tree evaluated with env (the values), lits (grids written in: their
+  names in the tree) and exact (/ of whole numbers must divide). when.py hands it the sides of a comparison."""
 
-  def lit(m):
-    k = f"_grid{len(lits)}_"
-    lits[k] = [number(x, m[0]) for x in m[0].split("x")]
-    return k
-  try:
-    tree = tree_of(GRID_LIT.sub(lit, str(expr)))
-  except SyntaxError as e:
-    raise ValueError(f"{e.msg}") from None
+  def __init__(self, env: dict, lits: dict | None = None, exact=True):
+    self.env, self.lits, self.exact = env, lits or {}, exact
 
+  @staticmethod
   def each(f, *args):  # (part by part; a number goes with every part)
     grids = [a for a in args if isinstance(a, list)]
     if not grids:
@@ -125,18 +118,19 @@ def calc(expr: str, env: dict, exact=True):
       raise ValueError(f"{' and '.join(grid_text(g) for g in grids)}: grids of {' and '.join(str(len(g)) for g in grids)} parts")
     return [f(*(a[i] if isinstance(a, list) else a for a in args)) for i in range(n)]
 
-  def div(a, b, how):
+  def div(self, a, b, how):
     if b == 0:
       raise ValueError("division by zero")
     if how == "/":
-      if exact and isinstance(a, int) and isinstance(b, int):
+      if self.exact and isinstance(a, int) and isinstance(b, int):
         if a % b:
           raise ValueError(f"{a} / {b} does not divide (// rounds down)")
         return a // b
       return a / b
     return a // b if how == "//" else a % b
 
-  def ev(n):
+  def ev(self, n):
+    ev, each, env, lits = self.ev, self.each, self.env, self.lits
     if isinstance(n, ast.Expression):
       return ev(n.body)
     if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
@@ -162,7 +156,7 @@ def calc(expr: str, env: dict, exact=True):
     if isinstance(n, ast.BinOp):
       a, b, op = ev(n.left), ev(n.right), type(n.op)
       f = {ast.Add: lambda x, y: x + y, ast.Sub: lambda x, y: x - y, ast.Mult: lambda x, y: x * y,
-           ast.Div: lambda x, y: div(x, y, "/"), ast.FloorDiv: lambda x, y: div(x, y, "//"), ast.Mod: lambda x, y: div(x, y, "%"),
+           ast.Div: lambda x, y: self.div(x, y, "/"), ast.FloorDiv: lambda x, y: self.div(x, y, "//"), ast.Mod: lambda x, y: self.div(x, y, "%"),
            ast.Pow: lambda x, y: x ** y if isinstance(x, int) and isinstance(y, int) and y >= 0 else float(x) ** float(y)}.get(op)
       if f:
         return each(f, a, b)
@@ -183,10 +177,36 @@ def calc(expr: str, env: dict, exact=True):
         raise ValueError(f"{name}(): {e}") from None
     raise ValueError("only values, numbers, grids (2x2x1), + - * / // % **, ( ), x[0] and "
                      f"{', '.join(sorted(CALC_FUNCS))}")
+
+  def value(self, n):
+    """ev, an overflow or a division by zero said as a ValueError."""
+    try:
+      return self.ev(n)
+    except (OverflowError, ZeroDivisionError) as e:
+      raise ValueError(str(e)) from None
+
+
+def grid_lits(text: str) -> tuple[str, dict]:
+  """(a text with each grid written in (1x1x2x2) a name of its own, {that name: its parts})."""
+  lits = {}
+
+  def lit(m):
+    k = f"_grid{len(lits)}_"
+    lits[k] = [number(x, m[0]) for x in m[0].split("x")]
+    return k
+  return GRID_LIT.sub(lit, text), lits
+
+
+def calc(expr: str, env: dict, exact=True):
+  """The value of an expression of values (a number, or a grid: a list): + - * / // % **, ( ), x[0], prod, sum, len,
+  mean (a grid: one number), min, max (of a grid, or part by part), abs, round, sqrt … (part by part). exact (a
+  placeholder: sizes, counts): / of whole numbers must divide; else (a derived column) / is as usual (5 / 2: 2.5)."""
+  text, lits = grid_lits(str(expr))
   try:
-    return ev(tree)
-  except (OverflowError, ZeroDivisionError) as e:
-    raise ValueError(str(e)) from None
+    tree = tree_of(text)
+  except SyntaxError as e:
+    raise ValueError(f"{e.msg}") from None
+  return Calc(env, lits, exact).value(tree)
 
 
 @functools.lru_cache(maxsize=4096)

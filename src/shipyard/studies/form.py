@@ -77,8 +77,8 @@ def study_to_form(data: dict, d: Path) -> dict:
   sc = data.get("scaling") or {}
   files = [{"name": f.get("name", ""), "source": f.get("source", ""), "text": read(f.get("source", "")),
              "fill": f.get("fill", True) is not False, **of(f)} for f in data.get("files", [])]
-  outputs = [{"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", ""))}
-             for o in data.get("output", [])]
+  outputs = [{"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", "")),
+              **({"when": str(o["when"])} if o.get("when") else {})} for o in data.get("output", [])]
   known = set(STD_FILES) | {o["name"] for o in outputs}
   pats = [(glob_re(re.sub(r"\{[^{}]*\}", "*", o["path"])), o["path"]) for o in outputs]
   captured = lambda p: any(path_matches(rx, p, pat) for rx, pat in pats)  # noqa: E731  (a file an output's path captures)
@@ -149,9 +149,10 @@ def study_to_form(data: dict, d: Path) -> dict:
   }
 
 
-def outputs_from_form(rows: list) -> list[dict]:
-  """The [[output]] tables of the form's output files (a name only if it is not the path)."""
-  out = []
+def outputs_from_form(rows: list, old=()) -> list[dict]:
+  """The [[output]] tables of the form's output files (a name only if it is not the path). A row without when (a page of
+  before): the condition of old's output of its name, kept."""
+  out, was = [], {str(o.get("name") or o.get("path") or ""): o.get("when") for o in old if isinstance(o, dict) and o.get("when")}
   for n, o in enumerate(rows):
     if not isinstance(o, dict):
       continue
@@ -163,6 +164,9 @@ def outputs_from_form(rows: list) -> list[dict]:
       continue
     item = {"name": name} if name and name != path else {}
     item["path"] = path
+    when = str(o["when"]).strip() if "when" in o else str(was.get(name or path) or "").strip()
+    if when:
+      item["when"] = when
     if about:
       item["about"] = about
     out.append(item)
@@ -340,7 +344,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   jobs = jobs_from_form(f.get("jobs") or [], old, files)  # (the job scripts of some machines)
   if jobs:
     data["job"] = jobs
-  outputs = outputs_from_form(f.get("outputs") or [])
+  outputs = outputs_from_form(f.get("outputs") or [], old.get("output") or [])
   if outputs:
     data["output"] = outputs
   std = f.get("keep_std") or {}

@@ -269,6 +269,86 @@ class FetchTest(FetchCase):
     self.assertEqual({r["id"]: r["fetchable"] for r in self.y.runs_kept(self.name)["runs"]}, {a: False, b: True, c: False})
 
 
+class WhenTest(FetchCase):
+  """An output copied back only of the points where its condition holds (when): not copied, not missing, not fetched, no
+  problem of its value elsewhere; one changed afterwards outdates nothing, and what is here stays."""
+
+  def ended(self, slug="n=1", k=1, files=None, **cols):
+    """A run that ended now, with these files in its directory on the machine: copied back."""
+    d = self.sb.root / "studies" / self.name / "runs" / "local" / slug / str(k)
+    for n, text in {"stdout": "x", "job.sh": "#!/bin/bash\n", **(files or {})}.items():
+      (d / n).parent.mkdir(parents=True, exist_ok=True)
+      (d / n).write_text(text)
+    rid = self.run_(slug, queued=k, run_dir=str(d), started=NOW - 1000, finished=NOW - 900, copying=NOW, **cols)
+    self.y.run_finished(self.y.machine("local"), rid)
+    return rid
+
+  def when(self, cond, path="out.json", **kw):
+    return self.study(tail=OUT.format(path) + f"\nwhen = {json.dumps(cond)}" + VALUE, **kw)
+
+  def test_copied_back_only_where_it_holds(self):
+    self.when("n == 2")
+    a, b = self.ended("n=1", 1, {"out.json": '{"t": 1}'}), self.ended("n=2", 2, {"out.json": '{"t": 2}'})
+    self.assertEqual((set(self.here(a)), set(self.here(b))), ({"stdout", "job.sh"}, {"stdout", "job.sh", "out.json"}))
+    self.assertEqual([(json.loads(self.row(x)["metrics"]), json.loads(self.row(x)["problems"])) for x in (a, b)], [({}, []), ({"t": 2}, [])])
+    self.assertEqual([("out.json" in json.loads(self.row(x)["asked"])) for x in (a, b)], [False, True])
+    e = self.states()
+    self.assertEqual([(e[x]["current"], e[x]["missing"]) for x in (a, b)], [("yes", []), ("yes", [])])
+    self.assertEqual(self.fetch(), {"runs": [], "machines": []})
+    self.assertEqual([("t" in r["metrics"]) for r in self.y.results_of(self.y.study(self.name), {"use": "current"}, again=True)], [False, True])
+    self.assertEqual(json.loads(self.row(a)["problems"]), [])
+    got = self.y.output_matches(self.name, [{"name": "o", "path": "out.json"}, {"name": "p", "path": "out.json", "when": "n == 1"},
+                                            {"name": "q", "path": "out.json", "when": "n == 3"}, {"name": "r", "path": "out.json", "when": ""}], run_id=a)
+    self.assertEqual((got["run"]["id"], {k: [f["name"] for f in v] for k, v in got["matches"].items()}, {k: v["id"] for k, v in got["in"].items()}, got["errors"]),
+                     (a, {"o": ["out.json"], "p": [], "r": []}, {"o": b}, {"q": "no run of these fits its condition (n == 3)"}))
+
+  def test_changed_afterwards(self):
+    self.when("n == 2")
+    a = self.ended("n=1", 1, {"out.json": '{"t": 1}'})
+    self.when("n == 1")
+    e = self.states()[a]
+    self.assertEqual((e["current"], e["why"], e["missing"]), ("files missing", [], [{"what": "o", "why": "not asked for then"}]))
+    self.fetch(a)
+    self.assertEqual((self.here(a)["out.json"], json.loads(self.row(a)["metrics"]), self.states()[a]["current"]), ('{"t": 1}', {"t": 1}, "yes"))
+    self.when("n == 2")  # (not expected now: what came stays, not missing)
+    self.assertEqual((self.here(a)["out.json"], self.states()[a]["current"], self.states()[a]["missing"]), ('{"t": 1}', "yes", []))
+    self.assertEqual(self.y.output_of(self.row(a), [{"name": "out.json"}]), [{"name": "out.json", "output": "o", "output_path": "out.json", "not_expected": "n == 2"}])
+    self.when("n < 2 and nodes > 4")  # (a run's nodes: of its job)
+    self.assertEqual(self.states()[a]["missing"], [])
+
+  def test_each_point_of_a_run(self):
+    self.when("n == 2", "{point_dir}/out.json", head='one_run = ["n"]', script=ONE_RUN)
+    slug = self.y.runs_of(self.y.study(self.name))[0][0]["point"]["slug"]
+    a = self.ended(slug, 1, {"n=1/out.json": '{"t": 1}', "n=2/out.json": '{"t": 2}'})
+    self.assertEqual(set(self.here(a)), {"stdout", "job.sh", "n=2/out.json"})
+    self.assertEqual([(x["metrics"], x["problems"]) for x in json.loads(self.row(a)["points"])], [({}, []), ({"t": 2}, [])])
+    self.assertEqual(json.loads(self.row(a)["asked"])[-1:], ["n=2/out.json"])
+    self.assertEqual(self.states()[a]["missing"], [])
+    self.when("n >= 1", "{point_dir}/out.json", head='one_run = ["n"]', script=ONE_RUN)
+    self.assertEqual(self.states()[a]["missing"], [{"what": "o", "why": "not asked for then", "points": [1, 2]}])
+    self.fetch(a)
+    self.assertEqual(set(self.here(a)), {"stdout", "job.sh", "n=1/out.json", "n=2/out.json"})
+    self.assertEqual([x["metrics"] for x in json.loads(self.row(a)["points"])], [{"t": 1}, {"t": 2}])
+
+  def test_not_fetched_where_it_does_not_hold(self):
+    self.study('one_run = ["n"]', script=ONE_RUN)
+    slug = self.y.runs_of(self.y.study(self.name))[0][0]["point"]["slug"]
+    a = self.ran(slug, files={"n=1/out.json": '{"t": 1}', "n=2/out.json": '{"t": 2}'})
+    self.when("n == 2", "{point_dir}/out.json", head='one_run = ["n"]', script=ONE_RUN)
+    self.assertEqual(self.states()[a]["missing"], [{"what": "o", "why": "not asked for then"}])  # (of the one point it is expected of)
+    self.fetch(a)
+    self.assertEqual(set(self.here(a)), {"stdout", "job.sh", "n=2/out.json"})
+
+  def test_nodes_of_a_run_of_before(self):
+    """Its nodes from its sbatch options; none known: expected, but never missing."""
+    a, b, c, d = (self.study() and self.ran(f"n={n}", k) for n, k in ((1, 1), (2, 2), (1, 3), (2, 4)))
+    for rid, env in ((a, {"sbatch": ["--nodes=2"]}), (b, {"sbatch": ["--nodes=1"]}), (c, {}), (d, {"sbatch": ["--nodes=1"], "res": {"nodes": 3}})):
+      self.y.x("UPDATE runs SET run_env=? WHERE id=?", (json.dumps({**json.loads(self.row(rid)["run_env"]), **env}), rid))
+    self.when("nodes > 1")
+    self.assertEqual([self.why(x) for x in (a, b, c, d)], [{"o": "not asked for then"}, {}, {}, {"o": "not asked for then"}])
+    self.assertEqual([self.states()[x]["current"] for x in (a, b, c, d)], ["files missing", "yes", "yes", "files missing"])
+
+
 class ElsewhereTest(FetchCase):
   """An output written elsewhere, not copied into the run's directory then: at its path, if it is the run's."""
 

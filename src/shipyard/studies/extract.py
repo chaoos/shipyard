@@ -149,9 +149,9 @@ def same_name(a: str, b: str) -> bool:
 
 def check_outputs(rows, where: str, files=()) -> list[dict]:
   """[[output]]: the files a run writes: name (what Data from each run calls it; default: its path), path (in the
-  run's directory: a pattern, with the run's values; or elsewhere: $SCRATCH/out_{N}.json), about. They are copied back.
-  [{name, path (in the run's directory: run_path), about, there (its path, one elsewhere)}]. files: the names of the
-  run's input files."""
+  run's directory: a pattern, with the run's values; or elsewhere: $SCRATCH/out_{N}.json), about, when (copied back only
+  of the points where it holds: when.py). They are copied back. [{name, path (in the run's directory: run_path), about,
+  there (its path, one elsewhere), when}]. files: the names of the run's input files."""
   if not isinstance(rows, list):
     raise ValueError(f"{where}: [[output]] tables (name, path, about)")
   out, names = [], set()
@@ -163,7 +163,10 @@ def check_outputs(rows, where: str, files=()) -> list[dict]:
     if name in STD_FILES or name in names:
       raise ValueError(f"{where}: output file {name!r}: " + ("stdout and stderr are always there" if name in STD_FILES else "the name twice"))
     names.add(name)
-    out.append({"name": name, "path": path, "about": str(o.get("about") or "").strip(), **({"there": there} if there else {})})
+    if not isinstance(o.get("when", ""), str) or "\n" in o.get("when", ""):
+      raise ValueError(f"{where}: output file {name!r}: when = a condition, one line (e.g. \"code == kronos and nodes > 10\")")
+    when = o.get("when", "").strip()
+    out.append({"name": name, "path": path, "about": str(o.get("about") or "").strip(), **({"there": there} if there else {}), **({"when": when} if when else {})})
   for i, o in enumerate(out):  # (copied into the run's directory by its name: no other file there)
     if "there" not in o:
       continue
@@ -373,9 +376,10 @@ def big_binary(f: Path) -> bool:
     return b"\0" in fh.read(4096)
 
 
-def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | None = "") -> tuple[dict, list[str]]:
+def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | None = "", off=()) -> tuple[dict, list[str]]:
   """({metric: value}, problems) from the collected files of a run: each [[extract]] (a regex's first group, a CSV
-  column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point)."""
+  column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point). off: the output
+  files not expected there (their condition: names and paths): their values none, and no problem."""
   out, problems = {}, []
   outputs = getattr(study, "output_paths", {})
   stale = getattr(study, "extract_stale", {})
@@ -386,6 +390,8 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
       problems.append(f"{e['name']}: {stale[i]}")
       continue
     f = e.get("file") or "stdout"
+    if off and (f in off or outputs.get(f, f) in off):
+      continue
     pat, how = file_pattern(outputs.get(f, f), values, point_dir), e.get("how", "regex")
     found_files = run_files(run_dir, pat)
     files = pick_files(found_files, e.get("files", "all"))
@@ -442,13 +448,13 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
   return out, problems
 
 
-def point_metrics(study, local: Path, r) -> list[dict]:
+def point_metrics(study, local: Path, r, off=None) -> list[dict]:
   """A run of several points (one_run): [{slug, values, computed, metrics, problems}], each point's values taken from
-  the files of its run (its output paths filled with its values)."""
+  the files of its run (its output paths filled with its values). off: {slug: the output files not expected there}."""
   out = []
   with listing_cache():  # (the run's files: listed once for all its points)
     for x in json.loads(r["points"] or "[]"):
-      m, pr = extract_metrics(study, local, {**alias_size(x["values"]), **x.get("computed", {})}, x["slug"])
+      m, pr = extract_metrics(study, local, {**alias_size(x["values"]), **x.get("computed", {})}, x["slug"], (off or {}).get(x["slug"], ()))
       out.append({**x, "metrics": m, "problems": pr})
   return out
 

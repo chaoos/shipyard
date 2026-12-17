@@ -202,7 +202,8 @@ class States:
     stamp = dirs_stamp(local, hit and hit[0][-1])
     self.saw("dirs", str(local), stamp)
     failed = r["copied"] is None and any(map(copy_failed, json.loads(r["problems"] or "[]")))
-    sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["dir_gone"], failed, r["rep"], r["point"], r["computed"], r["points"] and hash(r["points"]), stamp)
+    sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["dir_gone"], failed, r["rep"], r["point"], r["computed"], r["points"] and hash(r["points"]), stamp,
+           tuple(w.text for w in s.whens.values()))
     now = time.time()
     if hit and hit[0] == sig and now < hit[1]:
       self.good_for(hit[1] - now)
@@ -220,7 +221,8 @@ class States:
       elif failed or asked is None:
         why = "its copy back failed" if failed else "not known"
       else:
-        why = "not written" if any(g in asked for p in x["paths"] for g in collect_globs(p)) else "not asked for then"
+        written = any(g in asked for p in x["paths"] for g in collect_globs(p)) or set(self.paths_of(x, lack)) <= set(asked)  # (of some points only: theirs)
+        why = "not written" if written else "not asked for then"
       out.append({"what": x["what"], "why": why, **({"points": [len(lack), n]} if len(lack) < n else {})})
     fresh = stamp and max(x[2] for x in stamp) / 1e9 > now - self.SETTLES
     memo[r["id"]] = (sig, now + (kept := self.SETTLES if fresh else self.MISSING_KEPT), out)
@@ -229,16 +231,70 @@ class States:
 
   def lacking(self, s: Study, r) -> list[tuple]:
     """Of what the study copies back of a run (row_now; copied_back) what is not here: [(it, the points (point_rows) it
-    lacks it of, how many of them have it)]."""
+    lacks it of, how many of them have it)]. Of a point its condition (when) is False of: not had; not known of: not lacked."""
     local, out = self.local_run_dir(s, r), []
     with listing_cache():
       rows = point_rows(r)
       for x in self.copied_back(s, r):
         mine = [y for y in rows if x["code"] in (None, code_of(y))]
-        lack = [y for y in mine if not any(run_files(local, p) for p in self.paths_of(x, [y]))]
+        if x["when"] is not None:
+          has = self.expected(s, r, x["when"], mine)
+          mine = [y for y in mine if has[self.slug_of(r, y)] is not False]
+          sure = [y for y in mine if has[self.slug_of(r, y)]]
+        else:
+          sure = mine
+        lack = [y for y in sure if not any(run_files(local, p) for p in self.paths_of(x, [y]))]
         if lack:
           out.append((x, lack, len(mine)))
     return out
+
+  @staticmethod
+  def slug_of(r, y) -> str:
+    """The name of a point (point_rows: y) of a run r."""
+    return y.get("point_slug") or r["slug"]
+
+  def expected(self, s: Study, r, w, rows=None) -> dict:
+    """Of a run (row_now) whether a condition (When; None: always) holds of each of its points: {slug: True, False, None (not
+    known of it, or not to be worked out there)}. rows: those of its points (point_rows) asked of."""
+    rows = point_rows(r) if rows is None else rows
+    if w is None:
+      return {self.slug_of(r, y): True for y in rows}
+    branch = self.build_branch(r["build"])
+    return {self.slug_of(r, y): s.holds(w, s.row_when_env(r, y, branch)) for y in rows}
+
+  def not_expected(self, s: Study, r) -> dict:
+    """{slug: the output files (their names, paths) not expected of that point of a run (row_now)}, of the points that have such."""
+    out = {}
+    for o in s.outputs:
+      if (w := s.whens.get(o["name"])) is None:
+        continue
+      for slug, v in self.expected(s, r, w).items():
+        if v is False:
+          out.setdefault(slug, set()).update(k for k in (o["name"], o.get("there"), o["path"]) if k)
+    return out
+
+  def collect_now(self, s: Study, r) -> tuple[list, list]:
+    """What a run's copy back asks for of the output files copied back only where their condition holds: (the patterns (of
+    a run of several points with {point_dir}: those of its points it is not False of, paths_of), what is kept as asked)."""
+    pats, asked, rows = [], [], point_rows(r)
+    for w, path, globs in s.collect_if:
+      has = self.expected(s, r, w, rows)
+      yes = [y for y in rows if has[self.slug_of(r, y)] is not False]
+      if not yes:
+        continue
+      some = len(yes) < len(rows) and "{point_dir}" in path and all(y.get("point_slug") for y in yes)
+      mine = self.paths_of({"paths": [path]}, yes) if some else globs
+      pats += mine
+      asked += [g for g in mine if g not in asked]
+    return list(dict.fromkeys(pats)), asked
+
+  def build_branch(self, build) -> str | None:
+    """The branch a build was built of (its row), kept: it does not change."""
+    memo = self.__dict__.setdefault("_build_branch", {})
+    if build not in memo:
+      b = self.q("SELECT branch FROM builds WHERE id=?", (build,)) if build else []
+      memo[build] = b[0]["branch"] if b else None
+    return memo[build]
 
   @staticmethod
   def paths_of(x, rows) -> list[str]:
@@ -249,16 +305,17 @@ class States:
   def copied_back(s: Study, r) -> list[dict]:
     """What the study copies back of a run: [{what: an output's name, or the pattern, paths: where it is in the run's
     directory (several: any of them will do), there: its path of one written elsewhere, code: whose runs have it (None:
-    all), of: what it is, as study.toml has it}]: its output files, the files values are taken from, its further
-    patterns, the reports of the profiler it ran in; its own output (stdout) only where its copy back failed."""
-    it = lambda what, *paths, code=None, there=None: {"what": what, "paths": list(paths), "there": there, "code": code, "of": there or paths[0]}  # noqa: E731
-    out = {o["path"]: it(o["name"], o["path"], there=o.get("there")) for o in s.outputs}
+    all), of: what it is, as study.toml has it, when: its condition (None: always)}]: its output files, the files values
+    are taken from, its further patterns, the reports of the profiler it ran in; its own output (stdout) only where its copy
+    back failed."""
+    it = lambda what, *paths, code=None, there=None, when=None: {"what": what, "paths": list(paths), "there": there, "code": code, "of": there or paths[0], "when": when}  # noqa: E731
+    out = {o["path"]: it(o["name"], o["path"], there=o.get("there"), when=s.whens.get(o["name"])) for o in s.outputs}
     for e in s.extract:
       f = e.get("file") or "stdout"
       path = s.output_paths.get(f, f)
       if f not in STD_FILES and path not in out:
-        out[path] = it(f, path, code=e.get("code"))
-    known = {g for p in out for g in collect_globs(p)} | set(ALWAYS_COLLECT)
+        out[path] = it(f, path, code=e.get("code"), when=s.when_of.get(f))
+    known = {g for p in out for g in collect_globs(p)} | set(ALWAYS_COLLECT) | {g for *_, gs in s.collect_if for g in gs}
     mine = s.for_target(r["target"])
     mine = mine.profile if mine.profiled(r["rep"]) else None
     reports = [p for p in (mine or {}).get("collect", []) if p not in known]

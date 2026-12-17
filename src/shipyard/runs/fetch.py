@@ -274,7 +274,8 @@ class Fetching:
     for j in jobs:
       r, lines = j["r"], []
       for x, lack, _ in j["lack"]:
-        for g in dict.fromkeys(g for p in (ALWAYS_COLLECT if x["what"] == "stdout" else x["paths"]) for g in collect_globs(p)) if not j["gone"] else ():
+        pats = self.paths_of(x, lack) if x.get("when") else [g for p in (ALWAYS_COLLECT if x["what"] == "stdout" else x["paths"]) for g in collect_globs(p)]
+        for g in dict.fromkeys(pats) if not j["gone"] else ():  # (of an output with a condition: of the points it lacks only)
           lines.append(f"files {len(wheres)} {shlex.quote(g)}")
           wheres.append((j, x, None))
       if listing and not j["gone"]:
@@ -517,8 +518,8 @@ class Fetching:
     local = self.local_run_dir(s, r)
     kept = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ") and not (copy_failed(x) and (local / "stdout").is_file())]
     if r["points"]:
-      new = [{**x, "metrics": y["metrics"], "problems": y["problems"]} for x, y in zip(json.loads(r["points"]), point_metrics(s, local, now))]
+      new = [{**x, "metrics": y["metrics"], "problems": y["problems"]} for x, y in zip(json.loads(r["points"]), point_metrics(s, local, now, self.not_expected(s, now)))]
       self.x("UPDATE runs SET points=?, problems=? WHERE id=?", (json.dumps(new), json.dumps(kept), r["id"]))
     else:
-      metrics, problems = extract_metrics(s, local, point_values(now))
+      metrics, problems = extract_metrics(s, local, point_values(now), off=self.not_expected(s, now).get(now["slug"], ()))
       self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(kept + problems), r["id"]))

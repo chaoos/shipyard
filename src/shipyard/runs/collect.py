@@ -305,9 +305,9 @@ class Collecting:
     try:  # (its copy back failed, but it has files here: that was made again (shipyard was stopped in between), the values of those)
       here = local.is_dir()
       if here and r["points"]:  # (several points: the values of each, from its files)
-        self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(point_metrics(s, local, r)), run_id))
-      elif here:
-        metrics, more = extract_metrics(s, local, point_values(r))
+        self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(point_metrics(s, local, r, self.not_expected(s, r))), run_id))
+      elif here:  # (of an output file not expected there (its condition): no value, no problem)
+        metrics, more = extract_metrics(s, local, point_values(r), off=self.not_expected(s, r).get(r["slug"], ()))
         problems += more
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"]:  # (why: from its output)
         self.x("UPDATE runs SET error=? WHERE id=?", (failure_reason(local, r["exit_code"]) or None, run_id))
@@ -370,7 +370,8 @@ class Collecting:
     come into a directory of its own beside it (.ID.copying-…), in its place once all are there: a copy that fails
     leaves what was there, as does one of a run whose directory is gone (a scratch emptied, a file system not mounted). problems:
     the files that could not be read or unpacked are added to it."""
-    pats = " ".join(shlex.quote(p) for p in ALWAYS_COLLECT + s.collect)  # (expanded once, below: a name with spaces stays one)
+    more, asked = self.collect_now(s, r) if getattr(s, "collect_if", None) else ([], [])  # (an output whose condition is False of all its points: not asked for)
+    pats = " ".join(shlex.quote(p) for p in dict.fromkeys(ALWAYS_COLLECT + s.collect + more))  # (expanded once, below: a name with spaces stays one)
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
     # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
     no_dir = shlex.quote(f"its directory is not there: {sh_path(r['run_dir'])}")
@@ -422,7 +423,7 @@ class Collecting:
         st = f.stat()
         copied[str(f.relative_to(local))] = [st.st_size, int(st.st_mtime)]
     self.x("UPDATE runs SET copied=?, asked=?, copied_at=?, times=? WHERE id=?",
-           (json.dumps(copied), json.dumps(s.collect), time.time(), json.dumps({k: v for k, v in times.items() if k in copied}), r["id"]))
+           (json.dumps(copied), json.dumps(s.collect + asked), time.time(), json.dumps({k: v for k, v in times.items() if k in copied}), r["id"]))
     return local
 
   @staticmethod

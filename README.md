@@ -964,7 +964,23 @@ examples:
    that ends in `exec PROGRAM` (nothing runs after it). The copy is made by lines shipyard adds to the run's
    `job.sh` (`# shipyard: outputs` … `# shipyard: end`): what is copied back is not what runs, so adding, changing
    or removing such an output does not outdate a run. Each is copied back after the run, with `stdout`, `stderr` (always)
-   and the profiler's reports; one added later, from the runs there are: *Fetch*, below. *In results/* (default: each): also in the results folder
+   and the profiler's reports; one added later, from the runs there are: *Fetch*, below. **Only if** a condition
+   holds (`when = "code == kronos and nodes > 10"` in study.toml; none: always): of a point where it is false
+   the file is not copied back, not fetched, not missing, and a value taken from it is none without a problem;
+   of a run of several points each point is asked. It has `and`, `or`, `not`, `( )`, `=` (the same as `==`),
+   `!=`, `<`, `>`, `<=`, `>=` (`1 < nodes <= 16`), `in [1, 2]`, `not in (…)` and on each side the arithmetic
+   of the placeholders (`prod(lattice) == 256`, `lattice[0] * 2 > 8`; `/` as usual), of the names: the
+   study's values (and computed ones), `code`, `variant`, `branch`, `machine`, `target` (`daint%gpu`),
+   `env`, `nodes`, `ntasks` (of the job; a run of before: of its sbatch options) and `repeat`; a value of
+   the study of one of these names is that value. A code or machine by its id or title; a word that is no
+   name is a text opposite a name (`code == kronos`, `code in [kronos, tmlqcd]`), in quotes where it has
+   `-`, `/`, `:`, `%` or spaces (`env == "prgenv-gnu/25.07"`). Numbers compare as numbers, grids whole
+   (`lattice == 8x8x8x8`), the rest as texts; `<` of a text or a grid is an error. A name a run has not
+   (a run of before without its nodes): the file is expected there but never missing; a point where it
+   cannot be worked out (a division by zero): expected, and the plan says so, as it says of a condition no
+   run fits. It is read as the study is now: changed, it outdates nothing, a run it is now true of misses
+   the file (*not asked for then*: Fetch), and a file copied back before stays (the run's files mark it
+   *output, not expected*). *In results/* (default: each): also in the results folder
    (`files/MACHINE/POINT/ID/…`, hard links where it can), its path a column of `results.csv`
    (`keep = [...]` in study.toml). The values are taken from these files afterwards, in the study's
    *Post-process* tab. The results folder (default `results`) is chosen here too. *▾* beside a path

@@ -168,7 +168,7 @@ class Selecting:
     out, expanded = [], []
     for r in rows:  # (a run of several points: a row per point)
       if (again or anew) and r["points"] and self.local_run_dir(s, r).is_dir():
-        pts = point_metrics(s, self.local_run_dir(s, r), r)
+        pts = point_metrics(s, self.local_run_dir(s, r), r, self.not_expected(s, r))
         if again:
           ran = json.loads(self.one("SELECT points FROM runs WHERE id=?", (r["id"],))["points"])
           new = [{**x, "metrics": y["metrics"], "problems": y["problems"]} for x, y in zip(ran, pts)]  # (its values: as it ran)
@@ -187,7 +187,7 @@ class Selecting:
       metrics = json.loads(r["metrics"] or "{}")
       values = {**point_values(r), **json.loads(r.get("computed") or "{}")}
       if (again or anew) and local.is_dir() and not r.get("point_slug"):
-        metrics, problems = extract_metrics(s, local, point_values(r))
+        metrics, problems = extract_metrics(s, local, point_values(r), off=self.not_expected(s, r).get(r["slug"], ()))
         problems = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ")] + problems  # (of its copy: still so)
         if again and (json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]")):
           self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))

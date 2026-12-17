@@ -203,24 +203,40 @@ class PostProcessing:
       return out
     r = next((x for x in rows if run_id is not None and str(x["id"]) == str(run_id)), rows[0])
     out["run"] = {"id": r["id"], "name": nm(r), "state": r["state"], "last": r is rows[0]}
-    values = {**point_values(r), **json.loads(r.get("computed") or "{}")}
-    if remote:
-      text = self.machine(r["target"]).sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000; true",
-                                          timeout=60).decode("utf-8", "replace")
-      have = [(n, int(z)) for z, _, n in (ln.partition("\t") for ln in text.splitlines()) if z.isdigit() and n]
-    else:
-      local = self.local_run_dir(s, r)
-      have = [(f.relative_to(local).as_posix(), f.stat().st_size) for f in local.rglob("*") if f.is_file()]
+    lists = {}
+
+    def have_of(r):  # (its files: on the machine, or copied back; each run's once)
+      if r["id"] in lists:
+        return lists[r["id"]]
+      if remote:
+        text = self.machine(r["target"]).sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000; true",
+                                            timeout=60).decode("utf-8", "replace")
+        have = [(n, int(z)) for z, _, n in (ln.partition("\t") for ln in text.splitlines()) if z.isdigit() and n]
+      else:
+        local = self.local_run_dir(s, r)
+        have = [(f.relative_to(local).as_posix(), f.stat().st_size) for f in local.rglob("*") if f.is_file()]
+      return lists.setdefault(r["id"], have)
     for o in outputs or []:
       n, path = str(o.get("name") or "").strip() or str(o.get("path") or "").strip(), str(o.get("path") or "").strip()
       if not path:
         continue
+      at = r
       try:
-        rx = glob_re(file_pattern(path := run_path(path, "the path"), values, point_dir_of(r)))
+        path = run_path(path, "the path")
+        w = s.make_when(o["when"]) if str(o.get("when") or "").strip() else s.whens.get(n) if "when" not in o else None
+        if w is not None:  # (a condition: looked for in the run picked if it fits it, else in the newest that does)
+          fits = lambda x: any(v is not False for v in self.expected(s, self.row_now(x, places.get(x["id"])), w).values())  # noqa: E731
+          at = r if fits(r) else next((x for x in rows if x is not r and fits(x)), None)
+          if at is None:
+            out["errors"][n] = f"no run of these fits its condition ({w.text})"
+            continue
+          if at is not r:
+            out.setdefault("in", {})[n] = {"id": at["id"], "name": nm(at)}
+        rx = glob_re(file_pattern(path, {**point_values(at), **json.loads(at.get("computed") or "{}")}, point_dir_of(at)))
       except ValueError as e:
         out["errors"][n] = str(e)
         continue
-      out["matches"][n] = sorted(({"name": f, "size": z} for f, z in have if path_matches(rx, f, path)),
+      out["matches"][n] = sorted(({"name": f, "size": z} for f, z in have_of(at) if path_matches(rx, f, path)),
                                  key=lambda x: x["name"])[:500]
     return out
 
