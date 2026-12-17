@@ -144,7 +144,7 @@ class NamesTest(unittest.TestCase):
 
   def test_first_line_of_a_description(self):
     """Its first line with text, without its marks or a list's dot (' · · ' in a list otherwise)."""
-    got = run_js("lib/util.js", """['- **CPU:** 2× EPYC\\n- x', '\\n\\n* a', '| | |\\n|---|---|\\n| a | b |', '# T · x', '- \\n- b', '', null].map(m.mdLine)""")
+    got = run_js("lib/md.js", """['- **CPU:** 2× EPYC\\n- x', '\\n\\n* a', '| | |\\n|---|---|\\n| a | b |', '# T · x', '- \\n- b', '', null].map(m.mdLine)""")
     self.assertEqual(got, ["CPU: 2× EPYC", "a", "a · b", "T · x", "b", "", ""])
 
 
@@ -785,14 +785,100 @@ class PlainLineTest(unittest.TestCase):
 
   def test_plain_line(self):
     plain = ["Mi300", "", None, "A100 box - 4 of them, e.g. 1.5 TB (shared)\n", "v1.2"]
-    marks = ["**x**", "a\nb", "`x`", "# x", "[x](#y)", "| x |", "- x", "+ x", "1. x", "see https://x.org", "my_name_"]
+    marks = ["**x**", "a\nb", "`x`", "# x", "[x](#y)", "| x |", "- x", "+ x", "1. x", "see https://x.org", "my_name_", "~~x~~", "> x", "a \\* b", "www.x.org", "---"]
     for xs, want in ((plain, True), (marks, False)):
-      got = run_js("lib/util.js", f"{json.dumps(xs)}.map(t => m.mdPrev(t).startsWith('<div class=\"mdprev md plain\">'))")
+      got = run_js("lib/md.js", f"{json.dumps(xs)}.map(t => m.mdPrev(t).startsWith('<div class=\"mdprev md plain\">'))")
       self.assertEqual(got, [want] * len(xs))
 
   def test_preview(self):
-    got = run_js("lib/util.js", "['Mi300', '**x**'].map(m.mdPrev)")
+    got = run_js("lib/md.js", "['Mi300', '**x**'].map(m.mdPrev)")
     self.assertEqual(got, ['<div class="mdprev md plain"><p>Mi300</p></div>', '<div class="mdprev md"><p><b>x</b></p></div>'])
+
+
+A = '<a href="{0}" target="_blank" rel="noopener">{1}</a>'
+# input → its HTML (mdBlock: in <div class="md">)
+MARKDOWN = [
+  ("a\nb\n\nc", "<p>a<br>b</p><p>c</p>"),  # (a line break stays one)
+  ("a  \nb\\\nc", "<p>a<br>b<br>c</p>"),  # (hard breaks: as any)
+  ("# T #\n### three\n#### four\n#nohead", '<div class="mdh mdh1">T</div><div class="mdh mdh3">three</div><div class="mdh mdh3">four</div><p>#nohead</p>'),
+  ("Title\n===\nSub\n---\ntext", '<div class="mdh mdh1">Title</div><div class="mdh mdh2">Sub</div><p>text</p>'),
+  ("**b** *i* _i_ snake_case_x __b__ ***bi*** ~~s~~ ~t~ ~/a and ~/b 2*3*4", "<p><b>b</b> <i>i</i> <i>i</i> snake_case_x <b>b</b> <b><i>bi</i></b> <del>s</del> <del>t</del> ~/a and ~/b 2*3*4</p>"),
+  ("\\*no\\* \\_no\\_ \\~~no~~ \\# \\[x](#y) `a \\* b` `` x ` y ``", "<p>*no* _no_ ~~no~~ # [x](#y) <code>a \\* b</code> <code>x ` y</code></p>"),
+  ("- a\n  - b\n    - c\n- d", "<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li><li>d</li></ul>"),
+  ("1. a\n  - b\n2. c", "<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>"),  # (deeper than its item's marker: inside it)
+  ("3. x\n4) y", '<ol start="3"><li>x</li></ol><ol start="4"><li>y</li></ol>'),
+  ("- a\nlazy\n- b\n\n  more of b", "<ul><li><p>a<br>lazy</p></li><li><p>b</p><p>more of b</p></li></ul>"),
+  ("* one\n+ two", "<ul><li>one</li></ul><ul><li>two</li></ul>"),
+  ("- [ ] todo\n- [x] done **b**\n- [y] not", '<ul><li class="task"><input type="checkbox" disabled> todo</li>'
+   '<li class="task"><input type="checkbox" disabled checked> done <b>b</b></li><li>[y] not</li></ul>'),
+  ("- [ ] a\n\n- [X] b", '<ul><li class="task"><p><input type="checkbox" disabled> a</p></li><li class="task"><p><input type="checkbox" disabled checked> b</p></li></ul>'),
+  ("> quote\nlazy\n> > deep\n\nafter", "<blockquote><p>quote<br>lazy</p><blockquote><p>deep</p></blockquote></blockquote><p>after</p>"),
+  ("> - a\n> ```\n> x\n> ```", "<blockquote><ul><li>a</li></ul><pre>x</pre></blockquote>"),
+  ("---\n***\n- - -\n___", "<hr><hr><hr><hr>"),
+  ("| a | :b: | c |\n|:--|:-:|--:|\n| `x\\|y` | 2 \\| 3 | `p | q` |\n| only |",
+   '<div class="mdtab"><table><tr><th style="text-align:left">a</th><th style="text-align:center">:b:</th><th style="text-align:right">c</th></tr>'
+   '<tr><td style="text-align:left"><code>x|y</code></td><td style="text-align:center">2 | 3</td><td style="text-align:right"><code>p | q</code></td></tr>'
+   '<tr><td style="text-align:left">only</td><td style="text-align:center"></td><td style="text-align:right"></td></tr></table></div>'),
+  ("x | y\n-|-\n1 | 2 | 3", '<div class="mdtab"><table><tr><th>x</th><th>y</th></tr><tr><td>1</td><td>2</td></tr></table></div>'),
+  ("| | |\n|---|---|\n| a | b |", '<div class="mdtab"><table><tr><td>a</td><td>b</td></tr></table></div>'),
+  ("| a | b |\n|---|", "<p>| a | b |<br>|---|</p>"),  # (not as many cells: no table)
+  ("```py\nx = 1\n\n<b>\n```\n~~~\nunclosed\n```", "<pre>x = 1\n\n&lt;b&gt;</pre><pre>unclosed\n```</pre>"),
+  ("````\n```\n````\n  ```\n  a\n   b\n  ```", "<pre>```</pre><pre>a\n b</pre>"),
+  ("see https://x.org/a_b_c. and www.e.org/x), (https://e.org/a(b)c) <https://y.org/?a=1&b=2> https:// x",
+   "<p>see " + A.format("https://x.org/a_b_c", "https://x.org/a_b_c") + ". and " + A.format("http://www.e.org/x", "www.e.org/x") + "), ("
+   + A.format("https://e.org/a(b)c", "https://e.org/a(b)c") + ") " + A.format("https://y.org/?a=1&amp;b=2", "https://y.org/?a=1&amp;b=2") + " https:// x</p>"),
+  ("[a `b|c` **d**](https://x.org/a_b) [](#x) [m](mailto:a@b.c \"t\")",
+   "<p>" + A.format("https://x.org/a_b", "a <code>b|c</code> <b>d</b>") + " " + A.format("#x", "#x") + " " + A.format("mailto:a@b.c", "m") + "</p>"),
+  ("![a plot](https://e.org/p.png) ![x](javascript:alert(1))",
+   '<p><a href="https://e.org/p.png" class="mdimg" title="image: https://e.org/p.png" target="_blank" rel="noopener">a plot</a> ![x](javascript:alert(1))</p>'),
+  ("footnote[^1]\n\n[^1]: the note", "<p>footnote[^1]</p><p>[^1]: the note</p>"),  # (as text)
+  # no HTML of its own, no other links
+  ("<script>alert(1)</script>\n<img src=x onerror=alert(1)>", "<p>&lt;script&gt;alert(1)&lt;/script&gt;<br>&lt;img src=x onerror=alert(1)&gt;</p>"),
+  ("[x](javascript:alert(1)) [y](JavaScript:x) [z](data:text/html,x) <javascript:x> [q](https://a.org\" onclick=\"x)",
+   "<p>[x](javascript:alert(1)) [y](JavaScript:x) [z](data:text/html,x) &lt;javascript:x&gt; [q](" + A.format("https://a.org", "https://a.org")
+   + "&quot; onclick=&quot;x)</p>"),  # (a quote ends a bare link)
+  ("`<b>` **<i>x</i>** [<b>](#a) \u0000 0 \u0000", "<p><code>&lt;b&gt;</code> <b>&lt;i&gt;x&lt;/i&gt;</b> " + A.format("#a", "&lt;b&gt;") + " � 0 �</p>"),
+]
+
+
+class MarkdownTest(unittest.TestCase):
+  """A description's Markdown, GitHub flavored (lib/md.js): blocks, then the inline marks; no HTML of its own."""
+
+  def setUp(self):
+    need_node(self)
+
+  def test_html(self):
+    got = run_js("lib/md.js", f"{json.dumps([x for x, _ in MARKDOWN])}.map(m.mdBlock)")
+    for (md, want), g in zip(MARKDOWN, got):
+      with self.subTest(md):
+        self.assertEqual(g, f'<div class="md">{want}</div>')
+    self.assertEqual(run_js("lib/md.js", "['', '  \\n ', null].map(m.mdBlock)"), ["", "", ""])
+
+  def test_plain(self):
+    """As plain text (a tooltip) and its first line (a list): the new marks go too."""
+    got = run_js("lib/md.js", """['> - [ ] **todo** ~~x~~\\n> 1. b', '```\\ncode\\n```\\n~~~\\nmore', '***\\n\\\\*a\\\\* \\\\| <https://x.org>', '| a \\\\| b | c |\\n|--|--|',
+      '![p](https://e.org/p.png)'].map(t => [m.mdPlain(t), m.mdLine(t)])""")
+    self.assertEqual(got, [["· todo x\n1. b", "todo x"], ["code\nmore", "code"], ["*a* | https://x.org", "*a* | https://x.org"],
+                           ["a | b · c", "a | b · c"], ["p", "p"]])
+
+  def test_first_line_as_the_page(self):
+    """The CLI's line of a description strips the new marks as the page's does."""
+    from shipyard.cli.text import first_line
+    xs = ["> quote", "- [ ] todo", "- [x] ~~done~~ now", "```sh\nmodule load x\n```", "***\n> > # deep", "~~~\n\n=== \nTitle", "> \n\nx"]
+    self.assertEqual([first_line(x) for x in xs], ["quote", "todo", "done now", "module load x", "deep", "Title", "x"])
+    self.assertEqual([first_line(x) for x in xs], run_js("lib/md.js", f"{json.dumps(xs)}.map(m.mdLine)"))
+
+  def test_in_a_moment(self):
+    """5000 lines, and texts that would take long to read with a careless pattern: each in a moment."""
+    got = run_js("lib/md.js", r"""(() => {
+      const big = Array.from({length: 5000}, (_, i) => [`- item **${i}** \`x\` [l](https://x.org/${i})`, '| a | b |', '|---|---|', '  - deep *i* ~~s~~', '> q', '```', 'code', '```',
+        'para https://e.org/a_b', '1. one', ''][i % 11]).join('\n');
+      const bad = ['**a '.repeat(5000), '`' + ' ``'.repeat(3000) + ' ```'.repeat(3000), '- '.repeat(3000), '> '.repeat(2000) + 'x', '['.repeat(5000) + '](', 'https://' + 'a('.repeat(3000),
+        '*a '.repeat(5000), '~a '.repeat(5000), '_a '.repeat(5000), '|'.repeat(5000) + '\n' + '|-'.repeat(2500), '> a\n'.repeat(3000), Array.from({length: 1000}, (_, i) => '>'.repeat(i) + ' x').join('\n'),
+        Array.from({length: 3000}, (_, i) => ' '.repeat(i) + '- x').join('\n'), '[a](' + '('.repeat(5000), 'x\n'.repeat(20000), '| a |\n|---|\n' + '| b |\n'.repeat(5000)];
+      return [big, ...bad].map(t => { const t0 = Date.now(); m.mdBlock(t); m.mdLine(t); return Date.now() - t0; });
+    })()""")
+    self.assertLess(max(got), 1500, got)
 
 
 class AgoTest(unittest.TestCase):

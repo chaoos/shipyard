@@ -51,12 +51,19 @@ table.xtab td.mono { word-break: break-all; min-width: 120px; }
 .md { line-height: 1.5; overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
-.md p, .md ul, .md ol, .md pre, .md table { margin: 0 0 8px; }
+.md p, .md ul, .md ol, .md pre, .md .mdtab, .md blockquote { margin: 0 0 8px; }
 .md ul, .md ol { padding-left: 20px; }
-.md li.mdsub { margin-left: 18px; }
+.md li > ul, .md li > ol { margin: 2px 0 0; }  /* (a list inside an item) */
+.md li > p { margin: 0 0 4px; }
+.md li.task { list-style: none; }
+.md li.task > input, .md li.task > p > input { margin: 0 4px 0 -18px; vertical-align: -2px; }
+.md blockquote { padding: 0 0 0 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.md del { opacity: .75; }
 .md .mdh { font-weight: 600; margin: 10px 0 4px; }
 .md .mdh1 { font-size: 1.15em; }
-.md table { border-collapse: collapse; font-size: 13px; width: auto; }
+.md .mdtab { max-width: 100%; overflow-x: auto; }  /* (a wide table scrolls in its box) */
+.md table { border-collapse: collapse; font-size: 13px; width: auto; overflow-wrap: normal; }
 .md th, .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
 .md th { background: var(--code); font-weight: 600; }
 .md pre { background: var(--code); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; }

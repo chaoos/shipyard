@@ -1,7 +1,8 @@
 // The fields and blocks of a machine's or a code's form: layers, sources, variants, environments, run settings
 import {app} from '../app.js';
 import {cT, inOrder, tT} from '../lib/names.js';
-import {$, asBtn, esc, mdPrev} from '../lib/util.js';
+import {mdPrev} from '../lib/md.js';
+import {$, asBtn, esc} from '../lib/util.js';
 import {comboHtml, fieldRow} from '../lib/widgets.js';
 import {BS, bsAddDir, bsAll, bsLayerLinks, bsMode, bsPairs, buildSystemFld} from './buildsys.js';
 import {gatherLayer} from './editor.js';

@@ -21,10 +21,13 @@ COLORS = {"up to date": "32", "done": "32", "stale": "33", "running": "35", "sta
 
 
 def first_line(text) -> str:
-  """A description (Markdown, maybe several lines) in a line: its first line with text, without its # or - in front."""
+  """A description (Markdown, maybe several lines) in a line: its first line with text, without its # or - in front, a
+  quote's >, a task's [ ], ~~ of struck text; a fence (```, ~~~) or a rule is none."""
   for line in str(text or "").splitlines():
-    if line.strip() and not set(line.strip()) <= set("|-: "):
-      return re.sub(r"^\s*(#+|[-*+]|\|)\s*", "", line).strip(" |")
+    s = re.sub(r"^(>\s*)+", "", line.strip())
+    if s and not set(s) <= set("|-:=*_ ") and not re.match(r"(`{3,}|~{3,})", s):
+      s = re.sub(r"^(#+|[-*+]|\|)\s*", "", s)
+      return re.sub(r"~~(?=\S)(.+?)~~", r"\1", re.sub(r"^\[[ xX]\]\s+", "", s)).strip(" |")
   return ""
 
 def paint(text, state):

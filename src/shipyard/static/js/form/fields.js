@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {buildT, cT, msgT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {$, asBtn, esc, mdPrev, same} from '../lib/util.js';
+import {mdPrev} from '../lib/md.js';
+import {$, asBtn, esc, same} from '../lib/util.js';
 import {fieldRow} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {leavePost} from '../plot/tab.js';

@@ -1,4 +1,4 @@
-// Small helpers of every view: escaping, Markdown, badges, icons, times and sizes, the API (imports only the toast and lib/paint.js)
+// Small helpers of every view: escaping, badges, icons, times and sizes, the API (imports only the toast and lib/paint.js)
 import {pressing, unpressed} from './paint.js';
 import {toast} from './toast.js';
 
@@ -10,61 +10,6 @@ export const itemsHtml = (items, fmt = esc, max = Infinity) => {
   return xs.length === 1 && !more ? fmt(xs[0]) : `<ul class="blist">${xs.map(x => `<li>${fmt(x)}</li>`).join('')}${more ? `<li class="more">… and ${more} more</li>` : ''}</ul>`;
 };
 export const cls = s => 's-' + String(s).replace(/ /g, '-');
-// Markdown of a description (machine, code, study): paragraphs (a line break stays one), # headings, - and 1. lists,
-// | tables |, ``` blocks ```, **bold**, *italic*, `code`, [links](https://…) and bare https:// links. Escaped first:
-// no HTML of its own.
-function mdInline(t) {
-  const codes = [];
-  let o = esc(t).replace(/`([^`]+)`/g, (m, c) => `\u0000${codes.push(c) - 1}\u0000`);
-  o = o.replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^\s)]*)\)/g, (m, x, u) => `<a href="${u}" target="_blank" rel="noopener">${x}</a>`)
-    .replace(/(^|[\s(])(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (m, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener">${u}</a>`)
-    .replace(/\*\*(?=\S)(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*\w])\*(?=\S)([^*]+?)\*(?!\w)/g, '$1<i>$2</i>')
-    .replace(/(^|[^\w])_(?=\S)([^_]+?)_(?!\w)/g, '$1<i>$2</i>');
-  return o.replace(/\u0000(\d+)\u0000/g, (m, i) => `<code>${codes[i]}</code>`);
-}
-function mdHtml(text) {
-  const L = String(text || '').replace(/\r/g, '').split('\n'), out = [];
-  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-  const li = /^\s*([-*+]|\d+[.)])\s+/, sep = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
-  for (let i = 0; i < L.length;) {
-    const l = L[i];
-    if (/^\s*```/.test(l)) {
-      const b = []; for (i++; i < L.length && !/^\s*```/.test(L[i]); i++) b.push(L[i]);
-      i++; out.push(`<pre>${esc(b.join('\n'))}</pre>`); continue;
-    }
-    if (!l.trim()) { i++; continue; }
-    const m = l.match(/^(#{1,6})\s+(.*)$/);
-    if (m) { out.push(`<div class="mdh mdh${Math.min(m[1].length, 3)}">${mdInline(m[2])}</div>`); i++; continue; }
-    if (/^\s*\|/.test(l) && i + 1 < L.length && sep.test(L[i + 1])) {
-      const head = cells(l), rows = [];
-      for (i += 2; i < L.length && /^\s*\|/.test(L[i]); i++) rows.push(cells(L[i]));
-      out.push(`<table>${head.some(Boolean) ? `<tr>${head.map(c => `<th>${mdInline(c)}</th>`).join('')}</tr>` : ''}${rows.map(r => `<tr>${r.map(c => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('')}</table>`);
-      continue;
-    }
-    if (li.test(l)) {
-      const ol = /^\s*\d/.test(l), items = [];
-      for (; i < L.length && (li.test(L[i]) || (L[i].trim() && /^\s{2,}/.test(L[i]) && items.length)); i++)
-        if (li.test(L[i])) items.push([L[i].match(/^\s*/)[0].length, L[i].replace(li, '')]); else items[items.length - 1][1] += '\n' + L[i].trim();
-      const base = Math.min(...items.map(x => x[0]));
-      out.push(`<${ol ? 'ol' : 'ul'}>${items.map(([ind, x]) => `<li${ind > base ? ' class="mdsub"' : ''}>${x.split('\n').map(mdInline).join('<br>')}</li>`).join('')}</${ol ? 'ol' : 'ul'}>`);
-      continue;
-    }
-    const p = [l];
-    for (i++; i < L.length && L[i].trim() && !/^\s*```/.test(L[i]) && !/^#{1,6}\s/.test(L[i]) && !li.test(L[i]) && !/^\s*\|/.test(L[i]); i++) p.push(L[i]);
-    out.push(`<p>${p.map(mdInline).join('<br>')}</p>`);
-  }
-  return out.join('');
-}
-// (as plain text: a tooltip, a line in a list)
-export const mdPlain = t => String(t || '').replace(/```[^\n]*\n?/g, '').replace(/^[ \t]*\|?[ \t]*:?-{2,}[-|: \t]*\n?/gm, '').replace(/^#{1,6}\s+/gm, '').replace(/^\s*[-*+]\s+/gm, '· ')
-  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/(^|[^*\w])\*([^*\s][^*]*)\*/g, '$1$2').replace(/`([^`]+)`/g, '$1')
-  .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (m, x) => x.split('|').map(c => c.trim()).join(' · ')).replace(/\n{3,}/g, '\n\n').trim();
-export const mdLine = t => mdPlain(t).split('\n').map(x => x.replace(/^[ ·]+|[ ·]+$/g, '')).find(Boolean) || '';  // (the first with text, without its list's dot)
-// one line that Markdown shows as it is (no marks, no link, no list): nothing to preview
-const isPlainLine = t => (s => /^[^\n*_`\[\]|#<>]*$/.test(s) && !/^([-+]|\d+[.)])\s|https?:\/\//.test(s))(String(t ?? '').trim());
-// a description's field: its Markdown as it will look, below it (not of a plain line)
-export const mdPrev = t => `<div class="mdprev md${isPlainLine(t) ? ' plain' : ''}">${mdHtml(t)}</div>`;
-export const mdBlock = t => String(t || '').trim() ? `<div class="md">${mdHtml(t)}</div>` : '';
 // what a job did (kind): an update (what is needed), one stage, or a test run
 export const KIND = {build: 'update', compile: 'build', configure: 'configure', install: 'install', clean: 'clean', test: 'test run'};
 export const kindOf = b => KIND[(b && b.kind) || 'build'] + (b && b.target ? ` of ${esc(b.target)}` : '');  // (HTML: a test may be a regex)
@@ -192,12 +137,6 @@ function keep(path, data) {
 export const tagOf = x => tags.get(x) || x;  // (what an answer is, to compare: its ETag; of another: itself)
 export const q = o => new URLSearchParams(o).toString();
 export const sumOf = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
-export function wireMdPreview() {
-  document.addEventListener('input', ev => {  // (as mdPrev drew it)
-    if (!ev.target.matches || !ev.target.matches('textarea[data-md]')) return;
-    const pv = ev.target.nextElementSibling; if (pv && pv.classList.contains('mdprev')) { pv.innerHTML = mdHtml(ev.target.value); pv.classList.toggle('plain', isPlainLine(ev.target.value)); }
-  });
-}
 // a button busy (off meanwhile: it loses the focus, there again after, unless the user went on)
 const pulsed = new WeakSet();
 export function pulse(el, on) {

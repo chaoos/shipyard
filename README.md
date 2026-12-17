@@ -373,8 +373,9 @@ is kept while the page refreshes, and in the browser.
   machine and per code (with how many builds each has within the other filters): click some to see
   only them (none: all), kept in the browser like the rest of the view. Codes' variants and
   machines' environments can be collapsed; *compact* shows a square per build. `description`s are
-  tooltips on the names. The description of a machine, a code and a study is Markdown (several
-  lines, `**bold**`, `` `code` ``, lists, tables, links), written in the form with a preview below
+  tooltips on the names. The description of a machine, a code and a study is Markdown, GitHub
+  flavored (a line break stays one; `**bold**`, `~~struck~~`, `` `code` ``, nested lists, `- [ ]` tasks, `>` quotes,
+  tables, fenced code, rules, links; no HTML of its own, an image a link to it, no formulas), written in the form with a preview below
   it, shown so in the Summary and on the study's page (as plain text in tooltips, its first line in
   lists and the CLI).
 - **Configuration:** add, change and delete machines and codes, as a form or as TOML (which

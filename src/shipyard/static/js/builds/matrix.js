@@ -8,7 +8,8 @@ import {buildMsgT, cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '..
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
 import {cellHash, formatRoute} from '../lib/route.js';
-import {$, ROW_TAB, agoT, agoTip, asBtn, badge, closeBtn, cls, dur, esc, fmtMem, foldBtn, ico, kindOf, mdPlain, partsHtml, pulse, shPath, shaText, shortPath} from '../lib/util.js';
+import {mdPlain} from '../lib/md.js';
+import {$, ROW_TAB, agoT, agoTip, asBtn, badge, closeBtn, cls, dur, esc, fmtMem, foldBtn, ico, kindOf, partsHtml, pulse, shPath, shaText, shortPath} from '../lib/util.js';
 import {refreshSoon, state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
