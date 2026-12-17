@@ -8,6 +8,7 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, fmtSize, fmtWhen, shPath} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {fetching, missingText, repSay, runsN} from './facts.js';
+import {planOld} from './parts.js';
 import {loadRun, resultsAnew} from './study.js';
 import {brList, renderRun, runById} from './view.js';
 const FETCH_TIP = 'copy the files the study copies back, and not here yet, from the machine, and take the values anew; nothing here is replaced, nothing runs again';
@@ -50,7 +51,8 @@ async function fetchRuns(ids) {
   await loadRun(true);
   if (!got || !got.runs.length) return;
   const mine = () => got.runs.map(id => runById(app.runData, id)).filter(Boolean);
-  const wait = ms => new Promise(r => setTimeout(r, ms)), busy = () => here() && mine().some(r => fetching(r.run));
+  // (its runs as they are now: not of the last known answer, one of before the Fetch, while the new one is worked out)
+  const wait = ms => new Promise(r => setTimeout(r, ms)), busy = () => here() && (planOld() || mine().some(r => fetching(r.run)));
   if (busy()) { await wait(1000); if (here()) await loadRun(true); }  // (a few files: soon)
   while (busy()) await wait(500);  // (then the page's own refresh has it)
   if (!here()) return;

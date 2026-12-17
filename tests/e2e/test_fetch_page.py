@@ -258,6 +258,30 @@ class FetchPageTest(PageTest):
     dl.locator('button[value="no"]').click()
     expect(pg.locator("#run-detail .runnow .badge[data-fetch]")).to_be_focused()
 
+  def test_i_said_of_the_new(self):
+    """What came of a Fetch is said of the study as it is now, not of its last known answer (being worked out anew: then it waits)."""
+    one, two, _ = self.ran("fi")
+    old, posted = [], []
+
+    def plan(route):  # (the first answer after the Fetch: the one of before, as the last known while the new one is worked out)
+      if posted and old and len(old) == 1:
+        old.append(1)
+        return route.fulfill(status=200, body=old[0], content_type="application/json", headers={"X-Shipyard-Working": "1", "X-Shipyard-At": "1765800000"})
+      r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k != "if-none-match"})
+      if not posted:
+        old[:] = [r.body()]
+      route.fulfill(response=r)
+
+    def setup(pg):
+      pg.on("request", lambda r: r.method == "POST" and r.url.endswith("/fetch") and posted.append(1))
+      pg.route(re.compile(rf"/api/study/{self.name}\?"), plan)
+    pg = self.open(f"#/runs/{self.name}/run/{one}", wait="#run-view td.rc", setup=setup)
+    pg.locator(f'#run-view td.rc[data-rid="{two}"] a.rclink').click()
+    pg.locator(f"#run-detail {FETCH1}").click()
+    self.go(pg, "Fetch 1 file (10 B) of 1 run")
+    expect(self.toast(pg)).to_have_text("1 run still misses some: log: not there")
+    self.assertEqual(len(old), 2)  # (the one of before was given)
+
   def connected(self, yes):
     y = self.sb.yard()
     try:
