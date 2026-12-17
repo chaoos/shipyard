@@ -42,6 +42,19 @@ class BuildTabTest(PageTest):
       cmake_args = ["-DN={n}"]
       """)
 
+    sb.add_study("tgt", """\
+      name = "tgt"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2]
+
+      [build]
+      target = ["demo"]
+      """)
+
     sb.add_study("uses", """\
       name = "uses"
       code = "demo"
@@ -90,6 +103,12 @@ class BuildTabTest(PageTest):
     self.tab(pg, "build")
     expect(pg.locator('[data-sfpanel="build"] [data-bblock="patches"]')).to_have_count(1)
     expect(pg.locator("#sf-boverview")).to_contain_text("No changes")
+
+  def test_a_target_alone_is_a_change(self):
+    """Only some targets built (the user's study 3): a build of its own, not "No changes"."""
+    pg = self.open("#/runs/tgt/settings/build", wait='[data-sfpanel="build"] [data-bcode]')
+    expect(pg.locator("#sf-boverview")).to_contain_text("No value in them → 1 build")
+    expect(pg.locator("#sf-boverview")).not_to_contain_text("No changes")
 
   def test_old_address_of_patch_shows_build(self):
     pg = self.open("#/runs/route/settings/patch", wait="#study-form .stabs [data-sftab]")

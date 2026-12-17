@@ -142,7 +142,7 @@ function codeChangesHtml(f, c, multi) {
 }
 // The points of the preview's runs (their values), for the line over the changes; null: not worked out yet
 const prevPoints = () => app.runPrev && app.runPrev.runs && !app.runPrev.error ? app.runPrev.runs.filter(r => (r.rep || 1) === 1).flatMap(r => r.subs || [r]).map(x => x.values || {}) : null;
-const hasChanges = f => (f.patches || []).length > 0 || formCodes(f).some(c => (b => b.ref.trim() || b.markers.length || b.scripts.length || b.cmake_args.some(a => String(a).trim()) || b.make_args.some(a => String(a).trim()))(buildOf(f, c)));
+const hasChanges = f => (f.patches || []).length > 0 || formCodes(f).some(c => (b => b.ref.trim() || b.markers.length || b.scripts.length || b.cmake_args.some(a => String(a).trim()) || b.make_args.some(a => String(a).trim()) || String(b.target || '').trim())(buildOf(f, c)));  // (a target alone: a build of its own too)
 function overviewHtml(f) {
   const o = app.runBuilds.out, bs = o && !o.error && o.builds && app.runBuilds.sent === JSON.stringify(f) ? o.builds : null;
   const fs = buildFactors(f, Object.keys(buildNames(f))), text = esc(overviewText(prevPoints(), fs, bs, hasChanges(f)));
