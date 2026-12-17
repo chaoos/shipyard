@@ -222,17 +222,18 @@ CONFIGURED = ".shipyard-configured"  # in the build directory: what it was confi
 
 # A run's history, written by the database: every writer passes there (raw SQL, the CLI, a shipyard of before on the
 # same database), and code to come cannot forget it. Made after COLUMNS (they name do_count, dir_gone, …). A trigger
-# changed later needs a new name, and a DROP of the old one. They change no rowcount nor lastrowid of what fires them.
+# changed later needs a new name, and a DROP of the old one. They change no rowcount nor lastrowid of what fires them,
+# and fail no statement (a run without a state: no line of it).
 _NOW = "((julianday('now') - 2440587.5) * 86400.0)"
 _ENDED = "NEW.state NOT IN ('waiting', 'submitting', 'pending', 'running')"
 _EV = "INSERT INTO run_events (run, at, seen, what, text)"
 TRIGGERS = [
   f"""CREATE TRIGGER IF NOT EXISTS run_made AFTER INSERT ON runs BEGIN
   {_EV} VALUES (NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, 'asked', NULL);
-  {_EV} VALUES (NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, NEW.state, NEW.reason); END""",
+  {_EV} SELECT NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, NEW.state, NEW.reason WHERE NEW.state IS NOT NULL; END""",
   # (one that began and ended between two looks: running first, when it started; not one cancelled that took 0 s: Slurm
   # gives a job cancelled while pending a start too)
-  f"""CREATE TRIGGER IF NOT EXISTS run_state AFTER UPDATE OF state ON runs WHEN NEW.state IS NOT OLD.state BEGIN
+  f"""CREATE TRIGGER IF NOT EXISTS run_state AFTER UPDATE OF state ON runs WHEN NEW.state IS NOT OLD.state AND NEW.state IS NOT NULL BEGIN
   {_EV} SELECT NEW.id, NEW.started, {_NOW}, 'running', NEW.nodelist
     WHERE {_ENDED} AND OLD.state IS NOT 'running' AND NEW.started IS NOT NULL
       AND (NEW.state IS NOT 'cancelled' OR NEW.elapsed IS NULL OR NEW.elapsed > 0);

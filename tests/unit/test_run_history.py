@@ -153,6 +153,13 @@ class RowsTest(HistoryCase):
     self.assertEqual([(e["what"], e["at"]) for e in self.y.run_history(a)][-2:], [("running", 20), ("completed", 20)])
     self.assertEqual(self.whats(b)[-2:], ["pending", "cancelled"])
 
+  def test_without_a_state(self):
+    """A row without a state (its column allows it): written all the same, asked for, no line of its state."""
+    a = self.y.x("INSERT INTO runs (study, target, pkey, rep) VALUES (?, 'x', 'k', 1)", (self.name,))[0]
+    self.y.x("UPDATE runs SET state='waiting' WHERE id=?", (a,))
+    self.y.x("UPDATE runs SET state=NULL WHERE id=?", (a,))
+    self.assertEqual(self.whats(a), ["asked", "waiting"])
+
   def test_rowcount_and_lastrowid(self):
     """As without the triggers: x gives them back, and code relies on them."""
     ids = [self.run_(state="waiting") for _ in range(2)]
