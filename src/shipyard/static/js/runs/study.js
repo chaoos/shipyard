@@ -148,7 +148,7 @@ function listIn(turn, r, e) {
 }
 // (what the study is, without its plan: drawn when that is not in yet; one that does not read: as its plan says it)
 function headIn(turn, r, e) {
-  if (turn.planned) return;
+  if (turn.planned && !isFailed(app.runData)) return;  // (the plan in first; one that failed: the head above its error)
   if (e && connLost(e)) { outage(e); return; }
   if (e && e.status !== 404) return;  // (its plan says why)
   if (e) app.runData = {failed: e, for: turn.want};
@@ -173,7 +173,7 @@ function drawStudy(turn, {main = false, form = false} = {}) {
   if (app.runNew || formBusy && !form && shown) return;  // (the form loaded again: drawn with it)
   if (now === true && app.runData && !turn.planned) return;  // (an action's outcome, not before it is in)
   const ae = document.activeElement, V = app.runVerify, R = app.runRes, d = app.runData;
-  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d ? 0 : app.runHead, app.runLog, app.runLogErr, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
+  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d && !isFailed(d) ? 0 : app.runHead, app.runLog, app.runLogErr, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = d && d.runs && [...d.runs, ...(d.gone || [])].some(r => r.run && r.run.state === 'running');
   // (a failure drawn in place of Post-process or Plot, as the poll found it, and they again once it is over: unless changes

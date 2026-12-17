@@ -148,6 +148,21 @@ class SpeedPageTest(PageTest):
     expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
     pg.errors[:] = [e for e in pg.errors if "500" not in e]
 
+  def test_plan_fails_before_the_head(self):
+    """The plan failed before the head came: the head drawn above the error all the same (what it is, its commit)."""
+    def setup(p):
+      p.route(PLAN, lambda r: r.fulfill(status=500, json={"error": "boom"}))
+      self.held = self.hold(p, "**/api/study/demo/head")
+    pg = self.open("#/runs/demo", wait=None, setup=setup)
+    expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
+    expect(pg.locator("#run-view .detail > .meta").first.locator(".ph")).to_have_count(1)
+    self.held[1]()
+    expect(pg.locator("#run-view .detail > .meta").first).to_contain_text("targets")
+    expect(pg.locator("#run-view .detail > .meta").first.locator(".ph")).to_have_count(0)
+    expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
+    pg.unroute(PLAN)
+    pg.errors[:] = [e for e in pg.errors if "500" not in e]
+
   def test_another_chosen_meanwhile(self):
     """Another study chosen while the first is held: the first never drawn."""
     pg = self.open("#/runs", wait=LIST)
