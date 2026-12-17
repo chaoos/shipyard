@@ -77,6 +77,29 @@ class FetchTest(FetchCase):
     self.assertEqual(self.fetch()["runs"], [b])  # (all that miss some)
     self.assertEqual(self.fetch(), {"runs": [], "machines": []})
 
+  def test_times_to_the_ns(self):
+    """Fetched files keep their modification time to the ns, the original's change and creation times are kept with the
+    run, with those it had of the files copied back before; one written elsewhere too (its time, not its link's)."""
+    self.study()
+    had = {"stdout": [NOW - 900.5, NOW - 800.25, None]}
+    a = self.ran(files={"out.json": "1"}, times=json.dumps(had))
+    d = self.sb.root / "studies" / self.name / "runs/local/n=1/1"
+    os.utime(d / "out.json", ns=(1, (NOW - 950) * 10**9 + 123456789))
+    p = self.put("w.json", at=NOW - 940)
+    os.utime(p, ns=(1, (NOW - 940) * 10**9 + 987654321))
+    (d / "w.json").symlink_to(p)
+    self.study(tail=OUT.format("out.json") + '\n[[output]]\nname = "w"\npath = "w.json"')
+    self.fetch(a)
+    times, here = json.loads(self.row(a)["times"]), self.local(a)
+    self.assertEqual(sorted(times), ["out.json", "stdout", "w.json"])
+    self.assertEqual(times["stdout"], had["stdout"])
+    for n, f, ns in (("out.json", d / "out.json", 123456789), ("w.json", p, 987654321)):
+      self.assertEqual((here / n).stat().st_mtime_ns % 10**9, ns, n)
+      self.assertEqual((here / n).stat().st_mtime_ns, f.stat().st_mtime_ns, n)
+      self.assertAlmostEqual(times[n][0], f.stat().st_mtime, places=5)
+      self.assertAlmostEqual(times[n][1], f.stat().st_ctime, places=5)
+    self.assertEqual(json.loads(self.row(a)["copied"])["out.json"], [1, NOW - 950])
+
   def test_not_there(self):
     """It stays missing, why; the others of the run come; asked again it is looked for again."""
     self.study()

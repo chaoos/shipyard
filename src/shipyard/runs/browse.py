@@ -218,12 +218,22 @@ class Browsing:
           e["local"] = (local / e["name"]).exists()
     if where == "local":  # (what shipyard did not copy back: made here, changed here)
       self.mark_made_here(r, Path(root), rel, out["entries"])
+      self.times_there(r, rel, out["entries"])
     if where != "shared":  # (an output file of the study: marked, as in the tabs)
       marks = self.output_of(r, [{"name": f"{rel}/{e['name']}" if rel else e["name"]} for e in out["entries"]])
       for e, x in zip(out["entries"], marks):
         e.update({k: x[k] for k in ("output", "output_path") if k in x})
     out["entries"].sort(key=lambda e: (not e["dir"], e["name"].lower()))
     return out
+
+  @staticmethod
+  def times_there(r, rel: str, entries: list) -> None:
+    """Entries of a run's files copied back, each one shipyard copied since it kept their times with the times of the
+    original: ctime_there, btime_there (None: its file system keeps none)."""
+    times = json.loads(r.get("times") or "{}")
+    for e in entries if times else ():
+      if t := times.get(f"{rel}/{e['name']}" if rel else e["name"]):
+        e.update(ctime_there=t[1], btime_there=t[2])
 
   @staticmethod
   def browse_entry(p: Path, name: str) -> dict:
@@ -248,14 +258,16 @@ class Browsing:
     if hit and time.time() - hit[0] < 10:
       return hit[1]
     d = shlex.quote(root + ("/" + rel if rel else ""))
-    fmt = "-printf '%y\\t%s\\t%T@\\t%P\\n'"
+    fmt = '-printf "$fmt"'  # (with the change and creation times; a find that knows no %B: without it)
+    body0 = ("fmt='%y\\t%s\\t%T@\\t%C@\\t%B@\\t%P\\n'; find . -maxdepth 0 -printf '%B@' >/dev/null 2>&1 || "
+             "fmt='%y\\t%s\\t%T@\\t%C@\\t-\\t%P\\n'\n")
     if q:
       pat = "*" + re.sub(r"([*?\[\]\\])", r"\\\1", q) + "*"
       body = f"find . -mindepth 1 -iname {shlex.quote(pat)} {fmt} 2>/dev/null | head -{self.BROWSE_FIND + 1}"
     else:
       body = (f"find . -mindepth 1 -maxdepth 1 {fmt} 2>/dev/null | head -{self.BROWSE_MAX + 1}; echo '{MARK}'; "
               "find . -mindepth 2 -maxdepth 2 -printf '%h\\n' 2>/dev/null | head -200000 | sort | uniq -c")
-    text = m.sh(f"cd {d} 2>/dev/null || {{ echo NODIR; exit 0; }}\n{body}\ntrue\n", timeout=self.PANE_SSH).decode("utf-8", "replace")
+    text = m.sh(f"cd {d} 2>/dev/null || {{ echo NODIR; exit 0; }}\n{body0}{body}\ntrue\n", timeout=self.PANE_SSH).decode("utf-8", "replace")
     if text.startswith("NODIR"):
       raise NotFound(f"no directory {sh_path(rel) or '.'} on the machine (any more)")
     listing, _, counts = text.partition(MARK + "\n")
@@ -266,12 +278,12 @@ class Browsing:
         n[h.strip().removeprefix("./")] = int(c)
     entries = []
     for ln in listing.splitlines():
-      y, z, t, name = (ln.split("\t", 3) + ["", "", ""])[:4]
+      y, z, t, c, b, name = (ln.split("\t", 5) + [""] * 5)[:6]
       if not name:
         continue
-      dd = y == "d"
+      dd, at = y == "d", lambda t: float(t) if re.fullmatch(r"[\d.]+", t) and float(t) > 0 else None
       entries.append({"name": name, "dir": dd, "size": None if dd else (int(z) if z.isdigit() else None),
-                      "mtime": float(t) if re.fullmatch(r"[\d.]+", t) else None, **({"n": n.get(name, 0)} if dd else {})})
+                      "mtime": at(t), "ctime": at(c), "btime": at(b), **({"n": n.get(name, 0)} if dd else {})})
     cap = self.BROWSE_FIND if q else self.BROWSE_MAX
     out = {"entries": entries[:cap], "cut": len(entries) > cap}
     cache[key] = (time.time(), out)
@@ -299,7 +311,10 @@ class Browsing:
         if empty:
           return empty
         raise NotFound(f"no file {sh_path(rel)} {self.BROWSE_WHERE[where]}")
-      size = f.stat().st_size
+      st = f.stat()
+      size, out["mtime"] = st.st_size, st.st_mtime
+      if where == "local" and (t := json.loads(r["times"] or "{}").get(rel)):  # (the original's: copied back since they are kept)
+        out.update(ctime_there=t[1], btime_there=t[2])
       with open(f, "rb") as fh:
         head = fh.read(4096)
         if b"\0" in head:
@@ -313,16 +328,18 @@ class Browsing:
       return {**out, "size": size, "cut": size > nbytes, "text": data.decode("utf-8", "replace")}
     f = shlex.quote(f"{root}/{rel}")
     text = m.sh(f"f={f}; [ -f \"$f\" ] || {{ echo NOFILE; exit 0; }}\n"
-                "z=$(stat -c %s \"$f\"); a=$(head -c 4096 \"$f\" | wc -c); b=$(head -c 4096 \"$f\" | tr -d '\\000' | wc -c)\n"
+                "z=$(stat -c %s:%Y:%Z:%W \"$f\"); a=$(head -c 4096 \"$f\" | wc -c); b=$(head -c 4096 \"$f\" | tr -d '\\000' | wc -c)\n"
                 "if [ \"$a\" != \"$b\" ]; then echo \"$z bin $(file -b \"$f\" 2>/dev/null | head -c 200)\"; exit 0; fi\n"
                 f"echo \"$z text\"; {'head' if start else 'tail'} -c {nbytes} \"$f\"\n", timeout=self.PANE_SSH)
     first, _, data = text.partition(b"\n")
     first = first.decode("utf-8", "replace")
     if first.startswith("NOFILE") and empty:
       return empty
-    if first.startswith("NOFILE") or not first.split(" ", 1)[0].isdigit():
+    if first.startswith("NOFILE") or not first.split(" ", 1)[0].split(":")[0].isdigit():
       raise NotFound(f"no file {sh_path(rel)} {self.BROWSE_WHERE[where]}")
-    z, kind, rest = (first.split(" ", 2) + ["", ""])[:3]
+    zt, kind, rest = (first.split(" ", 2) + ["", ""])[:3]
+    z, *ts = zt.split(":")
+    out.update({k: float(v) if v.isdigit() and int(v) > 0 else None for k, v in zip(("mtime", "ctime", "btime"), ts)})
     if kind == "bin":
       return {**out, "size": int(z), "binary": True, "kind": rest.strip()}
     return {**out, "size": int(z), "cut": int(z) > nbytes, "text": data.decode("utf-8", "replace")}

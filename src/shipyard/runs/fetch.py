@@ -25,7 +25,7 @@ from ..studies import (ALWAYS_COLLECT, RESERVED_FILES, RUN_SCRIPT, collect_globs
 from ..studies.checks import set_vars
 from ..studies.extract import VAR_RE
 from .collect import COPY_STALL, NOT_READ
-from .helpers import code_of, on_target
+from .helpers import TIMES_SH, code_of, on_target, read_times, time_kept
 from .states import copy_failed
 
 if TYPE_CHECKING:
@@ -151,7 +151,7 @@ class Fetching:
       now = self.row_now(r, states.get(r["id"]))
       local = self.local_run_dir(s, r)
       self.copy_leftovers(local)
-      jobs.append({"r": r, "now": now, "local": local, "lack": self.lacking(s, now), "take": {}, "kept": {}, "came": [], "unread": {}, "said": {},
+      jobs.append({"r": r, "now": now, "local": local, "lack": self.lacking(s, now), "take": {}, "kept": {}, "came": [], "unread": {}, "said": {}, "times": {},
                    "gone": not r["run_dir"] or bool(r["dir_gone"]), "copied": json.loads(r["copied"]) if r["copied"] else None if local.exists() else {}})
     error, t0 = None, time.time()
     try:
@@ -310,7 +310,8 @@ class Fetching:
       for rel, path in j["take"].items():
         by_path.setdefault(path, []).append((j, rel))
     for names in parts([shlex.quote(p) + " " for p in by_path], SCRIPT_MAX):
-      script = (f"printf '%s\\0' {''.join(names)}| LC_ALL=C tar -P -h --hard-dereference --format=gnu --ignore-failed-read --null -T - -cf -\n"
+      script = (f"{TIMES_SH}f=({''.join(names)})\nprintf '%s\\0' \"${{f[@]}}\" | times -L\n"
+                "printf '%s\\0' \"${f[@]}\" | LC_ALL=C tar -P -h --hard-dereference --format=gnu --ignore-failed-read --null -T - -cf -\n"
                 "rc=$?; [ $rc -le 1 ] || exit $rc\n")
       said = m.sh_stream(script, lambda out: self.fetch_unpack(out, by_path), timeout=COPY_STALL)
       for ln in said.splitlines():
@@ -319,6 +320,7 @@ class Fetching:
             j["unread"][rel] = x[2]
 
   def fetch_unpack(self, out, by_path) -> None:
+    there = read_times(out)
     if not out.fill():
       return
     with tarfile.open(fileobj=out, mode="r|") as tf:
@@ -333,29 +335,32 @@ class Fetching:
                 shutil.copyfileobj(tf.extractfile(f), to, 1 << 20)
               os.chmod(top / "file", f.mode & 0o755 | 0o600)
               os.utime(top / "file", (f.mtime, f.mtime))
+              t = time_kept(top / "file", f.mtime, there.get(f.name))  # (to the ns: tar has whole seconds)
               for _, rel in mine:
-                self.put_there(job, top / "file", rel)
+                if self.put_there(job, top / "file", rel) and t:
+                  job["times"][rel] = t
         finally:  # (also when it ends there: what came is known to be shipyard's)
           if job and job["came"] and job["copied"] is not None:
             self.x("UPDATE runs SET copied=? WHERE id=?", (json.dumps(job["copied"]), job["r"]["id"]))
 
-  def put_there(self, job, file: Path, rel) -> None:
-    """A file unpacked put among a run's files here as rel: not where there is one."""
+  def put_there(self, job, file: Path, rel) -> bool:
+    """A file unpacked put among a run's files here as rel: not where there is one (False then)."""
     to = job["local"] / rel
     if not self.q("SELECT 1 FROM runs WHERE id=?", (job["r"]["id"],)):  # (deleted meanwhile)
-      return
+      return False
     try:
       to.parent.mkdir(parents=True, exist_ok=True)
       os.link(file, to)
     except (FileExistsError, NotADirectoryError):  # (also: a file here where it needs a directory)
       job["kept"][rel] = 1
-      return
+      return False
     except OSError:  # (no hard links there)
       shutil.copy2(file, to)
     job["came"].append(rel)
     if job["copied"] is not None:
       st = to.stat()
       job["copied"][rel] = [st.st_size, int(st.st_mtime)]
+    return True
 
   def fetched_run(self, s: Study, j, error) -> None:
     """What came of a run's Fetch kept with it: fetched {what: {what: copied, or why not, more, kept (files of the same name
@@ -385,6 +390,8 @@ class Fetching:
     if j["kept"] and j["lack"]:
       fetched[j["lack"][0][0]["what"]]["kept"] = list(j["kept"])[:20]
     self.x("UPDATE runs SET fetched=? WHERE id=?", (json.dumps(fetched), rid))
+    if j["times"]:  # (with those it had: of the files copied back before)
+      self.x("UPDATE runs SET times=? WHERE id=?", (json.dumps({**json.loads(r["times"] or "{}"), **j["times"]}), rid))
     if j["came"]:
       self.values_anew(s, r, j["now"])
 

@@ -160,6 +160,8 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("runs", "fetching", "REAL"),  # Fetch is at its missing files since (NULL: not, or done)
            ("runs", "copied", "TEXT"),  # JSON {path: [size, mtime]}: the files shipyard copied back (NULL: copied before it kept them)
            ("runs", "copied_at", "REAL"),  # when that was
+           # JSON {path: [mtime, ctime, btime]}: their times there (s), of those copied back since it kept them (btime null: not kept there)
+           ("runs", "times", "TEXT"),
            ("runs", "computed", "TEXT"),  # JSON: the study's computed values of the run (as submitted), for the results
            ("runs", "points", "TEXT"),  # JSON, a run of several points (one_run): [{slug, values, metrics, problems}]
            ("runs", "builds", "TEXT"),  # JSON, a run of several codes (one_run: code): {code: build}; build: the first's

@@ -16,7 +16,7 @@ import {askingHtml, failedHtml, isFailed, loadingHtml, noAnswerHtml, noAnswerTex
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
 import {DATA_TABS, formatRoute} from '../lib/route.js';
-import {$, ROW_TAB, agoT, api, asBtn, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, pathCopy, shPath, sumOf, valText} from '../lib/util.js';
+import {$, ROW_TAB, agoT, api, asBtn, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, fmtWhenS, ico, pathCopy, shPath, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, setTitle, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
@@ -445,10 +445,13 @@ export function brListHtml() {
   if (!es.length) return `<p class="meta" style="margin:4px">${q ? `No name ${deep ? 'below it ' : ''}has “${esc(B.q.trim())}” in it.` : '(empty)'}</p>`;
   const open = brOf(app.runLogTab), at = p => (d.dir ? d.dir + '/' : '') + p;
   // (sortable by its headers, as the other tables: by size the files by theirs, the directories together by their entries (a text: after the files, the other way before), when changed by the time)
-  return `<table id="br-table"><tr><th>name</th><th class="num">size</th><th>changed</th><th></th></tr>${es.map(e => { const p = at(e.name);
-    return e.dir ? `<tr${ROW_TAB} data-brdir="${esc(p)}" title="${esc(shPath(p))}/"><td class="mono" data-sort="${esc(e.name)}">▸ ${esc(shPath(e.name))}/</td><td class="num meta" data-sort="${e.n == null ? '' : `${e.n} entries`}">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
-      : `<tr${ROW_TAB} data-bropen="${esc(p)}" class="${open && open.where === d.where && open.path === p ? 'on' : ''}" title="${esc(shPath(p))}: open it"><td class="mono" data-sort="${esc(e.name)}">${esc(shPath(e.name))}</td><td class="num meta" data-sort="${e.size ?? ''}">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}${e.local === false ? ' <span class="meta" title="not copied back: only in its directory on the machine">machine only</span>' : ''}</td></tr>`; }).join('')}</table>${d.cut ? `<p class="meta" style="margin:4px">${deep ? `the first ${es.length} found` : `the first ${es.length} entries`}: ${deep ? 'more have it in their name' : 'there are more (filter, or search below)'}</p>` : ''}`;
+  return `<table id="br-table"><tr><th>name</th><th class="num">size</th><th>modified</th><th></th></tr>${es.map(e => { const p = at(e.name);
+    return e.dir ? `<tr${ROW_TAB} data-brdir="${esc(p)}" title="${esc(shPath(p))}/"><td class="mono" data-sort="${esc(e.name)}">▸ ${esc(shPath(e.name))}/</td><td class="num meta" data-sort="${e.n == null ? '' : `${e.n} entries`}">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta" data-sort="${e.mtime ?? ''}" title="${esc(brTimes(e))}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
+      : `<tr${ROW_TAB} data-bropen="${esc(p)}" class="${open && open.where === d.where && open.path === p ? 'on' : ''}" title="${esc(shPath(p))}: open it"><td class="mono" data-sort="${esc(e.name)}">${esc(shPath(e.name))}</td><td class="num meta" data-sort="${e.size ?? ''}">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta" data-sort="${e.mtime ?? ''}" title="${esc(brTimes(e))}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}${e.local === false ? ' <span class="meta" title="not copied back: only in its directory on the machine">machine only</span>' : ''}</td></tr>`; }).join('')}</table>${d.cut ? `<p class="meta" style="margin:4px">${deep ? `the first ${es.length} found` : `the first ${es.length} entries`}: ${deep ? 'more have it in their name' : 'there are more (filter, or search below)'}</p>` : ''}`;
 }
+// a file's times: modified; changed, created (of one copied back: the original's, as they were there; –: its file system keeps none)
+const brTimes = e => e.mtime == null ? '' : [`modified ${fmtWhenS(e.mtime)}`, ...'ctime_there' in e ? [`changed there ${fmtWhenS(e.ctime_there)}`, `created there ${fmtWhenS(e.btime_there) || '–'}`]
+  : e.ctime ? [`changed ${fmtWhenS(e.ctime)}`, `created ${fmtWhenS(e.btime) || '–'}`] : []].join(' · ');
 // its marks, as the tabs have them: shared (a file of the shared directory), output (an output file of the study)
 const brTags = (where, e) => (where === 'shared' ? `<span class="shared" title="${esc(BR_WHY.shared)}">shared</span>` : '')
   + (e && e.output ? `<span class="shared outtag" title="${esc(`the output file ${e.output} of the study (Settings → Output: ${e.output_path})`)}">output</span>` : '')
@@ -460,7 +463,7 @@ function brFileHtml(k) {
   if (err && f.text === undefined && !f.binary) return err;
   const dl = o.where === 'local' ? `<a href="/api/run/${B.run}/download?${new URLSearchParams({path: o.path})}" download><button class="small" tabindex="-1">Download</button></a>` : '';
   const shown = f.text === undefined ? 0 : new Blob([f.text]).size;
-  const head = `${err}<div class="row meta" style="margin-bottom:4px"><code>${esc(shPath(o.path))}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
+  const head = `${err}<div class="row meta" style="margin-bottom:4px"><code>${esc(shPath(o.path))}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.mtime ? ` · <span class="brtimes">${esc(brTimes(f))}</span>` : ''}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
     ${f.cut ? `<button class="small" data-brfrom="${f.start ? 'end' : 'start'}">${f.start ? 'the end' : 'the start'}</button>${f.bytes < 4000000 ? `<button class="small" data-brmore title="4 times as much">more</button>` : ''}` : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}${dl}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
   const caps = o.where === 'shared' ? [] : capsOf(app.runLog, o.path), at = `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`;

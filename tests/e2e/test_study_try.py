@@ -168,6 +168,22 @@ class TryApiTest(TryMixin, ServerTest):
     self.assertIs(e["stdout"]["local"], True)
     self.assertIs(e["job.sh"]["local"], True)
 
+  def test_times_of_the_files(self):
+    """Copied back: each file's modification time as it was there, to the ns; the original's change and creation times
+    with it (in the list and a file's head); on the machine: its own."""
+    there = os.stat(os.path.join(self.tr["run_dir"], "out.txt"))
+    self.assertEqual(os.stat(os.path.join(self.local_dir(self.tr["id"]), "out.txt")).st_mtime_ns, there.st_mtime_ns)
+    e, m = self.entries()["out.txt"], self.entries(where="machine")["out.txt"]
+    f = self.sb.get(f"/api/run/{self.tr['id']}/file?where=local&path=out.txt")
+    for x in (e, f):
+      self.assertAlmostEqual(x["mtime"], there.st_mtime, places=5)
+      self.assertAlmostEqual(x["ctime_there"], there.st_ctime, places=5)
+      self.assertIn("btime_there", x)
+    self.assertAlmostEqual(m["mtime"], there.st_mtime, places=5)
+    self.assertAlmostEqual(m["ctime"], there.st_ctime, places=5)
+    f = self.sb.get(f"/api/run/{self.tr['id']}/file?where=machine&path=out.txt")
+    self.assertEqual((f["mtime"], f["ctime"]), (int(there.st_mtime), int(there.st_ctime)))
+
   def test_ls_search_below(self):
     """q with deep: the names below the directory with q in them."""
     d = self.ls(q="out", deep="1")
@@ -475,6 +491,10 @@ class TryPageTest(TryMixin, PageTest):
     table = pg.locator("#br-table")
     expect(table.locator('[data-bropen="out.txt"]')).to_be_visible()
     expect(table.locator(".heretag")).to_have_count(0)
+    expect(table.locator("th").nth(2)).to_have_text("modified")
+    sec = r"\d{1,2}:\d\d:\d\d"  # (to the second)
+    expect(table.locator('[data-bropen="out.txt"] td').nth(2)).to_have_attribute(
+      "title", re.compile(rf"^modified [^·]*{sec}[^·]* · changed there [^·]*{sec}[^·]* · created there ([^·]*{sec}[^·]*|–)$"))
     made = os.path.join(root, "made.txt")
     with open(made, "w") as f:
       f.write("written after the run 4242\n")
@@ -483,11 +503,13 @@ class TryPageTest(TryMixin, PageTest):
     row = table.locator('[data-bropen="made.txt"]')
     expect(row.locator(".heretag")).to_have_text("made here")
     expect(table.locator(".heretag")).to_have_count(1)
+    expect(row.locator("td").nth(2)).to_have_attribute("title", re.compile(r"^modified [^·]+$"))  # (not copied back: only its own)
     row.click()
     expect(pg.locator(f'pre[data-keep="log:{x["id"]}:@b:local:made.txt"]')).to_contain_text("written after the run 4242")
     pg.locator('[data-logtab="@files"]').first.click()  # (a file opens in a tab of its own: back to the list)
     table.locator('[data-bropen="out.txt"]').click()
     expect(pg.locator(f'pre[data-keep="log:{x["id"]}:@b:local:out.txt"]')).to_have_text(re.compile(r"^\s*1\s*$"))
+    expect(pg.locator("#run-view div.row.meta .brtimes")).to_contain_text("changed there")
 
   def test_b_files_escaped(self):
     """Names and paths in Files as Tab in a shell types them (the list, its title, the tab opened, the directory copied);

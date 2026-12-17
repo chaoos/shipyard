@@ -1125,7 +1125,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *Cancel*, *Try again* (*Run again*), *Fetch*, *Accept as current…*, *Don't count*, *Delete…*. It has tabs for
   stdout, stderr, the files opened (a failed run whose reason is in a file of
   it: that file, opened at first) and **Files** (a tab as the others): a browser of the run's files, one directory at a time (its directories
-  first, each with how many entries; each file with its size and when it changed, marked as the tabs
+  first, each with how many entries; each file with its size and when it was modified (its title, and the head of a file
+  opened: also when it was changed and created; of a file copied back those of the original there, as Linux sets only
+  the modification time, which a copy keeps to the nanosecond; *–*: its file system keeps none), marked as the tabs
   are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
   up, and the directory's full path with *Copy* (copied back: here, on this computer); a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
   here; a finished run's default; what shipyard did not copy back marked *made here* (a script of yours

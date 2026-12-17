@@ -64,10 +64,10 @@ class Yard(Collecting):
   """As much of a Yard as collect_run needs."""
 
   def __init__(self):
-    self.copied = None
+    self.copied = self.times = None
 
   def x(self, sql, args):
-    self.copied = json.loads(args[0])
+    self.copied, self.times = json.loads(args[0]), json.loads(args[3])
 
 
 class Case(unittest.TestCase):
@@ -206,6 +206,39 @@ class CollectTest(Case):
       self.assertEqual(problems, [])
       self.assertEqual(self.y.copied, {f: [(self.there / f).stat().st_size, int((self.there / f).stat().st_mtime)] for f in want if f != "latest"})
       self.assertEqual([p.name for p in self.local.parent.iterdir()], ["1"])
+
+  def test_times_to_the_ns(self):
+    """The modification time as it was there, to the ns (tar has whole seconds); the original's change and creation times
+    kept (Linux sets neither); names with a newline, quotes. Without a temporary file there (TMPDIR not writable): the
+    files all the same, to the second, no times."""
+    names = ["a", "new\nline", "it's \"q\"", "d/-x"]
+    for n in names:
+      (self.there / n).parent.mkdir(exist_ok=True)
+      (self.there / n).write_text(n)
+      os.utime(self.there / n, ns=(1, 1700000000_123456789))
+    for local in (True, False):
+      self.collect(Target(local))
+      self.assertEqual(sorted(self.y.times), sorted(names))
+      for n in names:
+        a, b = (self.there / n).stat(), (self.local / n).stat()
+        self.assertEqual(b.st_mtime_ns, 1700000000_123456789, n)
+        mtime, ctime, btime = self.y.times[n]
+        self.assertAlmostEqual(mtime, 1700000000.123456789, places=5)
+        self.assertAlmostEqual(ctime, a.st_ctime, places=5)
+        self.assertTrue(btime is None or 1.6e9 < btime <= a.st_ctime + 1, btime)
+        self.assertEqual(self.y.copied[n], [len(n), 1700000000])
+    tmp = self.tmp / "t"  # (its file of the times: none left there, also when the copy is cut short)
+    tmp.mkdir()
+    for n in (0, 3, 700):
+      with mock.patch.dict(os.environ, {"TMPDIR": str(tmp), "CUT": str(n)}), self.assertRaises(RuntimeError):
+        self.collect(Target(False))
+    self.assertEqual(list(tmp.iterdir()), [])
+    closed = self.tmp / "closed"
+    closed.mkdir(mode=0o500)
+    with mock.patch.dict(os.environ, {"TMPDIR": str(closed)}):
+      self.collect()
+    self.assertEqual((self.files(), self.y.times), (sorted(names), {}))
+    self.assertEqual((self.local / "a").stat().st_mtime_ns, 1700000000_000000000)
 
   def test_nothing_to_copy(self):
     self.old()

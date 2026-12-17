@@ -6,6 +6,7 @@ import fcntl
 import itertools
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -23,7 +24,7 @@ from ..common import MARK, log
 from ..names import base_of, sh_path
 from ..studies import (point_metrics, ALWAYS_COLLECT, CURRENT, failure_reason, RESERVED_FILES, summary_csv,
                        FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed)
-from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, sacct_ids, sacct_time
+from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, TIMES_SH, read_times, sacct_ids, sacct_time, time_kept
 from .arrays import not_warm
 
 if TYPE_CHECKING:
@@ -327,17 +328,19 @@ class Collecting:
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
     # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
     no_dir = shlex.quote(f"its directory is not there: {sh_path(r['run_dir'])}")
-    script = (f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || {{ echo {no_dir} >&2; exit 1; }}\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n"
+    script = (f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || {{ echo {no_dir} >&2; exit 1; }}\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n{TIMES_SH}"
               f"for x in {skip}; do seen[$x]=1; done\n"
               f"IFS=\nadd() {{ [ -z \"${{seen[$1]}}\" ] && seen[$1]=1 && f+=(\"$1\"); }}\n"
               f"for p in {pats}; do for x in $p; do if [ -f \"$x\" ]; then add \"$x\"; elif [ -d \"$x\" ]; then "
               f"while IFS= read -r -d '' y; do add \"$y\"; done < <(LC_ALL=C find \"$x\" -type f -print0); fi; done; done\n"
               f"[ ${{#f[@]}} -gt 0 ] || exit 0\n"
+              f"printf '%s\\0' \"${{f[@]}}\" | times\n"
               f"LC_ALL=C tar --format=gnu --ignore-failed-read --null -T <(printf './%s\\0' \"${{f[@]}}\") -cf -\n"
               f"rc=$?; [ $rc -le 1 ] || exit $rc\n")
-    local, missing = self.local_run_dir(s, r), []
+    local, missing, times = self.local_run_dir(s, r), [], {}
 
     def unpack(out, to):
+      there = read_times(out)
       if not out.fill():  # (no files)
         return
       with tarfile.open(fileobj=out, mode="r|") as tf:
@@ -347,6 +350,9 @@ class Collecting:
             tf.extract(f, to, filter="data")
           except tarfile.FilterError as e:  # (a link that leads out of its directory, or is absolute: the others still)
             missing.append(f"{f.name}: a link to {f.linkname} (only relative ones within the run's directory are)" if f.islnk() or f.issym() else str(e))
+            continue
+          if f.isreg() and (t := time_kept(to / f.name, f.mtime, there.get(f.name))):  # (to the ns: tar has whole seconds)
+            times[posixpath.normpath(f.name)] = t
     self.copy_leftovers(local)
     with self.beside(local) as top:
       new = top / "files"
@@ -369,7 +375,8 @@ class Collecting:
       if f.is_file() and not f.is_symlink():
         st = f.stat()
         copied[str(f.relative_to(local))] = [st.st_size, int(st.st_mtime)]
-    self.x("UPDATE runs SET copied=?, asked=?, copied_at=? WHERE id=?", (json.dumps(copied), json.dumps(s.collect), time.time(), r["id"]))
+    self.x("UPDATE runs SET copied=?, asked=?, copied_at=?, times=? WHERE id=?",
+           (json.dumps(copied), json.dumps(s.collect), time.time(), json.dumps({k: v for k, v in times.items() if k in copied}), r["id"]))
     return local
 
   @staticmethod

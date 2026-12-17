@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import json
 import multiprocessing
+import os
 import re
 import time
 from collections import defaultdict
@@ -167,6 +168,61 @@ def sacct_time(t) -> float | None:
     return time.mktime(time.strptime(t, "%Y-%m-%dT%H:%M:%S"))
   except (TypeError, ValueError):
     return None
+
+
+# Before the files of a run come (tar): their times there, its length first, a line (0: none; Linux sets no change nor
+# creation time, so they are kept as read). times [-L] < paths (NUL-separated); -L: of what a link leads to (tar -h).
+TIMES_SH = r"""times() {  # (its file away at once: none left behind when the script is stopped)
+  local t n; t=$(mktemp 2>/dev/null) && exec 7<"$t" 8>"$t" 9<"$t" || { rm -f "$t"; echo 0; cat > /dev/null; return; }
+  rm -f "$t"
+  LC_ALL=C xargs -0 -r stat $1 --printf '%.9Y\t%.9Z\t%W\t%n\0' -- >&8 2>/dev/null
+  n=$(wc -c <&7 2>/dev/null) || n=0
+  echo $n; [ "$n" = 0 ] || cat <&9; exec 7<&- 8>&- 9<&-
+}
+"""
+
+
+def ns_of(t: str) -> int:
+  """A time as stat's %.9Y prints it, in ns (exact: a float has not the digits)."""
+  sec, _, frac = t.strip().partition(".")
+  return int(sec) * 10**9 + (-1 if sec.startswith("-") else 1) * int((frac + "0" * 9)[:9])
+
+
+def read_times(out) -> dict:
+  """What TIMES_SH printed, read off the stream out (hub.Output): {path there: (mtime in ns, ctime, btime or None (its file
+  system keeps none) in s)}."""
+  line = b""
+  while out.fill() and len(line) < 40:
+    head, nl, out.buf = out.buf.partition(b"\n")
+    line += head
+    if nl:
+      break
+  n, data = int(line.strip() or 0), []
+  while n > 0 and (part := out.read(min(n, 65536))):
+    data.append(part)
+    n -= len(part)
+  times = {}
+  for rec in b"".join(data).split(b"\0"):
+    f = rec.split(b"\t", 3)
+    if len(f) == 4:
+      try:
+        b = float(f[2]) if f[2].strip().isdigit() and int(f[2]) > 0 else None
+        times[f[3].decode("utf-8", "surrogateescape")] = (ns_of(f[0].decode()), float(f[1]), b)
+      except ValueError:
+        continue
+  return times
+
+
+def time_kept(path: Path, tar_mtime, t) -> list | None:
+  """A file unpacked (path, tar_mtime: its whole seconds, as tar has them) given its time there to the ns (t: of read_times;
+  one changed between stat and tar: tar's): [mtime, ctime there, btime there or None], as runs.times has them (None: not
+  known there)."""
+  if t is None:
+    return None
+  if t[0] // 10**9 != int(tar_mtime):
+    return [float(tar_mtime), t[1], t[2]]
+  os.utime(path, ns=(t[0], t[0]))
+  return [t[0] / 1e9, t[1], t[2]]
 
 
 def waiting_arrays(items: list, tasks_of) -> list:
