@@ -15,7 +15,7 @@ from ..common import POLL_SECONDS
 from ..names import base_of, sh_path
 from ..params import value_text
 from ..runs.helpers import shown_run
-from ..runs.steps import mixed_steps
+from ..runs.steps import mixed_steps, step_no
 from ..studies import FAILED, FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
 from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
@@ -599,7 +599,10 @@ def cmd_study_errors(y: Yard, args):
     print(ind + "    " + where(f, line) + (f" (and in {e['files'] - 1} other file{'s' if e['files'] > 2 else ''})" if e["files"] > 1 else ""))
   shown = set()
   for s in x["steps"]:
-    print(f"step {s['n']}" + (f" · {s['what']}" if s["what"] else "") + f" · {s['how']}")
+    if s["job_step"] == "batch":  # (as Slurm numbers them, as the page: the batch, a capture in no step of Slurm's apart)
+      print(f"batch · the job script itself · {s['how']}")
+    else:
+      print(("no step" if s.get("counts") is False else f"step {step_no(s)}") + (f" · {s['what']}" if s["what"] else "") + f" · {s['how']}")
     for i, line, _ in s["errors"]:
       shown.add(i)
       entry(x["errors"][i], s["file"], line)
