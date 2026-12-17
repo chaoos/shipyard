@@ -965,7 +965,9 @@ examples:
    `job.sh` (`# shipyard: outputs` … `# shipyard: end`): what is copied back is not what runs, so adding, changing
    or removing such an output does not outdate a run. Each is copied back after the run, with `stdout`, `stderr` (always)
    and the profiler's reports; one added later, from the runs there are: *Fetch*, below. **Only if** a condition
-   holds (`when = "code == kronos and nodes > 10"` in study.toml; none: always): of a point where it is false
+   holds (*only if* under the file's row, `when = "code == kronos and nodes > 10"` in study.toml; empty: always;
+   while it is typed, the names it can read below it, a click writes one; then *expected of 12 of 40 runs* of the
+   plan, or what is wrong, at the field; a value renamed is renamed in it too): of a point where it is false
    the file is not copied back, not fetched, not missing, and a value taken from it is none without a problem;
    of a run of several points each point is asked. It has `and`, `or`, `not`, `( )`, `=` (the same as `==`),
    `!=`, `<`, `>`, `<=`, `>=` (`1 < nodes <= 16`), `in [1, 2]`, `not in (…)` and on each side the arithmetic
@@ -980,7 +982,8 @@ examples:
    cannot be worked out (a division by zero): expected, and the plan says so, as it says of a condition no
    run fits. It is read as the study is now: changed, it outdates nothing, a run it is now true of misses
    the file (*not asked for then*: Fetch), and a file copied back before stays (the run's files mark it
-   *output, not expected*). *In results/* (default: each): also in the results folder
+   *output, not expected*; what a path matches, below it, is of the newest run it is expected of: *not expected
+   here* of the run picked). *In results/* (default: each): also in the results folder
    (`files/MACHINE/POINT/ID/…`, hard links where it can), its path a column of `results.csv`
    (`keep = [...]` in study.toml). The values are taken from these files afterwards, in the study's
    *Post-process* tab. The results folder (default `results`) is chosen here too. *▾* beside a path

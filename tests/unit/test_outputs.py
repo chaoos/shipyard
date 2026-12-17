@@ -323,6 +323,25 @@ class RunTest(unittest.TestCase):
     self.assertEqual(study_from_form({**f, "outputs": rows}, s.data)[0]["output"][0]["when"], "n > 1")
     self.assertNotIn("when", study_from_form({**f, "outputs": [dict(rows[0], when=" ")]}, s.data)[0]["output"][0])
 
+  def test_a_condition_in_the_form_counted_and_at_its_field(self):
+    """The preview: of how many runs each file with a condition is copied back; a wrong one: at its field (the form's row,
+    by its name or path), in the draft check, the preview and Save."""
+    from shipyard.common import FieldError
+    self.add("o10", self.OUT + '\nwhen = "n == 2"\n[[output]]\nname = "b"\npath = "b.h5"\nwhen = "n > 5"\n[[output]]\npath = "c"')
+    f = self.y.study_form("o10")["form"]
+    self.assertEqual(self.y.study_preview("o10", f)["expected"], {"$SCRATCH/out_{n}.json": [1, 2], "b": [0, 2]})
+    rows = [{"name": "", "path": "", "about": ""}, *f["outputs"]]  # (an empty row first: the form's rows count)
+    rows[2] = dict(rows[2], when="m > 1")
+    [e] = self.y.study_check("o10", {**f, "outputs": rows})["errors"]
+    self.assertEqual((e["path"], e["tab"]), (["outputs", 2, "when"], "outputs"))
+    self.assertRegex(e["msg"], "output file b: when = 'm > 1': m: no name")
+    for call in (lambda: self.y.study_preview("o10", {**f, "outputs": rows}), lambda: self.y.save_study("o10", {**f, "outputs": rows})):
+      with self.assertRaises(FieldError) as x:
+        call()
+      self.assertEqual(x.exception.path, ["outputs", 2, "when"])
+    rows[2] = dict(rows[2], name="", when="n >")  # (named by its path)
+    self.assertEqual(self.y.study_check("o10", {**f, "outputs": rows})["errors"][0]["path"], ["outputs", 2, "when"])
+
   def test_only_the_studys_values_in_it(self):
     with self.assertRaisesRegex(ValueError, "unknown placeholder {nosuch}"):
       self.add("o5", '[[output]]\npath = "$S/{nosuch}"')

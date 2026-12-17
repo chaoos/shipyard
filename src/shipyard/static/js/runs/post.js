@@ -86,7 +86,7 @@ export async function loadPost() {
 }
 // the Output tab: what each output file's path matches in the study's last finished run (copied back, or on the machine)
 let runOutM = {key: null, out: null, busy: false, remote: false, timer: null, err: null, study: null, run: null};  // (run: the one picked; null: the last finished)
-const outKey = f => JSON.stringify([app.runSel, runOutM.remote, runOutM.run, (f.outputs || []).map(o => [o.name, o.path])]);
+const outKey = f => JSON.stringify([app.runSel, runOutM.remote, runOutM.run, (f.outputs || []).map(o => [o.name, o.path, o.when])]);
 export function scheduleOutMatches(ms = 400) {
   clearTimeout(runOutM.timer);
   runOutM.timer = setTimeout(() => unpressed(loadOutMatches), ms);
@@ -187,9 +187,14 @@ export function scriptOutPaths(f) {
 export function outMatchHtml(o) {
   const out = runOutM.study === app.runSel ? runOutM.out : null, n = (o.name || '').trim() || (o.path || '').trim();
   if (!out || !out.run || !(o.path || '').trim()) return '';
-  if (out.errors && out.errors[n]) return `<span class="bad">${esc(out.errors[n])}</span>`;
+  const off = `not expected here (only if <code>${esc((o.when || '').trim())}</code>)`, at = (out.in || {})[n];  // (its condition false in the run picked: the newest it holds in)
+  if (out.errors && out.errors[n]) return /^no run of these fits its condition/.test(out.errors[n]) ? `${off}, nor in the other runs` : /^when = /.test(out.errors[n]) ? '' : `<span class="bad">${esc(out.errors[n])}</span>`;  // (a wrong condition: at its field)
   const ms = (out.matches || {})[n];
   if (!ms) return '';
+  if (at) return `${off}; in run <code>${esc(at.name)}</code>: ${outMatchHtml1(o, ms, out)}`;
+  return outMatchHtml1(o, ms, out);
+}
+function outMatchHtml1(o, ms, out) {
   if (!ms.length) return `<span class="warn">⚠ matches no file ${runOutM.remote ? 'in its directory on the machine' : 'copied back'}${elsewhere(o.path) ? " (copied into the run's directory when its job script ends: not of a run submitted before it was an output)" : runOutM.remote ? '' : ' (a path changed after the run: try “look on the machine”)'}</span>`;
   const big = ms.filter(m => m.size >= out.big), total = ms.reduce((a, m) => a + m.size, 0);
   const one = m => `<code${m.size >= out.big ? ' class="warn"' : ''} title="${fmtBytes(m.size)}">${esc(shPath(m.name))}</code>`;

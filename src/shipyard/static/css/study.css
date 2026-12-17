@@ -195,6 +195,10 @@ mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outl
 .pmkey mark { padding: 0 3px; margin-left: 4px; }
 tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
 .srow.outfile .omatch { grid-column: 1 / -1; margin-top: -2px; } .srow.outfile .omatch:empty { display: none; }
+.srow.outfile .owhen { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.owhen input[data-r="when"] { flex: 0 1 420px; min-width: 0; } .owhen .fielderr { flex-basis: 100%; }
+.owhen .wnames { display: none; flex-basis: 100%; gap: 4px; flex-wrap: wrap; } .owhen:focus-within .wnames { display: flex; }  /* (the names it can read: while it is typed) */
+.owhen [data-owhen] { flex-basis: 100%; } .owhen [data-owhen]:empty { display: none; } .owhen [data-owhen] .warn { color: var(--warn); }
 .omatch .warn, #sf-omhead .warn, .omatch code.warn { color: var(--warn); }
 .srow.outfile { display: grid; grid-template-columns: 160px minmax(0, 1.2fr) minmax(0, 1fr) 100px 80px; gap: 8px; align-items: center; }
 .srow.outfile.builtin { grid-template-columns: 160px minmax(0, 1fr) 100px 80px; padding-top: 4px; padding-bottom: 4px; }

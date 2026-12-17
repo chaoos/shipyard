@@ -674,6 +674,25 @@ class StudyTomlTest(unittest.TestCase):
             "files": [{"source": "in.txt", "to": "input/in.txt"}]}
     self.assertEqual(tomllib.loads(study_toml(data)), data)
 
+  def test_an_outputs_condition_after_its_path(self):
+    from shipyard.studies import outputs_from_form, study_toml
+    out = outputs_from_form([{"name": "big", "path": "big.h5", "about": "x", "when": " code == kronos and nodes > 10 "}, {"path": "a", "when": ""}])
+    self.assertEqual(out, [{"name": "big", "path": "big.h5", "when": "code == kronos and nodes > 10", "about": "x"}, {"path": "a"}])
+    text = study_toml({"name": "s", "output": out})
+    self.assertIn('path = "big.h5"\nwhen = "code == kronos and nodes > 10"\nabout = "x"', text)
+    self.assertEqual(tomllib.loads(text)["output"], out)
+
+  def test_an_outputs_condition_at_its_field(self):
+    """A study's error of an output file's condition: at the form's row of its name, else of its path; another as it is."""
+    from shipyard.studies import when_field
+    rows = [{"name": "", "path": ""}, {"name": "", "path": "o.json"}, {"name": "big", "path": "big.h5"}]
+    for msg, path in (("s: output file big: when = 'm': m: no name", ["outputs", 2, "when"]), ("s: output file o.json: when = 'n >': invalid syntax", ["outputs", 1, "when"]),
+                      ("s: output file 'o.json': when = a condition, one line", ["outputs", 1, "when"])):
+      e = when_field(ValueError(msg), rows)
+      self.assertEqual((type(e), e.path, e.step, str(e)), (FieldError, path, "outputs", msg))
+    for e in (ValueError("s: output file big: its path"), ValueError("s: output file gone: when = 'm': m: no name"), FieldError("output file big: when = x", ["outputs", 0, "path"])):
+      self.assertIs(when_field(e, rows), e)
+
 
 # --- as the page saves them: config_view and save_entity --------------------------------------------------
 

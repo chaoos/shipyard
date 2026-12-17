@@ -5,10 +5,13 @@ and in the preview, the warning of runs that write the same file, Post-process."
 
 import csv
 import io
+import re
 import unittest
 
-from tests.e2e.base import PageTest, expect
+from tests.e2e.base import PageTest, expect, page_modules
 from tests.e2e.test_submission_states import TARGET, Runs
+
+FERR, HASERR = re.compile(r"\bferr\b"), re.compile(r"\bhaserr\b")
 
 JOB = """\
 #!/bin/bash
@@ -113,6 +116,54 @@ class OutputsElsewhereTest(PageTest, Runs):
     expect(path).to_be_focused()
     expect(path).to_have_value("$SCR/a_{n}.log")
     pg.errors = [e for e in pg.errors if "400 (Bad Request)" not in str(e)]  # (the form refused: asked for)
+
+  def test_a_condition(self):
+    """Only if: of how many runs it is expected, what is wrong at its field, the names to click, a value renamed in it,
+    what a path matches in a run it is not expected of, Save."""
+    f = self.sb.studies / "oe" / "study.toml"
+    self.addCleanup(f.write_text, f.read_text())
+    pg = self.open("#/runs/oe/settings/outputs")
+    row = pg.locator('[data-srow="outputs"]')
+    when, count = row.locator('[data-r="when"]'), row.locator("[data-owhen]")
+    expect(when).to_have_value("")
+    expect(count).to_have_text("")
+    when.fill("n == 7")
+    expect(count).to_have_text("⚠ expected of no run (of 2)")
+    expect(row.locator(".omatch")).to_have_text("not expected here (only if n == 7), nor in the other runs")
+    when.fill("m > 1")
+    expect(when).to_have_class(FERR)
+    expect(row.locator(".fielderr")).to_contain_text("output file res: when = 'm > 1': m: no name")
+    expect(pg.locator('.stabs [data-sftab="outputs"]')).to_have_class(HASERR)
+    pg.errors = [e for e in pg.errors if "400 (Bad Request)" not in str(e)]  # (the preview refused it: asked for)
+    when.fill("")
+    when.blur()
+    names = row.locator(".wnames")
+    expect(names).to_be_hidden()  # (while it is typed only)
+    when.focus()
+    expect(names.locator("[data-wname]")).to_contain_text(["n", "code", "variant", "branch", "machine", "target", "env", "nodes", "ntasks", "repeat"])
+    names.locator('[data-wname="n"]').click()
+    expect(when).to_have_value("n")
+    expect(when).to_be_focused()
+    pg.keyboard.type(" = 1")
+    expect(count).to_have_text("expected of 1 of 2 runs")
+    expect(when).not_to_have_class(FERR)
+    expect(row.locator(".omatch")).to_contain_text("res_1.log")
+    page_modules(pg)
+    self.assertEqual(pg.evaluate("""(() => { const f = shipyard.readStudyForm(); f.outputs[0].when = `{n} = 1 or env in ["n", 'n'] or n2 > 0`;
+      shipyard.renameValue(f, 'n', 'k'); return f.outputs[0].when; })()"""), '{k} = 1 or env in ["n", \'n\'] or n2 > 0')
+    pg.locator('.stabs [data-sftab="summary"]').click()
+    expect(pg.locator("#sf-summary")).to_contain_text("only if n = 1")
+    pg.locator("#study-form > .shead [data-ssave]").click()
+    expect(pg.locator("#toasts")).to_contain_text("Saved")
+    self.assertIn('path = "$SCR/res_{n}.log"\nwhen = "n = 1"\n', f.read_text())
+    runs = [r["run"] for r in self.plan("oe")["runs"] if r["run"]]
+    self.assertEqual([(r["outdated"], r["metrics"].get("time")) for r in runs], [([], 0.5), ([], None)])  # (n=2: its value not taken)
+    pg.locator('.stabs [data-sftab="outputs"]').click()
+    when.fill("")  # (as it was: its value again)
+    pg.locator("#study-form > .shead [data-ssave]").click()
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
+    self.assertNotIn("when", f.read_text())
+    self.assertEqual([r["run"]["metrics"].get("time") for r in self.plan("oe")["runs"] if r["run"]], [0.5, 1.0])
 
   def test_post_process(self):
     pg = self.open("#/runs/oe/process")

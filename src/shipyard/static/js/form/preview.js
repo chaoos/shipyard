@@ -18,7 +18,7 @@ import {loadPatchFiles} from './patch.js';
 import {phRepaint, setKnown} from './phcheck.js';
 import {pointsHtml} from './ptable.js';
 import {readStudyForm} from './read.js';
-import {summaryHtml} from './summary.js';
+import {studyValues, summaryHtml} from './summary.js';
 export let runPrevBusy = false;
 let runPrevTimer = null, runTestBusy = false;
 function tryHtml() {
@@ -310,11 +310,23 @@ export function wireRanges() {
     if (n && n.innerHTML !== h) n.innerHTML = h;
   });
 }
+// An output file's condition (only if): the names it can read (the study's values, the computed ones, those of each run),
+// and of how many of the preview's runs it is copied back
+const WHEN_OWN = ['code', 'variant', 'branch', 'machine', 'target', 'env', 'nodes', 'ntasks', 'repeat'];
+export const whenNames = f => [...new Set([...studyValues(f).map(v => v.name), ...(f.computed || []).map(c => c.name.trim()).filter(Boolean), ...WHEN_OWN])];
+export function whenCountHtml(o) {
+  const x = String(o.when || '').trim() && app.runPrev && !app.runPrev.error && (app.runPrev.expected || {})[(o.name || '').trim() || (o.path || '').trim()];
+  if (!x) return '';
+  const [n, of] = x;
+  return n ? (n < of ? `expected of ${n} of ${of} runs` : of > 1 ? `expected of all ${of} runs` : 'expected of the one run') : `<span class="warn">⚠ expected of no run (of ${of})</span>`;
+}
 export function updatePreviewParts() {  // (the focus kept: a placeholder, a link)
   document.querySelectorAll('[data-srow="computed"]').forEach(r => { const e = r.querySelector('[data-cval]'), n = r.querySelector('[data-r="name"]'); if (e && n) e.innerHTML = computedValHtml(n.value.trim()); });
   const cps = document.querySelectorAll('[data-callprev]');  // (the values the preview's runs have)
   if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
   document.querySelectorAll('[data-rundir]').forEach(e => { e.innerHTML = runDirHtml(); });
+  const fo = (readStudyForm() || {}).outputs || [];
+  document.querySelectorAll('[data-owhen]').forEach(e => { const o = fo[+e.dataset.owhen]; e.innerHTML = o ? whenCountHtml(o) : ''; });
   document.querySelectorAll('[data-srcfile]').forEach(e => {  // (the path as typed now)
     const inp = e.closest('[data-srow]').querySelector('[data-r=file]');
     e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);

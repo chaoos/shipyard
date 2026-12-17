@@ -19,7 +19,7 @@ from ..common import ACTIVE, log
 from ..config import Config
 from ..kept import mtime_of, study_stamp
 from ..status import AllJobs, brief
-from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml
+from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field
 from ..studies.values import point_values
 from .helpers import UNDER_WAY
 from .migrate import ANEW, Busy, migrate
@@ -219,7 +219,7 @@ class Catalog:
       except (tomllib.TOMLDecodeError, OSError):
         old = {}
     data, files = study_from_form(form, old)
-    return {"f": f, "target": f, "data": data, "files": files, "old": old, "new": new}
+    return {"f": f, "target": f, "data": data, "files": files, "old": old, "new": new, "outputs": form.get("outputs")}
 
   @contextlib.contextmanager
   def draft_study(self, draft: dict):
@@ -235,7 +235,13 @@ class Catalog:
         (check / rel).write_text(t)
       text = study_toml(data)
       (check / f.name).write_text(f"name = {json.dumps(new)}\n" + (text if "name" not in data else text.split("\n", 1)[1]))
-      yield Study(check / f.name, self.config())
+      try:
+        s = Study(check / f.name, self.config())
+      except ValueError as e:  # (an output file's condition: at its field)
+        if (x := when_field(e, draft.get("outputs"))) is e:
+          raise
+        raise x from None
+      yield s
     finally:
       shutil.rmtree(check, ignore_errors=True)
 

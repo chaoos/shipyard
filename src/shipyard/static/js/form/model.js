@@ -40,7 +40,7 @@ export const valueSlots = f => {
   return [...(sc.kind ? [['over', over], ['grid', over + '_grid']] : []), ...(f.axes || []).map((a, i) => ['axis' + i, (a.name || '').trim()])];
 };
 // a value renamed (a → b): what refers to it follows: the uses (their value, text, arguments), the job script, the
-// files, the output paths, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source), the computed values,
+// files, the output paths and conditions, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source), the computed values,
 // Post-process and the plots
 export function renameValue(f, a, b) {
   const o = (f.was || {})[a] || a;  // (its name as saved: form/had.js)
@@ -59,7 +59,8 @@ export function renameValue(f, a, b) {
   f.tasks = nm(f.tasks);  // (its values in braces or not: {gpus} * 2, gpus * 2)
   if (f._tmpl !== undefined) f._tmpl = ph(f._tmpl);
   for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
-  for (const o of f.outputs || []) o.path = ph(o.path);
+  const qs = x => typeof x === 'string' ? x.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/).map((p, i) => i % 2 ? p : nm(p)).join('') : x;  // (not in quotes: a text)
+  for (const o of f.outputs || []) { o.path = ph(o.path); o.when = qs(o.when); }  // (its condition: a, {a}, as the computed values)
   if (f.profile) f.profile.command = ph(f.profile.command);
   // Post-process and the plots: the files values are taken from, a CSV value's condition ({a}: not its columns), the
   // derived columns (a, {a}), the plots' x, series, panels, fixed values and texts ({a})

@@ -272,8 +272,8 @@ export function insertIntoScript(text) {  // (at the cursor of the job script, e
   el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
   el.dispatchEvent(new Event('input', {bubbles: true}));
 }
-export function insertPlaceholder(name, el = app.runLastField) {
-  const text = `{${name}}`;
+export function insertPlaceholder(name, el = app.runLastField, braces = true) {  // (braces false: the name alone, a condition's)
+  const text = braces ? `{${name}}` : name;
   if (!el || !document.body.contains(el)) {
     try { navigator.clipboard.writeText(text); toast(`${text} copied: paste it where it goes`); } catch { toast(text); }
     return;

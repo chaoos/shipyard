@@ -32,6 +32,7 @@ export function errSpot(msg) {
   else if ((m = s.match(new RegExp(`job script(?:${JOB_FOR})?(?:${JOB_OF})?(?:, line (\\d+))?`)))) {
     at = {css: '[data-s="script"]', line: m[5] ? +m[5] : null, label: 'job script' + of + (!unit ? '' : ` of ${unit.code || `run group ${unit.group}`}`) + (m[5] ? `, line ${m[5]}` : '')};
   } else if ((m = s.match(/\bon\.(\S+?) (env|sbatch)\b/))) at = {css: `[data-srow="on"][data-key="${m[1].replace(/["\\]/g, '\\$&')}"] [data-r="${m[2]}"]`, label: `${m[2] === 'env' ? 'env lines' : 'sbatch options'} on ${m[1]}`};
+  else if ((m = s.match(/output file '?([^\s:']+)'?: when = /))) at = {row: 'outputs', name: m[1], field: 'when', label: `output file ${m[1]}: only if`};
   else if ((m = s.match(/output file ([^\s:]+)/))) at = {row: 'outputs', name: m[1], field: 'path', label: `output file ${m[1]}`};
   else if ((m = s.match(/computed value ([^\s:=]+)/))) at = {row: 'computed', name: m[1], field: 'expr', bare: true, label: `computed value ${m[1]}`};
   else if ((m = s.match(/(?:^|: )file ([^\s:]+)/))) at = {row: 'files', name: m[1], field: 'text', label: `input file ${m[1]}`};

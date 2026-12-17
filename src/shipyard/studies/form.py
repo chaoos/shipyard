@@ -173,6 +173,18 @@ def outputs_from_form(rows: list, old=()) -> list[dict]:
   return out
 
 
+def when_field(e: Exception, rows) -> Exception:
+  """An error of the study of a form whose output file's condition is wrong (… output file NAME: when = …): a FieldError at
+  its field (["outputs", i, "when"], i: the form's row of that name, else of that path); another: as it is."""
+  m = re.search(r"(?:^|: )output file '?([^\s:']+)'?: when = ", str(e))
+  if not m or getattr(e, "path", None) is not None:
+    return e
+  key = lambda o, k: str(o.get(k) or "").strip() if isinstance(o, dict) else ""  # noqa: E731
+  rows = list(rows or [])
+  i = next((i for k in ("name", "path") for i, o in enumerate(rows) if key(o, k) == m[1]), None)
+  return e if i is None else FieldError(str(e), ["outputs", i, "when"], "outputs")
+
+
 def extract_from_form(rows: list) -> list[dict]:
   """The [[extract]] tables of the form's values taken."""
   t = lambda k, src: str(src.get(k) or "").strip()  # noqa: E731

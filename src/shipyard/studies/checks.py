@@ -313,6 +313,14 @@ class StudyChecks:
     subs = bool(r["point"].get("subs"))
     return [x for k, x in enumerate(pts) if self.holds(w, self.plan_when_env(r, k if subs else None), said) is not False]
 
+  def when_counts(self, runs: list[dict]) -> dict:
+    """{an output's name: [of how many runs of the plan it is copied back, of how many]} of those with a condition (a run
+    of several points: if of one of them; not known, or not worked out there: copied back)."""
+    runs = [r for r in runs if not r.get("problem")]
+    return {name: [sum(1 for r in runs if any(self.holds(w, self.plan_when_env(r, k)) is not False
+                                              for k in (range(len(r["point"]["subs"])) if r["point"].get("subs") else [None]))), len(runs)]
+            for name, w in self.whens.items()}
+
   def when_warnings(self, runs: list[dict]) -> list[str]:
     """Of the output files' conditions: one that no run of the plan fits, one that cannot be worked out at a point."""
     out = []

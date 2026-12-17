@@ -136,7 +136,7 @@ export function wireRunView() {
     if (!t.isConnected) return;  // (the form drawn anew as the focus came: the field focused is the new one's)
     if (t.closest('#study-form') && !t.closest('#sf-ph') && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) app.runLastField = t;
   });
-  $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[data-ph]')) ev.preventDefault(); });  // (the field keeps its cursor)
+  $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[data-ph], [data-wname]')) ev.preventDefault(); });  // (the field keeps its cursor)
   $('#run-view').addEventListener('change', ev => {
     const t = ev.target;
     if (t.matches('[data-resfilter]')) { app.runResTarget = t.value; return renderRun(); }
@@ -290,6 +290,8 @@ export function wireRunView() {
     if (ins) return insertIntoScript(ins.dataset.ins);
     const ph = t.closest('[data-ph]');
     if (ph) return insertPlaceholder(ph.dataset.ph);
+    const wn = t.closest('[data-wname]');  // (a name into the condition of its output file)
+    if (wn) return insertPlaceholder(wn.dataset.wname, wn.closest('.owhen').querySelector('[data-r="when"]'), false);
     const ptab = t.closest('[data-sptab]');
     if (ptab) { app.runPrevTab = ptab.dataset.sptab; return updatePreviewParts(); }
     const pm = t.closest('[data-spickm]');

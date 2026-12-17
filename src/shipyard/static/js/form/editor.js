@@ -16,7 +16,7 @@ import {countHtml} from './marks.js';
 import {PH_HELP, USE_KIND, USE_KINDS, callPreviewHtml, srcCheckHtml, useDefault, useNames} from './model.js';
 import {patchHtml, ptAdded, ptNamesFor, sfFileKey, sfFileShown, sfFileSum} from './patch.js';
 import {phBadText} from './phcheck.js';
-import {computedValHtml, outCopiesHtml, outFileSelect, outName, placeholdersHtml, previewHtml, runDirHtml} from './preview.js';
+import {computedValHtml, outCopiesHtml, outFileSelect, outName, placeholdersHtml, previewHtml, runDirHtml, whenCountHtml, whenNames} from './preview.js';
 import {pointsHtml} from './ptable.js';
 import {FORM_TAB, formChanges, formDirty, matchHtml, readStudyForm} from './read.js';
 import {addRefValue, summaryHtml, usePatchLinesHtml, useWarnHtml} from './summary.js';
@@ -143,7 +143,10 @@ export function studyEditorHtml(isNew) {
     ${comboHtml('sf-outpath-' + i, o.path, () => scriptOutPaths(readStudyForm()), 'out/timings_{N}.json', false, {attrs: 'data-r="path"', full: true, paths: true, none: 'the job script writes no file: no shipyard_capture -f FILE, no > FILE', title: "its path relative to the run's directory, or where the program writes it ($SCRATCH/out.json: shipyard copies it into the run's directory when the job script ends): wildcards (*, ?, **/) and the run's values ({N}) can be used; ▾: the files the job script writes (shipyard_capture -f, > 2> >> 2>> &>)"})}
     <input type="text" data-r="about" value="${esc(o.about || '')}" placeholder="what is in it (optional)" spellcheck="false">
     <label class="meta" title="also in the results folder"><input type="checkbox" data-r="keep" ${o.keep !== false ? 'checked' : ''}> in results/</label>
-    <button class="small" data-srm="outputs" data-i="${i}">Remove</button><div class="omatch meta" data-omatch="${i}">${outMatchHtml(o)}</div></div>`;
+    <button class="small" data-srm="outputs" data-i="${i}">Remove</button>
+    <div class="owhen"><label class="meta" for="sf-owhen-${i}">only if</label><input type="text" id="sf-owhen-${i}" data-r="when" value="${esc(o.when || '')}" placeholder="nodes > 10 and code == kronos" spellcheck="false" class="mono" title="copied back only of the runs where it holds (of a run of several points: each point); empty: always. and, or, not, ( ), = != < > <= >=, in [1, 2], the arithmetic of the placeholders (prod(lattice) == 256); a text with - / : % or spaces in quotes">
+      <span class="meta" data-owhen="${i}">${whenCountHtml(o)}</span><span class="wnames meta">${whenNames(f).map(n => `<code class="phchip"${asBtn()} data-wname="${esc(n)}" title="write ${esc(n)} where the cursor is">${esc(n)}</code>`).join(' ')}</span></div>
+    <div class="omatch meta" data-omatch="${i}">${outMatchHtml(o)}</div></div>`;
   const doneRuns = !isNew && app.runData && app.runData.runs ? app.runData.runs.filter(r => r.run && r.run.state === 'completed') : [];
   const ch = isNew ? [] : formChanges(app.runForm), dirty = isNew ? app.runFormDirty : formDirty(app.runForm), save = saveHtml(isNew, dirty);
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;

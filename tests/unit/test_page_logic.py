@@ -877,6 +877,9 @@ class ErrSpotTest(unittest.TestCase):
                      [{"css": '[data-s="repeats"]'}, {"css": '[data-s="warmup"]'}, {"css": '[data-s="scaling.over"]'}])
     self.assertEqual(self.spots("the job script, line 3: {nn}: unknown placeholder {nn}"), [{"css": '[data-s="script"]', "line": 3}])
     self.assertEqual(self.spots("no runs yet", "x: unknown placeholder {x}"), [None, {}])  # (the field with {x})
+    self.assertEqual(self.spots("s: output file big: when = 'm > 1': m: no name", "s: output file 'o.json': when = a condition, one line (e.g. ...)",
+                                "output file a: 2 runs on 3 write the same file"),
+                     [{"row": "outputs", "name": "big", "field": "when"}, {"row": "outputs", "name": "o.json", "field": "when"}, {"row": "outputs", "name": "a", "field": "path"}])
     self.assertEqual(self.spots("sweep: tasks per run = abc(: not arithmetic", "sweep: tasks per run uses {n}, which vary within a run"), [{"css": '[data-s="tasks"]'}] * 2)
     self.assertEqual(self.spots('on.a"b env: a line'), [{"css": '[data-srow="on"][data-key="a\\"b"] [data-r="env"]'}])  # (no CSS.escape: no DOM)
 
