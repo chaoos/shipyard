@@ -80,7 +80,7 @@ header .cfg { color: var(--muted); font-size: 12.5px; flex: 1 1 0; min-width: 0;
 #theme { min-width: 28px; }  /* (its signs: not of one width) */
 .conn { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; cursor: pointer; background: var(--panel); color: var(--fg); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--none); }
-.dot.open { background: var(--ok); } .dot.error { background: var(--err); } .dot.disconnected { background: transparent; border: 1.5px solid var(--none); }
+.dot.open { background: var(--ok); } .dot.checking { opacity: .45; } .dot.error { background: var(--err); } .dot.disconnected { background: transparent; border: 1.5px solid var(--none); }
 main { padding: 16px; max-width: 1500px; margin: 0 auto; }
 main#v-builds { max-width: none; }  /* (the matrix: as wide as the window) */
 h2 { font-size: 15px; margin: 22px 0 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

@@ -6,7 +6,7 @@ import re
 import shlex
 import threading
 import time
-from collections import defaultdict
+from functools import partial
 from typing import TYPE_CHECKING
 
 from ..hub import EOF, job_state_sh
@@ -24,14 +24,15 @@ class Polling:
   """Yard: following builds, their logs, listings and CMake cache."""
 
   def poller(self):
+    """The thread that follows the builds and runs: it waits for no machine (poll)."""
     while True:
       try:
         self.config()  # (a file of it changed on disk: read again, the pages told: an open editor loaded again)
       except ValueError:
         pass
       try:
-        self.poll()
-        self.poll_runs()
+        self.poll(wait=False)
+        self.poll_runs(wait=False)
       except Exception:
         log.exception("poller")
       time.sleep(POLL_SECONDS)
@@ -45,43 +46,47 @@ class Polling:
             f'echo "$(ps -o rss= -s "$s" 2>/dev/null | awk \'{{t+=$1; n++}} END {{print t+0, n+0}}\') '
             f'$(awk \'/^MemTotal:/ {{t=$2}} /^MemAvailable:/ {{a=$2}} END {{print t+0, a+0}}\' /proc/meminfo)"; fi')
 
-  def poll(self):
-    running = self.q("SELECT * FROM builds WHERE state='running'")
-    by_machine = defaultdict(list)
-    for b in running:
-      by_machine[base_of(b["machine"])].append(b)  # (one call per machine)
-    for name, builds in by_machine.items():
-      try:
-        m = self.machine(name)
-        if m.disconnected:
-          continue
-        # its state, the end of its log, and the last line that says where it is (from the whole log:
-        # the end may be all warnings)
-        parts = [f'echo "{MARK} {b["id"]} {job_state_sh(shlex.quote(b["jobdir"]))}"; '
-                 f'tail -c 6000 {shlex.quote(b["jobdir"])}/log 2>/dev/null; echo; echo "{MARK}P"; '
-                 f'{PROGRESS_GREP} {shlex.quote(b["jobdir"])}/log 2>/dev/null | tail -n 1; echo "{MARK}M"; '
-                 f'{self.memory_sh(b)}; echo "{MARK}W"; {COUNT_SH.replace("{log}", shlex.quote(b["jobdir"]) + "/log")}'
-                 for b in builds]
-        out = m.sh("\n".join(parts) + "\ntrue", timeout=60).decode("utf-8", "replace")
-        self.poll_errors.pop(name, None)
-      except Exception as e:
-        self.poll_errors[name] = str(e)
-        continue
-      for chunk in out.split(MARK + " ")[1:]:
-        head, _, rest = chunk.partition("\n")
-        rest, _, counts = rest.rpartition(MARK + "W\n")
-        rest, _, mem = rest.rpartition(MARK + "M\n")
-        tail, _, where = rest.rpartition(MARK + "P\n")
-        bid, state = (head.split() + ["lost"])[:2]
-        bid = int(bid)
-        self.track_memory(bid, mem)
-        self.track_counts(bid, counts)
-        if self.tails.get(bid) != tail:
-          self.tails[bid] = tail
-          self.track_progress(bid, where or tail)
-          self.changed()
-        if state != "running":
-          self.finish(m, bid, int(state) if state.lstrip("-").isdigit() else None)
+  def poll(self, wait=True):
+    """(poller) The builds that run, one call per machine, each on a thread of its own: one that hangs holds up its own only.
+    wait: until all have answered; else one still asked is left."""
+    names = dict.fromkeys(base_of(b["machine"]) for b in self.q("SELECT machine FROM builds WHERE state='running' ORDER BY id"))
+    ts = [self.apart(("builds", name), partial(self.poll_machine, name), after=wait) for name in names]
+    for t in ts if wait else ():
+      t.join()
+
+  def poll_machine(self, name):
+    builds = [b for b in self.q("SELECT * FROM builds WHERE state='running' ORDER BY id") if base_of(b["machine"]) == name]
+    try:
+      m = self.machine(name)
+      if m.disconnected or not builds:
+        return
+      # its state, the end of its log, and the last line that says where it is (from the whole log:
+      # the end may be all warnings)
+      parts = [f'echo "{MARK} {b["id"]} {job_state_sh(shlex.quote(b["jobdir"]))}"; '
+               f'tail -c 6000 {shlex.quote(b["jobdir"])}/log 2>/dev/null; echo; echo "{MARK}P"; '
+               f'{PROGRESS_GREP} {shlex.quote(b["jobdir"])}/log 2>/dev/null | tail -n 1; echo "{MARK}M"; '
+               f'{self.memory_sh(b)}; echo "{MARK}W"; {COUNT_SH.replace("{log}", shlex.quote(b["jobdir"]) + "/log")}'
+               for b in builds]
+      out = m.sh("\n".join(parts) + "\ntrue", timeout=60).decode("utf-8", "replace")
+      self.poll_errors.pop(name, None)
+    except Exception as e:
+      self.poll_errors[name] = str(e)
+      return
+    for chunk in out.split(MARK + " ")[1:]:
+      head, _, rest = chunk.partition("\n")
+      rest, _, counts = rest.rpartition(MARK + "W\n")
+      rest, _, mem = rest.rpartition(MARK + "M\n")
+      tail, _, where = rest.rpartition(MARK + "P\n")
+      bid, state = (head.split() + ["lost"])[:2]
+      bid = int(bid)
+      self.track_memory(bid, mem)
+      self.track_counts(bid, counts)
+      if self.tails.get(bid) != tail:
+        self.tails[bid] = tail
+        self.track_progress(bid, where or tail)
+        self.changed()
+      if state != "running":
+        self.finish(m, bid, int(state) if state.lstrip("-").isdigit() else None)
 
   def track_progress(self, bid, tail):
     """The progress of a running build and the time it needs still, at the pace since its first

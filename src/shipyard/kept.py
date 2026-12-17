@@ -122,7 +122,7 @@ class Kept:
     if kind == "look":  # (at a clone)
       return self.seen_look(*key, look)
     if kind == "connections":
-      return self.said_of(self.connections()) if look or time.time() - self.conn_cache[0] <= 5 else ANEW
+      return self.said_of(self.connections()) if look or self.hosts_current() else ANEW
 
   def progress_now(self, build) -> tuple:
     """What this shipyard follows of a running build (that of another is in the database)."""

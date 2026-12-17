@@ -1,16 +1,20 @@
-"""What the page's answers (kept.py) say of the local clones, looked at beside them: an answer takes the last look there is,
-however old, and runs no git. A thread of serve asks each clone lately asked about, every few seconds, whether anything
-changed (clone_stamp: 3 git commands), and only then makes the looks at it anew; one that differs, and the pages are told.
-What acts (a build, a Submit, a pin, the command line) looks itself: never from here."""
+"""What the page's answers (kept.py) say of the local clones and of the machines' connections, looked at beside them: an
+answer takes the last look there is, however old, and runs no git and no ssh. A thread of serve asks each clone lately asked
+about, every few seconds, whether anything changed (clone_stamp: 3 git commands), and only then makes the looks at it anew;
+one that differs, and the pages are told. Another asks the ssh here whether the shared connection to each machine is open.
+What acts (a build, a Submit, a pin, the command line) looks itself: never from here. And threads of their own for what may
+hang, one of a kind at a time (apart)."""
 
 from __future__ import annotations
 import json
 import threading
+from functools import partial
 from pathlib import Path
 
 from .buildsys import SCAN_AGE, scan_cmake, scan_project
 from .clones import LOCAL_TTL, build_behind, clone_refs, clone_stamp, compare_commits, local_look, snapshot_look
 from .common import SNAPSHOT_TTL, log
+from .hub import SshTarget
 from .logs import project_targets
 
 
@@ -46,9 +50,9 @@ class Clone:
 
 
 class Looks:
-  """Yard: the looks at the local clones, for the page's answers."""
+  """Yard: the looks at the local clones and the machines' connections, for the page's answers."""
 
-  EVERY = 5  # s between two looks at a clone whether it changed,
+  EVERY = 5  # s between two looks at a clone whether it changed (at a connection),
   STAMPS, MAKES = 20, 4  # at least so many times as long as that took (a slow disk), as making its looks anew took
   SLOW = 2  # s a clone is waited for before the next is looked at beside it
   LATELY = 60  # s after it was asked for last a look is no longer kept up
@@ -59,10 +63,96 @@ class Looks:
   def looks_init(self):
     self._looks, self._clones = {}, {}  # ({(kind, key): Look}: key[0] the clone's path; {path: Clone})
     self._looks_cv, self._looker = threading.Condition(), None
+    self._apart, self._apart_lock = {}, threading.Lock()  # ({key: the last thread of it})
+    self._hosts, self._hosts_asked = {}, {}  # ({host: (looked at, whether its connection is open; None: not looked at yet)}, {host: when})
+    self._hosts_at, self._hosts_wake, self._hosts_looker = float("-inf"), threading.Event(), None
 
   def start_looks(self):
     self._looker = threading.Thread(target=self.looker, name="looks", daemon=True)
     self._looker.start()
+    self._hosts_looker = threading.Thread(target=self.hosts_looker, name="connections", daemon=True)
+    self._hosts_looker.start()
+
+  # what may hang
+  def apart(self, key, fn, after=False) -> threading.Thread | None:
+    """fn on a thread of its own, one of a key at a time, so that what hangs holds up its own only. One under way: left out
+    (None); after: it goes in behind it."""
+    def run():
+      if before:
+        before.join()
+      try:
+        fn()
+      except Exception:
+        log.exception(" ".join(key))
+      finally:
+        with self._apart_lock:
+          if self._apart.get(key) is t:
+            del self._apart[key]
+    with self._apart_lock:
+      before = self._apart.get(key)
+      if before and not after:
+        return None
+      t = self._apart[key] = threading.Thread(target=run, name=":".join(key), daemon=True)
+      t.start()
+    return t
+
+  # the machines' connections
+  def hosts_open(self, hosts) -> dict:
+    """{host: whether the shared connection to it is open (None: not looked at yet)}: as the thread saw it last; without it
+    (the command line) looked at here, unless that was a moment ago."""
+    now = self.kept_clock()
+    if self._hosts_looker is None:
+      self.look_hosts([h for h in hosts if now - self._hosts.get(h, (float("-inf"),))[0] > self.EVERY])
+    else:
+      new = any(h not in self._hosts_asked for h in hosts)
+      self._hosts_asked.update(dict.fromkeys(hosts, now))
+      if new or now - self._hosts_at > self.EVERY:
+        self._hosts_wake.set()
+    return {h: self._hosts.get(h, (0, None))[1] for h in hosts}
+
+  def hosts_current(self) -> bool:
+    """Whether hosts_open gives what it knows, nothing asked."""
+    return self._hosts_looker is not None or all(self.kept_clock() - at <= self.EVERY for at, _ in list(self._hosts.values()))
+
+  def look_hosts(self, hosts):
+    """The connections to them looked at now, beside each other, and waited for (each 5 s at most)."""
+    for t in [self.apart(("connection", h), partial(self.look_host, h), after=True) for h in dict.fromkeys(hosts)]:
+      t.join()
+
+  def hosts_anew(self, *hosts):
+    """What is known of the connections may not be so any more: looked at anew (of hosts: before this returns)."""
+    if self._hosts_looker is None:
+      self._hosts.clear()
+    elif hosts:
+      self.look_hosts(hosts)
+    else:
+      self._hosts_wake.set()
+
+  def look_host(self, host):
+    at, m = self.kept_clock(), SshTarget()
+    m.host = host
+    try:
+      is_open = m.connected() is not None
+    except OSError:  # (no ssh here)
+      is_open = False
+    with self._apart_lock:
+      was = self._hosts.get(host, (at, None))
+      if at >= was[0]:
+        self._hosts[host] = at, is_open
+    if at >= was[0] and is_open != was[1]:
+      self.tell()
+
+  def hosts_looker(self):
+    """The thread: the connections to those lately asked about, every EVERY s; the pages are told of one that differs."""
+    def lately():
+      now = self.kept_clock()
+      return [h for h, t in list(self._hosts_asked.items()) if t > now - self.LATELY]
+    while True:
+      self._hosts_wake.wait(self.EVERY if lately() else None)
+      self._hosts_wake.clear()
+      self._hosts_at = self.kept_clock()
+      for h in lately():
+        self.apart(("connection", h), partial(self.look_host, h))
 
   # asking
   def clone_look(self, kind, key):

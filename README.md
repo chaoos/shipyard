@@ -345,6 +345,8 @@ The page updates when something changes: the server tells it (server-sent events
 between must pass them through unbuffered) and it fetches the new state. Without them it asks every 2.5 s.
 A commit or an edit in a code's clone shows within some seconds: while a page is open, the server looks at the
 clones in the background; what a build or a run is made from is looked at when it is asked for, as ever.
+Whether the connection to each machine is open is looked at in the background too, every 5 s (a pale dot: not
+looked at yet); no page waits for a machine to know it.
 The browser tab's title starts with what runs and what failed since you last looked (*▶2 ✕1 …*), also while
 the tab is in the background: it then asks for these counts alone, once a minute (no machine is asked for
 them), and nothing counts as looked at until you are back.
@@ -1128,6 +1130,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `<root>/studies/NAME/trial/shared` on the machines) is no longer used, and yours to delete.
 - **Following:** `squeue`/`sacct` per machine, every 20 s while something runs and 90 s while
   pending (pending reason and expected start shown); node-hours from the elapsed time and nodes.
+  Each machine is followed by itself, its runs' files copied back beside that, a run after the other: one
+  that does not answer holds up its own only (its builds and runs stay as last known; its dot says why).
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
   `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the

@@ -461,10 +461,12 @@ function renderRecent({poll = false} = {}) {
     + (n >= app.recentLimit ? '<tr class="rmore"><td colspan="7"><button class="small" data-rmore>older builds</button></td></tr>' : ''), {poll, again: () => renderRecent()});
 }
 
+const connSays = c => c.state === 'checking' ? 'not looked at yet' : c.state;
+
 export function renderConns() {
   const cs = state.connections;
   paint($('#conns'), Object.entries(cs).map(([n, c]) =>
-    `<span class="conn"${asBtn()} data-m="${esc(n)}" title="${esc(idLine('machines', n) + buildMsgT(c.error || c.state))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join(''));
+    `<span class="conn"${asBtn()} data-m="${esc(n)}" title="${esc(idLine('machines', n) + buildMsgT(c.error || connSays(c)))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join(''));
   if (app.popFor) renderPop();
 }
 
@@ -472,7 +474,7 @@ export function renderPop() {
   const c = state.connections[app.popFor];
   if (!c) { $('#pop').innerHTML = ''; app.popFor = null; return; }
   const cmd = 'shipyard connect ' + specWord('machines', app.popFor);
-  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${nameHtml('machines', app.popFor)}</b><span class="meta">${esc(c.host)}</span>${badge(c.state)}
+  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${nameHtml('machines', app.popFor)}</b><span class="meta">${esc(c.host)}</span>${c.state === 'checking' ? `<span class="badge s-checking">${connSays(c)}</span>` : badge(c.state)}
     <span style="margin-left:auto">${closeBtn('data-close')}</span></div>
     ${c.error ? `<pre class="meta">${esc(buildMsgT(c.error))}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(buildMsgT(c.poll_error))}</pre>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${agoT(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>

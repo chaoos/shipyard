@@ -68,10 +68,12 @@ class OfflineTest(unittest.TestCase):
 
   def test_offline_of(self):
     conns = {"daint": {"state": "error", "error": "Permission denied (publickey)", "hint": "ssh … daint", "host": "daint"},
-             "gpu7": {"state": "open", "error": "", "hint": "", "host": "gpu7"}}
+             "gpu7": {"state": "open", "error": "", "hint": "", "host": "gpu7"},
+             "new": {"state": "checking", "error": "", "hint": "", "host": "new"}}
     self.assertEqual(Verifying.offline_of(conns, "daint%gnu"),
                      {"state": "error", "error": "Permission denied (publickey)", "hint": "ssh … daint", "host": "daint"})
     self.assertIsNone(Verifying.offline_of(conns, "gpu7%default"))
+    self.assertIsNone(Verifying.offline_of(conns, "new%default"))  # (not looked at yet: not said to be off)
     self.assertIsNone(Verifying.offline_of(conns, "local%default"))  # (this machine: always there)
 
 

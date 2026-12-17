@@ -190,7 +190,7 @@ class Verifying:
     outdated, not verified, not built), at, result, programs [{line, word, text (the job script's, as written), why, bad, n
     (how many paths)}], problem}], ok: all verified}."""
     s = self.study(name)
-    conns, units, us = self.connections(), [], self.verify_units(s, on)  # (as the page's connections have them, at most 5 s old: no ssh here)
+    conns, units, us = self.connections(), [], self.verify_units(s, on)  # (as the page's connections have them: no ssh here)
     rows = self.verified_rows(s, us)
     for u in us:
       r = rows[(u["target"], u["unit"])]
@@ -246,7 +246,7 @@ class Verifying:
       self.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES (?, ?, ?, ?, ?, ?, ?) "
              "ON CONFLICT(study, target, unit) DO UPDATE SET fingerprint=excluded.fingerprint, ok=excluded.ok, at=excluded.at, "
              "result=excluded.result", (s.name, u["target"], u["unit"], u["fingerprint"], int(res["ok"]), time.time(), json.dumps(res)))
-    self.conn_cache = (0.0, {})  # (connections as they are now)
+    self.hosts_anew(*(m.host for m in map(self.machine, conn) if not m.local))  # (connections as they are now)
     st = self.verify_state(s.name, on)
     for x in st["units"]:
       x["error"] = errors.get((x["target"], x["code"], x["instance"]))
@@ -256,10 +256,10 @@ class Verifying:
 
   @staticmethod
   def offline_of(conns: dict, target: str) -> dict | None:
-    """The machine of target not connected (connections(): no entry, this machine): {state (disconnected, closed,
+    """The machine of target not connected (connections(): no entry, this machine; checking: not known yet): {state (disconnected, closed,
     error), error (ssh's), hint (how to connect it)}; None: connected."""
     c = conns.get(target.split("%")[0])
-    if not c or c["state"] == "open":
+    if not c or c["state"] in ("open", "checking"):
       return None
     return {"state": c["state"], "error": c.get("error") or c.get("poll_error") or "", "hint": c.get("hint", ""), "host": c.get("host")}
 

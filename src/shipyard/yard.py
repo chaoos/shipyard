@@ -41,7 +41,6 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.lock = threading.RLock()
     self.wake = threading.Event()
     self.contact: dict[str, dict] = {}
-    self.conn_cache = (0.0, {})
     self.snapshots: dict = {}  # (code, source) -> (time, snapshot or error)
     self.locals: dict = {}  # (clone, branch, current) -> (time, local_state)
     self.compared: dict = {}  # (clone, a, b) -> what git said (counts, ancestry): commits do not change
@@ -50,6 +49,8 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.memory: dict[int, dict] = {}  # running build -> memory of its processes and of the machine (track_memory)
     self.live_counts: dict[int, list] = {}  # running build -> [warning lines, error lines] so far
     self.poll_errors: dict[str, str] = {}
+    self._copying: set[int] = set()  # the runs whose files are copied back, or wait for it (runs/collect.py)
+    self._copies_off: dict[str, str] = {}  # {machine: why none is copied from it, as said}
     self.version = 0  # changes whenever something the page shows changed
     self.version_cv = threading.Condition()  # (waited on by the page's event streams)
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
@@ -272,14 +273,14 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
   def contact_ok(self, name):
     c = self.contact.setdefault(name, {})
     if c.get("error"):
-      self.conn_cache = (0.0, {})
+      self.hosts_anew()
       self.changed()
     c["ok_at"] = time.time()
     c.pop("error", None)
 
   def contact_failed(self, name, error):
     self.contact.setdefault(name, {}).update(error=error, error_at=time.time())
-    self.conn_cache = (0.0, {})
+    self.hosts_anew()
     self.changed()
 
   def root(self, m: Machine, resolve=True) -> str | None:
@@ -342,23 +343,23 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
 
   # connections
   def connections(self) -> dict:
-    when, res = self.conn_cache
-    if time.time() - when > 5:
-      res = {}
-      try:
-        names = list(self.config().machines)
-      except ValueError:
-        names = []
-      for name in names:
-        m = self.machine(name)
-        if m.local:
-          continue
-        pid, c = m.connected(), self.contact.get(name, {})
-        state = "disconnected" if m.disconnected else "error" if c.get("error") else "open" if pid is not None else "closed"
-        res[name] = {"host": m.host, "state": state, "error": c.get("error", ""), "ok_at": c.get("ok_at"),
-                     "poll_error": self.poll_errors.get(name, ""), "hint": f"{MASTER_HINT} {m.host}"}
-      self.conn_cache = (time.time(), res)
-    self.saw("connections", None, lambda: self.said_of(res))
+    """{machine (over ssh): its connection: host, state (disconnected, error: its last call failed, open, closed, checking:
+    not looked at yet), error, poll_error, ok_at, hint}}: whether it is open as looked at last (looks.py), the rest as it
+    is. No machine is asked here."""
+    try:
+      machines = self.config().machines
+    except ValueError:
+      machines = {}
+    off = {r["key"] for r in self.q("SELECT key FROM settings WHERE key LIKE 'disconnected:%' AND value='1'")}
+    ms = [m for n, c in machines.items() if not (m := Machine(self, n, c, f"disconnected:{n}" in off)).local]
+    is_open, res = self.hosts_open([m.host for m in ms if not m.disconnected]), {}
+    for m in ms:
+      c = dict(self.contact.get(m.name, {}))
+      state = ("disconnected" if m.disconnected else "error" if c.get("error")
+               else {None: "checking", True: "open", False: "closed"}[is_open[m.host]])
+      res[m.name] = {"host": m.host, "state": state, "error": c.get("error", ""), "ok_at": c.get("ok_at"),
+                     "poll_error": self.poll_errors.get(m.name, ""), "hint": f"{MASTER_HINT} {m.host}"}
+    self.saw("connections", None, self.said_of(res))
     return res
 
   def connection(self, name, action) -> str:
@@ -375,6 +376,6 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       self.contact.get(name, {}).pop("error", None)
       return out
     finally:
-      self.conn_cache = (0.0, {})
+      self.hosts_anew(m.host)
       self.changed()
       self.wake.set()

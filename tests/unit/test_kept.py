@@ -65,7 +65,7 @@ class ChangesTest(KeptCase):
     d = self.sb.add_study(self.name, STUDY.format(self.name, "").replace('["local%default"]', '["local%default", "far%default"]'), script=JOB)
     (d / "in.txt").write_text("n {n}\n")
     (d / "more.py").write_text("X = 1\n")
-    y.conn_cache = (time.time() + 1e6, {"far": {"host": "far.invalid", "state": "open", "error": "", "ok_at": 1, "poll_error": "", "hint": ""}})
+    y._hosts["far.invalid"] = (time.monotonic() + 1e6, True)  # (its connection: open, not looked at)
     y.x("INSERT INTO settings VALUES ('root:far:/far', '/far')")
     y.root(y.machine("local"))
     s = y.study(self.name)
@@ -125,7 +125,7 @@ class ChangesTest(KeptCase):
       ("a build under way", lambda: self.under_way(), {"plan"}),
       ("how far it is", lambda: y.progress[self.running].update(done=7), {"plan"}),
       ("its memory", lambda: y.memory.update({self.running: {"job": 5}}), {"plan"}),
-      ("a connection", lambda: y.conn_cache[1].update(far={**y.conn_cache[1]["far"], "state": "closed"}), {"verify"}),
+      ("a connection", lambda: y._hosts.update({"far.invalid": (time.monotonic() + 1e6, False)}), {"verify"}),
       ("a machine disconnected", lambda: y.set_setting("disconnected:far", "1"), None),
       ("a machine's root", lambda: y.x("UPDATE settings SET value='/elsewhere' WHERE key LIKE 'root:local:%'"), None),
       ("files of a run of before not moved", lambda: ((d / "real/r1").mkdir(parents=True), y.x("INSERT INTO moves (run, old_run, old_study, old_rep, src, dest, done) VALUES (?, ?, ?, 1, 'real/r1', '', 0)",

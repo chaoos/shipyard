@@ -214,6 +214,21 @@ class ActivatableTest(PageTest):
     pg.evaluate("shipyard.refresh(true)")
     expect(conn).to_be_focused()
 
+  def test_connection_not_looked_at_yet(self):
+    """Its dot is pale, and it says so; then as it is."""
+    conn = {"state": "checking", "host": "x", "error": "", "ok_at": None}
+    state = {**self.sb.get("/api/state"), "connections": {"local": conn}}
+    pg = self.open("", wait=".conn", setup=lambda pg: pg.route("**/api/state?*", lambda r: r.fulfill(json=state)))
+    expect(pg.locator(".conn .dot")).to_have_class("dot checking")
+    expect(pg.locator(".conn")).to_have_attribute("title", re.compile("not looked at yet$"))
+    pg.locator(".conn").click()
+    expect(pg.locator("#pop .badge")).to_have_text("not looked at yet")
+    conn["state"] = "open"
+    page_modules(pg)
+    pg.evaluate("shipyard.refresh(true)")
+    expect(pg.locator(".conn .dot")).to_have_class("dot open")
+    expect(pg.locator("#pop .badge")).to_have_text("open")
+
   def test_outdated_badge(self):
     """The badge of an outdated run: Enter, what changed; closed, the focus on it again."""
     pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")

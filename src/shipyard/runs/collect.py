@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -37,41 +38,53 @@ class Collecting:
   """Yard: following the runs' jobs, copying back, writing results."""
 
   # following the jobs (§7)
-  def poll_runs(self, force_study=None):
-    """(poller) The state of the jobs of runs that are not final yet, per machine in one call, as often as they
-    need (running: every POLL_RUNNING s, only pending: every POLL_PENDING s). force_study: now, that study's."""
-    rows = self.q("SELECT runs.*, arrays.launcher, arrays.jobdir, arrays.job AS array_job FROM runs "
-                  "JOIN arrays ON arrays.id = runs.array WHERE runs.state IN ('pending', 'running')")
-    by_machine = defaultdict(list)
-    for r in rows:
-      by_machine[base_of(r["target"])].append(r)
-    due = getattr(self, "_run_poll_at", {})
-    self._run_poll_at = due
-    now = time.time()
-    copying = getattr(self, "_copying", set())
-    for r in self.q("SELECT id, target FROM runs WHERE copying IS NOT NULL"):  # (a copy cut short: shipyard stopped)
-      try:
-        m = self.machine(base_of(r["target"]))
-        if r["id"] not in copying and not m.disconnected:
-          self.run_finished(m, r["id"])
-      except Exception as e:
-        log.warning(f"run {r['id']}: copying its files back: {e}")
+  def poll_runs(self, force_study=None, wait=True):
+    """(poller) The state of the jobs of runs that are not final yet, per machine in one call, as often as they need (running:
+    every POLL_RUNNING s, only pending: every POLL_PENDING s); the files of those that ended are copied back. Each machine is
+    asked, and copied from, on threads of its own: one that hangs holds up its own only. wait: until all of it is done; else
+    one still asked is left. force_study: now, that study's machines only."""
+    mine, args = (" AND runs.study=?", (force_study,)) if force_study else ("", ())
+    left, copies = defaultdict(list), []
+    for r in self.q(f"SELECT id, target FROM runs WHERE copying IS NOT NULL{mine} ORDER BY id", args):  # (a copy cut short: shipyard stopped)
+      left[base_of(r["target"])].append(r["id"])
+    for name, ids in left.items():
+      self.copy_apart(name, ids, copies)
     self.fetch_left()
+    by_machine = defaultdict(list)
+    for r in self.q("SELECT runs.target, runs.state, arrays.launcher FROM runs JOIN arrays ON arrays.id = runs.array "
+                    f"WHERE runs.state IN ('pending', 'running'){mine}", args):
+      by_machine[base_of(r["target"])].append(r)
+    due = self._run_poll_at = getattr(self, "_run_poll_at", {})
+    now, polls = time.time(), []
     for name, rs in by_machine.items():
-      forced = force_study and any(r["study"] == force_study for r in rs)
-      if not forced and now < due.get(name, 0):
+      if not force_study and now < due.get(name, 0):
         continue
-      busy = any(r["state"] == "running" or r["launcher"] == "shell" for r in rs)  # (the shell launcher: they start soon)
-      due[name] = now + (POLL_RUNNING if busy else POLL_PENDING)
-      try:
-        self.poll_machine_runs(name, rs)
-      except Exception as e:
-        self.poll_errors[name] = f"runs: {e}"
-        log.warning(f"runs on {name}: {e}")
+      if t := self.apart(("runs", name), partial(self.poll_runs_of, name, copies), after=wait):
+        busy = any(r["state"] == "running" or r["launcher"] == "shell" for r in rs)  # (the shell launcher: they start soon)
+        due[name] = now + (POLL_RUNNING if busy else POLL_PENDING)
+        polls.append(t)
+    if wait:
+      for t in polls:
+        t.join()
+      for t in copies:
+        t.join()
 
-  def poll_machine_runs(self, name, rs):
+  def poll_runs_of(self, name, copies: list):
+    """The runs of a machine (copies: the thread that copies back those that ended, added)."""
+    ended = []
+    try:
+      self.poll_machine_runs(name, ended)
+    except Exception as e:
+      if self.poll_errors.get(name) != f"runs: {e}":  # (said once)
+        log.warning(f"runs on {name}: {e}")
+      self.poll_errors[name] = f"runs: {e}"
+    self.copy_apart(name, ended, copies)
+
+  def poll_machine_runs(self, name, ended: list):
+    rs = [r for r in self.q("SELECT runs.*, arrays.launcher, arrays.jobdir, arrays.job AS array_job FROM runs JOIN arrays ON arrays.id = runs.array "
+                            "WHERE runs.state IN ('pending', 'running') ORDER BY runs.id") if base_of(r["target"]) == name]
     m = self.machine(name)
-    if m.disconnected:
+    if m.disconnected or not rs:
       return
     q = shlex.quote
     jobs = sorted({r["array_job"] for r in rs if r["launcher"] == "slurm" and r["array_job"]})
@@ -172,19 +185,59 @@ class Collecting:
           upd["copying"] = time.time()
         self.x(f"UPDATE runs SET {', '.join(f'{k}=?' for k in upd)} WHERE id=?", (*upd.values(), r["id"]))
         if upd["state"] in FINAL:
-          self.run_finished(m, r["id"])
+          ended.append(r["id"])
+
+  def copy_apart(self, name, ids, copies: list):
+    """Runs of a machine that ended (marked copying) copied back on a thread of its own, behind those it is at: added to
+    copies. Not while the machine is disconnected, or gone: they stay marked, and are when it is there again."""
+    if not ids:
+      return
+    try:
+      if self.machine(name).disconnected:
+        return
+      self._copies_off.pop(name, None)
+    except ValueError as e:
+      if self._copies_off.get(name) != str(e):  # (said once)
+        log.warning(f"runs on {name}: copying their files back: {e}")
+      self._copies_off[name] = str(e)
+      return
+    ids = [i for i in ids if self.to_copy(i)]
+    if ids:
+      copies.append(self.apart(("copies", name), partial(self.copy_runs, name, ids), after=True))
+
+  def to_copy(self, run_id) -> bool:
+    """Whether nobody here is at a run's copy yet: it is this one's then (until out of _copying)."""
+    with self._apart_lock:
+      if run_id in self._copying:
+        return False
+      self._copying.add(run_id)
+      return True
+
+  def copy_runs(self, name, ids):
+    for i in ids:
+      try:
+        m = self.machine(name)
+        if not m.disconnected and self.q("SELECT 1 FROM runs WHERE id=? AND copying IS NOT NULL", (i,)):  # (else deleted, or copied meanwhile)
+          self.copy_ended(m, i)
+      except Exception as e:
+        log.warning(f"run {i}: copying its files back: {e}")
+      finally:
+        self._copying.discard(i)
 
   def run_finished(self, m, run_id):
-    """A run ended: copy its outputs back (collect), extract its metrics, write the study's results table; then it
-    is no longer copying (a copy cut short, shipyard stopped: done again, poll_runs)."""
-    self._copying = getattr(self, "_copying", set())
-    if run_id in self._copying:
-      return
-    self._copying.add(run_id)
+    """A run ended: copy_ended, unless it is being."""
+    if self.to_copy(run_id):
+      try:
+        self.copy_ended(m, run_id)
+      finally:
+        self._copying.discard(run_id)
+
+  def copy_ended(self, m, run_id):
+    """Copy a run's outputs back (collect), extract its metrics, write the study's results table; then it is no longer
+    copying (a copy cut short, shipyard stopped: done again, poll_runs)."""
     try:
       self.copy_back(m, run_id)
     finally:
-      self._copying.discard(run_id)
       self.x("UPDATE runs SET copying=NULL WHERE id=?", (run_id,))
 
   def copy_back(self, m, run_id):
