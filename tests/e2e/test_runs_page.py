@@ -684,8 +684,8 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-detail .runtl tr").first).to_be_visible()
 
   def test_steps_failed(self):
-    """A completed run some of whose job steps failed: a badge says how many (its title the steps, its lines' programs), in
-    its cell and its head; it counts all the same, its values in the results."""
+    """A completed run some of whose job steps failed: a badge says how many (its title which, by Slurm's numbers, and the
+    steps, its lines' programs), in its cell and its head; it counts all the same, its values in the results."""
     x = self.sb.wait_for(lambda: (r := next(r["run"] for r in self.sb.get("/api/study/rpsteps")["runs"] if r["run"]))["steps"] and r, 60)
     self.assertEqual((x["state"], x["counts"], x["steps"]["failed"], x["steps"]["n"]), ("completed", True, 1, 3))
     self.assertEqual([(s["job_step"], s["what"], s["state"], s["failed"]) for s in self.sb.get(f"/api/run/{x['id']}/steps")["steps"]],
@@ -693,7 +693,8 @@ class RunsPageTest(Runs, PageTest):
     pg = self.open("#/runs/rpsteps", wait="#run-view td.rc")
     b = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"] .stepsb')
     expect(b).to_have_text("1 of 3 steps failed")
-    self.assertIn("step 2 (false): exit 1", b.get_attribute("title"))
+    self.assertTrue(b.get_attribute("title").startswith("1 of 3 steps failed: 1 (it completed, and counts)\n"))
+    self.assertIn("step 1 (false): exit 1", b.get_attribute("title"))
     expect(pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"] .rcnt')).to_contain_text("1/1")
     self.open_run(pg, x["id"])
     expect(pg.locator("#run-detail > .row .stepsb")).to_have_text("1 of 3 steps failed")
@@ -703,14 +704,14 @@ class RunsPageTest(Runs, PageTest):
     pg.locator("#run-detail > .row .stepsb").click()
     expect(box).to_have_class(re.compile(r"\bwarn\b"))
     expect(box).to_have_attribute("open", "")  # (by its badge: open)
-    expect(box.locator(".errstep")).to_contain_text("step 2 · false · exit 1")
+    expect(box.locator(".errstep")).to_contain_text("step 1 · false · exit 1")
     expect(box.locator(".errstep")).to_be_visible()
     box.locator("> summary").click()  # (closed: its line)
     expect(box.locator("> summary")).to_have_text(re.compile(r"^completed · 1 of 3 steps failed · \d+ error messages?$"))
     expect(box.locator(".errstep")).to_be_hidden()
     pg.locator('#run-detail [data-run="closelog"]').click()
     b.click()  # (the badge of its cell: the run, its errors open)
-    expect(box.locator(".errstep")).to_contain_text("step 2 · false · exit 1")
+    expect(box.locator(".errstep")).to_contain_text("step 1 · false · exit 1")
     expect(box.locator(".errstep")).to_be_visible()
     rows = (self.sb.studies / "rpsteps" / "results" / "results.csv").read_text().splitlines()
     self.assertEqual(len(rows), 2, rows)  # (its row in the results)

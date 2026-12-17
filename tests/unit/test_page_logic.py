@@ -555,6 +555,21 @@ class RunFactsTest(unittest.TestCase):
                            "set -e": "failed: exit 1 · 1 of 12 steps failed · 81 of its launches did not run · 3 error messages",
                            "many": "failed: exit 1 · 100+ error messages"})
 
+  def test_steps_as_slurm_numbers_them(self):
+    """The badge of failed steps and its title: the batch step apart ('+ batch'), which by Slurm's ids. The shapes of 435
+    as worked out again (6 of 12, and the batch), 334 (19 of 93: more than the ids kept), 330 (captures only: no batch)."""
+    runs = {
+      "435": {"state": "failed", "steps": {"n": 12, "failed": 6, "from": "slurm+captures", "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}},
+      "334": {"state": "failed", "steps": {"n": 93, "failed": 19, "from": "slurm+captures", "batch": "exit 143", "ids": ["63", "65"]}},
+      "330": {"state": "completed", "steps": {"n": 93, "failed": 15, "from": "captures", "ids": ["64", "66"]}},
+      "old": {"state": "completed", "steps": {"n": 3, "failed": 1, "from": "slurm"}},
+      "one": {"state": "failed", "steps": {"n": 1, "failed": 1, "from": "slurm", "batch": "exit 1", "ids": ["0"]}}}
+    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(runs)}).map(([k, x]) => [k, [m.stepsText(x), m.stepsWhich(x)]]))")
+    self.assertEqual(got, {"435": ["6 of 12 steps failed + batch", "6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11"],
+                           "334": ["19 of 93 steps failed + batch", "19 of 93 steps failed + batch: 63, 65 …"],
+                           "330": ["15 of 93 steps failed", "15 of 93 steps failed: 64, 66 …"],
+                           "old": ["1 of 3 steps failed", "1 of 3 steps failed"], "one": ["", ""]})
+
   def test_build_links(self):
     """'build N' in an escaped text: a link to that build in Builds; other words as they were."""
     got = run_js("runs/facts.js", "m.buildLinks('build 242 of demo@x failed')")

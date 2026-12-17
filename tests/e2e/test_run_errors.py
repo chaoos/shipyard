@@ -72,7 +72,7 @@ class RunErrorsPageTest(Runs, PageTest):
   def test_its_step_and_the_link_to_the_line(self):
     pg, box = self.opened()
     step = box.locator(".errstep").first
-    expect(step).to_contain_text(re.compile(r"step \d+ · .+ · exit 3"))
+    expect(step).to_contain_text("no step · solver.log · exit 3")  # (its capture of bash: in no step of Slurm's, not counted)
     link = step.locator("a[data-errline='solver.log']")
     f = next((self.sb.studies / "rerr" / "runs").rglob("solver.log")).read_text().splitlines()
     self.assertIn("error: the solver diverged", f[4000])  # (line 4001: the streams in their order)
@@ -121,7 +121,7 @@ class RunErrorsPageTest(Runs, PageTest):
     head.focus()
     pg.keyboard.press("Enter")  # (by keyboard: open)
     expect(box).to_have_attribute("open", "")
-    expect(box.locator(".errstep").first).to_contain_text(re.compile(r"step \d+ · .+ · exit 3"))
+    expect(box.locator(".errstep").first).to_contain_text("no step · solver.log · exit 3")
     expect(box.locator(".errstep").first).to_be_visible()
     pg.evaluate("shipyard.loadRun(true)")  # (drawn anew: still open)
     pg.wait_for_timeout(500)
@@ -178,6 +178,43 @@ class RunErrorsPageTest(Runs, PageTest):
       ...[...e.attributes].map(a => a.value)]).join('\\n')""")
     for t in ("aborted", "KMem", "sbatch", "time: no match"):  # (the badge of its steps says how each failed: exit 134)
       self.assertNotIn(t, said)
+    self.assertEqual(pg.errors, [])
+
+  def test_steps_as_slurm_numbers_them(self):
+    """Its steps by Slurm's numbers, the batch step apart: of the run itself, its capture of bash in no step of Slurm's (not
+    counted, no badge); the shape of 435 worked out again: its badge '6 of 12 steps failed + batch', its title which (3, 4,
+    5, 9, 10, 11), its red block step 3 … and the batch step (the job script itself)."""
+    pg, box = self.opened()
+    expect(box.locator(".errstep")).to_have_count(1)
+    expect(pg.locator("#run-detail .stepsb")).to_have_count(0)
+    expect(box.locator(".errstep").nth(0).locator("b").first).to_have_attribute("title", re.compile(r"in no step of Slurm's .*not counted"))
+    which = "6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11"
+    def steps(d):
+      next(r for r in d["runs"] if r["run"] and r["run"]["id"] == self.rid)["run"]["steps"] = {
+        "of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 2, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"],
+        "first": ["step 3 (sendrecv_2d in k=strong): exit 255", "step 4 (dynamic_mf in k=strong): exit 255"]}
+    def errors(d):
+      s = lambda n, k, p, w: {"n": n, "job_step": k, "what": f"{p} in {w}", "file": f"{w}/{p}.log", "state": "FAILED", "exit": "255:0", "how": "exit 255", "errors": [], "counts": True}  # noqa: E731
+      d.update(how="aborted (exit 134)", steps=[s(4, "3", "sendrecv_2d", "k=strong"), s(5, "4", "dynamic_mf", "k=strong"), s(6, "5", "static_mf", "k=strong"),
+                                                s(10, "9", "sendrecv_2d", "k=weak"), s(11, "10", "dynamic_mf", "k=weak"), s(12, "11", "static_mf", "k=weak"),
+                                                {"n": 13, "job_step": "batch", "what": "batch", "file": None, "state": "FAILED", "exit": "134:0", "how": "exit 134 (aborted)", "errors": [], "counts": False}])
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: (patched(pg, "**/api/study/rerr?*", steps), patched(pg, f"**/api/run/{self.rid}/errors*", errors)))
+    cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
+    expect(cell.locator(".stepsb")).to_have_text("6 of 12 steps failed + batch")
+    t = cell.locator(".stepsb").get_attribute("title")
+    self.assertTrue(t.startswith(which + "\n"), t)
+    self.assertIn("as Slurm says, numbered as Slurm does", t)
+    self.assertIn("step 3 (sendrecv_2d in k=strong): exit 255", t)
+    self.assertTrue(t.endswith("batch (the job script itself): exit 134"), t)
+    cell.click()
+    box = pg.locator("#run-detail .runerrs")
+    expect(box.locator("> summary")).to_have_text(re.compile(r"^failed: aborted \(exit 134\) · 6 of 12 steps failed \+ batch · \d+ error messages?$"))
+    box.locator("> summary").click()
+    heads = box.locator(".errstep .errsteph")
+    expect(heads).to_have_count(7)
+    expect(heads.nth(0)).to_contain_text("step 3 · sendrecv_2d in k=strong · exit 255")
+    expect(heads.nth(5)).to_contain_text("step 11 · static_mf in k=weak · exit 255")
+    expect(heads.nth(6)).to_have_text("batch · the job script itself · exit 134 (aborted)")
     self.assertEqual(pg.errors, [])
 
   def test_stderr_and_a_long_one_folded(self):

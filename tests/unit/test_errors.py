@@ -19,7 +19,7 @@ from tests.unit.test_submitting import SubmitCase
 
 from shipyard.runs.browse import Browsing
 from shipyard.studies import failure_reason, run_errors
-from shipyard.studies.errors import is_error, same_key
+from shipyard.studies.errors import exit_how, is_error, same_key, step_how
 
 # run 338: terminated; WARNING lines of Kokkos and KTune, then what Slurm says
 R338 = """\
@@ -106,6 +106,12 @@ class LinesTest(unittest.TestCase):
               "srun: Terminating StepId=1.2", "srun: Force Terminated StepId=1.2", "srun: Job step aborted: Waiting up to 32 seconds",
               "done with 0 errors", "no errors found", "*** HIP BACKEND ***", "shipyard: output file x: not there", "Iteration 1: 812.4 GFlop/s"):
       self.assertFalse(is_error(t), t)
+
+  def test_exits_in_words(self):
+    """A signal's exit (128 + it) in words; 255 (srun's own when its tasks failed, Slurm's exit of 435's steps) no signal."""
+    self.assertEqual([step_how({"state": "FAILED", "exit": e}) for e in ("255:0", "134:0", "137", "1:0", "0:9")],
+                     ["exit 255", "exit 134 (aborted)", "exit 137 (killed)", "exit 1", "killed"])
+    self.assertEqual([exit_how(e) for e in ("255:0", "134:0")], ["exit 255", "aborted (exit 134)"])
 
   def test_the_same_but_for_numbers_nodes_tasks_points(self):
     self.assertEqual(same_key("srun: error: nid002698: tasks 12-15: Aborted"), same_key("srun: error: nid002676: task 2: Aborted"))

@@ -419,7 +419,7 @@ class Browsing:
         ls = []
       if not ls or not all(x["file"] for x in ls):
         out["not_launched"] = 0
-    rows = [x for x in self.run_steps(run_id) if x["counts"]]
+    rows = self.run_steps(run_id)  # (with those not counted: .batch, a capture in no step of Slurm's)
     return {**out, **run_errors(local, r["exit_code"], rows, caps)}
 
   def run_file_path(self, run_id, rel) -> Path:

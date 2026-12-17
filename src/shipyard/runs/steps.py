@@ -32,6 +32,8 @@ NOT_YET = {"RUNNING", "PENDING", "REQUEUED", "COMPLETING", "SUSPENDED", "RESIZIN
 SAY = {"TIMEOUT": "time limit", "OUT_OF_MEMORY": "out of memory", "NODE_FAIL": "node failure", "CANCELLED": "cancelled",
        "PREEMPTED": "preempted", "BOOT_FAIL": "boot failure", "DEADLINE": "deadline", None: "did not end"}
 TRIES = 3  # (Slurm asked at most so often of a run's steps)
+STEPS_V = 2  # (how its steps were worked out, in runs.steps: lower, by a shipyard of before: worked out again, steps_of_before)
+IDS = 100  # (the numbers of failed steps kept in runs.steps at most)
 STEP_ID = re.compile(r"(\d+(?:_\d+)?)(?:\.(\w+)(?:\+(\d+))?)?\|")
 FIELDS = "JobID,State,ExitCode,Start,End,NNodes,NTasks,JobName"
 STEP_NOW = re.compile(r"(\d+(?:_\d+)?)\.(\d+)(?:\+\d+)?\|")  # (squeue -s: 809562_3.12|)
@@ -265,75 +267,64 @@ def file_re(written: str | None):
 
 def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict], t0=None, completed=True) -> list[dict]:
   """A run's steps: [{n, job_step, line, what, file, state, exit, started, finished, nodes, tasks, failed, counts}].
-  Slurm's in order; each capture (its times from t0, the script's start) to the step whose time overlaps most, within
-  3 s; one without a step a row of its own (srun made none; mpirun), by its time; then each row to its line of the job
-  script (launched): in order where their numbers are equal and the programs agree, else the next line of that program,
-  else none. .batch only where it did not complete (the script itself ran out of memory …), not counted. Failed: its
-  capture's exit is not 0; else Slurm's state (FAILED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL …) or exit; CANCELLED, or
-  no end, in a run that completed (completed: a monitor in the background ends with the job) or that was cancelled
-  (the cancel ended it): not."""
-  rows = []
-  for s in slurm or []:
-    if s["job_step"] == "batch":
-      if s["state"] and s["state"] != "COMPLETED":
-        rows.append({**s, "cap": None, "counts": False})
-      continue
-    rows.append({**s, "cap": None, "counts": True})
+  Where Slurm has steps, they are the steps, in the order of their ids (shown by them: step_no): each to its line of the
+  job script (launched: in order where their numbers are equal and the programs agree, a shell its -c's too, else the
+  next line of that program, else a loop's line again, else none: a step the program starts itself); a capture is the
+  file of a step, never a step of its own: by order, the next one of its line's file to each step whose line has a
+  shipyard_capture (no script known: the k-th capture to the k-th step), not by time (Slurm's clock and the node's
+  differ: on jureca by some 20 s); one in no step (a command the script runs itself, an srun that failed before Slurm
+  made a step): a row after them, not counted. Without them (mpirun, srun made none, runs of before): each capture a step
+  (its times from t0, the script's start), as now. .batch only where it did not complete (the script itself ran out of
+  memory …), not counted. A step's state and exit are Slurm's (its capture's exit where Slurm has none, or does not know yet);
+  failed: FAILED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL … or an exit; CANCELLED, or no end, in a run that completed
+  (completed: a monitor in the background ends with the job) or that was cancelled (the cancel ended it): not."""
   abs_t = lambda x: None if x is None or t0 is None else t0 + x  # noqa: E731
   ofile = lambda x, c: bool(x["file"] and (rx := file_re(x["file"])) and rx.fullmatch(c["file"] or ""))  # noqa: E731
-  pairs = []  # (each capture to the step nearest in time, of those it overlaps: the nearest pairs first; Slurm's times are
-  # whole seconds: of steps as near, the one whose line has the capture's file)
-  for ci, c in enumerate(captures):
-    cs, ce = abs_t(c["start"]), abs_t(c["end"])
-    for ri, r in enumerate(rows):
-      if not r["counts"] or cs is None or r["started"] is None:
-        continue
-      ov = min(1e12 if ce is None else ce + 3, 1e12 if r["finished"] is None else r["finished"] + 1) - max(cs - 3, r["started"])
-      if ov <= 0:
-        continue
-      dist = abs(cs - r["started"]) + (abs(ce - r["finished"]) if ce is not None and r["finished"] is not None else 0)
-      k = int(r["job_step"]) if r["job_step"].isdigit() else -1
-      pairs.append((round(dist), not (0 <= k < len(launched) and ofile(launched[k], c)), dist, ci, ri))
-  took = set()
-  for *_, ci, ri in sorted(pairs):
-    if ci not in took and rows[ri]["cap"] is None:
-      rows[ri]["cap"] = captures[ci]
-      took.add(ci)
-  alone = []
-  for ci, c in enumerate(captures):
-    if ci not in took:
-      cs, ce = abs_t(c["start"]), abs_t(c["end"])
-      alone.append({"job_step": None, "state": None if c["exit"] is None else "COMPLETED" if c["exit"] == 0 else "FAILED",
-                    "exit": None if c["exit"] is None else str(c["exit"]), "started": cs, "finished": ce, "nodes": None, "tasks": None,
-                    "name": None, "submit": None, "cap": c, "counts": True})
-  for a in alone:  # (by its time among Slurm's)
-    at = next((k for k, r in enumerate(rows) if a["started"] is not None and r["started"] is not None and r["started"] > a["started"]), len(rows))
-    rows.insert(at, a)
-  nxt, out = 0, []
-  for n, r in enumerate(rows):
+  nums = [s for s in slurm or [] if s["job_step"] != "batch"]
+  batch = [{**s, "cap": None, "counts": False} for s in slurm or [] if s["job_step"] == "batch" and s["state"] and s["state"] != "COMPLETED"]
+  own = lambda c, counts: {"job_step": None, "state": None if c["exit"] is None else "COMPLETED" if c["exit"] == 0 else "FAILED",  # noqa: E731
+                           "exit": None if c["exit"] is None else str(c["exit"]), "started": abs_t(c["start"]), "finished": abs_t(c["end"]),
+                           "nodes": None, "tasks": None, "name": None, "submit": None, "cap": c, "counts": counts}
+  rows = [{**s, "cap": None, "counts": True} for s in nums] if nums else [own(c, True) for c in captures]
+  nxt = 0
+  for r in rows:  # (each to its line)
     c, k = r["cap"], int(r["job_step"]) if (r["job_step"] or "").isdigit() else None
     name = posixpath.basename(r["name"] or "") or None
-    fits = lambda x, name=name, c=c: (name is None or name in (x["prog"], x["launcher"])) and (  # noqa: E731
+    fits = lambda x, name=name, c=c: (name is None or name in (x["prog"], x["launcher"]) or name in SHELLS) and (  # noqa: E731
       c is None or x["file"] is None or ofile(x, c))
-    line = None
-    if r["counts"]:
-      hit = k if k is not None and nxt <= k < len(launched) and fits(launched[k]) else next((i for i in range(nxt, len(launched)) if fits(launched[i])), None)
-      if hit is not None:
-        line, nxt = launched[hit], hit + 1
-      else:  # (a loop: its line again)
-        line = next((launched[i] for i in range(min(nxt, len(launched)) - 1, -1, -1) if launched[i]["loop"] and fits(launched[i])), None)
-    st = r["state"]
-    exit_ = r["exit"]
-    if c is not None and c["exit"] not in (None, 0) and exit_ in (None, "", "0:0", "0"):
+    hit = k if k is not None and nxt <= k < len(launched) and fits(launched[k]) else next((i for i in range(nxt, len(launched)) if fits(launched[i])), None)
+    if hit is not None:
+      r["line"], nxt = launched[hit], hit + 1
+    else:  # (a loop: its line again)
+      r["line"] = next((launched[i] for i in range(min(nxt, len(launched)) - 1, -1, -1) if launched[i]["loop"] and fits(launched[i])), None)
+  if nums and captures:  # (the captures to Slurm's steps, by order)
+    if launched:
+      ci = 0
+      for r in rows:
+        x = r["line"]
+        j = next((j for j in range(ci, len(captures)) if ofile(x, captures[j])), None) if x and x["file"] else None
+        if j is not None:
+          r["cap"], ci = captures[j], j + 1
+    else:
+      for r, c in zip(rows, captures):
+        r["cap"] = c
+    took = {id(r["cap"]) for r in rows if r["cap"] is not None}  # (one in no step of Slurm's: a command the script runs
+    for c in captures:  # itself, an srun that failed before Slurm made its step: a row apart, not counted)
+      if id(c) not in took:
+        rows.append({**own(c, False), "line": next((x for x in launched if ofile(x, c)), None)})
+  out = []
+  for n, r in enumerate(rows + [{**b, "line": None} for b in batch]):
+    c, line, st, exit_ = r["cap"], r["line"], r["state"], r["exit"]
+    slurm_late = r["job_step"] is not None and st in NOT_YET  # (Slurm does not know yet)
+    if c is not None and c["exit"] is not None and (exit_ in (None, "") or slurm_late):
       exit_ = str(c["exit"])
     if st == "CANCELLED" or st is None:
       failed = not completed
-    elif st in NOT_YET and r["job_step"] is not None and (c is None or c["exit"] is None):  # (Slurm does not know yet)
-      failed = False
-    elif c is not None and c["exit"] is not None:
-      failed = c["exit"] != 0
+    elif slurm_late:
+      failed = c is not None and c["exit"] not in (None, 0)
     else:
       failed = st in FAILS or exit_ not in (None, "", "0", "0:0")
+    name = posixpath.basename(r["name"] or "") or None
     out.append({"n": n + 1, "job_step": r["job_step"], "line": line["line"] if line else None,
                 "what": line["what"] if line else (r["name"] if r["job_step"] == "batch" else name or (posixpath.basename(c["file"]) if c and c["file"] else None)),
                 "file": c["file"] if c else None, "state": st, "exit": exit_, "started": r["started"], "finished": r["finished"],
@@ -350,21 +341,46 @@ def step_say(x: dict) -> str:
   return f"exit {code}" if code not in ("", "0") else f"signal {sig}" if sig not in ("", "0") else (st or "").lower()
 
 
+def step_no(x: dict) -> str:
+  """A step's number as shown: Slurm's id of it (0, 1 …), batch; without Slurm's steps its place (1, 2 …)."""
+  return x["job_step"] if x.get("job_step") and (x["job_step"].isdigit() or x["job_step"] == "batch") else str(x["n"])
+
+
 def steps_counts(rows: list[dict], sources: list[str]) -> dict:
-  """runs.steps of a run's steps: {n, failed, from, first: the first five failed, as step N (what): how}."""
+  """runs.steps of a run's steps: {n, failed, from, v (the way they were worked out: STEPS_V), batch: how .batch failed
+  (not counted), ids: the numbers of the failed (IDS at most), first: the first five failed, as step N (what): how}."""
   mine = [x for x in rows if x["counts"]]
   bad = [x for x in mine if x["failed"]]
-  return {"n": len(mine), "failed": len(bad), "from": "+".join(sources) or "none",
-          **({"first": [f"step {x['n']}" + (f" ({x['what']})" if x["what"] else "") + f": {step_say(x)}" for x in bad[:5]]} if bad else {})}
+  batch = next((x for x in rows if x["job_step"] == "batch" and x["failed"]), None)
+  return {"n": len(mine), "failed": len(bad), "from": "+".join(sources) or "none", "v": STEPS_V, **({"batch": step_say(batch)} if batch else {}),
+          **({"ids": [step_no(x) for x in bad[:IDS]], "first": [f"step {step_no(x)}" + (f" ({x['what']})" if x["what"] else "") + f": {step_say(x)}"
+                                                                for x in bad[:5]]} if bad else {})}
 
 
 def steps_text(steps, state=None) -> str:
-  """15 of 93 steps failed; '' where none did (one step of one that failed: it said so already)."""
+  """15 of 93 steps failed; 6 of 12 steps failed + batch (the job script itself failed too); '' where none did (one step
+  of one that failed: it said so already)."""
   if not isinstance(steps, dict) or not steps.get("failed"):
     return ""
   if steps["n"] == 1 and steps["failed"] == 1 and state in FINAL and state != "completed":
     return ""
-  return f"{steps['failed']} of {steps['n']} step{'s' if steps['n'] != 1 else ''} failed"
+  return f"{steps['failed']} of {steps['n']} step{'s' if steps['n'] != 1 else ''} failed" + (" + batch" if steps.get("batch") else "")
+
+
+def kept_slurm(rows: list[dict]) -> list[dict]:
+  """What Slurm said of a run's steps, as sacct_steps, of its rows kept (run_steps: worked out again). Its name where no
+  line was found for it (else None: any line fits); an exit without ':' was its capture's, over Slurm's 0:0."""
+  out = []
+  for x in rows:
+    if x["job_step"] is None:  # (a capture: read again of its file)
+      continue
+    ex = x["exit"]
+    if x["job_step"] != "batch" and ex not in (None, "") and ":" not in str(ex):
+      ex = "" if x["state"] in NOT_YET else "0:0"
+    out.append({"job_step": x["job_step"], "state": x["state"], "exit": ex, "started": x["started"], "finished": x["finished"],
+                "nodes": x["nodes"], "tasks": x["tasks"], "name": x["what"] if x["line"] is None else None, "submit": None})
+  out.sort(key=lambda s: (not s["job_step"].isdigit(), int(s["job_step"]) if s["job_step"].isdigit() else 0))
+  return out
 
 
 # where a run under way is
@@ -452,10 +468,12 @@ class Steps:
     return self.q(f"SELECT runs.id, runs.job, runs.steps FROM runs JOIN arrays ON arrays.id = runs.array WHERE runs.id IN ({','.join('?' * len(ids))}) "
                   "AND arrays.launcher = 'slurm' AND runs.job IS NOT NULL AND runs.job != ''", list(ids))
 
-  def write_steps(self, run_id, slurm=None, tries=None) -> dict | None:
+  def write_steps(self, run_id, slurm=None, tries=None, kept=False) -> dict | None:
     """A run's steps (steps_of) into run_steps and runs.steps, of its files here (job.sh, shipyard.capture) and what Slurm
     said (slurm; None: not asked (tries None), or it could not be). tries: how often Slurm was asked so far: while it says
-    a step runs, or could not be asked, it is again (runs.steps: late, asked) until TRIES. The steps, or None: the run is gone."""
+    a step runs, or could not be asked, it is again (runs.steps: late, asked) until TRIES. kept: worked out again, what
+    Slurm said as it was kept (kept_slurm), no machine asked. The steps, or None: the run is gone (kept: or its captures,
+    read then, are not here now: left as it is)."""
     rs = self.q("SELECT * FROM runs WHERE id=?", (run_id,))
     if not rs:
       return None
@@ -468,6 +486,11 @@ class Steps:
       self.x("UPDATE runs SET steps=? WHERE id=?", (json.dumps(steps), run_id))
       return steps
     script, caps = self.step_files(r)
+    if kept:
+      had = self.run_steps(run_id)
+      if not caps and any(x["file"] or x["job_step"] is None for x in had):
+        return None
+      slurm = kept_slurm(had) if "slurm" in str(was.get("from", "")) else None
     try:
       launched, _ = launches(script) if script else ([], False)
     except Exception as e:  # (one that cannot be read: no lines)
@@ -571,10 +594,13 @@ class Steps:
 
   def steps_of_before(self) -> None:
     """(poller, idle) Ended runs whose steps were not looked at yet (runs of before, a shipyard stopped in between): from
-    their files here, no machine asked; STEPS_EACH at a time. Nothing there: none, not looked at again."""
+    their files here, no machine asked; STEPS_EACH at a time. Nothing there: none, not looked at again. Those worked out
+    by a shipyard of before (v below STEPS_V; not late: Slurm is asked of them again): worked out again of what is kept
+    (write_steps kept); their captures not here now: left as they are."""
     skip_ = self.__dict__.setdefault("_steps_skip", set())
-    rows = self.q(f"SELECT id, study FROM runs WHERE state IN ({','.join('?' * len(FINAL))}) AND copying IS NULL "
-                  f"AND (steps IS NULL OR steps NOT LIKE '%\"from\"%') ORDER BY id DESC LIMIT ?", (*FINAL, self.STEPS_EACH + len(skip_)))
+    rows = self.q(f"SELECT id, study, steps FROM runs WHERE state IN ({','.join('?' * len(FINAL))}) AND copying IS NULL "
+                  f"AND (steps IS NULL OR steps NOT LIKE '%\"from\"%' OR steps NOT LIKE '%\"v\": {STEPS_V}%' AND steps NOT LIKE '%\"late\"%') "
+                  "ORDER BY id DESC LIMIT ?", (*FINAL, self.STEPS_EACH + len(skip_)))
     for r in [r for r in rows if r["id"] not in skip_][:self.STEPS_EACH]:
       try:
         self.study(r["study"])
@@ -582,7 +608,11 @@ class Steps:
         skip_.add(r["id"])
         continue
       try:
-        self.write_steps(r["id"])
+        was = loads(r["steps"]) or {}
+        if "from" not in was:
+          self.write_steps(r["id"])
+        elif was.get("v") != STEPS_V and self.write_steps(r["id"], kept=True) is None:
+          skip_.add(r["id"])
       except Exception as e:
         skip_.add(r["id"])
         log.warning(f"run {r['id']}: its job steps: {e}")

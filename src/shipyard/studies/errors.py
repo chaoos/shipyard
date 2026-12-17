@@ -38,7 +38,7 @@ def exit_how(exit_code) -> str:
   if not code.isdigit():
     return ""
   n = int(code)
-  return (f"{SIGNALS.get(n - 128, f'signal {n - 128}')} (exit {n})" if n > 128 else "command not found (exit 127)" if n == 127
+  return (f"{SIGNALS.get(n - 128, f'signal {n - 128}')} (exit {n})" if 128 < n <= 192 else "command not found (exit 127)" if n == 127
           else "not executable (exit 126)" if n == 126 else f"exit {n}")
 
 
@@ -139,7 +139,8 @@ def failed_files(steps: list[dict]) -> list[str]:
 
 def run_errors(local: Path, exit_code, steps: list[dict], captures: list[dict]) -> dict:
   """A run's errors, of its files here: {how (its exit code in words), steps: [its failed steps: {n, what, file, state,
-  exit, how, job_step, errors: [[the entry, line, at] in its file: the program's own first, srun's last]}], errors:
+  exit, how, job_step, counts (not: .batch, a capture in no step of Slurm's), errors: [[the entry, line, at] in its file:
+  the program's own first, srun's last]}], errors:
   [{text, cut, file, line (None: in the end of a large file, not numbered), at (byte), stream, kind (shipyard, program,
   slurm), places: [[file, line, at]] (of each time it was there, the first MAX_PLACES), n (how often), files (in how
   many)}], more (entries past MAX_ERRORS), read (bytes)}. steps: the rows of its steps (run_steps), captures: its calls
@@ -196,7 +197,7 @@ def run_errors(local: Path, exit_code, steps: list[dict], captures: list[dict]) 
       if p:
         mine.append([index[id(e)], p[1], p[2]])
     mine.sort(key=lambda y: errors[y[0]]["kind"] == "slurm")  # (the program's own message first)
-    out_steps.append({k: x.get(k) for k in ("n", "what", "file", "state", "exit", "job_step")} | {"how": step_how(x), "errors": mine})
+    out_steps.append({k: x.get(k) for k in ("n", "what", "file", "state", "exit", "job_step")} | {"how": step_how(x), "errors": mine, "counts": bool(x.get("counts", True))})
   for e in errors:
     e.pop("_files")
   return {"how": exit_how(exit_code), "steps": out_steps, "errors": errors, "more": more, "read": ALL - left}
@@ -214,7 +215,7 @@ def step_how(x: dict) -> str:
   code, _, sig = ex.partition(":")
   if code.isdigit() and int(code):
     n = int(code)
-    return f"exit {n}" + (f" ({SIGNALS.get(n - 128, f'signal {n - 128}')})" if n > 128 else "")
+    return f"exit {n}" + (f" ({SIGNALS.get(n - 128, f'signal {n - 128}')})" if 128 < n <= 192 else "")  # (255: srun's own, no signal)
   if sig.isdigit() and int(sig):
     return SIGNALS.get(int(sig), f"signal {sig}")
   return (st or "").lower() or "did not end"

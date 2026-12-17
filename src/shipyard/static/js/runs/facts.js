@@ -103,13 +103,15 @@ export const missingN = x => (x.missing || []).reduce((a, m) => a + (m.n || 1), 
 // those lines, each with where it is missing when of several points (the first ten, and how many more)
 export const missingNamed = x => (x.missing || []).map((m, i) => [missingText(x)[i], ...(m.names || []).map(p => `  ${p}`),
   ...(m.n > (m.names || []).length ? [`  and ${m.n - m.names.length} more`] : [])].join('\n'));
-// how many of a run's job steps failed (x.steps: runs/steps.py): '15 of 93 steps failed'; '' none (one step of a run
-// that failed: it says so already)
+// how many of a run's job steps failed (x.steps: runs/steps.py): '15 of 93 steps failed', '6 of 12 steps failed + batch'
+// (Slurm's batch step, the job script itself, failed too: not counted); '' none (one step of a run that failed: it says so already)
 export function stepsText(x) {
   const s = x && x.steps;
   if (!s || !s.failed || (s.n === 1 && s.failed === 1 && RUN_FAILED.includes(x.state))) return '';
-  return `${s.failed} of ${s.n} step${s.n !== 1 ? 's' : ''} failed`;
+  return `${s.failed} of ${s.n} step${s.n !== 1 ? 's' : ''} failed${s.batch ? ' + batch' : ''}`;
 }
+// which: '6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11' (Slurm's ids of them; without Slurm's steps their places)
+export const stepsWhich = x => (t => t && x.steps.ids && x.steps.ids.length ? `${t}: ${x.steps.ids.join(', ')}${x.steps.ids.length < x.steps.failed ? ' …' : ''}` : t)(stepsText(x));
 // the one line of a run's red block (its errors: GET /api/run/ID/errors), what it shows closed: 'failed: aborted (exit 134) ·
 // 6 of 12 steps failed · 42 error messages'; a completed run with failed steps: 'completed · 2 of 28 steps failed · …'
 export const errorsLine = (x, d) => [RUN_FAILED.includes(x.state) ? `${runStateLabel(x.state)}${d.how ? ': ' + d.how : ''}` : 'completed', stepsText(x),

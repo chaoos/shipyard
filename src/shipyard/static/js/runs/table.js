@@ -10,7 +10,7 @@ import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, whyNotShown} from './facts.js';
+import {RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, stepsWhich, whyNotShown} from './facts.js';
 import {fetchBtn, missBadge} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
@@ -114,12 +114,12 @@ export function runWhen(x) {
   return [t[1] ? `${t[0]} ${ago(t[1])}` : '', ['queued', 'submitted', 'started', 'finished'].filter(k => x[k]).map(k => `${k}: ${fmtWhen(x[k])}`).join('\n')];
 }
 const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran: a click, why' : saysWhy(x) ? 'click for its output' : 'click for its output and why it failed'}`;
-// some of a run's job steps failed (one that completed counts all the same): how many, the first five in its title
+// some of a run's job steps failed (one that completed counts all the same): how many; which, the first five, the batch's in its title
 export function stepsBadge(x, attrs = '') {  // (attrs: of the badge; in the run's head, a completed run's: it opens its errors)
   const t = stepsText(x), s = x.steps;
   if (!t) return '';
   const more = s.failed - (s.first || []).length;
-  return ` <span class="badge s-stale stepsb"${attrs} title="${esc(`${t}${x.state === 'completed' ? ': it completed, and counts' : ''} (srun, mpirun … of its job script; ${s.from === 'captures' ? 'as its shipyard_capture calls say' : 'as Slurm says'}):\n${[...(s.first || []), more > 0 ? `and ${more} more` : ''].filter(Boolean).join('\n')}${x.state === 'completed' ? '\n(a click: its errors)' : ''}`)}">${esc(t)}</span>`;
+  return ` <span class="badge s-stale stepsb"${attrs} title="${esc(`${stepsWhich(x)}${x.state === 'completed' ? ' (it completed, and counts)' : ''}\n(srun, mpirun … of its job script; ${s.from === 'captures' ? 'as its shipyard_capture calls say' : 'as Slurm says, numbered as Slurm does'}):\n${[...(s.first || []), more > 0 ? `and ${more} more` : '', s.batch ? `batch (the job script itself): ${s.batch}` : ''].filter(Boolean).join('\n')}${x.state === 'completed' ? '\n(a click: its errors)' : ''}`)}">${esc(t)}</span>`;
 }
 // What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed), accepted,
 // files missing (of one outdated, or not in the study, its view says it), or not to count; job steps that failed

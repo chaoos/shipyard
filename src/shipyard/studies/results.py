@@ -171,7 +171,7 @@ def log_reason(local: Path, exit_code) -> str:
   how = ""
   if code.isdigit():
     n = int(code)
-    how = (f"{SIGNALS.get(n - 128, f'signal {n - 128}')} (exit {n})" if n > 128 else "command not found (exit 127)" if n == 127
+    how = (f"{SIGNALS.get(n - 128, f'signal {n - 128}')} (exit {n})" if 128 < n <= 192 else "command not found (exit 127)" if n == 127
            else "not executable (exit 126)" if n == 126 else f"exit {n}")
   line = ""
   for f in [local / "stderr", local / "stdout", *log_files(local)[:20]]:  # (then the files it wrote itself, *.err first)

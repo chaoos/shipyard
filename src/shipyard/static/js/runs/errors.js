@@ -48,9 +48,14 @@ function errRow(e, file, line, at, k) {
 }
 // what a step ran: its program (and the cd before it), else its file (its capture's)
 const stepWhat = s => s.what && s.what !== fileName(s.file || '') ? s.what : s.file ? shPath(s.file) : s.what || '';
+// its number as Slurm has it (0, 1 …; batch: the job script itself); without Slurm's steps its place (1, 2 …)
+const stepNo = s => /^\d+$/.test(s.job_step || '') ? s.job_step : s.n;
+const APART = "a shipyard_capture of the job script in no step of Slurm's (a command the script runs itself, or an srun that failed before Slurm made its step): not counted among its steps";
 function stepHtml(x, d, s, many) {
-  const k = `${x.id}:s${s.n}`, open = !many || isOpen(k);
-  const head = `${many ? caret(k, open, `step ${s.n}`) : ''}<b>step ${s.n}</b>${stepWhat(s) ? ` · <span class="mono">${esc(stepWhat(s))}</span>` : ''} · ${esc(s.how)}${s.errors.length ? '' : ` <span class="meta">(no error message ${s.file ? 'in its file' : 'known: no file of its own'})</span>`}`;
+  const k = `${x.id}:s${s.n}`, open = !many || isOpen(k), batch = s.job_step === 'batch', apart = !batch && s.counts === false;
+  const no = apart ? `<b class="meta" title="${esc(APART)}">no step</b>` : `<b>step ${stepNo(s)}</b>`;
+  if (batch) return `<div class="errstep"><div class="row errsteph">${many ? '<span class="jcaret"></span>' : ''}<b>batch</b> · <span class="meta" title="Slurm's batch step: the job script itself (not counted among its steps); its own output is in stdout and stderr">the job script itself</span> · ${esc(s.how)}</div></div>`;
+  const head = `${many ? caret(k, open, apart ? stepWhat(s) : `step ${stepNo(s)}`) : ''}${no}${stepWhat(s) ? ` · <span class="mono">${esc(stepWhat(s))}</span>` : ''} · ${esc(s.how)}${s.errors.length ? '' : ` <span class="meta">(no error message ${s.file ? 'in its file' : 'known: no file of its own'})</span>`}`;
   return `<div class="errstep"><div class="row errsteph">${head}</div>${open ? s.errors.map(([i, line, at]) => errRow(d.errors[i], s.file, line, at, `${k}:${i}`)).join('') : ''}</div>`;
 }
 // its files not here (not copied back): where they are; a Slurm job whose steps Slurm was not asked for: Ask Slurm
