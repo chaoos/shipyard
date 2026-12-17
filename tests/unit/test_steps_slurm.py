@@ -142,6 +142,23 @@ class RealShapesTest(unittest.TestCase):
     self.assertEqual((c["n"], c["failed"], c["batch"], c["ids"][:3]), (93, 19, "exit 143", ["63", "65", "67"]))
     self.assertEqual(steps_text(c, "failed"), "19 of 93 steps failed + batch")
 
+  def test_330_steps_of_its_program_between(self):
+    """330 as it is kept: 93 lines (334's script), 107 Slurm steps, 14 of them its program's own (slurp) among the third
+    code's: each step of a line its own line and capture, in order, not by its id (step 89 went to line 89, four sizes
+    on: its last four steps got no line and no file, their captures in no step)."""
+    slurp = set(range(85, 89)) | set(range(91, 98)) | set(range(100, 103))
+    ls = launches(job(B334))[0]
+    ss, ci = [], 0
+    for k in range(107):
+      ss.append((k, "COMPLETED", "0:0", 10 * k + 20, 10 * k + 29, "slurp") if k in slurp else (k, "CANCELLED" if ci in BAD334 else "COMPLETED", "0:6" if ci in BAD334 else "0:0", 10 * k + 20, 10 * k + 29))
+      ci += k not in slurp
+    rows = steps_of(ls, slurm(ss), captures(F334, c334()), T0, completed=True)
+    mine = [x for x in rows if x["job_step"] is not None and int(x["job_step"]) not in slurp]
+    self.assertEqual([x["file"] for x in mine], F334)
+    self.assertEqual([x["line"] for x in mine], [x["line"] for x in ls])
+    self.assertTrue(all(x["counts"] for x in rows))  # (no capture in no step)
+    self.assertEqual(rows[89]["what"], "out in code=c_L=50")
+
   def test_330_captures_only(self):
     """No Slurm steps (beverin's mpirun): its captures are its steps, numbered from 1, as before."""
     ls = launches(job(B334))[0]

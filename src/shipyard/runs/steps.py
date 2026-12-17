@@ -268,13 +268,12 @@ def file_re(written: str | None):
 def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict], t0=None, completed=True, cancelled=False) -> list[dict]:
   """A run's steps: [{n, job_step, line, what, file, state, exit, started, finished, nodes, tasks, failed, counts}].
   Where Slurm has steps, they are the steps, in the order of their ids (shown by them: step_no): each to its line of the
-  job script (launched: in order where their numbers are equal and the programs agree, a shell its -c's too, else the
-  next line of that program, else a loop's line again, else none: a step the program starts itself); a capture is the
-  file of a step, never a step of its own: by order, the next one of its line's file to each step whose line has a
-  shipyard_capture (no script known: the k-th capture to the k-th step), not by time (Slurm's clock and the node's
-  differ: on jureca by some 20 s); one in no step (a command the script runs itself, an srun that failed before Slurm
-  made a step): a row after them, not counted. Without them (mpirun, srun made none, runs of before): each capture a step
-  (its times from t0, the script's start), as now. .batch only where it did not complete (the script itself ran out of
+  job script (launched: in order, the next line whose program agrees, a shell's any, else a loop's line again, else
+  none: a step the program starts itself); a capture is the file of a step, never a step of its own: by order, the next
+  one of its line's file to each step whose line has a shipyard_capture (no script known: the k-th capture to the k-th
+  step), not by time (Slurm's clock and the node's differ: on jureca by some 20 s); one in no step (a command the script
+  runs itself, an srun that failed before Slurm made a step): a row after them, not counted. Without them (mpirun, srun
+  made none, runs of before): each capture a step (its times from t0, the script's start), as now. .batch only where it did not complete (the script itself ran out of
   memory …), not counted. A step's state and exit are Slurm's (its capture's exit where Slurm has none, or does not know yet);
   failed: FAILED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL … or an exit; CANCELLED too (an abort is CANCELLED 0:6), unless the
   run was cancelled (the cancel ended it); no end, in a run that completed or was cancelled (completed: a monitor in the
@@ -289,11 +288,11 @@ def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict
   rows = [{**s, "cap": None, "counts": True} for s in nums] if nums else [own(c, True) for c in captures]
   nxt = 0
   for r in rows:  # (each to its line)
-    c, k = r["cap"], int(r["job_step"]) if (r["job_step"] or "").isdigit() else None
-    name = posixpath.basename(r["name"] or "") or None
+    c, name = r["cap"], posixpath.basename(r["name"] or "") or None
     fits = lambda x, name=name, c=c: (name is None or name in (x["prog"], x["launcher"]) or name in SHELLS) and (  # noqa: E731
       c is None or x["file"] is None or ofile(x, c))
-    hit = k if k is not None and nxt <= k < len(launched) and fits(launched[k]) else next((i for i in range(nxt, len(launched)) if fits(launched[i])), None)
+    hit = next((i for i in range(nxt, len(launched)) if fits(launched[i])), None)  # (in order, not by Slurm's id: steps its
+    # program starts itself (433, 330: slurp) come between, the ids run ahead of the lines)
     if hit is not None:
       r["line"], nxt = launched[hit], hit + 1
     else:  # (a loop: its line again)
