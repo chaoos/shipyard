@@ -932,6 +932,12 @@ class StudyFormTest(PageTest):
     expect(row).to_have_text(["2", "8", "1", "4", "2", "2", "needs {repeat}: the run's own, known in its job script", ""])
     pg.locator('#study-form [data-srow="computed"] [data-r="expr"]').first.fill("local_size / 4")
     expect(row.nth(5)).to_have_text("1")  # (worked out anew as it is typed)
+    pg.set_viewport_size({"width": 1200, "height": 800})  # (wider than its column: it scrolls there, under nothing beside it)
+    sc = pg.locator("#sf-points .ptscroll")
+    pg.wait_for_function("() => { const t = document.querySelector('#sf-points table'); return t && t.offsetWidth > t.parentElement.clientWidth; }")
+    self.assertEqual(pg.evaluate("() => { const p = document.querySelector('#sf-points'); return p.scrollWidth - p.clientWidth; }"), 0)
+    sc.evaluate("e => { e.scrollLeft = e.scrollWidth; }")
+    self.assertGreater(sc.evaluate("e => e.scrollLeft"), 0)
 
   def test_the_points_table_in_pages(self):
     """60 points: 25 on a page, the pages below reach each of them; a head sorts (up, down, as the study has them); the

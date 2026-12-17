@@ -309,6 +309,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .inh pre { max-height: 30vh; overflow: auto; }
 details.inh { font-size: 12px; }
 .ptable { margin-top: 6px; width: auto; }
+.ptscroll { overflow-x: auto; } .ptable .ptwhere div { white-space: nowrap; }  /* (wider than its column: it scrolls; a machine a line) */
 /* (what is derived of what varies: set apart by a line; two rows of heads, neither stays at the top) */
 .ptable th { position: static; } .ptable .pd { border-left: 1px solid var(--line); }
 /* (its heads sort: buttons as plain as the head; the filter above it, the size of a page and the pages below) */

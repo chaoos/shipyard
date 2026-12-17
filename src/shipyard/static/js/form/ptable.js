@@ -44,12 +44,12 @@ function ptView() {
   const th = (c, i) => sortTh(c.key, `{${esc(c.title)}}`, `mono${i === 0 && c.derived ? ' pd' : ''}`, c.tip);
   const td = (x, i) => `<td class="mono${i === first ? ' pd' : ''}">${typeof x === 'object' ? `<span class="meta" title="${esc(x.why)}">${esc(x.why)}</span>` : esc(x)}</td>`;
   const bad = r => `<span class="bad" title="${esc(msgT(r.problem))}">${errHtml(r.problem)}</span>`;
-  const whereTd = r => where ? `<td>${r.where ? r.where.map(w => esc(tT(w.target)) + (w.unit ? ` <span class="meta">${esc(w.unit)}</span>` : '')).join(', ') : '<span class="meta">each</span>'}</td>` : '';
+  const whereTd = r => where ? `<td class="ptwhere">${r.where ? r.where.map(w => `<div>${esc(tT(w.target))}${w.unit ? ` <span class="meta">${esc(w.unit)}</span>` : ''}</div>`).join('') : '<span class="meta">each</span>'}</td>` : '';
   const page = shown.slice(S.page * size, (S.page + 1) * size);
-  const table = `<table class="runs ptable" data-nosort>${nd ? `<tr><th colspan="${given.length + (where ? 1 : 0)}"></th><th colspan="${nd}" class="pd"><i>derived</i></th><th></th></tr>` : ''}
+  const table = `<div class="ptscroll"><table class="runs ptable" data-nosort>${nd ? `<tr><th colspan="${given.length + (where ? 1 : 0)}"></th><th colspan="${nd}" class="pd"><i>derived</i></th><th></th></tr>` : ''}
     <tr>${given.map(th).join('')}${where ? sortTh('where', 'machine', '', '') : ''}${der.map(th).join('')}<th></th></tr>${page.map(r =>
     `<tr>${r.cells.slice(0, given.length).map(td).join('')}${whereTd(r)}${r.problem && nd ? `<td class="pd" colspan="${nd + 1}">${bad(r)}</td>`
-      : `${r.cells.slice(given.length).map((x, i) => td(x, i + given.length)).join('')}<td>${r.problem ? bad(r) : ''}</td>`}</tr>`).join('')}</table>
+      : `${r.cells.slice(given.length).map((x, i) => td(x, i + given.length)).join('')}<td>${r.problem ? bad(r) : ''}</td>`}</tr>`).join('')}</table></div>
     ${!shown.length ? `<p class="meta">No point is as the filter asks.</p>` : ''}`;
   const pgBtn = (i, label, name, off = false) => `<button type="button" data-ptpage="${i}" aria-label="${name}"${i === S.page ? ' class="on" aria-current="page"' : ''}${off ? ' disabled' : ''}>${label}</button>`;
   let last = -1;
