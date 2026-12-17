@@ -110,6 +110,9 @@ class RunHistory:
     evs = [{**e, "known": True} for e in self.q("SELECT at, seen, what, text FROM run_events WHERE run=? ORDER BY id", (r["id"],))]
     if not any(e["what"] == "asked" for e in evs):
       evs = self.history_kept(r, evs) + evs
+    last = next((e for e in reversed(evs) if e["what"] == "running"), None)
+    if last and r["started"]:  # (its start as known last: Slurm's, once it ended, where it was seen running by its own mark)
+      last["at"] = r["started"]
     bids = build_ids(r)
     builds = self.q(f"SELECT id, state, started, finished FROM builds WHERE id IN ({','.join('?' * len(bids))}) AND finished IS NOT NULL "
                     "AND finished >= ? ORDER BY finished", (*bids, r["queued"] or 0)) if bids else []

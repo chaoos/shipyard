@@ -153,6 +153,14 @@ class RowsTest(HistoryCase):
     self.assertEqual([(e["what"], e["at"]) for e in self.y.run_history(a)][-2:], [("running", 20), ("completed", 20)])
     self.assertEqual(self.whats(b)[-2:], ["pending", "cancelled"])
 
+  def test_its_start_as_known_last(self):
+    """Seen running by its own mark (this machine's time), then Slurm's start once it ended (whole seconds): the line
+    running says Slurm's, as the run does (test_ran failed now and then: the fake Slurm's start was a second off)."""
+    a = self.run_(state="pending", queued=10)
+    self.y.x("UPDATE runs SET state='running', started=20.4, nodelist='nid1' WHERE id=?", (a,))
+    self.y.x("UPDATE runs SET state='completed', started=19, finished=30 WHERE id=?", (a,))
+    self.assertEqual([(e["what"], e["at"]) for e in self.y.run_history(a)][-2:], [("running", 19), ("completed", 30)])
+
   def test_without_a_state(self):
     """A row without a state (its column allows it): written all the same, asked for, no line of its state."""
     a = self.y.x("INSERT INTO runs (study, target, pkey, rep) VALUES (?, 'x', 'k', 1)", (self.name,))[0]
