@@ -314,9 +314,15 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   """(the data of study.toml, {file in the study's directory: text}) of the page's form; old: the data so far (its
   file names stay)."""
   old = old or {}
+  codes0 = [str(c) for c in old["code"]] if isinstance(old.get("code"), list) else [str(f.get("code") or "")]
+  if not isinstance(f.get("build"), dict):  # (a page of before: [build] as study.toml has it, with its build_target, which
+    # such a page was sent empty: not shown there, so not cleared by it)
+    bt = old.get("build_target")
+    targets = {c: " ".join(split_words(bt.get(c) if isinstance(bt, dict) else bt if c == codes0[0] else "")) for c in codes0}
+    f = {**f, "build": convert({"code": codes0[0], "codes": codes0, "build": build_form(old, codes0), "build_target": targets[codes0[0]],
+                                "build_targets": targets})[0]["build"]}
   if f.get("uses") or f.get("build_target") or f.get("build_targets"):  # (a page of before: where they go now)
-    codes0 = [str(c) for c in old["code"]] if isinstance(old.get("code"), list) else [str(f.get("code") or "")]
-    f = convert(f if isinstance(f.get("build"), dict) else {**f, "build": build_form(old, codes0)}, strip_args=False)[0]
+    f = convert(f, strip_args=False)[0]
   args_left(f, old)
   t = lambda k, src=f: str(src.get(k) or "").strip()  # noqa: E731
   data = {}

@@ -197,6 +197,16 @@ class ConvertTest(unittest.TestCase):
     self.assertNotIn("use", new)
     new, _ = study_from_form({**form, "uses": [], "build_target": ""}, data)
     self.assertEqual(new["build"], {"cmake_args": ["-Dn={n}"]})
+    # a study not yet saved since (build_target, as the user's study 3): such a page was sent no target (it went into
+    # build), and saving it keeps the target, so its builds stay the same
+    name, data, d = self.add(HEAD + 'build_target = ["WilsonDirac"]\n[axes]\nn = [1, 2]\n', JOB.replace("{args}", ""))
+    form = {k: v for k, v in study_to_form(data, d).items() if k not in ("build", "converted")}
+    self.assertEqual(form["build_target"], "")
+    new, _ = study_from_form({**form, "title": "t"}, data)
+    self.assertEqual((new["build"], new.get("build_target")), ({"target": ["WilsonDirac"]}, None))
+    name, data, d = self.add(TWO + 'build_target = { mini = ["m1"] }\n[axes]\nn = [1, 2]\n', JOB.replace("{args}", ""))
+    form = {k: v for k, v in study_to_form(data, d).items() if k not in ("build", "converted")}
+    self.assertEqual(study_from_form(form, data)[0]["build"], {"mini": {"target": ["m1"]}})
 
   def test_restore_of_a_version_with_use_opens_converted(self):
     name, data, d = self.add(HEAD + '[axes]\nn = [1, 2]\n' + use("n", "flag"))
