@@ -270,7 +270,8 @@ def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict
   script (launched): in order where their numbers are equal and the programs agree, else the next line of that program,
   else none. .batch only where it did not complete (the script itself ran out of memory …), not counted. Failed: its
   capture's exit is not 0; else Slurm's state (FAILED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL …) or exit; CANCELLED, or
-  no end, in a run that completed: not (a monitor in the background ends with the job)."""
+  no end, in a run that completed (completed: a monitor in the background ends with the job) or that was cancelled
+  (the cancel ended it): not."""
   rows = []
   for s in slurm or []:
     if s["job_step"] == "batch":
@@ -472,7 +473,7 @@ class Steps:
     except Exception as e:  # (one that cannot be read: no lines)
       log.warning(f"run {run_id}: its job script not read for its steps: {e}")
       launched = []
-    rows = steps_of(launched, slurm, caps, r["started"], completed=r["state"] == "completed") if slurm or caps else []
+    rows = steps_of(launched, slurm, caps, r["started"], completed=r["state"] in ("completed", "cancelled")) if slurm or caps else []
     sources = (["slurm"] if slurm is not None else []) + (["captures"] if caps else [])
     steps = {**{k: v for k, v in was.items() if k in ("of", "about")}, **steps_counts(rows, sources)}
     if tries is not None and tries < TRIES and (slurm is None or any(s["state"] in NOT_YET for s in slurm)):

@@ -326,20 +326,25 @@ class AskedTest(SubmitCase):
       (self.slurm / "hold").unlink(missing_ok=True)
 
   def test_runs_of_before_from_their_files_here(self):
-    """No machine asked: what shipyard.capture says; nothing there: none, not looked at again. A run deleted: its steps too."""
-    self.study("repeats = 1", axes="n = [1, 2]", script=JOB3)
+    """No machine asked: what shipyard.capture says; nothing there: none, not looked at again. A run deleted: its steps too.
+    One cancelled: the step the cancel cut short (it did not end) did not fail; one that did before, did."""
+    self.study("repeats = 1", axes="n = [1, 2, 3]", script=JOB3)
     a = self.sb.add_run(self.y, self.name, "n=1", "completed", started=1000)
     b = self.sb.add_run(self.y, self.name, "n=2", "failed")
+    c = self.sb.add_run(self.y, self.name, "n=3", "cancelled", started=1000)
     s = self.y.study(self.name)
-    d = self.y.local_run_dir(s, self.row(a))
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "job.sh").write_text(HEAD + "shipyard_capture -f o.txt -- srun ./x\nshipyard_capture -f p.txt -- srun ./y\n")
-    (d / "shipyard.capture").write_text("start\t1.1\t0.5\tb\tt\tperl\to.txt\nend\t1.1\t3.0\t0\nstart\t1.2\t3.1\tb\tt\tperl\tp.txt\nend\t1.2\t9.0\t134\n")
+    for r, caps in ((a, "start\t1.1\t0.5\tb\tt\tperl\to.txt\nend\t1.1\t3.0\t0\nstart\t1.2\t3.1\tb\tt\tperl\tp.txt\nend\t1.2\t9.0\t134\n"),
+                    (c, "start\t1.1\t0.5\tb\tt\tperl\to.txt\nend\t1.1\t3.0\t1\nstart\t1.2\t3.1\tb\tt\tperl\tp.txt\n")):
+      d = self.y.local_run_dir(s, self.row(r))
+      d.mkdir(parents=True, exist_ok=True)
+      (d / "job.sh").write_text(HEAD + "shipyard_capture -f o.txt -- srun ./x\nshipyard_capture -f p.txt -- srun ./y\n")
+      (d / "shipyard.capture").write_text(caps)
     with mock.patch.object(self.y, "ask_steps", side_effect=AssertionError("a machine asked")):
       self.y.poll_runs()
     self.assertEqual(self.steps(a), {"n": 2, "failed": 1, "from": "captures", "first": ["step 2 (y): exit 134"]})
     self.assertEqual([x["line"] for x in self.y.run_steps(a)], [6, 7])
     self.assertEqual(self.steps(b), {"n": 0, "failed": 0, "from": "none"})
+    self.assertEqual(self.steps(c), {"n": 2, "failed": 1, "from": "captures", "first": ["step 1 (x): exit 1"]})
     self.y.x("DELETE FROM runs WHERE id=?", (a,))
     self.assertEqual(self.y.q("SELECT * FROM run_steps WHERE run=?", (a,)), [])
 
