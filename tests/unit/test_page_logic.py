@@ -391,6 +391,14 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(label(counts=False, counting=1), "#12 · Try · P=2 · Beverin mi300 · 1 run ✓ · does not count (1 of its runs counts)")
     self.assertTrue(label(counts=False, counting=2).endswith("does not count (2 of its runs count)"))
 
+  def test_files_missing(self):
+    """The files a run misses, counted (330: the csv of 62 of its 93 points: 62, it said 1), where, the first ten and how many more."""
+    x = {"missing": [{"what": "csv", "why": "not written", "points": [62, 93], "n": 62, "names": [f"code=grid_L={i}_P=1/bench_out/*.csv" for i in range(4, 24, 2)]},
+                     {"what": "log", "why": "not there"}]}
+    got = run_js("runs/facts.js", f"(x => [m.missingN(x), m.missingNamed(x), m.missingN({{}})])({json.dumps(x)})")
+    self.assertEqual(got, [63, ["csv: not written (62 of its 93 points)\n" + "".join(f"  code=grid_L={i}_P=1/bench_out/*.csv\n" for i in range(4, 24, 2)) + "  and 52 more",
+                                "log: not there"], 0])
+
   def test_count_off(self):
     """Not to count, by itself or as its Try or Run: its button says Count (it then counts by itself)."""
     got = run_js("runs/facts.js", "[{off: false}, {off: true}, {off: false, aside: 'of a Try that is not to count'}].map(x => m.countOff({run: x}))")

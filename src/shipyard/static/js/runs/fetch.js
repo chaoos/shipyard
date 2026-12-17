@@ -7,7 +7,7 @@ import {mT, tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, fmtSize, fmtWhen, shPath} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
-import {fetching, missingText, repSay, runsN} from './facts.js';
+import {fetching, missingN, missingNamed, missingText, repSay, runsN} from './facts.js';
 import {planOld} from './parts.js';
 import {loadRun, resultsAnew} from './study.js';
 import {brList, renderRun, runById} from './view.js';
@@ -20,11 +20,11 @@ export function fetchBtn(rows, text = 'Fetch missing files') {
 }
 // a run's own, in its view (also of files said not to be there: looked for again)
 export const fetchBtn1 = x => !(x.missing || []).length && !fetching(x) ? ''
-  : `<button class="small${fetching(x) ? ' busy' : ''}" data-fetch="${fetching(x) ? '' : x.id}" title="${esc(fetching(x) ? 'its missing files are being copied' : `Its ${x.missing.length} missing: ${FETCH_TIP}`)}">Fetch</button>`;
+  : `<button class="small${fetching(x) ? ' busy' : ''}" data-fetch="${fetching(x) ? '' : x.id}" title="${esc(fetching(x) ? 'its missing files are being copied' : `Its ${missingN(x)} missing: ${FETCH_TIP}`)}">Fetch</button>`;
 // a run's badge 'N files missing': a click, Fetch's dialog of it (also of files said not to be there: looked for again), the
 // run not opened; while they are being fetched, only said
 export function missBadge(x) {
-  const n = (x.missing || []).length, t = `${n} file${n > 1 ? 's' : ''} missing`, tip = 'What the study copies back, and this run has not here:\n' + missingText(x).join('\n');
+  const n = missingN(x), t = `${n} file${n > 1 ? 's' : ''} missing`, tip = 'What the study copies back, and this run has not here:\n' + missingNamed(x).join('\n');
   return fetching(x) ? `<span class="badge s-stale" title="${esc(tip + '\n(being fetched)')}">${t}</span>`
     : `<button type="button" class="badge s-stale missb" data-fetch="${x.id}" title="${esc(tip + '\n(click: whether it is on the machine, and Fetch)')}">${t}</button>`;
 }

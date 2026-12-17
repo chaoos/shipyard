@@ -98,6 +98,11 @@ export const setAside = r => !!r.run && (!!r.run.off || !!asideOf(r)) && !['wait
 export const oldRunCount = (rows, why = outWhy) => new Set(rows.filter(r => why(r).length).map(r => r.id ?? (r.run && r.run.id))).size;
 // what the study copies back and a completed run has not here: each with why (of how many of its points, when not all)
 export const missingText = x => (x.missing || []).map(m => `${m.what}: ${m.why}${m.points ? ` (${m.points[0]} of its ${m.points[1]} points)` : ''}`);
+// how many files a completed run misses: one of each point (of a run of several points) that has not one it copies back
+export const missingN = x => (x.missing || []).reduce((a, m) => a + (m.n || 1), 0);
+// those lines, each with where it is missing when of several points (the first ten, and how many more)
+export const missingNamed = x => (x.missing || []).map((m, i) => [missingText(x)[i], ...(m.names || []).map(p => `  ${p}`),
+  ...(m.n > (m.names || []).length ? [`  and ${m.n - m.names.length} more`] : [])].join('\n'));
 // how many of a run's job steps failed (x.steps: runs/steps.py): '15 of 93 steps failed'; '' none (one step of a run
 // that failed: it says so already)
 export function stepsText(x) {

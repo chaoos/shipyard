@@ -412,7 +412,7 @@ def cmd_study_fetch(y: Yard, args):
     said = r["fetched"] or {"copied": 0, "kept": []}
     miss = "; ".join(f"{x['what']}: {x['why']}" + (f" ({x['points'][0]} of its {x['points'][1]} points)" if "points" in x else "") for x in r["missing"])
     print(f"#{r['id']:<6} {label(titles, 'targets', r['target'])}  {r['slug']}  " + ", ".join(x for x in (
-      said["copied"] and rpaint(f"{said['copied']} copied", "completed"), r["missing"] and rpaint(f"{len(r['missing'])} missing", "outdated") + f" ({miss})",
+      said["copied"] and rpaint(f"{said['copied']} copied", "completed"), r["missing"] and rpaint(f"{sum(x.get('n', 1) for x in r['missing'])} missing", "outdated") + f" ({miss})",
       said["kept"] and f"the one here kept: {', '.join(said['kept'])}") if x))
   for m in got["machines"]:
     print(paint(f"{label(titles, 'machines', m['machine'])}: {m['error']}", "failed"))

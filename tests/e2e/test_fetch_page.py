@@ -8,6 +8,7 @@ import re
 import unittest
 
 from tests.e2e.base import PageTest, expect
+from tests.unit.test_states import ONE_RUN
 
 STUDY = 'name = "{}"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\nrepeats = 2\n\n[axes]\nn = [1, 2]\n{}'
 OUT = ('\n[[output]]\nname = "o"\npath = "out.json"\n\n[[output]]\nname = "log"\npath = "log.txt"\n\n'
@@ -295,6 +296,33 @@ class FetchPageTest(PageTest):
     pg.set_viewport_size({"width": 420, "height": 900})
     expect(pg.locator(f"#run-detail {FETCH1}")).to_be_visible()
     self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 420)
+
+  def test_j_of_several_points(self):
+    """A run of several points (330's shape: the csv of 62 of its 93 points, it said 1 file missing): a file of each point
+    counted, its title says where, the first ten and how many more."""
+    self.name, text = "fj", STUDY.replace("repeats = 2\n", 'one_run = ["n"]\n').replace("n = [1, 2]", f"n = {list(range(1, 13))}")
+    self.sb.add_study(self.name, text.format(self.name, ""), script=ONE_RUN)
+    y = self.sb.yard()
+    try:
+      slug = y.runs_of(y.study(self.name))[0][0]["point"]["slug"]
+      d = self.sb.root / "studies" / self.name / "runs/local" / slug / "1"
+      (d / "n=12/bench_out").mkdir(parents=True)
+      (d / "n=12/bench_out/a.csv").write_text("1")
+      rid = self.sb.add_run(y, self.name, slug, run_dir=str(d), copied="{}", asked='["*/bench_out/*.csv"]')
+      here = y.local_run_dir(y.study(self.name), y.one("SELECT * FROM runs WHERE id=?", (rid,)))
+      (here / "n=12/bench_out").mkdir(parents=True)
+      (here / "n=12/bench_out/a.csv").write_text("1")
+    finally:
+      y.db.close()
+    self.sb.add_study(self.name, text.format(self.name, '\n[[output]]\nname = "csv"\npath = "{point_dir}/bench_out/*.csv"\n'), script=ONE_RUN)
+    pg = self.page()
+    badge = pg.locator(f'#run-view td.rc[data-rid="{rid}"] .badge[data-fetch]').first
+    expect(badge).to_have_text("11 files missing")
+    expect(badge).to_have_attribute("title", "What the study copies back, and this run has not here:\ncsv: not written (11 of its 12 points)\n"
+                                    + "".join(f"  n={i}/bench_out/*.csv\n" for i in range(1, 11)) + "  and 1 more\n(click: whether it is on the machine, and Fetch)")
+    pg.locator(f'#run-view td.rc[data-rid="{rid}"] a.rclink').first.click()
+    expect(pg.locator("#run-detail .runnow")).to_have_text("11 files missing the study copies back, not here: csv: not written (11 of its 12 points)")
+    expect(pg.locator(f"#run-detail {FETCH1}")).to_have_attribute("title", re.compile(r"^Its 11 missing: "))
 
 
 if __name__ == "__main__":

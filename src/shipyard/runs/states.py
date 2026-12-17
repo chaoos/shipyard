@@ -191,11 +191,14 @@ class States:
   # s what is missing of a run is kept while no directory of it here changed (a link to a file elsewhere may go without);
   # of one changed this moment: a file that comes in the same tick of the clock would not be seen
   MISSING_KEPT, SETTLES = 600, 2
+  MISSING_NAMED = 10  # (of a file missing of many points: where, of so many of them)
 
   def missing_files(self, s: Study, r) -> list[dict]:
     """The files the study copies back that a completed run (row_now) has none of here: [{what: an output file's name,
     or the pattern, why: removed here since, what Fetch said of it, else directory gone (another run's now), not written (it was asked for), not
-    asked for then, or not known (a run from before that was kept); points: (of a run of several points) of how many of them, when not all}]."""
+    asked for then, or not known (a run from before that was kept); points: (of a run of several points) of how many of them, when not all;
+    of one missing more than once (of several points: a file of each, the same one once): n, how many, names: where (MISSING_NAMED
+    of them)}]."""
     memo = self.__dict__.setdefault("_missing", {})
     hit = memo.get(r["id"])
     local = self.local_run_dir(s, r)
@@ -223,7 +226,9 @@ class States:
       else:
         written = any(g in asked for p in x["paths"] for g in collect_globs(p)) or set(self.paths_of(x, lack)) <= set(asked)  # (of some points only: theirs)
         why = "not written" if written else "not asked for then"
-      out.append({"what": x["what"], "why": why, **({"points": [len(lack), n]} if len(lack) < n else {})})
+      files = list(dict.fromkeys(tuple(self.paths_of(x, [y])) for y in lack))  # (points whose file is the same one: once)
+      out.append({"what": x["what"], "why": why, **({"points": [len(lack), n]} if len(lack) < n else {}),
+                  **({"n": len(files), "names": [f[0] for f in files[:self.MISSING_NAMED]]} if len(files) > 1 else {})})
     fresh = stamp and max(x[2] for x in stamp) / 1e9 > now - self.SETTLES
     memo[r["id"]] = (sig, now + (kept := self.SETTLES if fresh else self.MISSING_KEPT), out)
     self.good_for(kept)

@@ -545,6 +545,36 @@ class ReportsTest(FetchCase):
     self.assertEqual(self.why(a), {})
 
 
+class CountTest(FetchCase):
+  """How many files a run misses (the badge 'N files missing'): of a run of several points a file of each point that has
+  none (run 330: 62 of its 93 points, it said 1), a file that is the same of several points once; where, the first ten."""
+
+  def many(self, n, tail):
+    """A run of points n=1..n whose csv only n=n wrote (330's shape), the study then with tail."""
+    axes = f"n = {list(range(1, n + 1))}"
+    self.study('one_run = ["n"]', axes=axes, script=ONE_RUN)
+    slug = self.y.runs_of(self.y.study(self.name))[0][0]["point"]["slug"]
+    a = self.ran(slug, files={f"n={n}/bench_out/a.csv": "1"}, here={f"n={n}/bench_out/a.csv": "1"})
+    self.y.x("UPDATE runs SET asked=? WHERE id=?", (json.dumps(["*/bench_out/*.csv", "bench_out/*.csv"]), a))
+    self.study('one_run = ["n"]', axes=axes, script=ONE_RUN, tail=tail)
+    return a
+
+  def test_of_each_point(self):
+    a = self.many(12, OUT.format("{point_dir}/bench_out/*.csv"))
+    self.assertEqual(self.states()[a]["missing"], [{"what": "o", "why": "not written", "points": [11, 12], "n": 11,
+                                                   "names": [f"n={i}/bench_out/*.csv" for i in range(1, 11)]}])
+    self.assertEqual(self.y.study_runs(self.name)[0]["missing"][0]["n"], 11)  # (as the page has it)
+    out = self.sb.cli("study", "fetch", self.name, "--run", a, check=False).stdout
+    self.assertRegex(out, rf"#{a} .*  11 missing \(o: .* \(11 of its 12 points\)\)")
+
+  def test_the_same_file_once(self):
+    """A file of every point the same one (197: a pattern of only some of the values): one file; one of a point alone: no count."""
+    a = self.many(3, OUT.format("{point_dir}/bench_out/*.csv") + '\n[[output]]\nname = "all"\npath = "all.csv"')
+    self.assertEqual(self.states()[a]["missing"], [
+        {"what": "o", "why": "not written", "points": [2, 3], "n": 2, "names": ["n=1/bench_out/*.csv", "n=2/bench_out/*.csv"]},
+        {"what": "all", "why": "not asked for then"}])
+
+
 class CliTest(FetchCase):
   def test_study_fetch(self):
     self.study()
