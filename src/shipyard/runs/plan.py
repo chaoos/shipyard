@@ -12,7 +12,7 @@ from ..common import ACTIVE, BAD, log
 from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..render import recipe_text
-from ..studies import (column_units, col_of, split_names, build_id, env_levels, multi_inst, split_multi, failure_reason, derive_values,
+from ..studies import (column_units, col_of, split_names, env_levels, multi_inst, split_multi, failure_reason, derive_values,
                        row_env, FAILED, FINAL)
 from .helpers import UNDER_WAY, cells_of, code_of, on_target, view_of
 from .states import fetchable, run_order
@@ -333,20 +333,16 @@ class Planning:
     fine = {(r["target"], r["key"]) for r in out_runs if r["instance"] and not r["problem"]}
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in plan if (r["target"], r["point"]["key"]) in fine}  # (warm-up repeats: an array per repeat)
-    return {"name": s.name, "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
+    return {**self.study_is(s), "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
             # (the Tries and Runs its runs are of)
             "batches": self.batch_list(s, plan, rows.values(), states),
             "machines": self.machine_states(s, plan, rows.values(), states),  # (how it went on each)
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in plan)),
             "per_run": {f"{r['target']} {r['point']['slug']}": r["node_hours"] for r in plan if r["rep"] == 1},
-            "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code,
-            "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of,
-            "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
-            "warmup": s.warmup, "show_repeats": s.show_repeats,
+            "pins": pins, "show_repeats": s.show_repeats,
             "downloads": self.downloads_there(s.results_dir),
             "selections": self.selections(s),
             "axes": s.all_values(), "zip": s.zip_groups, "one_run": sorted(s.one_run | ({"code", "variant"} if s.groups else set())),
-            "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups], "results": str(s.results_dir), "launcher": s.launcher,
             "runs": out_runs, "gone": gone, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),

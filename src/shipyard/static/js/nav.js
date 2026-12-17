@@ -9,7 +9,6 @@ import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
 import {focusIn, headOf, openedElsehow} from './lib/keys.js';
-import {isFailed} from './lib/load.js';
 import {cT, tT, titleOf} from './lib/names.js';
 import {reveal} from './lib/reveal.js';
 import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
@@ -20,6 +19,7 @@ import {refresh, state} from './live.js';
 import {plotsDirty} from './plot/data.js';
 import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
+import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
@@ -187,7 +187,8 @@ function applyBuilds(r) {
 }
 function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
-    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runWorking = {}; app.runPick = null; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    const was = app.runKept.get(r.study);  // (seen before: as it was then, till it is worked out anew)
+    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;
@@ -246,9 +247,9 @@ function applyRoute(r, {load = true} = {}) {
   }
   showView();
   if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
-  if (switched && (app.runNew || (runList && !isFailed(runList)))) renderRun();  // (a new one at once: loading till the list is in)
+  if (switched) renderRun();  // (with what is known of it)
   // (the same one: its tab, its run at once too, with what is there; the study, seconds for a large one, then anew)
-  else if (load && view === 'run' && app.runSel && !app.runNew && app.runData && !isFailed(app.runData)) renderRunInnerKeep();
+  else if (load && view === 'run' && !app.runNew) renderRunInnerKeep();
   // (another study, its top scrolled away above: brought in under the header, not left off-screen)
   if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
     reveal($('#run-view'), {block: 'start'});
@@ -265,7 +266,7 @@ const cellWhat = () => {
   const {code, machine, variant} = app.sel, def = defaultBuild(app.cellData);
   return `${cT(code)}${variant !== 'default' ? ':' + variant : ''}@${tT(machine)}${app.shownBuild !== null && !(def && def.id === app.shownBuild) ? ` build ${app.shownBuild}` : ''}`;
 };
-const studyWhat = () => ((Array.isArray(runList) && runList.find(s => s.name === app.runSel)) || {}).title || app.runSel;
+const studyWhat = () => ((Array.isArray(runList) && runList.find(s => s.name === app.runSel)) || {}).title || headNow().title;
 export function setTitle() {
   const s = app.cfgSel, kind = s && KINDS[s.kind].toLowerCase();
   const what = view === 'builds' ? app.sel && cellWhat()

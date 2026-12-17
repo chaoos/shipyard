@@ -290,6 +290,20 @@ class RoutesTest(Runs, PageTest):
     expect(pg.locator("#run-list a.item").first).to_be_visible()
     pg.errors[:] = [e for e in pg.errors if not re.search(r"status of 404\b", e)]
 
+  def test_run_before_its_plan(self):
+    """A run's URL, its study's plan held back: its head, 'loading run N…' once; then the run opened, its output."""
+    rid, held = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"], []
+    pg = self.open(f"#/runs/demo/run/{rid}", wait="#run-view .tabbar", setup=lambda p: p.route("**/api/study/demo?*", lambda r: held.append(r)))
+    expect(pg.locator("#run-view .pulse")).to_have_text(f"loading run {rid}…")
+    expect(pg.locator("#run-view h3")).to_have_text("demo")
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/study/demo?*")
+    expect(pg.locator('#run-view [data-run="closelog"]')).to_be_visible()
+    expect(pg.locator(f'#run-view .rc.sel[data-rid="{rid}"]')).to_have_count(1)
+    expect(pg.locator("#run-view .pulse")).to_have_count(0)
+    self.assertEqual(self.hash(pg), f"#/runs/demo/run/{rid}")
+
   def test_settings_step_and_config_routes(self):
     """A study's settings step and a machine's or code's step or tab: in the URL, and opened by it; a machine not
     there: said, the lists shown."""

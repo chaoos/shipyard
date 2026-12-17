@@ -18,7 +18,7 @@ from ..hub import Conflict, NotFound
 from ..common import ACTIVE, log
 from ..config import Config
 from ..kept import mtime_of, study_stamp
-from ..studies import Study, study_files, study_from_form, study_sources, study_to_form, study_toml
+from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml
 from .helpers import UNDER_WAY
 from .migrate import ANEW, Busy, migrate
 from .states import run_order
@@ -403,6 +403,26 @@ class Catalog:
       out = {"done": False, "counts": dict(counts)}
     cache[s.name] = (sig, out)
     return {**out, "node_hours": hours}
+
+  @staticmethod
+  def study_is(s: Study) -> dict:
+    """What a study is, none of its runs looked at: the same in its head (study_head) and its plan (study_plan)."""
+    return {"name": s.name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "results": str(s.results_dir), "description": s.description,
+            "code": s.code, "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of, "variants": s.variants, "targets": s.targets,
+            "commit": s.commit, "repeats": s.repeats, "warmup": s.warmup, "launcher": s.launcher,
+            "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups]}
+
+  def study_head(self, name) -> dict:
+    """What the page shows of a study until its plan is there, at once: what it is (study_is), whether it has runs (ran), and
+    what they are like as last known, nothing worked out for it: counts, done (None: not known), at: as of when, working:
+    whether that is of before (None: not known). One that does not read: {name, error}, as its plan."""
+    _, s = self.study_entry(name)
+    if not isinstance(s, Study):
+      return {"name": name, "error": s["error"]}
+    a, old = self.known(f"summary:{name}")
+    was = json.loads(a.data) if a else {}
+    return {**self.study_is(s), "ran": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,))),
+            "counts": was.get("counts"), "done": was.get("done"), "at": a.at if a else None, "working": old if a else None}
 
   def study_done(self, s: Study) -> bool:
     return self.study_summary(s)["done"]

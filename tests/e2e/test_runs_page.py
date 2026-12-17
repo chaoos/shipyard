@@ -102,7 +102,7 @@ RPOUT_JOB = """\
 
 
 class StudySwitchTest(PageTest):
-  """Another study chosen: the list and the pane say so at once, its buttons gone; the old study's answers dropped."""
+  """Another study chosen: the list and the pane say so at once, its buttons off; the old study's answers dropped."""
 
   @classmethod
   def prepare(cls, sb):
@@ -110,7 +110,7 @@ class StudySwitchTest(PageTest):
 
   def header(self, pg, name):
     expect(pg.locator("#run-view h3")).to_have_text(name)
-    expect(pg.locator("#run-view [data-run=poll]")).to_be_visible()
+    expect(pg.locator("#run-view [data-run=poll]")).to_be_enabled()
 
   def test_switch_shows_the_new_study_loading(self):
     pg = self.open("#/runs/demo", wait="#run-view [data-run=poll]")
@@ -120,8 +120,8 @@ class StudySwitchTest(PageTest):
     pg.locator("#run-list a.item", has_text="other").click()
     expect(pg.locator("#run-list a.item.on")).to_have_attribute("href", "#/runs/other")
     expect(pg.locator("#run-view h3")).to_have_text("other")
-    expect(pg.locator("#run-view")).to_contain_text("loading…")
-    expect(pg.locator("#run-view [data-run]")).to_have_count(0)
+    expect(pg.locator("#run-view")).to_contain_text("loading the runs…")
+    expect(pg.locator("#run-view [data-run]:enabled")).to_have_count(0)
     pg.wait_for_timeout(300)
     self.assertTrue(held)
     for r in held:
@@ -149,7 +149,7 @@ class StudySwitchTest(PageTest):
 
   def test_buttons_of_another_study_do_nothing(self):
     """A button drawn for demo, clicked once other is the study chosen (not drawn yet): nothing sent."""
-    pg = self.open("#/runs/demo", wait="#run-view [data-run=poll]")
+    pg = self.open("#/runs/demo", wait="#run-view [data-run=poll]:enabled")
     page_modules(pg)
     sent = []
     pg.on("request", lambda r: "/poll" in r.url and sent.append(r.url))
@@ -325,7 +325,7 @@ class RunsListTest(PageTest):
     self.assertIn("/api/studies", paths)
     self.assertEqual([p for p in paths if p.startswith("/api/study/nosuch")], [])
     expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
-    self.assertEqual(self.not_found(pg), 1)  # (asked for once, on opening)
+    self.assertEqual(self.not_found(pg), 2)  # (asked for once, on opening: its head, its plan)
 
   def test_unknown_study_settings_tab(self):
     pg = self.open("#/runs/nosuch", wait="#run-items a.item")
@@ -338,7 +338,7 @@ class RunsListTest(PageTest):
     self.assertNotIn("/api/study/nosuch/form", paths)
     self.assertEqual(pg.locator("#run-banner").inner_html(), "")
     expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
-    self.assertEqual(self.not_found(pg), 1)
+    self.assertEqual(self.not_found(pg), 2)
 
   def test_deleted_study_link(self):
     pg = self.open("#/runs/gone1", wait="#run-items a.item")
@@ -352,10 +352,10 @@ class RunsListTest(PageTest):
   def test_gone_while_on_settings(self):
     """A study removed while its form is open (nothing changed in it): a poll says so; back again: its form."""
     pg = self.open("#/runs/list-24/settings", wait="#study-form")
-    pg.route("**/api/study/list-24*", lambda r: r.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Not found: No study 'list-24'"})))
+    pg.route("**/api/study/list-24**", lambda r: r.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Not found: No study 'list-24'"})))
     patched(pg, "**/api/studies?*", lambda d: d.update(studies=[s for s in d["studies"] if s["name"] != "list-24"]))
     expect(pg.locator("#run-view")).to_contain_text("No study list-24 here", timeout=15000)
-    pg.unroute("**/api/study/list-24*")
+    pg.unroute("**/api/study/list-24**")
     pg.unroute("**/api/studies?*")
     expect(pg.locator("#study-form")).to_have_count(1, timeout=15000)
     self.assertGreaterEqual(self.not_found(pg), 1)

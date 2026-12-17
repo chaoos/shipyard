@@ -16,9 +16,10 @@ import {belowHead} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, MEANWHILE, agoT, api, apiKept, asBtn, badge, conflictHtml, esc, fmtWhen, ico, same, tagOf} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
-import {dirtyHere, go, view} from '../nav.js';
+import {dirtyHere, go, setTitle, view} from '../nav.js';
 import {loadDataTab, loadResults} from './data.js';
 import {RUN_FAILED, pointOf} from './facts.js';
+import {headNow, keepPlan, keepPlansOf, part, workingOf, workingTip} from './parts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
@@ -73,21 +74,21 @@ export function instancesHtml(list) {
       <span>last used ${agoT(i.last_used)}</span></div>`).join('')}</div></details>`;
 }
 let runLater = null;
-// What of the study is worked out anew, the last known shown meanwhile: said beside its title (view.js), asked for again
+// What of the study is worked out anew, the last known shown meanwhile: said beside its title (head.js), asked for again
 // when the server tells it is there (or soon). r: an answer of apiKept, or none
-export function worked(part, r = {}) {
-  if (r.working) app.runWorking[part] = r.at || 0; else delete app.runWorking[part];
+export function worked(key, r = {}) {
+  if (r.working) app.runWorking[key] = r.at || 0; else delete app.runWorking[key];
   const el = $('#run-view [data-working]');
   if (el) Object.assign(el, {hidden: !workingOf().length, title: workingTip()});
   clearTimeout(runSoon);
   if (Object.keys(app.runWorking).length) runSoon = setTimeout(refreshSoon, 2000);
 }
 let runSoon = null, runOwed = false;  // (owed: what the user asked for was drawn of the last known)
-const workingOf = () => Object.entries(app.runWorking).filter(([k]) => k !== 'list').map(([, at]) => at);
-const workingTip = () => !workingOf().length ? '' : (at => at ? `What is shown is as of ${new Date(at * 1000).toLocaleTimeString()}; what changed since is being worked out` : 'Being worked out the first time')(Math.min(...workingOf()));
-export const workingHtml = () => `<span class="meta working" data-working${workingOf().length ? '' : ' hidden'} title="${esc(workingTip())}">being worked out…</span>`;
-// now: the user asked for it: drawn now, also its form; 'open': only opened (what is known will do, told when it is anew);
-// true: after an action (its outcome: waited for longer)
+let formBusy = false, outBusy = null;  // (the form is being loaded; the run whose output is)
+const FORM = '#study-form, #study-toml, #study-hist';
+// The list of studies, the study chosen and what its tab shows, asked for beside each other, each drawn when it is in
+// (runs/parts.js). now: the user asked for it: drawn now, also its form; 'open': only opened (what is known will do, told when it
+// is anew); true: after an action (its outcome: waited for longer)
 export async function loadRun(now) {
   if (view !== 'run') return;
   const pause = Object.keys(app.runWorking).length ? 500 : 5000;  // (not every 2.5 s; a change meanwhile: then; one being worked out: when it is there)
@@ -98,15 +99,40 @@ export async function loadRun(now) {
   clearTimeout(runLater);
   runAt = Date.now();
   for (const k of ['verify', 'results']) if (app.runTab !== k) delete app.runWorking[k];  // (no longer looked at)
-  // (another study chosen while this one loads: its answers dropped, nothing drawn; the loadRun of the switch draws it)
-  const fresh = {now: now === true}, lacked = !app.runData, want = app.runSel, moved = () => app.runSel !== want, wasFailed = isFailed(app.runData);
-  try {
-    const r = await apiKept('/api/studies', fresh), st = r.data;
+  const want = app.runSel, of = '/api/study/' + encodeURIComponent(want), fresh = {now: now === true};
+  if (now === true) runOwed = true;  // (until it is drawn)
+  const turn = {now, want, lacked: !app.runData, wasFailed: isFailed(app.runData), planned: false};
+  // (a study not there (404): said so, not asked for again while the list does not have it; listed again (restored, made,
+  // renamed back): asked for)
+  const gone = () => isFailed(app.runData) && app.runData.failed.status === 404 && app.runData.for === want;
+  const listed = () => Array.isArray(runList) && runList.some(s => s.name === want);
+  const list = part('list', apiKept('/api/studies', fresh), (r, e) => listIn(turn, r, e), {any: true});
+  if (app.runNew || !want) return list;
+  if (gone()) { await list; if (app.runSel !== want || !listed()) return; }
+  // (its form, as soon as the tab is Settings or the study does not read: asked for again when its files changed, by the list)
+  const form = async () => {
+    if (app.runSel !== want || gone() || app.runFormFor === want || !(app.runTab === 'settings' || (app.runData && app.runData.error))) return;
+    formBusy = true;
+    await part('form', loadStudyForm(), () => { formBusy = false; drawStudy(turn, {form: true}); }, {any: true});
+  };
+  const head = turn.lacked || turn.wasFailed ? part('head', api(of + '/head'), (r, e) => headIn(turn, r, e)).then(form) : null;
+  const plan = part('plan', apiKept(of, fresh), (r, e) => planIn(turn, r, e));
+  const parts = [head, plan.then(form), form(), list.then(form)];
+  if (app.runTab === 'verify') parts.push(part('verify', loadVerify(false, fresh.now), () => drawStudy(turn)));  // (built since, the job script changed: outdated)
+  if (app.runTab === 'results') parts.push(part('results', loadResults(fresh.now), () => drawStudy(turn)));  // (of the runs chosen: Data)
+  if (app.runPick && app.runTab === 'runs' && outBusy !== app.runPick) {  // (not waited for: its machine may not answer)
+    const pick = outBusy = app.runPick, files = async () => { if (app.runPick === pick && app.runTab === 'runs' && app.runBr && app.runBr.run === pick) await brRefresh(); };
+    part('log', loadRunLog(plan).then(files), () => drawStudy(turn)).finally(() => { if (outBusy === pick) outBusy = null; });
+  }
+  await Promise.all(parts);
+}
+function listIn(turn, r, e) {
+  const {now} = turn;
+  if (e && connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the list as it was)
+  if (e) runList = {failed: e};  // (the list says so, with Retry: lib/load.js)
+  else {
     worked('list', r);
-    if (st) { runList = st.studies; runMeta = st; setTitles(st.titles); } else if (isFailed(runList)) runList = null;  // (none known yet: loading)
-  } catch (e) {
-    if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the list as it was)
-    runList = {failed: e};  // (the list says so, with Retry: lib/load.js)
+    if (r.data) { runList = r.data.studies; runMeta = r.data; setTitles(r.data.titles); keepPlansOf(runList.map(s => s.name)); } else if (isFailed(runList)) runList = null;  // (none known yet: loading)
   }
   if (app.runNew && !runList) return;
   if (app.runNew) {  // (a new study, maybe opened meanwhile: drawn once the list is in, its form with the only code; then only when asked, what is typed kept)
@@ -116,54 +142,54 @@ export async function loadRun(now) {
     if (takeOnlyCode() || now || !there) renderRunInnerKeep({poll: !now && !there});
     return;
   }
-  if (moved()) return;
-  let reload = studyLive();  // (the form loaded again, below: drawn)
-  renderRunList({poll: !now});  // (the list without waiting for the study; a study loading: its title)
-  if (app.runSel && !app.runData) renderRunInnerKeep({poll: !now});
-  const listed = !isFailed(runList);  // (else neither the study nor its form: the list says why)
-  // (a study not there (404): said so, not asked for again while the list does not have it; listed again (restored,
-  // made, renamed back): asked for)
-  const gone = listed && app.runSel && isFailed(app.runData) && app.runData.failed.status === 404 && app.runData.for === want && runList && !runList.some(s => s.name === want);
-  if (app.runSel && listed && !gone) {
-    try {
-      const r = await apiKept('/api/study/' + encodeURIComponent(want), fresh);
-      if (moved()) return;
-      worked('plan', r);
-      if (r.data || isFailed(app.runData)) app.runData = r.data;
-    } catch (e) {
-      if (moved()) return;
-      if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; the study as it was)
-      worked('plan');
-      app.runData = {failed: e, for: want};  // (the pane says so: not there, or the error with Retry)
-    }
-  }
-  if (reload && formDirty()) { app.runFormFor = app.runSel; reload = false; studyMeanwhile(); }  // (typed in since)
-  if (app.runSel && listed && (app.runTab === 'settings' || (app.runData && app.runData.error)) && !isFailed(app.runData) && app.runFormFor !== app.runSel) await loadStudyForm();
-  if (app.runSel && listed && app.runTab === 'verify' && !isFailed(app.runData)) await loadVerify(false, fresh.now);  // (built since, the job script changed: outdated)
-  if (moved()) return;
-  if (app.runSel && listed && app.runTab === 'results' && !isFailed(app.runData)) await loadResults(fresh.now);  // (of the runs chosen: Data)
-  if (moved()) return;
-  if (app.runPick && app.runTab === 'runs') await loadRunLog();
-  if (app.runPick && app.runTab === 'runs' && app.runBr && app.runBr.run === app.runPick) await brRefresh();
-  if (moved()) return;
-  // a refresh redraws the study only when something changed (or runs are running: their times), and never
-  // its form or while one is in a text field, a list or the editor
-  const ae = document.activeElement, V = app.runVerify, R = app.runRes, key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(app.runData), app.runLog, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
+  studyLive();  // (its form loaded again, above)
+  renderRunList({poll: !now});
+  if (app.runSel === turn.want) drawStudy(turn);
+}
+// (what the study is, without its plan: drawn when that is not in yet; one that does not read: as its plan says it)
+function headIn(turn, r, e) {
+  if (turn.planned) return;
+  if (e && connLost(e)) { outage(e); return; }
+  if (e && e.status !== 404) return;  // (its plan says why)
+  if (e) app.runData = {failed: e, for: turn.want};
+  else if (r.error) app.runData = r;
+  else app.runHead = r;
+  setTitle();
+  drawStudy(turn, {main: true});
+}
+function planIn(turn, r, e) {
+  if (e && connLost(e)) { outage(e); return; }  // (the study as it was)
+  worked('plan', r || {});
+  if (e) app.runData = {failed: e, for: turn.want};  // (the pane says so: not there, or under its head the error with Retry)
+  else if (r.data) { app.runData = app.runHead = r.data; keepPlan(turn.want, r.data, r.at); }
+  else if (isFailed(app.runData)) app.runData = null;
+  turn.planned = true;
+  drawStudy(turn, {main: true});
+}
+// The study drawn as a part of it came in; main: its plan (or head), form: its form. A poll's only when something changed (or
+// runs are running: their times), and never its form or while one is in a text field, a list or the editor
+function drawStudy(turn, {main = false, form = false} = {}) {
+  const {now} = turn, shown = !!document.querySelector(`#run-view :is(${FORM})`);
+  if (app.runNew || formBusy && !form && shown) return;  // (the form loaded again: drawn with it)
+  if (now === true && app.runData && !turn.planned) return;  // (an action's outcome, not before it is in)
+  const ae = document.activeElement, V = app.runVerify, R = app.runRes, d = app.runData;
+  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d ? 0 : app.runHead, app.runLog, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000)]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
-  const running = app.runData && app.runData.runs && [...app.runData.runs, ...(app.runData.gone || [])].some(r => r.run && r.run.state === 'running');
-  renderRunList({poll: !now});  // (now: asked for, not a poll's)
-  // (a failure drawn in place of the form, Post-process or Plot, as the poll found it, and they again once it is over:
-  // unless changes not saved are there)
-  const failing = (wasFailed || isFailed(app.runData)) && !dirtyHere();
-  const form = app.runSel && !failing && (app.runTab === 'settings' || app.runTab === 'process' || app.runTab === 'plot' || (app.runData && app.runData.error));  // (the form, Post-process, Plot: only when asked)
-  const working = workingOf().length || runMeta.working, late = !now && (lacked && !!app.runData || runOwed && !working && !typing && !dirtyHere());  // (there now: drawn as asked for, e.g. a code added since among the form's)
+  const running = d && d.runs && [...d.runs, ...(d.gone || [])].some(r => r.run && r.run.state === 'running');
+  // (a failure drawn in place of Post-process or Plot, as the poll found it, and they again once it is over: unless changes
+  // not saved are there)
+  const failing = (turn.wasFailed || isFailed(d)) && !dirtyHere();
+  const own = app.runSel && !failing && (['settings', 'process', 'plot'].includes(app.runTab) || (d && d.error));  // (the form, Post-process, Plot: only when asked)
+  const working = workingOf().length || runMeta.working, lacks = app.runTab === 'settings' && !shown && !!app.runForm && Array.isArray(runList);
+  const late = !now && (turn.lacked && main || lacks || runOwed && !working && !typing && !dirtyHere());  // (there now: drawn as asked for, e.g. a code added since among the form's)
   runOwed = working ? !!now || runOwed : runOwed && !now && !late;
-  if (!now && !reload && !late && (form || typing || (key === app.runShown && !running))) return;
+  const same = key === app.runShown;
+  if (now ? same && !main && !form : !form && !late && (own || typing || same && !(main && running))) return;
   app.runShown = key;
   // (asked for, or an action's end: the form as it is, maybe being filled in; one loaded again with a field of it in
-  // focus, nothing typed: drawn now, typed into the one before it would be lost)
-  if (!now && !late || !renderRunAround()) renderRunInnerKeep({poll: !now && !(reload && typing)});
-  if (now && (app.runTab === 'process' || app.runTab === 'plot')) loadDataTab();  // (another choice of the runs, by its URL)
+  // focus, nothing typed: drawn now, typed into the one before it would be lost. What comes late waits while the user types)
+  if (form || !now && !late || !renderRunAround()) renderRunInnerKeep({poll: now !== true && !(form && typing)});
+  if (now && main && turn.planned && (app.runTab === 'process' || app.runTab === 'plot')) loadDataTab();  // (another choice of the runs, by its URL)
 }
 // (sent: {form} or {raw}, just saved: what is typed since stays, not saved)
 export async function loadStudyForm(sent = {}) {
@@ -186,7 +212,7 @@ export async function loadStudyForm(sent = {}) {
   }
   catch (e) { if (!late()) { app.runForm = null; app.runFormInfo = {loadError: e.message}; } }
 }
-export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || app.runSel;  // (the name shown; runSel: its id)
+export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || headNow().title;  // (the name shown; runSel: its id)
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
 // as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file), fromForm
 // (text: the form's changes, as TOML)}

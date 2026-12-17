@@ -18,9 +18,9 @@ const chip = (done, small) => ([k, n]) => k === 'outdated' ? `<span class="badge
   : done && RUN_FAILED.includes(k) ? `<span class="badge quiet" title="${esc(QUIET_TIP)}">${n} ${esc(runStateLabel(k))}</span>`
   : `<span class="badge ${cls(k)}${k === 'new' ? ' hollow' : ''}">${n} ${esc(runStateLabel(k))}</span>`;
 // a study's runs by state (the server's counts: the list and the header the same) in one order; small: the list's;
-// done: a study with all its data, its failed runs muted
-export function countChips(counts, {title = '', small = false, done = false} = {}) {
-  return `<span class="chips counts${small ? ' small' : ''}"${title ? ` title="${esc(title)}"` : ''}>${countEntries(counts).filter(([, n]) => n).map(chip(done, small)).join('')}</span>`;
+// done: a study with all its data, its failed runs muted; old: as last known, being worked out anew: faint
+export function countChips(counts, {title = '', small = false, done = false, old = false} = {}) {
+  return `<span class="chips counts${small ? ' small' : ''}${old ? ' old' : ''}"${title ? ` title="${esc(title)}"` : ''}>${countEntries(counts).filter(([, n]) => n).map(chip(done, small)).join('')}</span>`;
 }
 // What the builds are, in Build's place when none is to build: so many of the study's under way; those of all (the runs',
 // also of runs that cannot run for it) with an error of their configuration; rel (those Build is for) built

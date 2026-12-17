@@ -42,7 +42,7 @@ def main():
   print(f"{'':<44}{'first':>9}{'anew':>9}{'queries':>9}{'again':>9}{'kB':>8}")
   names = args.studies or [n for n, s in y.studies().items() if not isinstance(s, dict)]
   for path in ["state?light=1", "state", "matrix", "studies", "config",
-               *(f"study/{n}{x}" for n in names for x in ("", "/results", "/results?data=all", "/captured", "/batches", "/verify"))]:
+               *(f"study/{n}{x}" for n in names for x in ("/head", "", "/results", "/results?data=all", "/captured", "/batches", "/verify"))]:
     took = []
     for k in range(5):
       if k < 4:

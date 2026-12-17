@@ -432,6 +432,9 @@ is kept while the page refreshes, and in the browser.
   study's Settings, Post-process, Plot), Escape closes what is open (in a text editor it leaves it: then Tab goes on).
   What is open is in the address: Back, Forward and a link kept show it again. *◐* in the header: as the system's
   colours, light or dark.
+- **While it loads:** a study opened is there at once: its title, what it is, its tabs; each part says *loading…* until it is
+  in. One seen before shows its runs as they were then, *being worked out…* beside its title (since when: hover it), then the
+  new ones; so does the list, its counts as last known dimmed, *…* where none are known yet.
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
 

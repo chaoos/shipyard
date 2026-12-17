@@ -492,6 +492,11 @@ class Handler(BaseHandler):
   def post_study_delete(self, arg, name):
     self.send_json(self.hub.delete_study(name))
 
+  def get_study_head(self, arg, name):  # (what it is and what is known of its runs: at once, its plan may take a while)
+    with self.hub.one_answer():
+      out = self.hub.study_head(name)
+    self.send_json(out)
+
   def get_study(self, arg, name):
     y = self.hub
 
@@ -719,6 +724,7 @@ Handler.ROUTES = [
   ("POST", r"/api/studies/builds", Handler.post_study_builds),
   ("POST", r"/api/studies/build", Handler.post_study_build),
   ("GET", r"/api/study/([\w.-]+)", Handler.get_study),
+  ("GET", r"/api/study/([\w.-]+)/head", Handler.get_study_head),
   ("GET", r"/api/study/([\w.-]+)/form", Handler.get_study_form),
   ("POST", r"/api/study/([\w.-]+)/form", Handler.post_study_form),
   ("POST", r"/api/study/([\w.-]+)/toml", Handler.post_study_toml),

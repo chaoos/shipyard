@@ -33,7 +33,10 @@ export const app = {
   titles: {machines: {}, codes: {}},  // (the names shown of machines and codes, by id: lib/names.js)
 
   // --- run: studies
-  runSel: null, runData: null, runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
+  runSel: null, runData: null,  // (runData: its plan; null while it is not in, {failed} when it could not be)
+  runHead: null,  // (what is known of it without its plan: /api/study/ID/head, then the last plan; runs/parts.js headNow)
+  runKept: new Map(),  // (the last plans of the studies seen last, by study: runs/parts.js keepPlan)
+  runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
   runBr: null,  // (the picked run's files, browsed: brState)
   runNew: false,
   formCheckRes: null, formCheckSent: null,  // (the study form's draft check: its last answer, and what it was of: form/check.js)

@@ -205,6 +205,12 @@ class Kept:
       out[ask.key] = (ask.answer, ask.answer.lacks) if ask.done and ask.failed is None else (a, True)
     return out
 
+  def known(self, key) -> tuple[Answer | None, bool]:
+    """The last answer known of one (None: none, or an error), and whether it is of before: nothing is made for it."""
+    with self._kept_cv:
+      a = self._kept.get(key)
+    return (a, a.lacks or not self.still(a)) if a and a.error is None else (None, True)
+
   def ask_for(self, key, make, a, now) -> Ask:
     """The answer on the list of those to make (once; the lock held)."""
     again, error = self._kept_failed.get(key, (0, None))

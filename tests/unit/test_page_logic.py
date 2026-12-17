@@ -10,7 +10,7 @@ import unittest
 from types import SimpleNamespace
 
 from tests import support  # noqa: F401  (src on the path)
-from tests.jsrun import need_node, run_js
+from tests.jsrun import JS, need_node, run_js
 
 from shipyard.studies import Study, calc_names, is_spec, parse_selection, patch_names, ph_names, selection_text
 
@@ -970,6 +970,56 @@ class DraftTest(unittest.TestCase):
     self.assertEqual(posts, [0, {"v": 0}])
     self.assertEqual(len(applied), 1)
 
+
+
+class PartsTest(unittest.TestCase):
+  """The parts of a study, each drawn when it is in (runs/parts.js)."""
+  def setUp(self):
+    need_node(self)
+
+  def run_parts(self, what):
+    """What was drawn: [part, data or its error], and what part() gave."""
+    return run_js("runs/parts.js", """await (async () => {
+      const {app} = await import(new URL('../app.js', URL_)), drawn = [], gave = {};
+      const draw = k => (r, e) => { drawn.push([k, e ? 'error: ' + e.message : r]); };
+      const later = () => { let go, no; const p = new Promise((a, b) => { go = a; no = b; }); return {p, go, no}; };
+      app.runSel = 'a';
+      WHAT
+      return [drawn, gave]; })()""".replace("URL_", json.dumps((JS / "runs/parts.js").as_uri())).replace("WHAT", what))
+
+  def test_each_when_it_is_in(self):
+    self.assertEqual(self.run_parts("""const x = later(), y = later(), ps = [m.part('x', x.p, draw('x')), m.part('y', y.p, draw('y'))];
+      y.go(1); await ps[1]; drawn.push('-'); x.go(2); gave.x = await ps[0];"""), [[["y", 1], "-", ["x", 2]], {"x": True}])
+
+  def test_late(self):
+    """One asked for before: drawn while the later is not in yet, dropped after it."""
+    self.assertEqual(self.run_parts("""const a = later(), b = later(), c = later(), ps = [a, b, c].map(l => m.part('x', l.p, draw('x')));
+      a.go(1); gave.a = await ps[0]; c.go(3); gave.c = await ps[2]; b.go(2); gave.b = await ps[1];"""),
+                     [[["x", 1], ["x", 3]], {"a": True, "b": False, "c": True}])
+
+  def test_moved(self):
+    """Another study chosen meanwhile: not drawn, but for what is of no study (the list)."""
+    self.assertEqual(self.run_parts("""const a = later(), b = later(), ps = [m.part('x', a.p, draw('x')), m.part('list', b.p, draw('list'), {any: true})];
+      app.runSel = 'b'; a.go(1); b.go(2); gave.a = await ps[0]; gave.b = await ps[1];"""), [[["list", 2]], {"a": False, "b": True}])
+
+  def test_error(self):
+    self.assertEqual(self.run_parts("""const a = later(), b = later(), ps = [m.part('x', a.p, draw('x')), m.part('y', b.p, draw('y'))];
+      a.no(new Error('boom')); gave.a = await ps[0]; app.runSel = 'b'; b.no(new Error('late')); gave.b = await ps[1];"""),
+                     [[["x", "error: boom"]], {"a": True, "b": False}])
+
+  def test_plans_kept(self):
+    """The last four seen, none that did not read, none of a study no longer listed."""
+    self.assertEqual(self.run_parts("""for (const k of ['a', 'b', 'c', 'a', 'd', 'e']) m.keepPlan(k, {name: k}, 1);
+      gave.four = [...app.runKept.keys()]; m.keepPlan('a', {error: 'x'}, 2); m.keepPlansOf(['c', 'd']); gave.then = [...app.runKept.keys()];"""),
+                     [[], {"four": ["c", "a", "d", "e"], "then": ["c", "d"]}])
+
+  def test_head_now(self):
+    """The study's entry of the list, then its head; its counts null while not known."""
+    got = self.run_parts("""const L = [{name: 'a', title: 'A', counts: {new: 2}, done: false}];
+      gave.none = m.headNow(null); gave.listed = m.headNow(L).counts; app.runHead = {name: 'a', title: 'A2', counts: null, dir: '/d'};
+      gave.head = m.headNow(L); app.runHead.name = 'b'; gave.other = m.headNow(L).title;""")[1]
+    self.assertEqual(got, {"none": {"name": "a", "title": "a", "counts": None, "done": None}, "listed": {"new": 2}, "other": "A",
+                           "head": {"name": "a", "title": "A2", "counts": {"new": 2}, "done": False, "dir": "/d"}})
 
 if __name__ == "__main__":
   unittest.main()

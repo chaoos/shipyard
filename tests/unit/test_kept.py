@@ -370,6 +370,43 @@ class AskTest(KeptCase):
       self.wait(lambda: self.y._kept_worker is None)
 
 
+class HeadTest(KeptCase):
+  """A study's head (/api/study/ID/head): what it is, and its runs as last known, nothing worked out for it."""
+  def head(self, name=None):
+    h, no = Asked(self.y), mock.Mock(side_effect=AssertionError("worked out"))
+    with mock.patch.multiple(self.y, runs_of=no, run_states=no, study_summary=no, study_plan=no):
+      h.get_study_head({}, name or self.name)
+    return json.loads(h.got[1])
+
+  def test_at_once(self):
+    self.study()
+    h = self.head()
+    self.assertEqual([h[k] for k in ("counts", "done", "at", "working", "ran")], [None, None, None, None, False])
+    plan = self.y.study_plan(self.name)
+    mine = {k: v for k, v in h.items() if k not in ("counts", "done", "at", "working", "ran")}
+    self.assertEqual(mine, json.loads(json.dumps({k: plan[k] for k in mine})))  # (as the plan says it)
+    self.assertLessEqual({"name", "title", "description", "codes", "targets_of", "dir", "results"}, set(mine))
+
+  def test_counts_as_last_known(self):
+    self.study()
+    self.run_("n=1")
+    Asked(self.y).get_studies({})
+    h = self.head()
+    self.assertEqual((h["counts"], h["working"], h["ran"]), (self.y.study_summary(self.y.study(self.name))["counts"], False, True))
+    self.assertIsNotNone(h["at"])
+    self.run_("n=2", queued=2)
+    was, h = h, self.head()
+    self.assertEqual((h["counts"], h["working"]), (was["counts"], True))  # (of before)
+
+  def test_not_read_not_there(self):
+    self.study()
+    (self.sb.studies / self.name / "study.toml").write_text("name = [")
+    h = self.head()
+    self.assertEqual(sorted(h), ["error", "name"])
+    with self.assertRaises(NotFound):
+      self.head("nosuch")
+
+
 class RoutesTest(unittest.TestCase):
   """Over HTTP: what the page asks (kept=1), and one of before (without)."""
   def test_headers(self):
@@ -394,8 +431,8 @@ class RoutesTest(unittest.TestCase):
       (sb.studies / "demo" / "study.toml").write_text((sb.studies / "demo" / "study.toml").read_text().replace("[1, 2]", "[1, 2, 3]"))
       self.assertEqual([len(get("/api/study/demo", h["ETag"])[2]["runs"]) for _ in range(2)], [3, 3])  # (a page of before: the new one)
       self.assertEqual(get("/api/studies")[2]["studies"][0]["counts"], {"new": 3})
-      self.assertEqual([get(f"/api/study/{n}?kept=1")[0] for n in ("demo/results", "demo/captured", "demo/batches", "demo/verify", "no", "no/results")],
-                       [200, 200, 200, 200, 404, 404])
+      self.assertEqual([get(f"/api/study/{n}?kept=1")[0] for n in ("demo/results", "demo/captured", "demo/batches", "demo/verify", "demo/head", "no", "no/results", "no/head")],
+                       [200, 200, 200, 200, 200, 404, 404, 404])
 
 
 if __name__ == "__main__":

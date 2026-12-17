@@ -148,14 +148,20 @@ class LoadTest(PageTest):
     expect(lst.locator(".banner.err")).to_have_count(0)
     self.forget_500s(pg)
 
-  def test_study_pane_says_why(self):
-    """A study opened while the list failed: its pane says why, not 'loading…' for ever."""
+  def test_study_without_the_list(self):
+    """A study opened while the list failed: the list says why, the study is shown all the same; its Settings (the codes and
+    machines to choose from come with the list) say why, with Retry."""
     pg = self.open("#/runs/demo", setup=lambda p: p.route("**/api/studies?*", boom))
-    expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
+    expect(pg.locator("#run-list .banner.err")).to_contain_text("boom")
+    expect(pg.locator("#run-view table").first).to_be_visible()
     expect(pg.locator("#run-view .pulse")).to_have_count(0)
+    pg.locator("#run-view [data-rtab=settings]").click()
+    expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
+    expect(pg.locator("#study-form")).to_have_count(0)
     pg.unroute("**/api/studies?*")
     pg.locator("#run-view button[data-retry]").click()
-    expect(pg.locator("#run-view h3")).to_contain_text("demo")
+    expect(pg.locator("#study-form")).to_be_visible()
+    expect(pg.locator("#run-list a.item", has_text="demo")).to_be_visible()
     self.forget_500s(pg)
 
   def test_config_failed_then_retry(self):

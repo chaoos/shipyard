@@ -74,8 +74,9 @@ export function refocus(root, k, e = findByKey(root, k)) {
 
 // el.innerHTML = html, kept as the user has it; whether it wrote. poll: wait while the user is busy there (again: what
 // draws it then, else this HTML); force: even the same HTML; after(el): right after the write (before the focus);
-// focus: the key of the field to focus (default: the one in focus now)
-export function paint(el, html, {poll = false, force = false, again = null, after = null, focus} = {}) {
+// focus: the key of the field to focus (default: the one in focus now); stay: what this selector finds (a heading) is left in
+// its place when it is the same there (in focus it stays so: not read out again)
+export function paint(el, html, {poll = false, force = false, again = null, after = null, focus, stay = ''} = {}) {
   if (!el) return false;
   const was = last.get(el);
   if (!force && was && was.html === html && el.firstChild === was.first) { pending.delete(el); return false; }
@@ -87,13 +88,27 @@ export function paint(el, html, {poll = false, force = false, again = null, afte
   const detailKey = d => d.id ? '#' + d.id : 'k:' + d.dataset.k;
   for (const [k, e] of scrollKeys()) scrolls.set(k, {top: e.scrollTop, left: e.scrollLeft, end: e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 4});
   el.querySelectorAll('details[id], details[data-k]').forEach(d => opened.set(detailKey(d), d.open));
-  el.innerHTML = html;
+  if (!stay || !writeAround(el, html, stay)) el.innerHTML = html;
   last.set(el, {html, first: el.firstChild});
   if (after) after(el);
   el.querySelectorAll('details[id], details[data-k]').forEach(d => { const o = opened.get(detailKey(d)); if (o !== undefined && d.open !== o) d.open = o; });  // (as the user left it)
   el.scrollTop = top; el.scrollLeft = left;
   for (const [k, e] of scrollKeys()) { const s = scrolls.get(k); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } }  // (at its end: follows it)
   if (fk) refocus(el, fk);
+  return true;
+}
+// el.innerHTML = html, but for what sel finds there, the same in both: that and the boxes it is in stay, what is around them is
+// put anew; false: nothing written (not in both, another text, not as deep)
+function writeAround(el, html, sel) {
+  const t = document.createElement('template'), up = (e, root) => { const out = []; for (; e && e !== root; e = e.parentNode) out.unshift(e); return out; };
+  t.innerHTML = html;
+  const was = el.querySelector(sel), now = t.content.querySelector(sel), old = up(was, el), neu = up(now, t.content);
+  if (!was || !now || was.innerHTML !== now.innerHTML || old.length !== neu.length || old.some((e, i) => e.tagName !== neu[i].tagName || e.className !== neu[i].className)) return false;
+  old.forEach((e, i) => {
+    const box = e.parentNode, all = [...neu[i].parentNode.childNodes], k = all.indexOf(neu[i]);
+    for (const n of [...box.childNodes]) if (n !== e) n.remove();
+    e.before(...all.slice(0, k)); e.after(...all.slice(k + 1));
+  });
   return true;
 }
 // What is around a part of el (keep: a child of its box) drawn anew, the part left as it is (what is typed in it, its
