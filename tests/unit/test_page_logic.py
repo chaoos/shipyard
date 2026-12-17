@@ -504,6 +504,30 @@ class RunFactsTest(unittest.TestCase):
       m.neverRan({state: 'completed', run_dir: null, job: null}), m.neverRan(null)]""")
     self.assertEqual(got, [True, False, False, False])
 
+  def test_the_matrix_says_no_error(self):
+    """A failed run's cell says its state (and the badge of its failed steps), not why: the shapes of 435 (aborted, 8 of 14
+    steps failed as it was counted then), 334 (terminated), a refused sbatch (127: no job) and a run whose build failed say
+    nothing beside it; a cancelled one, one out of time neither. Completed ones (433, 330), one running or pending: as before."""
+    runs = {
+      "435": {"state": "failed", "job": "16020484_0", "run_dir": "/x/435", "exit_code": "134:0",
+              "error": "aborted (exit 134): [KMem] Allocation failed for view with label 'GlobalCoordsField' (in solver.log)",
+              "steps": {"of": 12, "about": False, "n": 14, "failed": 8, "from": "slurm+captures", "first": ["step 4 (bash): exit 134"]}},
+      "334": {"state": "failed", "job": "16017618_0", "run_dir": "/x/334", "exit_code": "143:0", "problems": ["time: no match"],
+              "error": "terminated (exit 143): Benchmark_wilson: Cartesian_red_black.h:214: ...", "steps": {"of": 93, "n": 103, "failed": 24, "from": "slurm+captures"}},
+      "127": {"state": "failed", "job": None, "run_dir": None, "steps": {"n": 0, "failed": 0, "from": "none"},
+              "error": "submit: m: sbatch: error: Batch job submission failed: More processors requested than permitted"},
+      "build": {"state": "failed", "job": None, "run_dir": None, "error": "build 242 of demo@x failed"},
+      "cancelled": {"state": "cancelled", "job": "7", "run_dir": "/x/7", "error": "cancelled by you"},
+      "timeout": {"state": "timeout", "job": "8", "run_dir": "/x/8", "exit_code": "0:15"},
+      "433": {"state": "completed", "exit_code": "0:0", "steps": {"of": 12, "n": 28, "failed": 2, "from": "slurm"}},
+      "330": {"state": "completed", "exit_code": "0:0", "steps": {"n": 93, "failed": 0, "from": "captures"}},
+      "running": {"state": "running"}, "pending": {"state": "pending", "reason": "Priority"}}
+    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(runs)}).map(([k, x]) => [k, [m.saysWhy(x), m.stepsText(x)]]))")
+    self.assertEqual(got, {"435": [False, "8 of 14 steps failed"], "334": [False, "24 of 103 steps failed"], "127": [False, ""], "build": [False, ""],
+                           "cancelled": [False, ""], "timeout": [False, ""], "433": [True, "2 of 28 steps failed"], "330": [True, ""],
+                           "running": [True, ""], "pending": [True, ""]})
+    self.assertFalse(run_js("runs/facts.js", "m.saysWhy(null)"))
+
   def test_build_links(self):
     """'build N' in an escaped text: a link to that build in Builds; other words as they were."""
     got = run_js("runs/facts.js", "m.buildLinks('build 242 of demo@x failed')")

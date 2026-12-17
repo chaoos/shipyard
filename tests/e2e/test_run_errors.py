@@ -1,10 +1,11 @@
 """A failed run's errors in its view: its failed step with the error of its file, a link to its line (the file's tab,
 loaded around it far from its end, the line marked, its number right; also in stderr), a long one folded (its caret by
-keyboard, open after the page is drawn anew), a completed run's behind its badge."""
+keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only."""
+import copy
 import re
 import unittest
 
-from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.e2e.test_submission_states import TARGET, Runs
 
 RE_STUDY = f"""\
@@ -88,6 +89,47 @@ class RunErrorsPageTest(Runs, PageTest):
     self.assertEqual(self.hit_line(pg, keep)[0], 4001)
     pg.locator("#run-detail [data-brfrom='end']").click()  # (its end, as before)
     expect(pg.locator("#run-detail .brat")).to_have_count(0)
+    self.assertEqual(pg.errors, [])
+
+  def test_the_matrix_says_its_state_not_its_error(self):
+    """A failed run's cell: its state (and the badge of its failed steps), not its error: that is in its view's red block. The
+    shapes of 435 (aborted, 8 of 14 steps failed, values not taken) and of a refused sbatch (127: no job) among the others of
+    its point: their errors neither in the cells nor in the rows of the others, nor in their titles."""
+    x = next(r["run"] for r in self.sb.get("/api/study/rerr")["runs"] if r["run"] and r["run"]["id"] == self.rid)
+    self.assertTrue(x["error"])
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc")
+    cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
+    expect(cell.locator(".badge").first).to_have_text("failed")
+    expect(cell.locator(".bad, .why")).to_have_count(0)
+    self.assertNotIn(x["error"], cell.inner_text())
+    self.assertIn("why it failed", cell.get_attribute("title"))
+    cell.click()
+    expect(pg.locator("#run-detail .runerrs")).to_contain_text("error: the solver diverged at n=1")
+
+    big = "aborted (exit 134): [KMem] Allocation failed for view with label 'GlobalCoordsField'"
+    refused = "submit: m: sbatch: error: Batch job submission failed: More processors requested than permitted"
+    def shapes(d):
+      i, r = next((i, r) for i, r in enumerate(d["runs"]) if r["run"] and r["run"]["id"] == self.rid)
+      r["run"].update(exit_code="134:0", error=big, problems=["time: no match"],
+                      steps={"of": 12, "about": False, "n": 14, "failed": 8, "from": "slurm+captures", "first": ["step 4 (bash): exit 134"]})
+      o = copy.deepcopy(r)
+      o["run"].update(id=self.rid + 1000, job=None, run_dir=None, exit_code=None, error=refused, problems=[], steps={"n": 0, "failed": 0, "from": "none"})
+      d["runs"].insert(i, o)  # (older: the cell shows 435's)
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", shapes))
+    cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
+    expect(cell.locator(".badge")).to_have_text(["failed", "8 of 14 steps failed"])
+    expect(cell.locator(".bad, .why")).to_have_count(0)
+    cell.locator("[data-older]").click()
+    rows = pg.locator("#run-view tr.older tr[data-rid]")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(1).locator("td[data-why]")).to_have_text("failed")
+    expect(rows.nth(1).locator("td[data-why]")).to_have_attribute("title", "failed: why, in its view (a click)")
+    expect(rows.nth(1).locator(".badge")).to_have_text("failed")
+    expect(rows.nth(0).locator(".badge")).to_have_text(["failed", "8 of 14 steps failed"])
+    said = pg.evaluate("""() => [...document.querySelectorAll('#run-view table.runs, #run-view table.runs *')].flatMap(e => [e.textContent,
+      ...[...e.attributes].map(a => a.value)]).join('\\n')""")
+    for t in ("aborted", "KMem", "sbatch", "time: no match"):  # (the badge of its steps says how each failed: exit 134)
+      self.assertNotIn(t, said)
     self.assertEqual(pg.errors, [])
 
   def test_stderr_and_a_long_one_folded(self):

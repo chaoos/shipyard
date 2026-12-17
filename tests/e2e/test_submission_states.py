@@ -655,7 +655,7 @@ class SubmissionPageTest(Runs, PageTest):
     self.assertEqual(self.wait_final("pwarm", "n=1")["state"], "completed", self.sb.server_log()[-3000:])
 
   def test_failed_shown_with_why(self):
-    """A failed run: its cell says failed and why; its view the same in an error banner."""
+    """A failed run: its cell says failed, not why (that is in its view, in an error banner)."""
     self.cancel_at_end("pfail")
     self.try_("pfail", "n=2")
     x = self.wait_final("pfail", "n=2")
@@ -663,7 +663,8 @@ class SubmissionPageTest(Runs, PageTest):
     pg = self.open_runs("pfail")
     cell = self.cell(pg, x["id"])
     expect(cell.locator(".badge")).to_have_text("failed")
-    expect(cell.locator(".bad")).to_have_text("exit 3: error: the demo exploded at n=2")
+    expect(cell.locator(".bad")).to_have_count(0)
+    self.assertNotIn("exploded", cell.inner_text())
     cell.click()
     expect(pg.locator(".banner.err")).to_contain_text("the demo exploded at n=2")
     expect(pg.locator(".banner.info", has_text="Submitting:")).to_have_count(0)

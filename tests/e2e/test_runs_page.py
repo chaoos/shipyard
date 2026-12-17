@@ -760,23 +760,25 @@ class RunsPageTest(Runs, PageTest):
     self.assertLess(cell.evaluate("e => e.offsetHeight / parseFloat(getComputedStyle(e).lineHeight)"), 3.6)
 
   def test_never_ran(self):
-    """A run whose build failed (no job, no directory): its build a link in the cell, its detail says it never ran (no
-    output, values, files or directory, nothing asked for); the link goes to the build without opening the run."""
-    rid = self.run_id()
+    """A run whose build failed (no job, no directory): its cell says failed and that it never ran (its title), not why; its
+    detail says it never ran (no output, values, files or directory, nothing asked for), its build a link there; a link in a
+    cell (a run waiting for its build) goes to the build without opening the run."""
+    rid, other = self.run_id(), self.run_id("n=3")
 
-    def plan(d):  # (the study's plan only: its newest run of n=1 as one that never ran)
+    def plan(d):  # (the study's plan only: its newest run of n=1 as one that never ran, of n=3 one waiting for build 7)
       for r in d["runs"]:
         if r["run"] and r["run"]["id"] == rid:
           r["run"].update(state="failed", error="build 7 of demo@local%default failed: exit code 1", run_dir=None, job=None,
                           problems=["time: no file stdout"])
+        if r["run"] and r["run"]["id"] == other:
+          r["run"].update(state="waiting", waits=[{"id": 7, "state": "queued", "code": "demo", "variant": "default"}])
     pg = self.open("#/runs/rp", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp(\?|$)"), plan))
     page_modules(pg)
     logs = []
     pg.on("request", lambda r: f"/api/run/{rid}/log" in r.url and logs.append(r.url))
     td = pg.locator(f'#run-view td.rc[data-rid="{rid}"]')
-    link = td.locator("a[href='#/build/7']")
-    expect(link).to_have_count(1)
-    expect(td).to_have_attribute("title", re.compile("it never ran$"))
+    expect(td.locator("a[href='#/build/7'], .bad")).to_have_count(0)
+    expect(td).to_have_attribute("title", re.compile("it never ran: a click, why$"))
     td.locator(".badge").first.click()
     det = pg.locator("#run-detail")
     expect(det).to_contain_text("It never ran")
@@ -788,7 +790,7 @@ class RunsPageTest(Runs, PageTest):
     pg.locator('#run-detail [data-run="closelog"]').click()
     expect(det).to_have_count(0)
     pg.evaluate("document.addEventListener('click', () => { window.pickAtClick = shipyard.app.runPick; })")  # (after the page's own)
-    link.click()
+    pg.locator(f'#run-view td.rc[data-rid="{other}"] a[href="#/build/7"]').click()
     pg.wait_for_function("location.hash === '#/build/7'")
     self.assertIsNone(pg.evaluate("window.pickAtClick"))
     for _ in range(100):  # (its 404 said: it can come after the hash)
@@ -916,7 +918,8 @@ class RunsTwoTargetsTest(PageTest):
           self.assertEqual(at(), first)
 
   def test_why_it_failed_by_title(self):
-    """A run whose build failed: why, with the machine by its title as around it, in its cell, its view and the machine's badge."""
+    """A run whose build failed: why, with the machine by its title as around it, in its view and the machine's badge (its cell:
+    failed only)."""
     self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})
 
     def plan(d):
@@ -925,8 +928,8 @@ class RunsTwoTargetsTest(PageTest):
           r["run"].update(state="failed", error=f"build 7 of demo@{TARGET}:default failed: exit code 1", run_dir=None, job=None)
       d["machines"][TARGET].update(state="failed", text=f"n=1: build 7 of demo@{TARGET}:default failed: exit code 1 (Try #1)")
     pg = self.open("#/runs/rp3", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp3(\?|$)"), plan))
-    bad = pg.locator("#run-view td.rc .bad").first
-    expect(bad).to_have_text("build 7 of demo@Box%default:default failed: exit code 1")
+    expect(pg.locator("#run-view td.rc .badge.s-failed")).not_to_have_count(0)
+    expect(pg.locator("#run-view td.rc .bad")).to_have_count(0)
     expect(pg.locator("#run-view .mstates .badge").first).to_have_attribute("title", "n=1: build 7 of demo@Box%default:default failed: exit code 1 (Try #1)")
     pg.locator("#run-view td.rc .badge.s-failed").first.click()
     expect(pg.locator("#run-detail .banner.err")).to_have_text("build 7 of demo@Box%default:default failed: exit code 1")

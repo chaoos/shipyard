@@ -110,6 +110,9 @@ export function stepsText(x) {
   if (!s || !s.failed || (s.n === 1 && s.failed === 1 && RUN_FAILED.includes(x.state))) return '';
   return `${s.failed} of ${s.n} step${s.n !== 1 ? 's' : ''} failed`;
 }
+// whether the matrix says beside a run's state why it is so (how far, how long, the values it could not take): not of one that
+// failed, its state says it (with the badge of its failed steps); its error is in its view's red block, a click away
+export const saysWhy = x => !!x && !RUN_FAILED.includes(x.state);
 // where a run running is (x.steps: runs/steps.py): 'step 12 of 93', 'step 12 of about 20', 'step 13' (more than its job
 // script has); '' not known, or one step in all
 export function stepText(x) {

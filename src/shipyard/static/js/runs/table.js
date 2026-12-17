@@ -4,13 +4,13 @@ import {app} from '../app.js';
 import {progText} from '../builds/detail.js';
 import {errHtml} from '../form/fields.js';
 import {oldBadge} from '../history.js';
-import {buildMsgT, buildsT, cT, instT, msgT, shownNames, shownVal, tT, valueTitle} from '../lib/names.js';
+import {buildsT, cT, instT, msgT, shownNames, shownVal, tT, valueTitle} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, acceptedOf, batchOf, batchText, buildLinks, buildsByPoint, countsOf, fetching, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside, shownOf, stepText, stepTip, stepsText, whyNotShown} from './facts.js';
+import {RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, whyNotShown} from './facts.js';
 import {fetchBtn, missBadge} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
@@ -74,7 +74,7 @@ function olderHtml(d, target, row, b) {
 function whyCell(r, shown) {
   const w = whyNotShown(r, shown), x = r.run;
   const tip = !w ? 'the run the point\'s cell shows: the newest that counts (else the newest)' : w === 'outdated' ? outdatedOf(r).join('\n') : w === 'does not count' ? noCountWhy(r)
-    : RUN_FAILED.includes(x.state) && w === runStateLabel(x.state) ? msgT(x.error) || w : w.startsWith('counts too') ? `it counts too, but ${repSay(shown)} is newer` : w;
+    : RUN_FAILED.includes(x.state) && w === runStateLabel(x.state) ? `${w}: why, in its view (a click)` : w.startsWith('counts too') ? `it counts too, but ${repSay(shown)} is newer` : w;
   return `<td class="meta" data-why title="${esc(tip)}">${esc(w || 'shown')}</td>`;
 }
 // the runs kept that are not the study's now (a point, machine or run group it no longer has): apart, each with why
@@ -113,7 +113,7 @@ export function runWhen(x) {
     : ['pending', 'submitting'].includes(x.state) ? ['submitted', x.submitted] : x.state === 'waiting' ? ['queued', x.queued] : ['', null];
   return [t[1] ? `${t[0]} ${ago(t[1])}` : '', ['queued', 'submitted', 'started', 'finished'].filter(k => x[k]).map(k => `${k}: ${fmtWhen(x[k])}`).join('\n')];
 }
-const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran' : 'click for its output'}`;
+const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran: a click, why' : saysWhy(x) ? 'click for its output' : 'click for its output and why it failed'}`;
 // some of a run's job steps failed (one that completed counts all the same): how many, the first five in its title
 export function stepsBadge(x, attrs = '') {  // (attrs: of the badge; in the run's head, a completed run's: it opens its errors)
   const t = stepsText(x), s = x.steps;
@@ -132,21 +132,23 @@ function nowHtml(r) {
 const stateHtml = r => `${runBadge(r.run.state)}${warmBadge(r)}${(b => b ? ' ' + b : '')(nowHtml(r))}
     ${infoHtml(r)}`;
 const FETCHING = 'fetching its missing files…';
-// how far a run is, how long it took (beside its state), or why it failed (below it)
+// how far a run is, how long it took (beside its state); of one that failed nothing but its files being copied back (saysWhy)
 function infoHtml(r) {
-  const x = r.run, failed = RUN_FAILED.includes(x.state);
+  const x = r.run;
   if (x.state === 'waiting') return `<span class="why waits">${waitsHtml(x.waits, false, x.after)}</span>`;
   const info = copyingBack(x) ? `copying its files back… (${fmtSecs(Date.now() / 1000 - x.copying)})`
     : fetching(x) ? `${fmtSecs(Date.now() / 1000 - x.fetching)} · ${FETCHING}`
+    : !saysWhy(x) ? ''
     : x.state === 'running' ? [x.started ? fmtSecs(Date.now() / 1000 - x.started) : '', stepText(x), x.nodelist].filter(Boolean).join(' · ')
     : x.state === 'submitting' ? submitStep(x)
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours >= 0.005 ? ` · ${fmtH(x.node_hours)} nh` : '')
-    : buildMsgT(msgT(x.error)) || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
-  return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : ['completed', 'running'].includes(x.state) ? 'why inl' : 'why'}" title="${esc(info + (stepText(x) ? '\n' + stepTip(x) : ''))}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
+    : '';
+  if (!info) return '';
+  return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : ['completed', 'running'].includes(x.state) ? 'why inl' : 'why'}" title="${esc(info + (stepText(x) ? '\n' + stepTip(x) : ''))}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
 }
-// the values a run gave, and those that could not be taken
+// the values a run gave, and those that could not be taken (of one that failed: in its view)
 function valuesHtml(r) {
   const x = r.run, mv = Object.entries(x.metrics || {}).map(([k, v]) => [k, typeof v === 'number' ? +v.toPrecision(5) : v]);
-  return `${mv.length ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(mv.map(([k, v]) => `${k}=${v}`).join(' '))}</span>` : ''}${(x.problems || []).length && !neverRan(x) && !(RUN_FAILED.includes(x.state) && x.error) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}`;
+  return `${mv.length ? `<span class="why mono" title="${esc(mv.map(([k, v]) => `${k} = ${v}`).join('\n'))}">${esc(mv.map(([k, v]) => `${k}=${v}`).join(' '))}</span>` : ''}${(x.problems || []).length && saysWhy(x) ? `<span class="bad">${esc(x.problems.join('; '))}</span>` : ''}`;
 }
