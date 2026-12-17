@@ -309,7 +309,8 @@ class RouteTest(unittest.TestCase):
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
                     # (links of before one pool of runs: the study)
                     ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7"),
-                    ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"), ("#/runs/demo?batch=x", "#/runs/demo")):
+                    ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"), ("#/runs/demo?batch=x", "#/runs/demo"),
+                    ("#/runs/demo/settings/patch", "#/runs/demo/settings/build")):  # (the tab Patch of before: in Build)
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), want)
     self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'builds', cell: null, q: 'a b', st: 'all'})"), "#?q=a%20b")
@@ -951,6 +952,25 @@ class ErrSpotTest(unittest.TestCase):
     self.assertEqual(self.spots("sweep: tasks per run = abc(: not arithmetic", "sweep: tasks per run uses {n}, which vary within a run"), [{"css": '[data-s="tasks"]'}] * 2)
     self.assertEqual(self.spots('on.a"b env: a line'), [{"css": '[data-srow="on"][data-key="a\\"b"] [data-r="env"]'}])  # (no CSS.escape: no DOM)
 
+  def test_err_spot_of_the_changes_to_the_build(self):
+    """[build]'s messages: the field of that kind and text (of the code named), tab Build; a patch: the tab."""
+    spots = run_js("form/spots.js", repr([
+      "sweep: [build] marker @N@ in include/a.h.in: {code}: what is built is the same for every code (here: the study's values)",
+      "duo: [build.demo] CMake argument '-DN={x}': {x}: what is built is the same for every run (here: the study's values)",
+      "s: [build] make argument 'V={y}': {y}: …", "s: [build] script tools/set.py: {z}: …", "s: [build] script: the script: written here (text) or a file",
+      "s: [build.kronos] ref = 'a b': not a branch, tag or commit", "s: [build] target = [the targets of the code it builds, e.g. \"check2\"]",
+      "s: [build] order = [the kinds …]", "s: patch of src/a.c: {N}: …"]) + ".map(m.errSpot).map(x => [x.css || x.row || null, x.name || null, x.field || null, x.tab || null, x.label])")
+    self.assertEqual(spots, [
+      ["markers", "@N@", "text", "build", "Build: marker @N@ in include/a.h.in"],
+      ["cmake_args", "-DN={x}", "arg", "build", "Build: CMake argument -DN={x} (demo)"],
+      ["make_args", "V={y}", "arg", "build", "Build: make argument V={y}"],
+      ["scripts", "tools/set.py", "args", "build", "Build: script tools/set.py"],
+      [None, None, None, "build", "Build: script on the source"],
+      ['[data-bcode="kronos"] [data-b="ref"]', None, None, "build", "Build: source (kronos)"],
+      ['[data-s="build_target"]', None, None, "build", "Build: build target"],
+      [None, None, None, "build", "Build"],
+      [None, None, None, "build", "patch of src/a.c"]])
+
 
   def test_err_spot_of_several_job_scripts(self):
     """Which one (job): its machines, or its number; its line; its tasks per run. One job script: none named."""
@@ -1303,3 +1323,53 @@ class PointsSortFilterTest(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class BuildTabTest(unittest.TestCase):
+  """The tab Build's own reading of the form (form/phnames.js buildNames, buildFactors; form/points.js overviewText):
+  which values are compiled in, which go together, the line over the changes."""
+  def setUp(self):
+    need_node(self)
+
+  def names(self, form, code="null"):
+    return run_js("form/phnames.js", f"m.buildNames({json.dumps(form)}, {code})")
+
+  def test_build_names(self):
+    """As the server's build_names: the fields of each code, a computed value with what it is made of, the patches' lines
+    (those values only); a script's values and its arguments; a run time value nowhere."""
+    form = {"code": "k", "codes": ["k"], "axes": [{"name": "size"}, {"name": "B"}, {"name": "S"}], "computed": [{"name": "half", "expr": "size // 2"}],
+            "build": {"k": {"ref": "release/{B}", "markers": [{"file": "a.h.in", "marker": "@H@", "text": "{half}"}],
+                            "scripts": [{"src": "repo", "file": "t.py", "args": "--n {size[0]}", "values": ["S"]}, {"src": "here", "text": "echo {x}", "values": []}],
+                            "cmake_args": ["-DN={size}"], "make_args": []}},
+            "patches": [{"file": "a.c", "diff": "+int n = {S};\n+int m = {half};\n-old {B}\n"}, {"file": "b.c", "diff": "+x {B} {S}\n", "values": ["S"]}],
+            "script": "{solver}"}
+    self.assertEqual(self.names(form), {"B": ["the branch"], "half": ["marker @H@ in a.h.in", "patch of a.c"], "size": ["marker @H@ in a.h.in", "script t.py", "CMake arguments"],
+                                        "S": ["script t.py", "patch of a.c", "patch of b.c"]})
+    self.assertEqual(self.names({**form, "build": {}, "patches": []}), {})  # (only in the job script: none)
+
+  def test_build_names_of_several_codes(self):
+    form = {"code": "a", "codes": ["a", "b"], "build": {"a": {"cmake_args": ["-DN={n}"]}, "b": {"make_args": ["M={m}"]}, "gone": {"ref": "{g}"}},
+            "patches": [{"file": "x.c", "diff": "+{p}\n", "code": "b"}]}
+    self.assertEqual(self.names(form), {"n": ["CMake arguments (a)"], "m": ["make arguments (b)"], "p": ["patch of x.c"]})
+    self.assertEqual(self.names(form, "'b'"), {"m": ["make arguments (b)"], "p": ["patch of x.c"]})
+
+  def test_factors(self):
+    """Paired values one factor; the scaling's count and grid, {global_size} and {size}, too; a computed value none."""
+    form = {"scaling": {"kind": "strong", "over": "nodes"}, "axes": [{"name": "A", "zip": "A"}, {"name": "B", "zip": "A"}, {"name": "C", "zip": ""}], "computed": [{"name": "h"}]}
+    self.assertEqual(run_js("form/phnames.js", f"m.buildFactors({json.dumps(form)}, ['C', 'A', 'h', 'nodes', 'B', 'nodes_grid', 'size', 'global_size', 'local_size'])"),
+                     [["C"], ["A", "B"], ["nodes", "nodes_grid"], ["size", "global_size"], ["local_size"]])
+
+  def text(self, points, factors, builds, changed=False):
+    return run_js("form/points.js", f"m.overviewText({json.dumps(points)}, {json.dumps(factors)}, {json.dumps(builds)}, {json.dumps(changed)})")
+
+  def test_overview(self):
+    pts = [{"size": s, "B": b, "C": c, "n": 1} for s in (8, 16) for b, c in (("x", 1), ("y", 2)) for _ in range(2)]
+    bs = lambda *ts: [{"target": t} for t in ts]  # noqa: E731
+    self.assertEqual(self.text(pts, [], None), "No changes: every run uses the variant's build as it is.")
+    self.assertEqual(self.text(pts, [], bs("d", "e"), True), "No value in them → 1 build per machine, 2 machines")
+    self.assertEqual(self.text(pts, [["size"], ["B", "C"]], bs(*["d"] * 4, *["e"] * 4)), "size (2) × B, C (2) → 4 builds per machine, 2 machines")
+    self.assertEqual(self.text(pts, [["size"]], bs("d", "d", "e")), "size (2) → 3 builds on 2 machines")  # (machines that need not the same)
+    self.assertEqual(self.text(pts, [["size"]], bs("d", "d")), "size (2) → 2 builds on 1 machine")
+    self.assertEqual(self.text(None, [["size"]], None), "size (…) → … builds")  # (the preview and the builds not in yet)
+    self.assertEqual(self.text(pts, [["size"]], []), "size (2) → no builds")
+

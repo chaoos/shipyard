@@ -1,19 +1,22 @@
-// The Patch tab: the study's edits of the code's files, its tree of files, an editor of a file
+// The patches (tab Build): the study's edits of the code's files, its tree of files, an editor of a file
 import {app} from '../app.js';
 import {cT} from '../lib/names.js';
 import {$, api, asBtn, esc, foldBtn, shPath} from '../lib/util.js';
 import {editorTabOut} from '../lib/widgets.js';
+import {blockOpen} from './build.js';
 import {formCodes} from './fields.js';
 import {gitDiffHtml} from './preview.js';
 import {readStudyForm, updateFormTabs} from './read.js';
 import {studyValues} from './summary.js';
-// --- tab Patch: the study's edits of the code's files (git diffs of the source at the commit its builds use) -----
+// --- the patches: the study's edits of the code's files (git diffs of the source at the commit its builds use) -----
 // A patch's added lines, and the placeholders in them: {NAME}, {NAME[i]} of the study's values are filled in for each
 // point (a build per value: compile time); other braces stay as they are.
 export const ptAdded = d => String(d || '').split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++ ')).map(l => l.slice(1));
 const ptValueNames = f => studyValues(f).map(v => v.name);
-// (the values filled into the edit of a file: a value used as "patch the code" only into the edits it names)
-export const ptNamesFor = (f, file) => ptValueNames(f).filter(n => (us => !us.length || us.some(u => (u.patches || []).includes(file)))((f.uses || []).filter(u => u.as === 'patch' && u.value === n)));
+// (the values filled into the edit of a file: those it names (values), else a value used as "patch the code" only into the
+// edits it names)
+export const ptNamesFor = (f, file) => (p => ptValueNames(f).filter(n => p && Array.isArray(p.values) ? p.values.includes(n)
+  : (us => !us.length || us.some(u => (u.patches || []).includes(file)))((f.uses || []).filter(u => u.as === 'patch' && u.value === n))))((f.patches || []).find(x => x.file === file));
 function ptPlaceholders(diff, names) {  // ({used: ['{size[1]}', …], other: ['{i}', …]})
   const used = new Set(), other = new Set();
   for (const l of ptAdded(diff)) for (const m of l.matchAll(/\{([A-Za-z_]\w*)(\[\d+\])?\}/g)) (names.includes(m[1]) ? used : other).add(m[0]);
@@ -166,7 +169,7 @@ function ptEditorHtml() {
 }
 export function patchHtml() {
   const P = app.runPatch, f = app.runForm || {};
-  if (app.runFormTab === 'patch' && !P.busy && (!P.files && !P.err || P.key !== ptKey())) setTimeout(loadPatchFiles, 0);  // (shown: its files)
+  if (app.runFormTab === 'build' && blockOpen('patches', (f.patches || []).length > 0) && !P.busy && (!P.files && !P.err || P.key !== ptKey())) setTimeout(loadPatchFiles, 0);  // (shown: its files)
   const finder = P.err ? `<div class="banner err">${esc(P.err)}</div>` : !P.files ? `<p class="meta${P.busy ? ' pulse' : ''}">${P.busy ? 'the files of the source…' : ''}</p>`
     : `<div class="row"><button data-ptbrowse class="${P.browse ? 'on' : ''}" title="The source as a tree of folders: choose a file in it">${P.browse ? 'Hide the tree' : 'Browse…'}</button>
         <input type="text" id="pt-find" value="${esc(P.find)}" placeholder="or find a file: part of its path (e.g. main.c)" spellcheck="false" class="mono" style="flex:1">
@@ -219,7 +222,7 @@ async function ptSave() {
     const r = await api('/api/studies/patch-diff', {name: app.runNew ? null : app.runSel, form: ptForm(), file: o.file, text});
     const ps = [...(app.runForm.patches || [])], i = ps.findIndex(x => x.file === o.file && ptMine(x)), pc = ptCodeOf();
     if (!r.diff.trim()) { if (i >= 0) ps.splice(i, 1); o.msg = i >= 0 ? 'the same as in the code: its edit is removed' : 'nothing changed'; }
-    else { const e = {file: o.file, diff: r.diff, ...(pc ? {code: pc} : {})}; if (i >= 0) ps[i] = e; else ps.push(e); const [a, rm] = ptCount(r.diff); o.msg = `saved as an edit (+${a} −${rm}): listed above; the study's Save keeps it`; }
+    else { const e = {file: o.file, diff: r.diff, ...(pc ? {code: pc} : {}), ...(i >= 0 && Array.isArray(ps[i].values) ? {values: ps[i].values} : {})}; if (i >= 0) ps[i] = e; else ps.push(e); const [a, rm] = ptCount(r.diff); o.msg = `saved as an edit (+${a} −${rm}): listed above; the study's Save keeps it`; }
     ptShown.add(ptShowKey(o.file));
     app.runForm.patches = ps; o.saved = text; o.error = null; ptChanged();
   } catch (err) { o.msg = err.message; }

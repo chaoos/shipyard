@@ -11,7 +11,8 @@ import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
 import {phCatalog, phFrom} from './editor.js';
 import {curUnit, errHtml, formRuns, formUnits, jobErrs, rangeNoteHtml} from './fields.js';
-import {autoPrograms, loadBuilds, profWarnHtml} from './jobs.js';
+import {autoPrograms, blockOpen, loadBuilds, updateBuildParts} from './build.js';
+import {profWarnHtml} from './jobs.js';
 import {markFields} from './marks.js';
 import {PH_GROUPS, PH_HELP, callPreviewHtml, runTry, srcCheckHtml} from './model.js';
 import {loadPatchFiles} from './patch.js';
@@ -234,7 +235,7 @@ export function showFormTab(k) {  // (only shows another part of the form: the f
   document.querySelectorAll('#study-form [data-sfpanel]').forEach(x => { x.hidden = x.dataset.sfpanel !== app.runFormTab; });
   tabOn($('#study-form .stabs'), 'sftab', app.runFormTab);
   if (app.runFormTab === 'summary') $('#sf-summary').innerHTML = summaryHtml();
-  if (app.runFormTab === 'patch') loadPatchFiles();
+  if (app.runFormTab === 'build' && blockOpen('patches', (readStudyForm().patches || []).length > 0)) loadPatchFiles();
   if (app.runFormTab === 'outputs') loadOutMatches();
   if (['build', 'script', 'summary'].includes(app.runFormTab) && !app.runBuilds.busy && (!app.runBuilds.out || app.runBuilds.sent !== JSON.stringify(readStudyForm()) || app.runFormTab === 'build')) loadBuilds();
   else if (app.runFormTab === 'script') autoPrograms();
@@ -332,6 +333,7 @@ export function updatePreviewParts() {  // (the focus kept: a placeholder, a lin
     e.innerHTML = srcCheckHtml(inp ? inp.value : e.dataset.srcfile);
   });
   for (const [id, fn] of [['#sf-preview', previewHtml], ['#sf-ph', () => placeholdersHtml(readStudyForm())], ['#sf-points', pointsHtml], ['#sf-summary', summaryHtml], ['#sf-profwarn', profWarnHtml], ['#sf-outcopies', () => outCopiesHtml(readStudyForm())]]) { const e = $(id); if (e) paint(e, fn(), {force: true}); }
+  updateBuildParts();  // (what the changes to the build give, the line over them)
   markFields();
 }
 export function schedulePreview(ms = 700) {

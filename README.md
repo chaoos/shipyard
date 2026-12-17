@@ -227,7 +227,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   Likewise machine flags that a command written by hand does not use. A changed `env` makes the builds
   stale, but make and ninja do not notice a changed variable: *Clean* to recompile everything.
 - **Study builds:** a study that changes what is compiled (its patches, CMake flags, make variables,
-  markers, scripts on the source: e.g. the local lattice in `include/global.h`, see *Patch* under
+  markers, scripts on the source: e.g. the local lattice in `include/global.h`, see *Build* under
   Studies) or pins a commit gets builds of its own: *instances* `default[+HASH]#COMMIT`, in
   `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
   variant's cell (`+3 study builds`), not as rows of the matrix.
@@ -506,7 +506,8 @@ examples:
    in and a patch must name their code. Each run builds and runs only its own code. On the form: the
    variants of each code under *variants*; *Job script* has a tab per code (*Copy from* another);
    a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
-   *Patch* edits the source of the code chosen above its file list, and each edit shows its code.
+   *Build* has the changes to the build of each code, a section each, and one list of patches (the source of the
+   code chosen above its file list; each edit shows its code).
 
    **Run groups** (*Where*, under the codes and variants, once the study has two builds or more):
    the builds are each code with each of its variants, `CODE:VARIANT`; each has a run group (–, 1,
@@ -597,21 +598,7 @@ examples:
    lines (two builds writing to one stdout: patterns that tell them apart, or a file of each). The run
    waits for each of its builds and runs on the machines where all of them are built; the record
    `shipyard-run.txt` has each build's environment (the first in the job script begins it, the others add theirs). Not yet: flags or files of one code only.
-2. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
-   use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
-   part of its path. Edit it in the page, *Save edit*: the edit is its
-   `git diff`, listed with its diff to edit again or remove. Each build of the study applies them to
-   the checkout (`git apply`) before anything else changes it (markers, scripts); one that no longer
-   applies (the code changed) stops the build with a message. Kept in the study's `patches/`
-   (`[[patch]]` in study.toml); a build with edits is a build of its own. A value of the study in a
-   line the edit adds or changes, `{N}` or a part of one like `8x4x2`: `{size[1]}`, is filled in for
-   each point (the chips above the editor insert them): a build per value, so a value varies at
-   compile time without a use of its own (*What varies* lists it as used by the patch); with a use
-   *patch the code* it is filled only into the edits that use names (`patches = [...]` in its
-   `[[use]]`), and left as it is in the others. Only those
-   lines are filled, and only the names of the study's values; other braces stay as they are. A
-   marker in a file of the code (`@NAME@`) is the other way, for text already in the code.
-3. **What varies between runs:**
+2. **What varies between runs:**
    - *Strong scaling* (the same problem on more resources) or *weak scaling* (the problem grows with
      them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name; renaming it, or one
      of your values, renames what uses it: the uses, `{nodes}`, `{nodes_grid[0]}`, `$nodes` in the
@@ -700,12 +687,13 @@ examples:
      - at run time, with one build for every value: a *command-line flag* (`--solver {}`; all
        flags go to `{args}` of the job script), a *line in an input file* (`steps = {}`: it
        replaces the file's lines that begin with `steps =`, else it is added at the end), an *environment variable* (exported before the job script);
-     - at compile time, with a build per value: a *CMake flag* (`-DPROBLEM_SIZE={}`, added to the
+     - at compile time, with a build per value (written in the tab *Build*, below; a `[[use]]` of before keeps its
+       way and is shown here): a *CMake flag* (`-DPROBLEM_SIZE={}`, added to the
        cmake call of the code's configure command, or where it has `{study_cmake_args}`), a *make
        variable* (`PROBLEM_SIZE={}`, given to make by `MAKEFLAGS`, or where the build command has
        `{study_make_args}`), a *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`,
        written to `include/config.h`; other files are changed in place), *patch the code* (filled
-       into the edits chosen of the tab Patch, one or more: `{NAME}` or `{NAME[i]}` in the lines they
+       into the edits chosen of the patches (tab Build), one or more: `{NAME}` or `{NAME[i]}` in the lines they
        add; the lines with it are shown), a *script on the source*
        (shell or Python, run in the checkout before configuring, in the build's environment, the
        value in `$VALUE`): written in the form, or a script of the code itself, its path in the
@@ -735,7 +723,7 @@ examples:
      repeat or what a run has of its own (`{nodes}` of its `#SBATCH` lines): what is built is the same for each.
      A `[[use]]` and `build_target` of before are read as they were (the same builds); *Save* keeps `[build]` as it is.
    - A table shows the points with every value they have, and how many builds they need.
-4. **Repeats:** how many times each point runs (`{repeat}`: 1, 2, …, the place a run goes in at), and the
+3. **Repeats:** how many times each point runs (`{repeat}`: 1, 2, …, the place a run goes in at), and the
    *warm-up repeats* (e.g. 1, when the first run tunes and writes what the others use): the first runs of each
    point run first, the others of the point start once those completed (Slurm: `--dependency=aftercorr`, so each
    point waits only for its own warm-up, also for one under way from an earlier Try or Run; one that fails
@@ -758,7 +746,28 @@ examples:
    machine, the study's runs there) and `per_build = false` (one for every build). The job makes it
    (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
    back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones; so does *Run…*.
-5. **Build:** the builds the runs need on each machine, one per combination of
+4. **Build:** the changes to the build and the builds they give, in one place. At the top what they come to:
+   the values compiled in and how many each has (`size (2) × solver (2) → 4 builds per machine`), or *No changes*.
+   Then each code's changes (a section of each code, its name, for several codes), each a block that is open when it
+   has something: *the branch, tag or commit* (`{BRANCH}`: a build per branch; *+ Compare branches* fills it in),
+   *markers in files of the code*, *scripts on the source* (the values each gets, its call per value), *CMake
+   arguments*, *make arguments* and *targets to build*; beside each field what it gives per value, the chips of the
+   study's values above them (a click puts `{NAME}` where the cursor is). They are `[build]` in study.toml (above, under
+   *How each value gets into the runs*). *Patches* (the tab Patch of before; its address, `…/settings/patch`, opens
+   Build): edits of the code's files. Choose a file of the source at the commit the study's builds use (its first
+   variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a part of its path. Edit it in the page, *Save edit*: the edit is its
+   `git diff`, listed with its diff to edit again or remove. Each build of the study applies them to
+   the checkout (`git apply`) before anything else changes it (markers, scripts); one that no longer
+   applies (the code changed) stops the build with a message. Kept in the study's `patches/`
+   (`[[patch]]` in study.toml); a build with edits is a build of its own. A value of the study in a
+   line the edit adds or changes, `{N}` or a part of one like `8x4x2`: `{size[1]}`, is filled in for
+   each point (the chips above the editor insert them): a build per value, so a value varies at
+   compile time without a use of its own (*What varies* lists it as used by the patch); with a use
+   *patch the code* it is filled only into the edits that use names (`patches = [...]` in its
+   `[[use]]`), and left as it is in the others. Only those
+   lines are filled, and only the names of the study's values; other braces stay as they are. A
+   marker in a file of the code (`@NAME@`) is the other way, for text already in the code.
+   *The builds:* the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
    each and a link to the build view. *List of targets to build* (if the code has `build_target`): the targets to
@@ -770,10 +779,10 @@ examples:
    codes it needs, while you go on editing; the study need not be saved. Submitting later uses
    these builds (a build is named by its compile-time values and its commit). Once the build of the
    run picked in the preview is done, *Job script* shows its programs by itself.
-6. **Input:** input files the program reads, written into the run's directory, with
+5. **Input:** input files the program reads, written into the run's directory, with
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
    script, a use's text, another input file).
-7. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
+6. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
    partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. A new study starts with
    one that fits it, as does *Example* (and it follows the study while it is not edited): only the
    `{launcher} … PROGRAM` line is yours to fill in. With one code and no value in one run:
@@ -924,7 +933,7 @@ examples:
    Post-process with a regex like any other (`^([0-9.]+) out\| solve done` for a time; a derived column
    for the time between two lines). A call without `-f`, with an unknown option, two of `-o -e -b` or
    no `--` before the command is a problem of the study, as is a function of that name of its own.
-8. **Preview and test:** any run's job script and files with the values filled in, the node-hours,
+7. **Preview and test:** any run's job script and files with the values filled in, the node-hours,
    and *Test with Slurm*: `sbatch --test-only` on the machine (whether Slurm accepts it and when it
    would start; nothing runs). *Job script* is the one view of what is submitted, for the run picked,
    on each of the study's machines (switch above it), and how it comes about, like a build's
@@ -939,7 +948,7 @@ examples:
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
    build's environment: a marker's file before and after, a script's output and its `git diff`.
-9. **Output:** the files each run writes that you want (they don't exist yet): a name, what
+8. **Output:** the files each run writes that you want (they don't exist yet): a name, what
    is in it, and its path relative to the run's own directory (where its job script runs, one per
    run: `<root>/studies/NAME/runs/MACHINE/POINT/ID`, ID its number): `out/timings.json`, with wildcards
    as bash has them (`bench_out/*.csv`: `*` and `?` within a directory; `**/*.csv`: in any
@@ -1007,7 +1016,7 @@ examples:
    lines have it: after `cd {point_dir}` a `> out.txt` is `{point_dir}/out.txt` (`cd out`, `cd ..`,
    `cd {run_dir}` too; a subshell's `( … )` its own), not after a `cd` to an absolute path or a
    variable's (not known).
-10. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
+9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
    lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What

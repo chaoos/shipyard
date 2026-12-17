@@ -378,3 +378,14 @@ ol.guide > li { margin: 4px 0; }
 .guidecmd { align-items: flex-start; margin: 2px 0; }
 .guidecmd pre.log { margin: 0; padding: 4px 8px; flex: 1; white-space: pre-wrap; word-break: break-all; }
 details.guidefold > summary, details.guidesec > summary { cursor: pointer; }
+/* the tab Build: the line over it, a block per change to the build (closed: only its title and what it has) */
+.boverview { margin: 4px 0 10px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--panel); }
+.bblock { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; margin: 6px 0; }
+.bblock > summary { cursor: pointer; padding: 3px 0; }
+.bblock[open] > summary { margin-bottom: 4px; }
+.bblock .bbody > .hint { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+.bblock .brow { margin: 4px 0; gap: 8px; }
+.bblock .srow.brow .row { gap: 8px; }
+.bblock .srow.brow select { width: auto; }
+.bgives { margin-top: 4px; font-size: 12.5px; } .bgives pre { margin: 2px 0 0; padding: 4px 8px; }
+.bblock .row.brow { flex-wrap: wrap; } .bblock .row.brow > .fielderr { flex-basis: 100%; }

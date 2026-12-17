@@ -17,7 +17,8 @@ const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conf
 const ST_KEYS = ['new', 'stale', 'failed', 'running', 'never', 'remote'];
 const RUN_TABS = ['runs', 'builds', 'verify', 'process', 'plot', 'results', 'settings'];
 export const DATA_TABS = ['process', 'plot', 'results'];  // (those with the Data selector: runs/data.js)
-const FORM_STEPS = ['where', 'patch', 'varies', 'repeats', 'build', 'files', 'script', 'preview', 'outputs', 'summary'];
+const FORM_STEPS = ['where', 'varies', 'repeats', 'build', 'files', 'script', 'preview', 'outputs', 'summary'];
+const OLD_STEPS = {patch: 'build'};  // (a tab of before: where it is now)
 const CFG_TABS = ['form', 'toml', 'history'];
 const CFG_STEP_KEYS = {machines: ['machine', 'builds', 'envs', 'run', 'runenvs', 'summary'],
   codes: ['code', 'where', 'env', 'build', 'tunnel', 'by', 'on', 'variants', 'run', 'summary']};
@@ -73,7 +74,7 @@ export function parseRoute(hash) {
     const batch = /^\d+$/.test(o.batch || '') ? +o.batch : null;
     if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) return runs(s[1], {run: +s[3], batch});
     const tab = RUN_TABS.includes(s[2]) ? s[2] : 'runs';
-    const step = tab === 'settings' && FORM_STEPS.includes(s[3]) && s[3] !== FORM_STEPS[0] ? s[3] : null;
+    const st = OLD_STEPS[s[3]] || s[3], step = tab === 'settings' && FORM_STEPS.includes(st) && st !== FORM_STEPS[0] ? st : null;
     return runs(s[1], {tab, step, batch: tab === 'runs' ? batch : null, data: (DATA_TABS.includes(tab) && (o.data || '').trim()) || null});
   }
   if (s[0] === 'config') {

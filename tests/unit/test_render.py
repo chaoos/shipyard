@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from contextlib import closing, contextmanager
 
 from tests.support import GIT_ENV, Sandbox, git
@@ -17,6 +18,7 @@ from shipyard.common import ACTIVE
 from shipyard.runs.helpers import run_layer_name
 
 RECIPE = "abcdef012345"  # (a study's changes to a build, kept in the recipes table: +RECIPE)
+PATCHED = "0123456789ab"  # (one with a patch)
 
 
 class HelpersTest(unittest.TestCase):
@@ -316,6 +318,8 @@ class RenderTest(unittest.TestCase):
       cls.y.x("INSERT INTO recipes (hash, data, created) VALUES (?, ?, 0)", (RECIPE, json.dumps(
         [{"as": "cmake", "arg": "-DSTUDY=1"}, {"as": "make", "arg": "V=1"},
          {"as": "template", "file": "in.txt.in", "marker": "@N@", "value": "4"}])))
+      cls.y.x("INSERT INTO recipes (hash, data, created) VALUES (?, ?, 0)", (PATCHED, json.dumps(
+        [{"as": "patch", "file": "a.c", "diff": "--- a/a.c\n+++ b/a.c\n@@ -1 +1 @@\n-int n = 1;\n+int n = 2;\n"}])))
 
   @classmethod
   def tearDownClass(cls):
@@ -588,6 +592,17 @@ class RenderTest(unittest.TestCase):
     self.assertNotEqual(r["recipe"], self.render("demo")["recipe"])
     r = self.render("cm", variant=v)  # (configure written by hand: the flags at its cmake call)
     self.assertTrue(self.last_line(r["configure_sh"]).endswith(" -G Ninja -DSTUDY=1"))
+
+  def test_patch_recipe_as_before(self):
+    """The text of a build's patch says where to edit it now (study: Build); its recipe and configure key are those of
+    before, when it said Patch: the builds there are stay as they are, not made anew."""
+    r = self.render("demo", variant=f"default[+{PATCHED}]")
+    self.assertIn("edit the file again (study: Build)", r["prepare_sh"])
+    old = R.prepare_body
+    with mock.patch.object(R, "prepare_body", lambda rec: old(rec).replace("(study: Build)", "(study: Patch)")):
+      was = self.render("demo", variant=f"default[+{PATCHED}]")
+    self.assertIn("(study: Patch)", was["prepare_sh"])
+    self.assertEqual((r["recipe"], r["configure_key"]), (was["recipe"], was["configure_key"]))
 
   def test_recipe_hash(self):
     a = self.render("tool", build_id=7)

@@ -850,8 +850,9 @@ class EditorKeysTest(PageTest):
     self.assertEqual(w.evaluate("e => e.scrollHeight"), high)
 
   def test_patch_editor(self):
-    pg = self.open("#/runs/demo/settings", wait="#study-form .stabs [data-sftab='patch']")
-    pg.locator("#study-form .stabs [data-sftab='patch']").click()
+    pg = self.open("#/runs/demo/settings", wait="#study-form .stabs [data-sftab='build']")
+    pg.locator("#study-form .stabs [data-sftab='build']").click()
+    pg.locator('[data-bblock="patches"] > summary').click()  # (tab Build, its block Patches: closed without edits)
     pg.locator("#pt-list [data-ptopen]").first.click()
     expect(pg.locator("#pt-text")).to_be_focused()
     self.keys(pg, "#pt-text", "#pt-text.tabout")

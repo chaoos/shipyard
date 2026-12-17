@@ -116,7 +116,7 @@ def prepare_body(rec: list) -> str:
     if x["as"] == "patch":  # (the study's edit of a file: its git diff, on the checkout as it is)
       out.append(f'echo "[shipyard] patch of {x["file"]}"\n'
                  f"git apply --whitespace=nowarn - <<'SHIPYARD_EOF' || {{ echo \"[shipyard] the study's patch of {x['file']} "
-                 f"does not apply to this commit: edit the file again (study: Patch)\"; exit 1; }}\n{x['diff']}SHIPYARD_EOF")
+                 f"does not apply to this commit: edit the file again (study: Build)\"; exit 1; }}\n{x['diff']}SHIPYARD_EOF")
       continue
     if x["as"] == "template":
       dest = template_dest(x["file"])
@@ -519,6 +519,8 @@ class Render:
               f"cd {shlex.quote(values['src'])}\n{body}\n")
     build_sh = script("build", build_body)
     prep = prepare_body(rec)
+    # (the recipe and configure key count its text of before, "(study: Patch)": the same builds, not made anew)
+    was = prep.replace("(study: Build)", "(study: Patch)")
     prepare_sh = (f"#!/bin/bash\n# shipyard: the study's changes to the source of {label}, in its environment (env.sh: $1)\n"
                   f'source "$1"\nset -eo pipefail\ncd {shlex.quote(values["src"])}\n{prep}\n') if prep else None
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
@@ -558,10 +560,10 @@ class Render:
             # (the recipe: what the build runs, its test step not: tests change nothing)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
                                   + ("\0install\0" + install_body if install_sh else "")
-                                  + (f"\0prepare\0{prep}" if prep else ""),  # (its body: the script's header names the build)
+                                  + (f"\0prepare\0{was}" if prep else ""),  # (its body: the script's header names the build)
                                   wrapper),
             "configure_key": recipe_hash(env_body, configure_body
-                                         + (f"\0prepare\0{prep}" if prep else ""),
+                                         + (f"\0prepare\0{was}" if prep else ""),
                                          wrapper) if configure_sh else None}
 
   def scan_of(self, system, path, given) -> dict:

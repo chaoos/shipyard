@@ -98,6 +98,7 @@ export async function errGo(sp) {  // (Settings, the form, the field: the line o
   const row = at.el.closest('.srow.fcoll.closed');
   if (row) { const tg = row.querySelector('.subtog'); if (tg) tg.click(); }
   const jb = at.el.closest('.jbody[hidden]'); if (jb) jobToggle(+jb.dataset.jbody, true);
+  const bb = at.el.closest('details.bblock:not([open])'); if (bb) bb.open = true;  // (a change to the build closed: opened)
   mdText(at.el);
   const box = at.el.closest('.ced') || at.el;
   at.el.focus({preventScroll: true});

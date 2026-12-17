@@ -140,7 +140,7 @@ class SmokeTest(PageTest):
     routes = [(f"#demo@local%25default?tab={t}", f'#detail [data-tab="{t}"].on') for t in ("env", "configure", "why", "warn", "fp", "next")]
     routes += [(f"#/runs/demo/{t}", f'[data-rtab="{t}"].on') for t in ("builds", "process", "plot", "results")]
     routes += [(f"#/runs/demo/settings/{t}", f'#study-form .stabs [data-sftab="{t}"].on')
-               for t in ("where", "patch", "varies", "repeats", "build", "files", "script", "preview", "outputs", "summary")]
+               for t in ("where", "varies", "repeats", "build", "files", "script", "preview", "outputs", "summary")]
     routes += [(f"#/config/machines/local/{t}", f'#cfg-editor .csteps [data-cstep="{t}"].on') for t in ("builds", "envs", "run", "runenvs", "summary")]
     routes += [(f"#/config/codes/demo/{t}", f'#cfg-editor .csteps [data-cstep="{t}"].on')
                for t in ("where", "env", "build", "tunnel", "by", "on", "variants", "run", "summary")]

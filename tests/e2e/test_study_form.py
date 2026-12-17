@@ -2156,6 +2156,7 @@ class StudyFormTest(PageTest):
         keep_std: [{stdout: true, stderr: true}, {stdout: false, stderr: false}],
         shared: [{scope: 'point', per_build: true}, {scope: 'study', per_build: false}],
         one_script: [false, true],
+        build: [{}, {demo: {ref: 'main', markers: [{file: 'a.h', marker: '@N@', text: '{n}'}], scripts: [{src: 'here', lang: 'shell', file: '', args: '', text: 'echo', values: ['n']}], cmake_args: ['-DN={n}'], make_args: []}}],
         jobs: [[job('local%default'), job('local%other')], [job('local%default', {machines: ['local%other'], script: '#!/bin/sh', tasks: '4', profile: {tool: 'perf', command: '', setup: 'module load perf'}}), job('local%other', {script: 'x'}), job('local%default')]],
       };
       const rows = Object.keys(FORM_TAB).flatMap(k => (S[k] ? [S[k], [...S[k]].reverse()] : [['', 'x'], ['x', 'y']]).map(([a, b]) => [k, changeHtml([k, a, b])]));

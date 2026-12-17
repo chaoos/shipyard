@@ -1,40 +1,18 @@
-// Build targets, job scripts, profiling, shared dirs; the study's builds and programs; saving the study (Ctrl/Cmd+S too)
+// Job scripts, profiling, shared dirs; a build's state in words; saving the study (Ctrl/Cmd+S too)
 import {app} from '../app.js';
 import {progText, warnChip} from '../builds/detail.js';
-import {buildBadge} from '../history.js';
 import {shortcut} from '../lib/keys.js';
-import {buildMsgT, buildT, cT, reasonText, tT} from '../lib/names.js';
-import {paint} from '../lib/paint.js';
+import {buildMsgT, reasonText, tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, CHANGED, agoT, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml, shPath} from '../lib/util.js';
-import {comboHtml, fieldRow} from '../lib/widgets.js';
+import {$, CHANGED, agoT, api, esc, fmtBytes, foldBtn, itemsHtml, shPath} from '../lib/util.js';
+import {fieldRow} from '../lib/widgets.js';
 import {go, view} from '../nav.js';
-import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
+import {loadRun, loadStudyForm} from '../runs/study.js';
 import {renderRun, renderRunInnerKeep} from '../runs/view.js';
-import {buildIds, curUnit, errHtml, formCodes, formRuns, sfld, tasksHint} from './fields.js';
+import {errHtml, sfld, tasksHint} from './fields.js';
 import {hadOf, renamedOf} from './had.js';
-import {USE_KIND} from './model.js';
 import {phBadText} from './phcheck.js';
 import {formDirty, readStudyForm} from './read.js';
-import {summaryHtml} from './summary.js';
-// --- only some targets of the code built (build_target): its build target command, {build_target} the targets
-// "List of targets to build": a field (a combo of the targets found) per code of the study
-export function buildTargetHtml(f) {
-  const fc = formCodes(f), multi = fc.length > 1;
-  const field = (code, i) => {
-    const val = multi ? (f.build_targets || {})[code] || '' : f.build_target || '';
-    const c = (runMeta.codes || {})[code] || {}, tf = c.targets_found || {}, seen = new Set(), opts = [];
-    for (const [list, label] of [[c.build_targets, 'its configuration'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
-      for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
-    const warn = val.trim() && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(cT(code))} has no <i>build target</i> command (Configuration → ${esc(cT(code))} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): its builds would fail. Add it there, or build everything (empty).</div>` : '';
-    const label = multi ? `List of targets to build<div class="meta mono">${esc(cT(code))}</div>` : 'List of targets to build';
-    return sfld(label, 'build_target', val, {
-      html: comboHtml(`sf-build-target-${i}`, val, opts, (c.targets || []).length ? `the code's: ${c.targets.join(' ')} (empty), or pick or type targets` : c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
-                      {attrs: multi ? `data-btcode="${esc(code)}"` : 'data-s="build_target"', full: true}) + warn,
-      hint: `${multi ? `the targets the runs of ${esc(cT(code))} need` : 'the targets of the code the runs need'}, e.g. the one program they run: much faster than building everything. Empty: as the code builds (everything, or its own build only these targets). They replace the code's; such a build has no install step unless the code has an install target. ${opts.length ? `${opts.length} targets of ${esc(cT(code))} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(cT(code))} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''}${i === fc.length - 1 ? ` A build of some targets is a build of its own (its install: the code's <i>install target</i>, else its install).` : ''}`});
-  };
-  return `<div class="fields">${fc.map(field).join('')}</div>`;
-}
 // --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
 const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
 // the job script's #SBATCH options that every machine gets (an account, a partition …): fine with one machine
@@ -160,109 +138,6 @@ export function buildInfo(b) {
     : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
     : ok ? `<span class="meta">build ${ok.id} · ${agoT(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.map(reasonText).join(', '))}</span>` : ''}`
     : b.error ? `<span class="bad">${esc(buildMsgT(b.error))}</span>` : '<span class="meta">not built yet</span>';
-}
-// the builds the form's runs need (tab Build): their state, Build (all, or one), a log each
-export const runBuildsIntro = f => (f.uses || []).some(u => USE_KIND[u.as] && USE_KIND[u.as][1] === 'build')
-  || Object.values(f.build || {}).some(b => b.ref || ['markers', 'scripts', 'cmake_args', 'make_args'].some(k => (b[k] || []).length))  // ([build]: study.toml's)
-  ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
-const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
-const BUILD_BUSY = ['queued', 'starting', 'running'];
-export function buildsHtml(f = app.runForm) {
-  const o = app.runBuilds.out;
-  if (!o && !formRuns(f)) return '<p class="meta">No builds: no runs yet (choose a code and machines).</p>';
-  if (!o) return `<p class="meta${app.runBuilds.busy ? ' pulse' : ''}">${app.runBuilds.busy ? 'looking…' : ''}</p>`;
-  if (o.error) return `<div class="banner err">${errHtml(o.error)}</div><button class="small" data-sbreload>Look again</button>`;
-  const bs = o.builds || [], todo = bs.filter(b => !['up to date', ...BUILD_BUSY].includes(b.state) && !b.error);
-  const n = s => bs.filter(b => b.state === s).length;
-  const head = `<div class="row" style="margin:6px 0">
-    <button class="primary${app.runBuilds.busy ? ' busy' : ''}" data-sbuild ${todo.length && !app.runBuilds.busy ? '' : 'disabled'} title="Build what is not up to date (with the codes it needs)">${todo.length ? `Build ${todo.length === bs.length ? 'all' : 'the rest'} (${todo.length})` : bs.some(b => (b.active || []).length) ? 'Building…' : 'All built'}</button>
-    <button class="small" data-sbreload title="Look at the state again">Refresh</button>
-    <span class="meta">${bs.length} build${bs.length !== 1 ? 's' : ''}: ${[['up to date', 'up to date'], ['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed'], ['never built', 'not built']].map(([s, l]) => n(s) ? `${n(s)} ${l}` : '').filter(Boolean).join(', ') || '–'}${o.compile.length ? ` · compile-time values: ${o.compile.map(x => `<code>${esc(x)}</code>`).join(', ')}` : ''}</span></div>`;
-  if (!bs.length) return head + `<p class="meta">No builds: ${o.problems && o.problems.length ? errHtml(o.problems[0]) : 'no runs yet (choose a code and machines)'}.</p>`;
-  const cols = o.compile.length ? o.compile : [], multi = (o.codes || []).length > 1;
-  const vcol = bs.some(b => (b.base || 'default') !== 'default');  // (a variant other than default: which one each build is)
-  const row = b => {
-    const info = buildInfo(b), code = b.code || o.code;
-    const base = b.base || 'default', href = `#${esc(code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
-    return `<tr>${multi ? `<td class="mono">${esc(cT(code))}</td>` : ''}${vcol ? `<td class="mono">${esc(base)}</td>` : ''}<td>${esc(tT(b.target))}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${buildBadge(b.state, code, b.target, b.variant, b.reasons)} ${info}</td><td class="num">${b.runs}</td>
-      <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant, b.code].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
-        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(cT(code))}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(tT(b.target))} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
-  };
-  return head + `<table class="runs"><tr>${multi ? '<th>code</th>' : ''}${vcol ? '<th>variant</th>' : ''}<th>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
-    + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(o.problems, errHtml, 4)}</div>` : '');
-}
-export async function loadBuilds(build = null) {  // build: [[target, instance]] to build, or [] (all that are not up to date)
-  if (!$('#study-form') || !app.runForm) return;
-  clearTimeout(app.runBuilds.timer);
-  const f = readStudyForm(), body = {name: app.runNew ? null : app.runSel, location: app.runLoc, form: f};
-  if (!formRuns(f)) { app.runBuilds.out = null; return updateBuildParts(); }  // (nothing to ask: refused)
-  app.runBuilds.busy = true; updateBuildParts();
-  try {
-    app.runBuilds.out = await api(build ? '/api/studies/build' : '/api/studies/builds', build ? {...body, only: build.length ? build : null} : body);
-    if (build) toast(app.runBuilds.out.requested.length ? `${app.runBuilds.out.requested.length} build${app.runBuilds.out.requested.length > 1 ? 's' : ''} started` : 'Nothing to build');
-  } catch (e) { app.runBuilds.out = {error: e.message}; }
-  app.runBuilds.busy = false; app.runBuilds.sent = JSON.stringify(f);
-  updateBuildParts();
-  const busy = (app.runBuilds.out.builds || []).some(b => (b.active || []).length);
-  if (busy) app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && ['build', 'script', 'summary'].includes(app.runFormTab)) loadBuilds(); }, 4000);
-}
-function updateBuildParts() {
-  const e = $('#sf-builds'); if (e) paint(e, buildsHtml(readStudyForm()), {force: true});
-  const p = $('#sf-progs'); if (p) paint(p, progsHtml(), {force: true});
-  const s = $('#sf-summary'); if (s && app.runFormTab === 'summary') paint(s, summaryHtml(), {force: true});
-  autoPrograms();
-}
-// several builds (codes, variants): whose programs are shown (the switcher; default the first of the job script shown)
-const progsBuild = () => { const f = app.runForm || {}, ids = buildIds(f); return ids.length < 2 ? null : ids.includes(app.runProgs.build) ? app.runProgs.build : (curUnit(f).builds || [])[0] || ids[0]; };
-// the build of the run picked in the preview (from tab Build), and whether its programs can be looked at
-function pickedBuild() {
-  const o = app.runBuilds.out, p = app.runPrev;
-  if (!o || !o.builds || !p || !p.pick || !p.runs) return null;
-  const r = p.runs.find(x => x.target === p.pick.target && x.slug === p.pick.slug && x.rep === p.pick.rep), want = progsBuild();
-  if (!want) return r ? o.builds.find(b => b.target === r.target && b.variant === r.instance) || null : null;
-  // (several builds: the one switched to, on the picked run's machine, of its run if it has it)
-  const [c, v] = want.split(':'), bs = o.builds.filter(b => (b.code || o.code) === c && (b.base || 'default') === v);
-  const here = r ? bs.filter(b => b.target === r.target) : [];
-  return here.find(b => r && String(r.instance || '').includes(b.variant)) || here[0] || bs[0] || null;
-}
-export function autoPrograms() {  // (the job script tab: once its build is done, its programs, without a click)
-  const b = pickedBuild();
-  if (app.runFormTab !== 'script' || !b || !b.ok || app.runProgs.busy || (b.active || []).length) return;
-  const key = buildKey(b) + '\u0000' + b.ok.id;
-  if (app.runProgs.key !== key) { app.runProgs.key = key; lookPrograms(); }
-}
-// the programs the build has (on its machine): chips that write {prefix}/bin/app into the job script
-export function progsHtml() {
-  const pb = pickedBuild(), act = pb && (pb.active || [])[0];
-  const wait = !pb ? '' : act ? `<div class="meta pulse" style="margin-top:6px">Waiting for the build of this run (${esc(act.state === 'running' ? progText(act.progress) || 'building' : act.state)}, build ${act.id}): its programs then show here.</div>`
-    : !pb.ok ? `<div class="meta" style="margin-top:6px">The build of this run is not built yet: <a${asBtn()} data-sftab="build">Build</a> it to see its programs here.</div>` : '';
-  const ids = buildIds(app.runForm || {}), cur = progsBuild();
-  const sw = ids.length > 1 ? `<div class="row" style="margin-top:6px;gap:6px"><span class="meta">the build of</span><span class="segs" style="margin-bottom:0">${ids.map(x => `<a${asBtn(x === cur)} class="${x === cur ? 'on' : ''}" data-sprogb="${esc(x)}" title="the programs of ${esc(buildT(x))}">${esc(buildT(x))}</a>`).join('')}</span></div>` : '';
-  if (wait && !app.runProgs.out) return sw + wait;
-  const o = app.runProgs.out;
-  const head = sw + `<div class="row" style="margin-top:6px"><button class="small${app.runProgs.busy ? ' busy' : ''}" data-sprogs ${app.runProgs.busy ? 'disabled' : ''} title="Look on the machine what the build has installed (what a study's snapshot takes)">${o ? 'Look again' : 'Programs in the build'}</button>
-    <span class="meta">${o && !o.error ? `${esc(o.instance)} on ${esc(tT(o.target))}` : 'what is in {prefix} of the build on the machine: a click writes it into the job script'}</span></div>`;
-  if (!o) return head + wait;
-  if (o.error) return head + wait + `<div class="banner err" style="margin:6px 0 0">${errHtml(o.error)}</div>`;
-  // (the placeholder in the job script shown: in a run group's, the code's, or the build's when it has several there)
-  const u = curUnit(app.runForm || {}), [bc] = (cur || '').split(':');
-  const phOf = ph => !cur || u.group === undefined || !u.builds.includes(cur) ? ph : u.builds.filter(x => x.split(':')[0] === bc).length > 1 ? `${cur}.${ph}` : `${bc}.${ph}`;
-  const place = p0 => {
-    const p = {...p0, ph: phOf(p0.ph)};
-    if (!p.exists) return `<div class="meta">${esc(p.of)}: <code>{${p.ph}}</code> is not there yet (<code>${esc(shPath(p.path))}</code>): not built yet</div>`;
-    if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(shPath(p.path))}</code>). ${p0.ph === 'prefix'
-      ? 'The install step puts nothing there, so a study has nothing to run: let it copy into <code>{prefix}</code> (<code>mkdir -p {prefix}/bin; cp app {prefix}/bin/</code>), or leave it out (then studies run <code>{build}</code>): Configuration → the code → install.' : ''}</div>`;
-    return `<div style="margin-top:4px"><span class="meta">${esc(p.of)}, in <code>{${p.ph}}</code>${p.programs.length ? '' : `: ${p.files} files, none executable`}:</span> ${p.programs.map(r => `<code class="phchip"${asBtn()} data-ins="{${p.ph}}/${esc(r)}" title="write {${p.ph}}/${esc(r)} into the job script">${esc(r)}</code>`).join(' ')}</div>`;
-  };
-  const built = o.places.filter(p => p.exists), shown = built.length ? [built[0]] : o.places;
-  return head + wait + shown.map(place).join('') + (o.install_step ? '' : '<div class="meta">The code has no install step: a study runs its build directory, <code>{build}</code>.</div>');
-}
-export async function lookPrograms() {
-  app.runForm = readStudyForm();
-  app.runProgs.busy = true; const box = $('#sf-progs'); if (box) paint(box, progsHtml(), {force: true});
-  try { app.runProgs.out = await api('/api/studies/programs', {name: app.runNew ? null : app.runSel, location: app.runLoc, form: app.runForm, pick: app.runPrevPick || (app.runPrev && app.runPrev.pick), build: progsBuild()}); }
-  catch (e) { app.runProgs.out = {error: e.message}; }
-  app.runProgs.busy = false; const b2 = $('#sf-progs'); if (b2) paint(b2, progsHtml(), {force: true});
 }
 export function insertIntoScript(text) {  // (at the cursor of the job script, else at its end)
   const el = $('[data-s=script]');

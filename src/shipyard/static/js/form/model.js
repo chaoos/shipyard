@@ -14,7 +14,7 @@ const onlyCode = () => (cs => cs.length === 1 ? cs[0] : '')(Object.keys(runMeta.
 export const STUDY_DEFAULTS = () => {  // (the code: the only one; of several, none chosen until one is ticked)
   const f = {name: '', title: '', description: '', code: onlyCode(), variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
-    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', command: '', setup: ''}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
+    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], build: {}, profile: {tool: '', command: '', setup: ''}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
 };
@@ -39,7 +39,7 @@ export const valueSlots = f => {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim();
   return [...(sc.kind ? [['over', over], ['grid', over + '_grid']] : []), ...(f.axes || []).map((a, i) => ['axis' + i, (a.name || '').trim()])];
 };
-// a value renamed (a → b): what refers to it follows: the uses (their value, text, arguments), the job script, the
+// a value renamed (a → b): what refers to it follows: the uses (their value, text, arguments), the changes to the build, the job script, the
 // files, the output paths and conditions, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source), the computed values,
 // Post-process and the plots
 export function renameValue(f, a, b) {
@@ -54,6 +54,11 @@ export function renameValue(f, a, b) {
     if (u.value === a) u.value = b;
     if (Array.isArray(u.values)) u.values = u.values.map(n => n === a ? b : n);
     u.text = u.as === 'script' ? sh(u.text) : ph(u.text);
+  }
+  for (const bd of Object.values(f.build || {})) {  // (the changes to the build: their fields, a script's values; one written here: $a)
+    bd.ref = ph(bd.ref); bd.cmake_args = (bd.cmake_args || []).map(ph); bd.make_args = (bd.make_args || []).map(ph);
+    for (const m of bd.markers || []) m.text = ph(m.text);
+    for (const x of bd.scripts || []) { x.values = (x.values || []).map(n => n === a ? b : n); x.args = ph(x.args); if (x.src !== 'repo') x.text = sh(x.text); }
   }
   f.script = ph(f.script).replace(/^([ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+)(.*)$/gm, (m, s, ns) => s + ns.split(/([,\s]+)/).map(x => x === a ? b : x).join(''));  // (a block over it)
   f.tasks = nm(f.tasks);  // (its values in braces or not: {gpus} * 2, gpus * 2)
@@ -144,7 +149,7 @@ export const USE_KINDS = [
   ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
   ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
   ['branch', 'build', 'branch, tag or commit of the code', '{}', 'each value is a branch, tag or commit of the code (in its local clone, else <code>origin/</code>…): a build of each, to compare them (e.g. a performance regression). With <i>commit: pin</i> each is pinned to its commit when the study is first submitted; <i>follow</i> builds what it is at each submit. The text is the name, <code>{}</code> the value (e.g. <code>release/{}</code>). One value only'],
-  ['patch', 'build', 'patch the code', '', 'filled into the edits chosen (tab <a role="button" tabindex="0" data-sftab="patch">Patch</a>): <code>{NAME}</code>, or a part of 8x8x4 <code>{NAME[0]}</code>, in the lines an edit adds or changes is the value of each point, before the code is built. A value of the study without this use is filled into every edit it is in'],
+  ['patch', 'build', 'patch the code', '', 'filled into the edits chosen (tab <a role="button" tabindex="0" data-sftab="build">Build</a>, Patches): <code>{NAME}</code>, or a part of 8x8x4 <code>{NAME[0]}</code>, in the lines an edit adds or changes is the value of each point, before the code is built. A value of the study without this use is filled into every edit it is in'],
   ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its <i>arguments</i>, written as on a command line, where <code>{}</code> (or <code>{NAME}</code>) is the value: <code>--size {} --verbose</code> calls it with <code>--size 16 --verbose</code> for the value 16; the parts of a value like <code>2x3x4</code> are <code>{NAME[0]}</code>, <code>{NAME[1]}</code>, … (<code>--px {NAME[0]} --py {NAME[1]}</code>). <i>How it is called</i> shows the call for each value'],
 ];
 export const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));

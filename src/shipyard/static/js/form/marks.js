@@ -21,6 +21,15 @@ function fieldOfPath(root, path, tab) {
   if (ROWS.includes(k) && Number.isInteger(i)) {
     const row = root.querySelectorAll(`[data-srow="${k}"]`)[i];
     el = row && ((f && row.querySelector(`[data-r="${f}"]`)) || row.querySelector('input[type=text], textarea'));
+  } else if (k === 'build') {  // (['build', CODE, 'markers', 2, 'file'], ['build', CODE, 'ref'], …: of the code's block; its targets: the field)
+    const box = root.querySelector(`[data-bcode="${CSS.escape(String(i))}"]`), [, , kind, n, key] = path;
+    if (kind === 'target') el = root.querySelector(`[data-btcode="${CSS.escape(String(i))}"]`) || root.querySelector('[data-s="build_target"]');
+    else if (box && kind === 'ref') el = box.querySelector('[data-b="ref"]');
+    else if (box && kind) {
+      const row = Number.isInteger(n) ? box.querySelectorAll(`[data-srow="${kind}"]`)[n] : null;
+      el = row ? (key && row.querySelector(`[data-r="${key}"]`)) || row.querySelector('input[type=text], textarea') : null;
+    }
+    if (!el) tab = tab || 'build';
   } else if (k === 'jobs' && Number.isInteger(i)) {
     el = root.querySelector(`[data-jcard="${i + 1}"] [data-j="${f}"]`);
   } else if (k === 'scripts') {
@@ -65,7 +74,7 @@ export function markFields() {
     else {
       box = document.createElement('div');
       box.className = 'fielderr'; box.dataset.fmark = ''; box.textContent = '⚠ ' + msg;
-      const row = el.closest('.vrow');
+      const row = el.closest('.vrow, .brow');  // (a value's row, a change to the build's: across it, below)
       if (row) row.append(box); else at.after(box);
     }
     if (!box.id) box.id = `ferr-${++fmarkN}`;

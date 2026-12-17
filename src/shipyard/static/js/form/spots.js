@@ -21,6 +21,18 @@ function scriptOf(s) {
   const m = s.match(new RegExp(`\\bjob script(?:${JOB_FOR})?(?:${JOB_OF})?`));
   return m && m[2] ? {group: +m[2].slice(10), builds: m[3].split(' + ')} : m && m[4] ? {code: m[4]} : null;
 }
+// A change to the build a problem names ('[build] marker @N@ in a.h.in: …', '[build.kronos] CMake argument '-DN={x}': …'):
+// its field (tab Build), of a code where it says (the first of the kind and text, else)
+function buildSpot(s, code) {
+  const of = code ? `[data-bcode="${code}"] ` : '', who = code ? ` (${code})` : '';
+  let m;
+  if (/^ref\b/.test(s)) return {css: of + '[data-b="ref"]', tab: 'build', label: 'Build: source' + who};
+  if (/^target\b/.test(s)) return {css: code ? `[data-btcode="${code}"]` : '[data-s="build_target"]', tab: 'build', label: 'Build: build target' + who};
+  if ((m = s.match(/^marker (\S+) in ([^\s:]+)/))) return {row: 'markers', key: 'marker', name: m[1], field: 'text', tab: 'build', label: `Build: marker ${m[1]} in ${m[2]}${who}`};
+  if ((m = s.match(/^(CMake|make) argument '((?:[^'\\]|\\.)*)'/))) return {row: m[1] === 'CMake' ? 'cmake_args' : 'make_args', key: 'arg', name: m[2], field: 'arg', tab: 'build', label: `Build: ${m[1]} argument ${m[2]}${who}`};
+  if ((m = s.match(/^script(?:(?! of )\s+([^\s:]+))?/))) return m[1] ? {row: 'scripts', key: 'file', name: m[1], field: 'args', tab: 'build', label: `Build: script ${m[1]}${who}`} : {tab: 'build', label: 'Build: script on the source' + who};
+  return {tab: 'build', label: 'Build' + who};
+}
 export function errSpot(msg) {
   const s = String(msg || ''), ph = (s.match(/unknown placeholder \{([^}\[\s]+)/) || [])[1] || null, job = jobOf(s), unit = scriptOf(s);
   const of = !job ? '' : job.n ? ` ${job.n}` : ` for ${job.on.join(', ') || 'no machine'}`;
@@ -37,7 +49,8 @@ export function errSpot(msg) {
   else if ((m = s.match(/computed value ([^\s:=]+)/))) at = {row: 'computed', name: m[1], field: 'expr', bare: true, label: `computed value ${m[1]}`};
   else if ((m = s.match(/(?:^|: )file ([^\s:]+)/))) at = {row: 'files', name: m[1], field: 'text', label: `input file ${m[1]}`};
   else if ((m = s.match(/(?:^|: )(\w+) used as /))) at = {row: 'uses', key: 'value', name: m[1], field: 'text', label: `${m[1]} used as …`};
-  else if ((m = s.match(/patch of ([^\s:]+)/))) at = {tab: 'patch', label: `patch of ${m[1]}`};
+  else if ((m = s.match(/patch of ([^\s:]+)/))) at = {tab: 'build', label: `patch of ${m[1]}`};
+  else if ((m = s.match(/\[build(?:\.([\w-]+))?\] /))) at = buildSpot(s.slice(m.index + m[0].length), m[1]);
   else if (/(?:^|: )scaling: '[^']*': a name/.test(s)) at = {css: '[data-s="scaling.over"]', label: 'scaled resource'};
   else if ((m = s.match(/(?:^|: )(?:value )?'([^']+)': a name \(letters/))) at = {row: 'axes', name: m[1], field: 'name', label: `value ${m[1]}`};
   else if ((m = s.match(new RegExp(`(?:^|: )(${NAME}) twice(?: \\(a value and a computed value\\))?$`)))) {

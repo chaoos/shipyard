@@ -99,3 +99,16 @@ export function filterPoints(rows, q, cols) {
   });
   return {rows: rows.filter(r => tests.every(f => f(r))), unknown: [...new Set(unknown)]};
 }
+// The line over the changes to the build (tab Build): which values make a build per value, how many each (of the
+// points: [{values}], null: not worked out yet), and how many builds (of the builds list: [{target}], null: not in
+// yet); changed: there are changes, though no value is in them. "size (4) × BRANCH (2) → 8 builds per machine, 5
+// machines"; where the machines need not the same: "→ 34 builds on 5 machines"
+export function overviewText(points, factors, builds, changed = false) {
+  if (!factors.length && !changed) return "No changes: every run uses the variant's build as it is.";
+  const count = g => points ? new Set(points.map(p => JSON.stringify(g.map(n => valText((p || {})[n] ?? ''))))).size : '…';
+  const by = new Map();
+  for (const b of builds || []) by.set(b.target, (by.get(b.target) || 0) + 1);
+  const ns = [...by.values()], m = ns.length, all = ns.reduce((a, b) => a + b, 0), pl = (k, w) => `${k} ${w}${k !== 1 ? 's' : ''}`;
+  const n = !builds ? '… builds' : !m ? 'no builds' : m > 1 && ns.every(k => k === ns[0]) ? `${pl(ns[0], 'build')} per machine, ${m} machines` : `${pl(all, 'build')} on ${pl(m, 'machine')}`;
+  return `${factors.length ? factors.map(g => `${g.join(', ')} (${count(g)})`).join(' × ') : 'No value in them'} → ${n}`;
+}

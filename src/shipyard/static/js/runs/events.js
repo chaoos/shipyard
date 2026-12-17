@@ -2,7 +2,8 @@
 import {app} from '../app.js';
 import {formCheck} from '../form/check.js';
 import {curUnit, errGo, formUnits, markScaling} from '../form/fields.js';
-import {PROFILERS, autoPrograms, insertIntoScript, insertPlaceholder, jobToggle, loadBuilds, lookPrograms, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
+import {autoPrograms, buildOf, loadBuilds, lookPrograms, reloadBuilds, updateBuildParts} from '../form/build.js';
+import {PROFILERS, insertIntoScript, insertPlaceholder, jobToggle, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
 import {paintCounts} from '../form/marks.js';
 import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
 import {paintPhBad} from '../form/phcheck.js';
@@ -112,8 +113,8 @@ export function wireRunView() {
       const ta = ev.target.closest('[data-srow]').querySelector('textarea.ced-ta[data-r="text"]');
       if (ta) { if (ev.target.checked) ta.dataset.hlmark = 'study'; else delete ta.dataset.hlmark; cedPaint(ta); }
     }
-    if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode) {  // (other targets: other builds, their state)
-      clearTimeout(app.runBuilds.timer); app.runBuilds.timer = setTimeout(() => unpressed(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }), 700); }
+    if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode || ev.target.closest('[data-bcode]')) {  // (other changes to the build: other builds, their state)
+      reloadBuilds(); updateBuildParts(); }
     app.runFormDirty = true;  // (the head follows: updateFormTabs)
     paintCounts();
     const up = ev.target.closest('[data-upatches]');
@@ -176,7 +177,7 @@ export function wireRunView() {
         if (untouched && app.runForm.script === app.runForm._tmpl) app.runForm.script = app.runForm._tmpl = scriptTemplate(app.runForm);
         return deferRender();
       }
-      if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-tg], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-j="profile.tool"], [data-srow=outputs] input, [data-s="one_script"]')) {
+      if (t.matches('[data-s=code], [data-sl=codes], [data-sl^="variants:"], [data-tg], [data-s="scaling.kind"], [data-s="scaling.over"], [data-srow=axes] [data-r=name], [data-sl=variants], [data-srow=uses] select, [data-srow=scripts] select, [data-srow=extract] [data-r=how], [data-s="profile.tool"], [data-j="profile.tool"], [data-srow=outputs] input, [data-s="one_script"]')) {
         const untouched = app.runForm && app.runForm.script === app.runForm._tmpl;
         const oldOuts = ((app.runForm && app.runForm.outputs) || []).map(o => (o.name || '').trim() || (o.path || '').trim());
         const oldSlots = new Map(app.runForm ? valueSlots(app.runForm) : []);
@@ -357,9 +358,11 @@ export function wireRunView() {
       app.runForm = readStudyForm(); app.runFormDirty = true;
       const names = new Set((app.runForm.axes || []).map(a => a.name.trim())), refs = ((runMeta.codes || {})[app.runForm.code] || {}).refs || [];
       let n = 'BRANCH'; for (let i = 2; names.has(n); i++) n = 'BRANCH' + i;
+      const c = app.runForm.code, was = buildOf(app.runForm, c).ref.trim();  // (the builds of each branch: [build] ref)
+      if (was && !confirm(`The builds are of ${was} now (Build → Source): of each value of ${n} instead?`)) return;
       app.runForm.uses = (app.runForm.uses || []).filter(u => u.as !== 'branch');
       app.runForm.axes = [...(app.runForm.axes || []), {name: n, values: refs.slice(0, 2).join(', '), zip: ''}];
-      app.runForm.uses.push({value: n, as: 'branch', text: '', file: '', lang: 'shell'});
+      app.runForm.build = {...app.runForm.build, [c]: {...buildOf(app.runForm, c), ref: `{${n}}`}};
       renderRunInnerKeep();
       const rows = document.querySelectorAll('[data-srow="axes"]'); if (rows.length) rows[rows.length - 1].querySelector('[data-r=values]').focus();
       return schedulePreview(100);

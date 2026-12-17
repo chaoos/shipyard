@@ -7,6 +7,7 @@ import {mdBlock} from '../lib/md.js';
 import {$, asBtn, esc, fmtH, itemsHtml, shPath, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
+import {buildLines, normBuild} from './build.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
 import {axisValues, errHtml, formRuns, formUnits, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
@@ -14,7 +15,7 @@ import {jobMachines, jobProfiles, jobsOf, onScriptWide, profOf} from './jobs.js'
 import {countHtml, jobScripts, programSpots} from './marks.js';
 import {USE_KIND, useNames, useText} from './model.js';
 import {ptAdded, ptMark} from './patch.js';
-import {calcUses, patchUses, phUses, tasksUses, usedVia, viaUses} from './phnames.js';
+import {buildNames, calcUses, patchUses, phUses, tasksUses, usedVia, viaUses} from './phnames.js';
 import {runPrevBusy, schedulePreview} from './preview.js';
 import {axisText, changeHtml, formChanges, normForm, profText, readStudyForm, scalingText} from './read.js';
 import {errSpot} from './spots.js';
@@ -36,8 +37,8 @@ function useRefs(u) {
 }
 export function useWarnHtml(u) {
   if (u.as === 'patch' && u.value) {
-    if (!(u.patches || []).length) return '<div class="usewarn">⚠ Choose the edit(s) it is filled into (tab <a role="button" tabindex="0" data-sftab="patch">Patch</a>).</div>';
-    if (!useRefs(u).length) return `<div class="usewarn">⚠ <code>${esc(u.value)}</code> is chosen, but the edits chosen do not have <code>{${esc(u.value)}}</code> (or <code>{${esc(u.value)}[0]}</code> …) in a line they add: write it there (tab <a${asBtn()} data-sftab="patch">Patch</a>).</div>`;
+    if (!(u.patches || []).length) return '<div class="usewarn">⚠ Choose the edit(s) it is filled into (tab <a role="button" tabindex="0" data-sftab="build">Build</a>, Patches).</div>';
+    if (!useRefs(u).length) return `<div class="usewarn">⚠ <code>${esc(u.value)}</code> is chosen, but the edits chosen do not have <code>{${esc(u.value)}}</code> (or <code>{${esc(u.value)}[0]}</code> …) in a line they add: write it there (tab <a${asBtn()} data-sftab="build">Build</a>, Patches).</div>`;
     return '';
   }
   const miss = useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n));
@@ -83,6 +84,19 @@ function phSpots(f) {
   jobProfiles(f).forEach((pr, k) => { lines('script', 'profiling command' + ofJob(f, k), pr.command, k); lines('script', 'profiling setup' + ofJob(f, k), pr.setup, k); });
   return out;
 }
+// the changes to the build with the values each uses (tab Build): [{label, line, uses}] (a script: the values it is given too)
+function buildSpots(f) {
+  const out = [], multi = Object.keys(normBuild(f)).length > 1 || (f.codes || []).length > 1;
+  for (const [c, b] of Object.entries(normBuild(f))) {
+    const who = multi ? ` (${c})` : '', add = (label, line, uses) => { if (uses.length) out.push({label: 'Build: ' + label + who, line, uses}); };
+    add('the branch', b.ref, phUses(b.ref));
+    for (const m of b.markers) add(`marker ${m.marker} in ${m.file}`, m.text, phUses(m.text));
+    for (const s of b.scripts) add(`script ${s.file || 'on the source'}`, s.src === 'repo' ? s.args : `given ${s.values.join(', ')}`, [...s.values.map(name => ({name, part: null})), ...phUses(s.args)]);
+    for (const a of b.cmake_args) add('CMake arguments', a, phUses(a));
+    for (const a of b.make_args) add('make arguments', a, phUses(a));
+  }
+  return out;
+}
 // where a computed value, a column of the results, is used once the runs are there (no tab of the form)
 const afterRuns = (f, n) => [...(f.extract || []).filter(e => has(phUses(e.where), n)).map(e => `value taken ${e.name} (Post-process)`),
   ...(f.derive || []).filter(d => has([...calcUses(d.expr), ...phUses(d.expr)], n)).map(d => `derived column ${d.name} (Post-process)`),
@@ -102,7 +116,8 @@ function valuePlaces(f) {
       if (akas(f, n).some(m => useRefs(u).includes(m)) || (['flag', 'file'].includes(u.as || 'flag') && hasOf(f, phUses(u.text), n))) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
       else if (akas(f, n).some(m => useNames(u).includes(m))) places.push({tab: 'varies', label: `chosen in a ${(USE_KIND[u.as] || USE_KIND.flag)[2]}, but not in its ${u.as === 'script' && u.src === 'repo' ? 'arguments' : 'text'}`, line: useText(u), warn: true});
     }
-    if (!v.computed) for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (hasOf(f, patchUses(l), n)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
+    if (!v.computed) for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (hasOf(f, patchUses(l), n) && (!Array.isArray(p.values) || akas(f, n).some(m => p.values.includes(m)))) places.push({tab: 'build', label: `patch of ${p.file} (compile time)`, line: l.trim()});
+    for (const x of buildSpots(f)) if (hasOf(f, x.uses, n)) places.push({tab: 'build', label: x.label, line: x.line});
     for (const {uses, ...x} of spots) if (hasOf(f, uses, n)) places.push(x);
     if (akas(f, n).some(m => new RegExp(`["']${k(m)}["']`).test(String(f.hooks || '')))) places.push({tab: 'where', label: 'hooks', line: ''});
     places.push(...akas(f, n).flatMap(m => (configUses() || {})[m] || []).map(x => ({href: formatRoute({view: 'config', kind: x.kind, name: x.id, tab: 'form', step: x.step}), label: x.label, line: x.line})));
@@ -154,7 +169,7 @@ function partlyUsedValues(f, vs) {
   const textual = u => ['flag', 'file', 'cmake', 'make'].includes(u.as) || (u.as === 'script' && u.src === 'repo');
   const usedC = (f.computed || []).filter(c => vs.some(v => v.computed && v.used && v.name === c.name.trim()));
   const uses = [...phSpots(f).flatMap(x => x.uses), ...usedC.flatMap(c => calcUses(c.expr)), ...(f.uses || []).filter(textual).flatMap(u => phUses(u.text)),
-    ...(f.patches || []).flatMap(p => ptAdded(p.diff)).flatMap(patchUses), ...Object.values(configUses() || {}).flat().flatMap(x => phUses(x.line))];
+    ...(f.patches || []).flatMap(p => ptAdded(p.diff)).flatMap(patchUses), ...Object.values(configUses() || {}).flat().flatMap(x => phUses(x.line)), ...buildSpots(f).flatMap(x => x.uses)];
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
     const vals = ax ? axisValues(ax) : ((app.runPrev && app.runPrev.runs) || []).map(r => r.values && r.values[n]).filter(v => v !== undefined && v !== null).map(valText);
@@ -190,7 +205,7 @@ export function summaryHtml(f = readStudyForm()) {
   for (const k of ['counts', 'size']) if (n.scaling.kind && scalingBad(n.scaling[k], k).length) missing.push(['varies', `${k === 'counts' ? 'how many ' + n.scaling.over : 'the problem size'} (the scaling) that reads, not ${scalingBad(n.scaling[k], k).join(', ')}`]);
   if (!n.script.trim()) missing.push(['script', 'a job script']);
   if (n.uses.some(u => u.as === 'flag') && !n.script.includes('{args}')) missing.push(['script', '{args} in the job script (where the flags go)']);
-  for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push(['varies', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
+  for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push([(f.uses || []).some(u => u.as === 'script' && (u.file || '').trim() === x.file) ? 'varies' : 'build', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
   if (n.profile.tool && !n.script.includes('{profile}')) missing.push(['script', '{profile} in the job script (where the profiler goes)']);
   if (n.profile.tool === 'custom' && !(n.profile.command || '').trim()) missing.push(['script', 'the profiler\'s command']);
   jobsOf(n).forEach((j, i) => {
@@ -234,7 +249,10 @@ export function summaryHtml(f = readStudyForm()) {
     ${jobsOf(n).map((j, i) => row(`job script ${i + 2}`, 'script', `for ${(j.machines || []).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ${(j.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => `<code>${esc(l.replace(/^#SBATCH\s+/, ''))}</code>`).join(' ') || '<span class="meta">no #SBATCH lines</span>'}${j.tasks ? ` · tasks <code>${esc(j.tasks)}</code>` : ''}${j.profile.tool ? ` · profiled: <code>${esc(profText(j.profile))}</code>` : ''}`)).join('')}
     ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(shPath(x.name))}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
     ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${n.outputs.map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>${o.when ? ` <span class="meta">only if</span> <code>${esc(o.when)}</code>` : ''}`).join(' ')} <span class="meta">(copied back)</span>`)}
-    ${row('patch', 'patch', (n.patches || []).length ? `${n.patches.length} file${n.patches.length > 1 ? 's' : ''} of the code edited: ${n.patches.map(p => `<code>${esc(shPath(p.file))}</code>`).join(', ')}` : '<span class="meta">none: the code as it is</span>')}
+    ${row('changes to the build', 'build', (xs => xs.length ? xs.join('<br>') : '<span class="meta">none: the code as it is</span>')([
+      ...((n.patches || []).length ? [`${n.patches.length} file${n.patches.length > 1 ? 's' : ''} of the code edited: ${n.patches.map(p => `<code>${esc(shPath(p.file))}</code>`).join(', ')}`] : []),
+      ...Object.entries(n.build).map(([c, b]) => `${n.codes.length > 1 ? `${esc(cT(c))}: ` : ''}${buildLines(b).map(x => `<code>${esc(x)}</code>`).join(' ')}`),
+      ...(ns => ns.length ? [`a build per value of ${ns.map(x => `<code>{${esc(x)}}</code>`).join(', ')}`] : [])(Object.keys(buildNames(f)))]))}
     ${row('results', 'outputs', `in <code>${esc(n.results || 'results')}/</code>: <code>results.csv</code>${(kept => kept.length ? ` and <code>files/</code>: ${kept.map(x => `<code>${esc(x)}</code>`).join(', ')}` : '')([...['stdout', 'stderr'].filter(k => n.keep_std[k]), ...n.outputs.filter(o => o.keep).map(o => o.name)])}<br><span class="meta">${n.extract.length ? `values taken: ${n.extract.map(e => esc(e.name)).join(', ')}` : 'no values taken yet'} (the study's Post-process tab)</span>`)}
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
   </table>`;
@@ -244,7 +262,7 @@ export function summaryHtml(f = readStudyForm()) {
     : '<p class="meta">None: the form is as it was saved.</p>';
   const vs = valuePlaces(f), unused = asking(f) ? [] : unusedValues(f, vs), byJob = asking(f) ? [] : unusedByJob(f, vs);
   const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a${asBtn()} data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>${x.via.length ? ` <span class="meta">(only via ${x.via.map(c => `{${esc(c)}}`).join(', ')})</span>` : ''}`).join(', ')}.
-${unused.every(x => x.computed) ? '' : `Each value should change something in the runs, else they differ only in their names. Use it in <a${asBtn()} data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a${asBtn()} data-sftab="script">job script</a>, an <a${asBtn()} data-sftab="files">input file</a> or a build parameter.`}${unused.some(x => x.computed) ? ' A computed value not used is only a column of the results.' : ''}</div>` : '';
+${unused.every(x => x.computed) ? '' : `Each value should change something in the runs, else they differ only in their names. Use it in <a${asBtn()} data-sftab="varies">What varies</a> (how it gets into the runs), or write it in the <a${asBtn()} data-sftab="script">job script</a>, an <a${asBtn()} data-sftab="files">input file</a> or a change to the <a${asBtn()} data-sftab="build">build</a>.`}${unused.some(x => x.computed) ? ' A computed value not used is only a column of the results.' : ''}</div>` : '';
   const warn7 = byJob.length ? `<div class="banner warn">${itemsHtml(byJob.map(x => x.text), errHtml)}
 Use ${new Set(byJob.map(x => x.name)).size > 1 ? 'each' : 'it'} in that job script too, or where all its runs get it (an <a${asBtn()} data-sftab="files">input file</a>, <a${asBtn()} data-sftab="varies">What varies</a>).</div>` : '';
   const notInUse = (f.uses || []).map(u => [u, useNames(u).filter(Boolean).filter(n => !useRefs(u).includes(n))]).filter(([, m]) => m.length);
