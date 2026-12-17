@@ -117,6 +117,19 @@ class RealShapesTest(unittest.TestCase):
     self.assertTrue(all(x["line"] is None and x["what"] == "slurp" for x in rows if int(x["job_step"]) in SLURP))
     self.assertEqual(steps_counts(rows, ["slurm", "captures"])["n"], 28)
 
+  def test_433_aborted_steps_failed(self):
+    """Its two steps CANCELLED 0:6 (aborted) in a run that completed: failed, '2 of 28 steps failed' (it said none); in a run
+    the user cancelled, its cancelled steps are not counted."""
+    ls = launches(job(B435))[0]
+    rows = steps_of(ls, slurm(s433()), captures(F435, C433), T0, completed=True)
+    self.assertEqual([(x["job_step"], x["state"], x["exit"]) for x in rows if x["failed"]], [("3", "CANCELLED", "0:6"), ("25", "CANCELLED", "0:6")])
+    c = steps_counts(rows, ["slurm", "captures"])
+    self.assertEqual({k: c[k] for k in ("n", "failed", "ids")}, {"n": 28, "failed": 2, "ids": ["3", "25"]})
+    self.assertEqual(c["first"], ["step 3 (sendrecv_2d in k=strong): cancelled", "step 25 (sendrecv_2d in k=weak): cancelled"])
+    self.assertEqual(steps_text(c, "completed"), "2 of 28 steps failed")
+    rows = steps_of(ls, slurm(s433()), captures(F435, C433), T0, completed=True, cancelled=True)
+    self.assertEqual(steps_counts(rows, ["slurm", "captures"])["failed"], 0)
+
   def test_334_the_same_file_in_each_directory(self):
     """93 steps, 93 captures of files named alike: each to its own; 19 failed and the batch (it was 24 of 103)."""
     ls = launches(job(B334))[0]
@@ -175,21 +188,23 @@ class KeptAgainTest(SubmitCase):
     return json.loads(self.row(rid)["steps"])
 
   def test_435_334_433_worked_out_again(self):
-    self.study("repeats = 1", axes="n = [1, 2, 3, 4]")
+    self.study("repeats = 1", axes="n = [1, 2, 3, 4, 5]")
     s435, s3, s4 = slurm(S435), slurm(s334()), slurm(s433())
     a, _ = self.kept("n=1", "failed", B435, F435, C435, s435, self.old(s435, F435, C435, {0, 6}),
                      {"of": 12, "about": False, "n": 14, "failed": 8, "from": "slurm+captures", "first": ["step 4 (bash): exit 134"]})
     b, _ = self.kept("n=2", "failed", B334, F334, c334(), s3, self.old(s3, F334, c334(), {0, 1, 29, 30, 62, 63, 64, 65, 82, 87}),
                      {"of": 93, "about": False, "n": 103, "failed": 24, "from": "slurm+captures"})
     c, _ = self.kept("n=3", "completed", B435, F435, C433, s4, self.old(s4, F435, C433, set()),
-                     {"of": 12, "about": False, "n": 28, "failed": 0, "from": "slurm+captures"})
+                     {"of": 12, "about": False, "n": 28, "failed": 0, "from": "slurm+captures", "v": 2})  # (as 254 worked it out)
     gone, d = self.kept("n=4", "failed", B435, F435, C435, s435, self.old(s435, F435, C435, {0, 6}),
                         {"of": 12, "about": False, "n": 14, "failed": 8, "from": "slurm+captures"})
     (d / "shipyard.capture").unlink()  # (its captures read then, not here now: left as it is)
+    cut, _ = self.kept("n=5", "cancelled", B435, F435, C433, s4, self.old(s4, F435, C433, set()),
+                       {"of": 12, "about": False, "n": 28, "failed": 0, "from": "slurm+captures", "v": 2})  # (433's steps, the run cancelled by the user)
     self.assertEqual(steps_text(self.steps(a), "failed"), "8 of 14 steps failed")
     with mock.patch.object(self.y, "ask_steps", side_effect=AssertionError("a machine asked")):
       self.y.poll_runs()
-    self.assertEqual(self.steps(a), {"of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 2, "batch": "exit 134",
+    self.assertEqual(self.steps(a), {"of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 3, "batch": "exit 134",
                                      "ids": ["3", "4", "5", "9", "10", "11"], "first": [
                                        "step 3 (sendrecv_2d in k=strong): exit 255", "step 4 (dynamic_mf in k=strong): exit 255",
                                        "step 5 (static_mf in k=strong): exit 255", "step 9 (sendrecv_2d in k=weak): exit 255",
@@ -199,7 +214,10 @@ class KeptAgainTest(SubmitCase):
     self.assertEqual([(x["job_step"], x["file"], x["exit"], x["failed"]) for x in rows[2:4]], [("2", F435[2], "0:0", 0), ("3", F435[3], "255:0", 1)])
     self.assertEqual((rows[-1]["job_step"], rows[-1]["counts"], len(rows)), ("batch", 0, 13))
     self.assertEqual({k: self.steps(b)[k] for k in ("n", "failed", "batch")}, {"n": 93, "failed": 19, "batch": "exit 143"})
-    self.assertEqual({k: self.steps(c)[k] for k in ("n", "failed")}, {"n": 28, "failed": 0})
+    self.assertEqual({k: self.steps(c)[k] for k in ("n", "failed", "ids", "v")}, {"n": 28, "failed": 2, "ids": ["3", "25"], "v": 3})
+    self.assertEqual(steps_text(self.steps(c), "completed"), "2 of 28 steps failed")
+    self.assertEqual({k: self.steps(cut)[k] for k in ("n", "failed", "v")}, {"n": 28, "failed": 0, "v": 3})
+    self.assertEqual([x["job_step"] for x in self.y.run_steps(c) if x["failed"]], ["3", "25"])
     self.assertEqual([x["file"] for x in self.y.run_steps(c) if x["file"]], F435)
     self.assertEqual(self.steps(gone)["n"], 14)  # (as it was)
     self.assertNotIn("v", self.steps(gone))

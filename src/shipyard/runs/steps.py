@@ -32,7 +32,7 @@ NOT_YET = {"RUNNING", "PENDING", "REQUEUED", "COMPLETING", "SUSPENDED", "RESIZIN
 SAY = {"TIMEOUT": "time limit", "OUT_OF_MEMORY": "out of memory", "NODE_FAIL": "node failure", "CANCELLED": "cancelled",
        "PREEMPTED": "preempted", "BOOT_FAIL": "boot failure", "DEADLINE": "deadline", None: "did not end"}
 TRIES = 3  # (Slurm asked at most so often of a run's steps)
-STEPS_V = 2  # (how its steps were worked out, in runs.steps: lower, by a shipyard of before: worked out again, steps_of_before)
+STEPS_V = 3  # (how its steps were worked out, in runs.steps: lower, by a shipyard of before: worked out again, steps_of_before)
 IDS = 100  # (the numbers of failed steps kept in runs.steps at most)
 STEP_ID = re.compile(r"(\d+(?:_\d+)?)(?:\.(\w+)(?:\+(\d+))?)?\|")
 FIELDS = "JobID,State,ExitCode,Start,End,NNodes,NTasks,JobName"
@@ -265,7 +265,7 @@ def file_re(written: str | None):
   return re.compile("(?:.*/)?" + ".*".join(re.escape(p.removeprefix("./")) for p in parts))
 
 
-def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict], t0=None, completed=True) -> list[dict]:
+def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict], t0=None, completed=True, cancelled=False) -> list[dict]:
   """A run's steps: [{n, job_step, line, what, file, state, exit, started, finished, nodes, tasks, failed, counts}].
   Where Slurm has steps, they are the steps, in the order of their ids (shown by them: step_no): each to its line of the
   job script (launched: in order where their numbers are equal and the programs agree, a shell its -c's too, else the
@@ -276,8 +276,9 @@ def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict
   made a step): a row after them, not counted. Without them (mpirun, srun made none, runs of before): each capture a step
   (its times from t0, the script's start), as now. .batch only where it did not complete (the script itself ran out of
   memory …), not counted. A step's state and exit are Slurm's (its capture's exit where Slurm has none, or does not know yet);
-  failed: FAILED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL … or an exit; CANCELLED, or no end, in a run that completed
-  (completed: a monitor in the background ends with the job) or that was cancelled (the cancel ended it): not."""
+  failed: FAILED, TIMEOUT, OUT_OF_MEMORY, NODE_FAIL … or an exit; CANCELLED too (an abort is CANCELLED 0:6), unless the
+  run was cancelled (the cancel ended it); no end, in a run that completed or was cancelled (completed: a monitor in the
+  background ends with the job): not."""
   abs_t = lambda x: None if x is None or t0 is None else t0 + x  # noqa: E731
   ofile = lambda x, c: bool(x["file"] and (rx := file_re(x["file"])) and rx.fullmatch(c["file"] or ""))  # noqa: E731
   nums = [s for s in slurm or [] if s["job_step"] != "batch"]
@@ -318,7 +319,9 @@ def steps_of(launched: list[dict], slurm: list[dict] | None, captures: list[dict
     slurm_late = r["job_step"] is not None and st in NOT_YET  # (Slurm does not know yet)
     if c is not None and c["exit"] is not None and (exit_ in (None, "") or slurm_late):
       exit_ = str(c["exit"])
-    if st == "CANCELLED" or st is None:
+    if st == "CANCELLED":
+      failed = not cancelled
+    elif st is None:
       failed = not completed
     elif slurm_late:
       failed = c is not None and c["exit"] not in (None, 0)
@@ -496,7 +499,8 @@ class Steps:
     except Exception as e:  # (one that cannot be read: no lines)
       log.warning(f"run {run_id}: its job script not read for its steps: {e}")
       launched = []
-    rows = steps_of(launched, slurm, caps, r["started"], completed=r["state"] in ("completed", "cancelled")) if slurm or caps else []
+    rows = steps_of(launched, slurm, caps, r["started"], completed=r["state"] in ("completed", "cancelled"),
+                    cancelled=r["state"] == "cancelled") if slurm or caps else []
     sources = (["slurm"] if slurm is not None else []) + (["captures"] if caps else [])
     steps = {**{k: v for k, v in was.items() if k in ("of", "about")}, **steps_counts(rows, sources)}
     if tries is not None and tries < TRIES and (slurm is None or any(s["state"] in NOT_YET for s in slurm)):

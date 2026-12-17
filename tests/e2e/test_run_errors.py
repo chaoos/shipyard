@@ -1,13 +1,13 @@
 """A failed run's errors in its view: its failed step with the error of its file, a link to its line (the file's tab,
 loaded around it far from its end, the line marked, its number right; also in stderr), a long one folded (its caret by
 keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only. The red block
-closed when the run is opened: one line."""
+closed when the run is opened: one line. A completed run whose step Slurm says CANCELLED 0:6 (aborted, as 433's): failed."""
 import copy
 import re
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules, patched
-from tests.e2e.test_submission_states import TARGET, Runs
+from tests.e2e.test_submission_states import FINAL, TARGET, Runs
 
 RE_STUDY = f"""\
 name = "rerr"
@@ -31,12 +31,25 @@ printf 'Error: the lattice is odd:\\n  L = 7\\n  P = 2\\n\\n' >&2
 printf 'Traceback (most recent call last):\\n  File "run.py", line 3, in <module>\\nValueError: no such lattice\\n' >&2
 exit 1
 """
+# rabort: its second step aborted, as Slurm says it of 433's (CANCELLED 0:6); the script goes on: it completes
+RA_STUDY = RE_STUDY.replace('"rerr"', '"rabort"')
+RA_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+{env}
+set +e
+{launcher} {prefix}/bin/demo --n {n} > demo.log
+FAKESLURM_STEP="CANCELLED 0:6" {launcher} bash -c 'echo "error: halo exchange aborted" >&2'
+{launcher} {prefix}/bin/demo --n {n}
+"""
 
 
 class RunErrorsPageTest(Runs, PageTest):
   @classmethod
   def prepare(cls, sb):
     sb.add_study("rerr", RE_STUDY, RE_JOB)
+    sb.add_study("rabort", RA_STUDY, RA_JOB)
 
   @classmethod
   def setUpClass(cls):
@@ -47,6 +60,10 @@ class RunErrorsPageTest(Runs, PageTest):
       cls.rid = cls.sb.wait_for(lambda: (r := next((r["run"] for r in cls.sb.get("/api/study/rerr")["runs"] if r["run"]), None))
                                 and r["state"] == "failed" and not r["copying"] and r["steps"] and "from" in r["steps"] and r["id"], 300, every=0.5,
                                 msg="rerr: its run failed")
+      cls.sb.post("/api/study/rabort/submit", {"mode": "fill", "on": [TARGET]})
+      cls.aborted = cls.sb.wait_for(lambda: (r := next((r["run"] for r in cls.sb.get("/api/study/rabort")["runs"] if r["run"]), None))
+                                    and r["state"] in FINAL and not r["copying"] and r["steps"] and "from" in r["steps"] and r, 300, every=0.5,
+                                    msg="rabort: its run ended")
     except BaseException:
       cls.tearDownClass()
       raise
@@ -191,7 +208,7 @@ class RunErrorsPageTest(Runs, PageTest):
     which = "6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11"
     def steps(d):
       next(r for r in d["runs"] if r["run"] and r["run"]["id"] == self.rid)["run"]["steps"] = {
-        "of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 2, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"],
+        "of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 3, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"],
         "first": ["step 3 (sendrecv_2d in k=strong): exit 255", "step 4 (dynamic_mf in k=strong): exit 255"]}
     def errors(d):
       s = lambda n, k, p, w: {"n": n, "job_step": k, "what": f"{p} in {w}", "file": f"{w}/{p}.log", "state": "FAILED", "exit": "255:0", "how": "exit 255", "errors": [], "counts": True}  # noqa: E731
@@ -215,6 +232,27 @@ class RunErrorsPageTest(Runs, PageTest):
     expect(heads.nth(0)).to_contain_text("step 3 · sendrecv_2d in k=strong · exit 255")
     expect(heads.nth(5)).to_contain_text("step 11 · static_mf in k=weak · exit 255")
     expect(heads.nth(6)).to_have_text("batch · the job script itself · exit 134 (aborted)")
+    self.assertEqual(pg.errors, [])
+
+  def test_aborted_step_of_a_completed_run(self):
+    """A completed run whose step Slurm says CANCELLED 0:6 (433's two said nothing): that step failed, its badge '1 of 3 steps
+    failed' in its cell and its head, it counts all the same; its block (by the badge) says the step, cancelled."""
+    x = self.aborted
+    self.assertEqual((x["state"], x["counts"], x["steps"]["n"], x["steps"]["failed"], x["steps"]["ids"]), ("completed", True, 3, 1, ["1"]))
+    self.assertEqual([(s["job_step"], s["state"], s["exit"], s["failed"]) for s in self.sb.get(f"/api/run/{x['id']}/steps")["steps"]],
+                     [("0", "COMPLETED", "0:0", 0), ("1", "CANCELLED", "0:6", 1), ("2", "COMPLETED", "0:0", 0)])
+    pg = self.open("#/runs/rabort", wait="#run-view td.rc")
+    cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
+    expect(cell.locator(".badge")).to_have_text(["completed", "1 of 3 steps failed"])
+    self.assertIn("step 1 (echo): cancelled", cell.locator(".stepsb").get_attribute("title"))
+    cell.click()
+    expect(pg.locator("#run-detail > .row .stepsb")).to_have_text("1 of 3 steps failed")
+    pg.locator("#run-detail > .row .stepsb").click()
+    box = pg.locator("#run-detail .runerrs")
+    expect(box).to_have_class(re.compile(r"\bwarn\b"))
+    expect(box.locator(".errstep .errsteph")).to_have_count(1)
+    expect(box.locator(".errstep .errsteph")).to_contain_text("step 1 · echo · cancelled")
+    expect(box.locator("> summary")).to_have_text(re.compile(r"^completed · 1 of 3 steps failed · \d+ error messages?$"))
     self.assertEqual(pg.errors, [])
 
   def test_stderr_and_a_long_one_folded(self):

@@ -138,7 +138,7 @@ class StepsOfTest(unittest.TestCase):
     ls = [launch(6, "prog"), launch(7, "prog"), launch(8, "other")]
     rows = steps_of(ls, [step(0), step(1, "FAILED", "1:0", 11, 20), step(2, start=21, end=30, name="other")], [], 1000)
     self.assertEqual([(x["n"], x["line"], x["failed"]) for x in rows], [(1, 6, False), (2, 7, True), (3, 8, False)])
-    self.assertEqual(steps_counts(rows, ["slurm"]), {"n": 3, "failed": 1, "from": "slurm", "v": 2, "ids": ["1"], "first": ["step 1 (prog): exit 1"]})
+    self.assertEqual(steps_counts(rows, ["slurm"]), {"n": 3, "failed": 1, "from": "slurm", "v": 3, "ids": ["1"], "first": ["step 1 (prog): exit 1"]})
 
   def test_srun_that_made_no_step(self):
     """The second srun failed before Slurm made a step (a bad option): the later ones move up; its capture is in no step:
@@ -148,7 +148,7 @@ class StepsOfTest(unittest.TestCase):
     rows = steps_of(ls, [step(0, end=10, name="a"), step(1, start=12, end=30, name="c")], caps, 1000)
     self.assertEqual([(x["job_step"], x["line"], x["file"], x["failed"], x["counts"]) for x in rows],
                      [("0", 6, "a.out", False, True), ("1", 8, "c.out", False, True), (None, 7, "b.out", True, False)])
-    self.assertEqual(steps_counts(rows, ["slurm", "captures"]), {"n": 2, "failed": 0, "from": "slurm+captures", "v": 2})
+    self.assertEqual(steps_counts(rows, ["slurm", "captures"]), {"n": 2, "failed": 0, "from": "slurm+captures", "v": 3})
     rows = steps_of(ls, [step(0, end=10, name="a"), step(1, start=12, end=30, name="c")], [], 1000)
     self.assertEqual([x["line"] for x in rows], [6, 8])  # (by its program)
 
@@ -159,17 +159,24 @@ class StepsOfTest(unittest.TestCase):
     self.assertEqual([(x["line"], x["state"], x["failed"]) for x in rows], [(6, "COMPLETED", False), (7, None, True)])
     self.assertEqual(steps_counts(rows, ["captures"])["first"], ["step 2 (x): did not end"])
 
-  def test_cancelled_monitor_and_batch(self):
-    """A step cancelled as the job ended: not failed in a run that completed, failed in one that did not; .batch out of
-    memory: shown, not counted."""
-    ss = [step(0), step(1, "CANCELLED", "0:15", 0, 30, "monitor"), {**step("batch", "OUT_OF_MEMORY", "0:125"), "job_step": "batch"}]
+  def test_cancelled_and_batch(self):
+    """A step cancelled (an abort is CANCELLED 0:6): failed in a run that completed or failed, not in one that was
+    cancelled (the cancel ended it); one that did not end: not failed in a run that completed; .batch out of memory:
+    shown, not counted."""
+    ss = [step(0), step(1, "CANCELLED", "0:6", 0, 30, "monitor"), {**step("batch", "OUT_OF_MEMORY", "0:125"), "job_step": "batch"}]
     rows = steps_of([launch(6, "prog")], ss, [], 1000, completed=True)
-    self.assertEqual([(x["job_step"], x["failed"], x["counts"]) for x in rows], [("0", False, True), ("1", False, True), ("batch", True, False)])
-    self.assertEqual(steps_counts(rows, ["slurm"]), {"n": 2, "failed": 0, "from": "slurm", "v": 2, "batch": "out of memory"})
-    self.assertEqual(steps_text(steps_counts(rows, ["slurm"]), "completed"), "")  # (none of its steps: no badge)
+    self.assertEqual([(x["job_step"], x["failed"], x["counts"]) for x in rows], [("0", False, True), ("1", True, True), ("batch", True, False)])
+    self.assertEqual(steps_counts(rows, ["slurm"]), {"n": 2, "failed": 1, "from": "slurm", "v": 3, "batch": "out of memory", "ids": ["1"],
+                                                     "first": ["step 1 (monitor): cancelled"]})
+    self.assertEqual(steps_text(steps_counts(rows, ["slurm"]), "completed"), "1 of 2 steps failed + batch")
     rows = steps_of([launch(6, "prog")], ss, [], 1000, completed=False)
     self.assertEqual(steps_counts(rows, ["slurm"])["first"], ["step 1 (monitor): cancelled"])
     self.assertEqual(steps_text(steps_counts(rows, ["slurm"]), "failed"), "1 of 2 steps failed + batch")
+    rows = steps_of([launch(6, "prog")], ss[:2] + [step(2, "CANCELLED", "0:15", 30, 40)], [], 1000, completed=True, cancelled=True)
+    self.assertEqual([x["failed"] for x in rows], [False, False, False])  # (the user's cancel: none counted)
+    self.assertEqual(steps_text(steps_counts(rows, ["slurm"]), "cancelled"), "")
+    rows = steps_of([launch(6, "prog", "o/$P.log")], None, [cap("o/1.log", 1, None, None)], 1000, completed=True)
+    self.assertEqual([(x["state"], x["failed"]) for x in rows], [(None, False)])  # (no end, in a run that completed: as before)
 
   def test_the_step_says_as_slurm(self):
     """A step's state and exit are Slurm's, its capture's exit only where Slurm has none, or does not know it yet."""
@@ -261,7 +268,7 @@ class AskedTest(SubmitCase):
       self.sb.wait_for(lambda: all(self.row(i)["steps"] for i in ids), 30, every=0.1)
     self.assertEqual(asked, [ids])
     for i in ids:
-      self.assertEqual(self.steps(i), {"of": 3, "about": False, "n": 3, "failed": 1, "from": "slurm+captures", "v": 2, "ids": ["1"], "first": ["step 1 (false): exit 1"]})
+      self.assertEqual(self.steps(i), {"of": 3, "about": False, "n": 3, "failed": 1, "from": "slurm+captures", "v": 3, "ids": ["1"], "first": ["step 1 (false): exit 1"]})
       self.assertEqual(self.state(i), ["completed"])
     rows = self.y.run_steps(ids[0])
     self.assertEqual([(x["job_step"], x["what"], x["file"], x["state"], x["failed"]) for x in rows],
@@ -350,10 +357,10 @@ class AskedTest(SubmitCase):
       (d / "shipyard.capture").write_text(caps)
     with mock.patch.object(self.y, "ask_steps", side_effect=AssertionError("a machine asked")):
       self.y.poll_runs()
-    self.assertEqual(self.steps(a), {"n": 2, "failed": 1, "from": "captures", "v": 2, "ids": ["2"], "first": ["step 2 (y): exit 134"]})
+    self.assertEqual(self.steps(a), {"n": 2, "failed": 1, "from": "captures", "v": 3, "ids": ["2"], "first": ["step 2 (y): exit 134"]})
     self.assertEqual([x["line"] for x in self.y.run_steps(a)], [6, 7])
-    self.assertEqual(self.steps(b), {"n": 0, "failed": 0, "from": "none", "v": 2})
-    self.assertEqual(self.steps(c), {"n": 2, "failed": 1, "from": "captures", "v": 2, "ids": ["1"], "first": ["step 1 (x): exit 1"]})
+    self.assertEqual(self.steps(b), {"n": 0, "failed": 0, "from": "none", "v": 3})
+    self.assertEqual(self.steps(c), {"n": 2, "failed": 1, "from": "captures", "v": 3, "ids": ["1"], "first": ["step 1 (x): exit 1"]})
     self.y.x("DELETE FROM runs WHERE id=?", (a,))
     self.assertEqual(self.y.q("SELECT * FROM run_steps WHERE run=?", (a,)), [])
 
