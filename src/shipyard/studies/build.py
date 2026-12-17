@@ -204,14 +204,15 @@ class StudyBuild:
     code: of that code's (None: of all the view has)."""
     out = {}
 
-    def put(names, label, deep=True):
-      todo = set(names)
+    def put(names, label, deep=True):  # (in order: a set's sorted; the builds' columns are in this order)
+      todo = sorted(names) if isinstance(names, (set, frozenset)) else list(names)
       while todo:
-        n = todo.pop()
-        if label not in out.setdefault(n, []):
-          out[n].append(label)
+        n = todo.pop(0)
+        if label in out.setdefault(n, []):
+          continue
+        out[n].append(label)
         if deep and n in self.computed:
-          todo |= set(calc_names(self.computed[n])) | set(ph_names(self.computed[n]))
+          todo += [*calc_names(self.computed[n]), *sorted(ph_names(self.computed[n]))]
     for c, b in self.build.items():
       if code not in (None, c):
         continue
@@ -220,7 +221,7 @@ class StudyBuild:
       for m in b["markers"]:
         put(ph_names(m["text"]), f"marker {m['marker']} in {m['file']}{who}")
       for s in b["scripts"]:
-        put([*s["values"], *ph_names(s.get("args") or "")], f"script {s.get('file') or 'on the source'}{who}")
+        put([*s["values"], *sorted(ph_names(s.get("args") or ""))], f"script {s.get('file') or 'on the source'}{who}")
       for k, label in (("cmake_args", "CMake arguments"), ("make_args", "make arguments")):
         put({n for a in b[k] for n in ph_names(a)}, label + who)
     for x in self.patches if patches else ():

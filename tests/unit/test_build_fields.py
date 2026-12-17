@@ -86,6 +86,7 @@ class BuildFieldsTest(unittest.TestCase):
     s = self.load(HEAD + '[build]\ncmake_args = ["-DV={vol}", "-DH={n * 2}"]\n[axes]\nn = [4]\n[computed]\nvol = "n ** 3"\n')
     self.assertEqual(s.recipe({"n": 4})[1], [{"as": "cmake", "arg": "-DV=64"}, {"as": "cmake", "arg": "-DH=8"}])
     self.assertEqual(s.build_names(), {"vol": ["CMake arguments"], "n": ["CMake arguments"]})
+    self.assertEqual(list(s.build_names()), ["n", "vol"])  # (the same order in every process)
 
   def test_mixed_in_another_order_keeps_its_order(self):
     """[[use]] in the order written: converted with [build] order (else its builds would be made anew); the default order
@@ -121,7 +122,7 @@ class BuildFieldsTest(unittest.TestCase):
     new = self.load(HEAD + sc.replace('diff = "p.diff"\n', 'diff = "p.diff"\nvalues = ["b", "local_size", "gpus_grid"]\n') + other.split("[[use]]")[0], files=files)
     self.assertEqual(old.recipe(p), new.recipe(p))
     self.assertEqual(self.load(HEAD + sc.replace('diff = "p.diff"\n', 'diff = "p.diff"\nvalues = []\n'), files=files).recipe(p)[1][0]["diff"], PATCH)
-    self.assertEqual(set(new.build_names()), {"b", "local_size", "gpus_grid", "n"})
+    self.assertEqual(list(new.build_names()), ["b", "local_size", "gpus_grid", "n"])  # (in order: the builds' columns; not by a set's)
     self.assertEqual(new.build_names()["n"], ["patch of o.cpp"])
 
   def test_the_branch_by_ref(self):
