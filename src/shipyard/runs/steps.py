@@ -586,6 +586,18 @@ class Steps:
         skip_.add(r["id"])
         log.warning(f"run {r['id']}: its job steps: {e}")
 
+  def ask_run_steps(self, run_id) -> dict:
+    """Slurm asked now of a run's steps (sacct; a run of before, or one it could not tell then), written as when it ended:
+    {steps (runs.steps), found (how many steps Slurm knows)}."""
+    rows = self.slurm_runs([run_id])
+    if not rows:
+      raise ValueError(f"run {run_id} was no Slurm job (or its job is not known): Slurm has no steps of it")
+    r = self.one("SELECT target FROM runs WHERE id=?", (run_id,))
+    m = self.machine(r["target"])
+    by = sacct_steps(m.sh(sacct_sh([rows[0]["job"]]), timeout=120).decode("utf-8", "replace"))
+    said = by.get(rows[0]["job"], [])
+    return {"steps": self.write_steps(run_id, said), "found": len(said)}
+
   def run_steps(self, run_id) -> list[dict]:
     """The rows of a run's steps (run_steps), in their order."""
     self.one("SELECT id FROM runs WHERE id=?", (run_id,), f"No run {run_id}")

@@ -1,0 +1,116 @@
+"""A failed run's errors in its view: its failed step with the error of its file, a link to its line (the file's tab,
+loaded around it far from its end, the line marked, its number right; also in stderr), a long one folded (its caret by
+keyboard, open after the page is drawn anew), a completed run's behind its badge."""
+import re
+import unittest
+
+from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.test_submission_states import TARGET, Runs
+
+RE_STUDY = f"""\
+name = "rerr"
+code = "demo"
+targets = ["{TARGET}"]
+script = "job.sh"
+collect = ["*.log"]
+[axes]
+n = [1]
+"""
+# a step (captured, timed) whose error is far from the end of its file; on stderr a message of three lines and a Traceback
+RE_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+{env}
+set +e
+shipyard_capture -f solver.log -b -t -- bash -c 'seq -f "iteration %g" 1 4000; sleep 0.5; echo "error: the solver diverged at n={n}" >&2; sleep 0.5; seq -f "after %g" 1 3000; exit 3'
+{launcher} {prefix}/bin/demo --n {n}
+printf 'Error: the lattice is odd:\\n  L = 7\\n  P = 2\\n\\n' >&2
+printf 'Traceback (most recent call last):\\n  File "run.py", line 3, in <module>\\nValueError: no such lattice\\n' >&2
+exit 1
+"""
+
+
+class RunErrorsPageTest(Runs, PageTest):
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("rerr", RE_STUDY, RE_JOB)
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.build_demo()
+      cls.sb.post("/api/study/rerr/submit", {"mode": "fill", "on": [TARGET]})
+      cls.rid = cls.sb.wait_for(lambda: (r := next((r["run"] for r in cls.sb.get("/api/study/rerr")["runs"] if r["run"]), None))
+                                and r["state"] == "failed" and not r["copying"] and r["steps"] and "from" in r["steps"] and r["id"], 300, every=0.5,
+                                msg="rerr: its run failed")
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  def opened(self):
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc")
+    page_modules(pg)
+    pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]').click()
+    box = pg.locator("#run-detail .runerrs")
+    expect(box).to_contain_text("error: the solver diverged at n=1")
+    return pg, box
+
+  def hit_line(self, pg, keep):
+    """The number of the line marked (from 1), and whether it is in sight in its log."""
+    return pg.evaluate("""keep => { const p = [...document.querySelectorAll('#run-detail pre[data-keep]')].find(p => p.dataset.keep === keep);
+      const el = p && p.querySelector('.ll.hit'); if (!el) return null;
+      const lc = el.closest('.lc'), r = el.getBoundingClientRect(), q = p.getBoundingClientRect();
+      return [+lc.dataset.from + [...lc.querySelectorAll('.lci > .ll')].indexOf(el) + 1, el.textContent, r.top >= q.top && r.bottom <= q.bottom]; }""", keep)
+
+  def test_its_step_and_the_link_to_the_line(self):
+    pg, box = self.opened()
+    step = box.locator(".errstep").first
+    expect(step).to_contain_text(re.compile(r"step \d+ · .+ · exit 3"))
+    link = step.locator("a[data-errline='solver.log']")
+    f = next((self.sb.studies / "rerr" / "runs").rglob("solver.log")).read_text().splitlines()
+    self.assertIn("error: the solver diverged", f[4000])  # (line 4001: the streams in their order)
+    expect(link).to_have_text("solver.log:4001")
+    link.click()
+    k = "@b:local:solver.log"
+    expect(pg.locator(f"#run-detail .tabs [data-logtab='{k}']")).to_have_class(re.compile(r"\bon\b"))
+    expect(pg.locator("#run-detail .brat")).to_have_text("around line 4001 shown")
+    keep = f"log:{self.rid}:{k}"
+    pg.wait_for_function("keep => [...document.querySelectorAll('#run-detail pre[data-keep]')].some(p => p.dataset.keep === keep && p.querySelector('.ll.hit'))", arg=keep)
+    pg.wait_for_timeout(300)
+    n, text, seen = self.hit_line(pg, keep)
+    self.assertEqual(n, 4001)
+    self.assertIn("error: the solver diverged at n=1", text)
+    self.assertTrue(seen)
+    pg.evaluate("shipyard.loadRun(true)")  # (drawn anew: still marked)
+    pg.wait_for_timeout(500)
+    self.assertEqual(self.hit_line(pg, keep)[0], 4001)
+    pg.locator("#run-detail [data-brfrom='end']").click()  # (its end, as before)
+    expect(pg.locator("#run-detail .brat")).to_have_count(0)
+    self.assertEqual(pg.errors, [])
+
+  def test_stderr_and_a_long_one_folded(self):
+    pg, box = self.opened()
+    row = box.locator(".errrow", has_text="Error: the lattice is odd")
+    expect(row.locator("pre.errmsg")).to_have_count(0)
+    caret = row.locator("[data-errfold]")
+    caret.focus()
+    pg.keyboard.press("Enter")
+    expect(row.locator("pre.errmsg")).to_have_text("Error: the lattice is odd:\n  L = 7\n  P = 2")
+    expect(box.locator(".errrow", has_text="Error: the lattice is odd").locator("[data-errfold]")).to_be_focused()
+    pg.evaluate("shipyard.loadRun(true)")  # (drawn anew: still open)
+    pg.wait_for_timeout(500)
+    expect(row.locator("pre.errmsg")).to_have_count(1)
+    tb = box.locator(".errrow", has_text="Traceback")
+    expect(tb).to_contain_text("Traceback (most recent call last):")
+    tb.locator("[data-errline='stderr']").click()
+    expect(pg.locator("#run-detail .tabs [data-logtab='stderr']")).to_have_class(re.compile(r"\bon\b"))
+    pg.wait_for_function("() => !!document.querySelector('#run-detail pre[data-keep] .ll.hit')")
+    self.assertIn("Traceback", pg.locator("#run-detail pre[data-keep] .ll.hit").text_content())
+    pg.keyboard.press("Shift+Tab")  # (nothing breaks by keyboard after it)
+    self.assertEqual(pg.errors, [])
+
+
+if __name__ == "__main__":
+  unittest.main()

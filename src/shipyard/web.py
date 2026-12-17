@@ -721,6 +721,12 @@ class Handler(BaseHandler):
   def get_run_steps(self, arg, rid):  # (its job steps, a row each: runs/steps.py)
     self.send_json({"id": int(rid), "steps": self.hub.run_steps(int(rid))})
 
+  def post_run_steps(self, arg, rid):  # (Slurm asked of them now: "Ask Slurm" of its errors)
+    self.send_asked(arg, "Slurm", self.machine_of("runs", rid), lambda: self.hub.ask_run_steps(int(rid)))
+
+  def get_run_errors(self, arg, rid):  # (what went wrong, of its files here: studies/errors.py)
+    self.send_json(self.hub.run_failures(int(rid)))
+
   def send_run(self, arg, rid, what, where, fn, file=None):
     """What of a run is asked of its machine (asked in the background), or is here (answered now)."""
     on = self.hub.asks_machine(int(rid), where, file)
@@ -739,7 +745,8 @@ class Handler(BaseHandler):
 
   def get_run_file(self, arg, rid):
     where = arg.get("where") or "local"
-    self.send_run(arg, rid, "the file", where, lambda: self.hub.run_file(int(rid), where, arg.get("path") or "", arg.get("from") == "start", int(arg.get("bytes", 20000))))
+    at = int(arg["at"]) if (arg.get("at") or "").isdigit() else None  # (around that byte: an error's line)
+    self.send_run(arg, rid, "the file", where, lambda: self.hub.run_file(int(rid), where, arg.get("path") or "", arg.get("from") == "start", int(arg.get("bytes", 20000)), at))
 
   def get_run_download(self, arg, rid):
     """A file of a run copied back, to save."""
@@ -834,6 +841,8 @@ Handler.ROUTES = [
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
   ("GET", r"/api/run/(\d+)/history", Handler.get_run_history),
   ("GET", r"/api/run/(\d+)/steps", Handler.get_run_steps),
+  ("POST", r"/api/run/(\d+)/steps", Handler.post_run_steps),
+  ("GET", r"/api/run/(\d+)/errors", Handler.get_run_errors),
   ("GET", r"/api/run/(\d+)/ls", Handler.get_run_ls),
   ("GET", r"/api/run/(\d+)/outdated", Handler.get_run_outdated),
   ("GET", r"/api/run/(\d+)/file", Handler.get_run_file),

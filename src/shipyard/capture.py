@@ -17,6 +17,9 @@ import shlex
 MANIFEST = "shipyard.capture"  # (in the run's directory: a line per start and end of each call)
 SYNOPSIS = "shipyard_capture -f FILE [-o | -e | -b] [-a] [-t] [-u] -- COMMAND [ARGS…]"
 FLAGS = {"o": "out", "e": "err", "b": "both", "a": "append", "t": "timestamp", "u": "unbuffered"}
+# what the reader puts before a line of the file (-t: its time; -b: its stream, out+| err+| the rest of one broken), as
+# the run view (lib/log.js) takes it off
+CAPTURE_RE = re.compile(r"^(?:(\d+\.\d+) )?(?:(out|err)(\+?)\| )?")
 
 # the name where a command begins: at the start of a line, after ; & | ( ) { } !, or then, do, else, time
 CALL_RE = re.compile(r"(?:^|[;&|(){}!]|\b(?:then|do|else|time)\b)\s*shipyard_capture(?=\s|$)")

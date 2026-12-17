@@ -396,7 +396,7 @@ export function wireRunView() {
     const ol = t.closest('[data-older]');
     if (ol) { const k = ol.dataset.older; if (!app.runOlder.delete(k)) app.runOlder.add(k); return renderRun(); }  // (the older runs of a point, shown or hidden)
     if (rc && t.closest('a.rclink')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (another tab or window: the link's own)
-    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }
+    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; app.runErrShow = !!t.closest('.stepsb'); syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }  // (by its badge 'N steps failed': its errors open)
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
     const bd = t.closest('[data-brdir]');
@@ -418,7 +418,7 @@ export function wireRunView() {
     if (bc) { const B = brState(), k = bc.dataset.brclose, had = document.activeElement === bc; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (app.runLogTab === k) app.runLogTab = null; renderRun(); tabBack('logtab', had); if (!app.runLogTab) { await loadRunLog(); renderRun(); } return; }
     const bf = t.closest('[data-brfrom]'), bm = t.closest('[data-brmore]');
     const fk = (bf || bm) && shownKey();
-    if (fk && app.runBr && app.runBr.files[fk]) { const f = app.runBr.files[fk]; await brLoadFile(fk, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000} : {bytes: Math.min(f.bytes * 4, 4000000)}); return renderRun(); }
+    if (fk && app.runBr && app.runBr.files[fk]) { const f = app.runBr.files[fk]; await brLoadFile(fk, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000, at: null, hit: null} : {bytes: Math.min(f.bytes * 4, 4000000), hitThere: false}); return renderRun(); }
     const lt = t.closest('[data-logtab]');
     if (lt) {
       ev.preventDefault(); app.runLogTab = lt.dataset.logtab; renderRun();

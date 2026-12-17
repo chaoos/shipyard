@@ -86,9 +86,9 @@ export function captureHead(caps) {
   return `<div class="meta capmeta" title="written by shipyard_capture (the run's shipyard.capture)"><b>shipyard_capture</b> ${esc(flags(c))}: ${CAP_MODE[c.mode] || ''}${how}
     · ${caps.length > 1 ? `${caps.length} calls (the last: ${call(c)})` : call(c)}</div>`;
 }
-export function captureView(text, caps, attrs = '') {
+export function captureView(text, caps, attrs = '', from = 0) {  // (from: as logView's)
   const c = caps[caps.length - 1];
-  if (!c.perl || (c.mode !== 'b' && !c.timestamp)) return captureHead(caps) + logView(text, attrs);
+  if (!c.perl || (c.mode !== 'b' && !c.timestamp)) return captureHead(caps) + logView(text, attrs, from);
   const lines = text.replace(/\n$/, '').split('\n'), re = /^(?:(\d+\.\d+) )?(?:(out|err)(\+?)\| )?/;
   const w = Math.max(0, ...lines.map(l => (re.exec(l)[1] || '').length));
   const html = lines.map(l => {
@@ -97,7 +97,7 @@ export function captureView(text, caps, attrs = '') {
     const mk = m[2] ? `<span class="cap${m[2] === 'err' ? ' e' : ''}">${m[2]}${m[3]}| </span>` : '';
     return `<span class="ll">${ts}${mk}${m[2] === 'err' ? `<span class="e">${esc(rest)}</span>` : esc(rest)}</span>`;
   }).join('\n');
-  return captureHead(caps) + `<div class="logbox">${logOptsHtml(!!w)}<pre class="${logPreCls()}" data-logv style="--lnw:${String(lines.length).length}ch" ${attrs}>${logChunks(html)}</pre></div>`;
+  return captureHead(caps) + `<div class="logbox">${logOptsHtml(!!w)}<pre class="${logPreCls()}" data-logv style="--lnw:${String(from + lines.length).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
 }
 export const capsOf = (L, path) => ((L && L.captures) || []).filter(c => c.file === path);
 export const logLine = (pre, at) => {

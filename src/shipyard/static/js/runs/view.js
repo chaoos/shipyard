@@ -11,7 +11,7 @@ import {formDirty, updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge, versionRef} from '../history.js';
 import {tabsHtml} from '../lib/keys.js';
 import {capsOf, captureHead, captureView, logFollow, logPlaces, logView, logsTo} from '../lib/log.js';
-import {buildMsgT, cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
+import {cT, instT, mT, msgT, nameHtml, shownVal, tT} from '../lib/names.js';
 import {askingHtml, failedHtml, isFailed, loadingHtml, noAnswerHtml, noAnswerText, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
@@ -26,6 +26,7 @@ import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink} from './batches.js';
 import {DONE_MARK, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
+import {errorsAfter, errorsHtml} from './errors.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, missingText, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, stepText, stepTip, studyMatch} from './facts.js';
 import {fetchBtn1} from './fetch.js';
 import {headHtml} from './head.js';
@@ -174,7 +175,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk, stay: '.detail > .row > h3'})) return false;
   formOf = formKey(); formSt = studyKey(); formCfg = cfgKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
-  logsTo(v, logs); logFollow(v);
+  logsTo(v, logs); logFollow(v); errorsAfter(v);
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
   // place of the log's end: loaded too), the focus on its heading; a poll's paint keeps it there)
   const det = $('#run-detail'), sk = shownKey(), sf = sk && app.runBr && app.runBr.run === app.runPick && app.runBr.files[sk];
@@ -341,7 +342,7 @@ function runLogHtml(d) {
   const r = runById(d, app.runPick);
   if (!r) return planOld() ? loadingHtml(`run ${app.runPick}`) : '';  // (the last known has it not: the one being worked out may)
   const x = r.run, L = app.runLog || {}, never = neverRan(x), b = batchOf(d, x);  // (never: its build failed: no output, files or directory to show)
-  return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)} · ${repSay(r)}</b>${warmBadge(r)}${runBadge(x.state)}${stepsBadge(x)}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}${fetching(x) ? ` <span class="badge ${cls('running')} pulse" title="its missing files are being copied from the machine (its values are taken then)">fetching</span>` : ''}
+  return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)} · ${repSay(r)}</b>${warmBadge(r)}${runBadge(x.state)}${stepsBadge(x, x.state === 'completed' ? `${asBtn()} aria-expanded="${!!app.runErrShow}"` : '')}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}${fetching(x) ? ` <span class="badge ${cls('running')} pulse" title="its missing files are being copied from the machine (its values are taken then)">fetching</span>` : ''}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${b ? ` · ${batchLink(d, b)}` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now, name: (d.versions.names || {})[d.versions.ids[x.settings]]}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}${stepText(x) ? ` · <span class="stepat" title="${esc(stepTip(x))}">${esc(stepText(x))}</span>` : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run (scancel; the shell launcher: skips it)' : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy || r.problem ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : r.problem ? `It cannot run: ${esc(msgT(r.problem))}` : 'One new run of its point (of its points the study has), with the study as it is now; this one stays as it ran'}">${b && b.kind === 'try' ? 'Try' : 'Run'} again</button>`}
@@ -355,7 +356,7 @@ function runLogHtml(d) {
     ${x.state === 'submitting' ? `<div class="banner info pulse" style="margin:6px 0">Submitting: <span${submitTick(x)}>${esc(submitStep(x))}</span></div>` : ''}
     ${x.run_dir ? `<div class="meta pathline">${pathCopy(x.run_dir, 'the run\'s directory on the machine', 70)}${r.instance ? ` <span class="mono" title="the build it ran with: ${esc(instT(r.instance))}">${esc(instT(r.instance))}</span>` : ''}</div>` : ''}
     ${never ? '' : runSourceHtml(r, L.source, L)}
-    ${RUN_FAILED.includes(x.state) && x.error ? `<div class="banner err" style="margin-top:6px">${buildLinks(esc(buildMsgT(msgT(x.error)))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>` : ''}
+    ${errorsHtml(x)}
     ${!never && RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
     ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : `${logAskHtml(x)}${L.error ? noAnswerHtml(L.failed || new Error(L.error), 'runlog') : app.runLog ? runLogFilesHtml(x, L) : app.runLogWait ? '' : '<p class="meta pulse">loading…</p>'}`}</div>`;
 }
@@ -408,7 +409,7 @@ export async function brList() {
 export async function brLoadFile(k, opts = {}) {
   const B = brState(), o = brOf(k), f = B.files[k] = Object.assign(B.files[k] || {bytes: 20000, start: false}, opts);
   f.busy = true;
-  try { const x = await api(`/api/run/${B.run}/file?${new URLSearchParams({where: o.where, path: o.path, bytes: f.bytes, ...(f.start ? {from: 'start'} : {})})}`, undefined, waitOn(f)); Object.assign(f, {text: undefined, binary: false, kind: ''}, x, {err: null}); }
+  try { const x = await api(`/api/run/${B.run}/file?${new URLSearchParams({where: o.where, path: o.path, bytes: f.bytes, ...f.at != null ? {at: f.at} : f.start ? {from: 'start'} : {}})}`, undefined, waitOn(f)); Object.assign(f, {text: undefined, binary: false, kind: '', from_line: null}, x, {err: null}); }
   catch (e) { f.err = noAnswerText(e); }
   finally { f.busy = false; f.wait = null; }
 }
@@ -460,13 +461,14 @@ function brFileHtml(k) {
   const err = f.err ? `<div class="banner err">${esc(f.err)}</div>` : '';  // (above what was shown of it, if anything)
   if (err && f.text === undefined && !f.binary) return err;
   const dl = o.where === 'local' ? `<a href="/api/run/${B.run}/download?${new URLSearchParams({path: o.path})}" download><button class="small" tabindex="-1">Download</button></a>` : '';
-  const shown = f.text === undefined ? 0 : new Blob([f.text]).size;
-  const head = `${err}<div class="row meta" style="margin-bottom:4px"><code>${esc(shPath(o.path))}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.mtime ? ` · <span class="brtimes">${esc(brTimes(f))}</span>` : ''}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
-    ${f.cut ? `<button class="small" data-brfrom="${f.start ? 'end' : 'start'}">${f.start ? 'the end' : 'the start'}</button>${f.bytes < 4000000 ? `<button class="small" data-brmore title="4 times as much">more</button>` : ''}` : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}${dl}</div>`;
+  const shown = f.text === undefined ? 0 : new Blob([f.text]).size, around = f.at != null && f.from_line != null && f.cut;  // (around an error's line)
+  const head = `${err}<div class="row meta" style="margin-bottom:4px"><code>${esc(shPath(o.path))}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.mtime ? ` · <span class="brtimes">${esc(brTimes(f))}</span>` : ''}${around ? ` · <span class="brat">around line ${(f.hit ?? f.at_line) + 1} shown</span> (${fmtSize(shown)})` : f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
+    ${around ? '<button class="small" data-brfrom="start">the start</button><button class="small" data-brfrom="end">the end</button>' : f.cut ? `<button class="small" data-brfrom="${f.start ? 'end' : 'start'}">${f.start ? 'the end' : 'the start'}</button>` : ''}${f.cut && f.bytes < 4000000 ? `<button class="small" data-brmore title="4 times as much">more</button>` : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}${dl}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
   const caps = o.where === 'shared' ? [] : capsOf(app.runLog, o.path), at = `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`;
-  if (caps.length) return head + (f.text ? captureView(f.text, caps, at) : captureHead(caps) + '<p class="meta">(empty)</p>');
-  return head + (f.text ? logView(f.text, at) : '<p class="meta">(empty)</p>');
+  const from = f.from_line != null ? f.from_line : 0;  // (its first line's number: a slice around a line)
+  if (caps.length) return head + (f.text ? captureView(f.text, caps, at, from) : captureHead(caps) + '<p class="meta">(empty)</p>');
+  return head + (f.text ? logView(f.text, at, from) : '<p class="meta">(empty)</p>');
 }
 // stdout, stderr: as opened from Files (loaded then, once; till then the log's end); '' while the run has no directory
 function stdView(tab, L) {

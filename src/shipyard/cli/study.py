@@ -513,6 +513,40 @@ def cmd_study_history(y: Yard, args):
     print(f"{when(e['at'])}  {rpaint(e['say'], e['what'])}{late}")
 
 
+def cmd_study_errors(y: Yard, args):
+  r = find_run(y, args.study, args.point, args.target, args.rep)
+  x = y.run_failures(r["id"])
+  where = lambda f, line: sh_path(f) + (f":{line}" if line else " (near its end)")  # noqa: E731
+  print(f"{args.study}: {label(y.config().titles(), 'targets', r['target'])} {r['slug']} {rep_text(r)} (run {r['id']}): "
+        + run_text(y.run_brief(y.one("SELECT * FROM runs WHERE id=?", (r["id"],)))))
+  if x.get("there"):
+    print("  its files are not here: in its directory on the machine (shipyard study fetch copies back what it misses)")
+  if x["not_launched"]:
+    print(f"  {x['not_launched']} of its job script's launches did not run")
+
+  def entry(e, f, line, ind="  "):
+    lines = e["text"].splitlines()
+    print(ind + rpaint(lines[0], "failed"))
+    for t in lines[1:]:
+      print(ind + "  " + t)
+    print(ind + "    " + where(f, line) + (f" (and in {e['files'] - 1} other file{'s' if e['files'] > 2 else ''})" if e["files"] > 1 else ""))
+  shown = set()
+  for s in x["steps"]:
+    print(f"step {s['n']}" + (f" · {s['what']}" if s["what"] else "") + f" · {s['how']}")
+    for i, line, _ in s["errors"]:
+      shown.add(i)
+      entry(x["errors"][i], s["file"], line)
+  rest = [(i, e) for i, e in enumerate(x["errors"]) if i not in shown]
+  if rest:
+    print("other errors" if x["steps"] else "errors")
+    for _, e in rest:
+      entry(e, e["file"], e["line"])
+  if x["more"]:
+    print(f"and {x['more']} more")
+  if not x["errors"] and not x.get("there"):
+    print("  no error message in its files here" + (f": {r['error']}" if r.get("error") else ""))
+
+
 def cmd_study_reset(y: Yard, args):
   r = find_run(y, args.study, args.point, args.target, args.rep)
   out = y.reset_run(r["id"])
@@ -663,6 +697,13 @@ def add_study_parser(sub):
   q.add_argument("--target", help="The machine or MACHINE%%ENV, its id or title (if it runs on several).")
   q.add_argument("--rep", type=int, help="Which of its runs that count: 1, 2 … (if there are several).")
   q.set_defaults(fn=cmd_study_history)
+  q = ss.add_parser("errors", help="A run's errors, each once (where else it was too), under each failed job step those of its "
+                    "file, each with its file:line; of its files copied back.")
+  q.add_argument("study")
+  q.add_argument("point", help="Its point as status names it (or the run's id).")
+  q.add_argument("--target", help="The machine or MACHINE%%ENV, its id or title (if it runs on several).")
+  q.add_argument("--rep", type=int, help="Which of its runs that count: 1, 2 … (if there are several).")
+  q.set_defaults(fn=cmd_study_errors)
   q = ss.add_parser("reset", help="Delete a run: its directory on the machine, its files copied back, its row in the "
                     "results and its state removed (not while it is under way); the other runs of its point stay "
                     "(submit runs the point anew if it is then short of its repeats).")

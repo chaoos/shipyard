@@ -1177,6 +1177,16 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   The number of launches is counted when it is submitted (the runs submitted before: at their first poll); the step is asked
   in the poll's own call (`squeue -s` of the jobs with a run running: no further connection). Without Slurm steps (`mpirun`, the
   shell launcher), or one step in all: none said.
+  **Errors:** a failed run's view shows all its error messages, read from its files here (stderr, stdout, the files of its
+  failed steps, then the others it wrote; of each its first 256 kB and last 2 MB): each once (the same but for numbers, nodes,
+  tasks, addresses and points: where else it was, behind its caret), under each failed step those of its file, the program's own
+  first and srun's last, then the others. A line with WARNING is none (unless it says ERROR or FATAL too). Each has a link to its
+  line: the file's tab, loaded around it (*around line 214 shown*; *the start*, *the end*), the line marked. A message of more than
+  two lines or 240 characters is folded (its caret). A run that completed with failed steps: the same, yellow, behind its badge.
+  Its files not here: it says so (Fetch). *Ask Slurm for its steps*: a Slurm job whose steps were not asked (a run of before, or
+  Slurm could not tell when it ended), asked now. The reason in one line (the table, `study status`) is the first error of its
+  first failed step (runs that fail from now on; those of before keep theirs). `shipyard study errors NAME POINT|ID`.
+  `GET /api/run/ID/errors`, `POST /api/run/ID/steps`, `GET /api/run/ID/file?at=BYTE`.
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
   output files; meanwhile the run says so, *completed · copying back*, its files shown as they are on
   the machine; a copy cut short, shipyard stopped, is done again), the values are extracted there, and the results folder (`<study>/results/`, or the

@@ -327,6 +327,16 @@ details.inh { font-size: 12px; }
 .runtl td { padding: 1px 14px 1px 0; vertical-align: top; overflow-wrap: anywhere; border: 0; }
 .runtl td.when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .runtl .h-failed td:last-child, .runtl .h-lost td:last-child, .runtl .h-timeout td:last-child, .runtl .h-oom td:last-child, .runtl .h-node_fail td:last-child { color: var(--err); }
+/* a run's errors (runs/errors.js): its failed steps, each error with a caret where long, a link to its line */
+.banner.runerrs { white-space: normal; padding: 8px 10px; }
+.runerrs .errstep { margin-top: 4px; } .runerrs .errsteph { gap: 0 4px; margin-top: 4px; }
+.runerrs .errrow { display: flex; gap: 0; align-items: baseline; margin: 1px 0 1px 1em; }
+.runerrs .errbody { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.runerrs .errmsg1 { color: var(--fg); } .runerrs .e-slurm .errmsg1 { color: var(--muted); }
+.runerrs pre.errmsg { margin: 2px 0; padding: 4px 6px; background: var(--bg); color: var(--fg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; font-size: 12px; }
+.runerrs .errat { margin-left: 6px; white-space: nowrap; font-size: 12px; }
+.runerrs .errplaces { margin: 2px 0; }
+#run-detail > .row .stepsb[role=button] { cursor: pointer; }
 /* the Data selector (Results, Post-process, Plot): a batchbar with dropdowns of boxes */
 #databar code { max-width: 100%; overflow-wrap: anywhere; }
 #databar .ddrop { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }

@@ -115,11 +115,11 @@ export function runWhen(x) {
 }
 const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran' : 'click for its output'}`;
 // some of a run's job steps failed (one that completed counts all the same): how many, the first five in its title
-export function stepsBadge(x) {
+export function stepsBadge(x, attrs = '') {  // (attrs: of the badge; in the run's head, a completed run's: it opens its errors)
   const t = stepsText(x), s = x.steps;
   if (!t) return '';
   const more = s.failed - (s.first || []).length;
-  return ` <span class="badge s-stale stepsb" title="${esc(`${t}${x.state === 'completed' ? ': it completed, and counts' : ''} (srun, mpirun … of its job script; ${s.from === 'captures' ? 'as its shipyard_capture calls say' : 'as Slurm says'}):\n${[...(s.first || []), more > 0 ? `and ${more} more` : ''].filter(Boolean).join('\n')}`)}">${esc(t)}</span>`;
+  return ` <span class="badge s-stale stepsb"${attrs} title="${esc(`${t}${x.state === 'completed' ? ': it completed, and counts' : ''} (srun, mpirun … of its job script; ${s.from === 'captures' ? 'as its shipyard_capture calls say' : 'as Slurm says'}):\n${[...(s.first || []), more > 0 ? `and ${more} more` : ''].filter(Boolean).join('\n')}${x.state === 'completed' ? '\n(a click: its errors)' : ''}`)}">${esc(t)}</span>`;
 }
 // What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed), accepted,
 // files missing (of one outdated, or not in the study, its view says it), or not to count; job steps that failed

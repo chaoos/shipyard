@@ -144,7 +144,9 @@ def log_files(local: Path, limit=50, counts: dict | None = None) -> list[Path]:
     if len(out) >= limit and counts is None:
       break
     try:
-      if not 0 < f.stat().st_size < 50_000_000 or b"\0" in f.open("rb").read(4096):
+      with f.open("rb") as fh:
+        binary = b"\0" in fh.read(4096)
+      if not 0 < f.stat().st_size < 50_000_000 or binary:
         if counts is not None:
           counts["other"] = counts.get("other", 0) + 1
         continue
@@ -157,9 +159,9 @@ def log_files(local: Path, limit=50, counts: dict | None = None) -> list[Path]:
   return out
 
 
-def failure_reason(local: Path, exit_code) -> str:
-  """Why a run failed, from what it left (its stderr, then its stdout) and its exit code: e.g. "aborted (exit 134):
-  what(): no CUDA-capable device is detected"."""
+def log_reason(local: Path, exit_code) -> str:
+  """Why a run failed, from what it left (the end of its stderr, then of its stdout …) and its exit code: e.g. "aborted
+  (exit 134): what(): no CUDA-capable device is detected" (failure_reason: where no failed step says it)."""
   code = str(exit_code or "").split(":")[0]
   how = ""
   if code.isdigit():

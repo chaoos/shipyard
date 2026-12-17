@@ -1,6 +1,7 @@
 """A run's logs and files: browsing them, here and on the machine."""
 
 from __future__ import annotations
+import io
 import json
 import os
 import re
@@ -14,8 +15,9 @@ from ..names import base_of, sh_path
 from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
-                       FINAL, Study, point_dir_of, RUN_SCRIPT, run_dir_name, split_key)
+                       FINAL, Study, point_dir_of, RUN_SCRIPT, run_dir_name, split_key, exit_how, run_errors)
 from .helpers import RUN_FILES_SHOWN
+from .steps import last_round
 
 
 class Browsing:
@@ -291,9 +293,10 @@ class Browsing:
       cache.pop(next(iter(cache)))
     return out
 
-  def run_file(self, run_id, where, rel, start=False, nbytes=20000) -> dict:
-    """A slice of one of a run's files (run_ls's where): its end (start: its beginning), nbytes of it: {where, path,
-    size, cut, text} or, not text, {binary: True, kind (as file says)}."""
+  def run_file(self, run_id, where, rel, start=False, nbytes=20000, at=None) -> dict:
+    """A slice of one of a run's files (run_ls's where): its end (start: its beginning; at: around that byte, begun at a
+    line), nbytes of it: {where, path, size, cut, text; with at: from (its first byte), from_line (the lines before it),
+    at_line (the line of byte at, from 0)} or, not text, {binary: True, kind (as file says)}."""
     r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
     rel = self.browse_rel(rel)
     if not rel:
@@ -323,6 +326,8 @@ class Browsing:
           except (OSError, subprocess.SubprocessError):
             kind = ""
           return {**out, "size": size, "binary": True, "kind": kind[:200]}
+        if at is not None:
+          return {**out, **self.slice_at(fh, size, int(at), nbytes)}
         fh.seek(0 if start else max(0, size - nbytes))
         data = fh.read(nbytes)
       return {**out, "size": size, "cut": size > nbytes, "text": data.decode("utf-8", "replace")}
@@ -330,7 +335,7 @@ class Browsing:
     text = m.sh(f"f={f}; [ -f \"$f\" ] || {{ echo NOFILE; exit 0; }}\n"
                 "z=$(stat -c %s:%Y:%Z:%W \"$f\"); a=$(head -c 4096 \"$f\" | wc -c); b=$(head -c 4096 \"$f\" | tr -d '\\000' | wc -c)\n"
                 "if [ \"$a\" != \"$b\" ]; then echo \"$z bin $(file -b \"$f\" 2>/dev/null | head -c 200)\"; exit 0; fi\n"
-                f"echo \"$z text\"; {'head' if start else 'tail'} -c {nbytes} \"$f\"\n", timeout=self.PANE_SSH)
+                f"echo \"$z text\"; {self.remote_slice(start, nbytes, at)}\n", timeout=self.PANE_SSH)
     first, _, data = text.partition(b"\n")
     first = first.decode("utf-8", "replace")
     if first.startswith("NOFILE") and empty:
@@ -342,7 +347,72 @@ class Browsing:
     out.update({k: float(v) if v.isdigit() and int(v) > 0 else None for k, v in zip(("mtime", "ctime", "btime"), ts)})
     if kind == "bin":
       return {**out, "size": int(z), "binary": True, "kind": rest.strip()}
+    if at is not None:  # (the lines before it, then the slice: as slice_at)
+      before, _, data = data.partition(b"\n")
+      first = int(before) if before.strip().isdigit() else 0
+      return {**out, **self.slice_at(io.BytesIO(data), int(z), int(at), nbytes, (self.slice_from(int(at), nbytes), first))}
     return {**out, "size": int(z), "cut": int(z) > nbytes, "text": data.decode("utf-8", "replace")}
+
+  @staticmethod
+  def slice_from(at: int, nbytes: int) -> int:
+    """Where what is read of a slice around byte at begins: a third of it before at, a byte more (whether a line begins
+    there: the newline before it)."""
+    return max(0, at - nbytes // 3 - 1)
+
+  @classmethod
+  def remote_slice(cls, start, nbytes, at) -> str:
+    """The shell of run_file's text on the machine: its start, its end, or (at) how many lines are before the slice, and
+    the slice (from slice_from)."""
+    if at is None:
+      return f"{'head' if start else 'tail'} -c {nbytes} \"$f\""
+    b = cls.slice_from(int(at), nbytes)
+    return f"head -c {b} \"$f\" | wc -l; tail -c +{b + 1} \"$f\" | head -c {nbytes + 1}"
+
+  @classmethod
+  def slice_at(cls, fh, size: int, at: int, nbytes: int, known=None) -> dict:
+    """The slice of an open file around byte at, begun at a line (known: (where it was read from, the lines before
+    that), fh then what was read; else counted here, the file read in blocks to there): {cut, text, from (its first
+    byte), from_line (the lines before it), at_line (the line of byte at, from 0)}."""
+    at = max(0, min(at, size))
+    if known is None:
+      b, n = cls.slice_from(at, nbytes), 0
+      fh.seek(0)
+      while fh.tell() < b:
+        n += fh.read(min(1 << 20, b - fh.tell())).count(b"\n")
+      data = fh.read(nbytes + 1)
+    else:
+      (b, n), data = known, fh.read(nbytes + 1)
+    if b > 0:  # (from the line after the first newline, where that is before at)
+      k = data.find(b"\n")
+      if 0 <= k and b + k < at:
+        data, b, n = data[k + 1:], b + k + 1, n + 1
+      else:
+        data, b = data[1:], b + 1
+    data = data[:nbytes]
+    return {"size": size, "cut": b > 0 or b + len(data) < size, "text": data.decode("utf-8", "replace"), "from": b, "from_line": n,
+            "at_line": n + data[:max(0, at - b)].count(b"\n")}
+
+  def run_failures(self, run_id) -> dict:
+    """What went wrong in a run, of its files here (studies/errors.py run_errors): {id, how, steps (its failed ones, each
+    with its errors), errors, more; there: its files are not here, on the machine (Fetch); ask_slurm: a Slurm job whose
+    steps Slurm was not asked for (POST /api/run/ID/steps); not_launched: launches of its job script that did not run}."""
+    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
+    st = json.loads(r["steps"] or "null") or {}
+    out = {"id": run_id, "how": exit_how(r["exit_code"]), "steps": [], "errors": [], "more": 0,
+           "ask_slurm": r["state"] in FINAL and "slurm" not in str(st.get("from", "")) and bool(self.slurm_runs([run_id])),
+           "not_launched": max(0, (st.get("of") or 0) - (st.get("n") or 0)) if st.get("of") and not st.get("about") and st.get("from", "none") != "none" else 0}
+    try:
+      local = self.local_run_dir(self.study(r["study"]), r)
+    except (ValueError, NotFound):
+      local = None
+    if local is None or not local.is_dir():
+      return {**out, "there": bool(r["run_dir"] and not r["dir_gone"])}
+    try:
+      caps = last_round(parse_captures((local / CAPTURES).read_text(errors="replace")))
+    except OSError:
+      caps = []
+    rows = [x for x in self.run_steps(run_id) if x["counts"]]
+    return {**out, **run_errors(local, r["exit_code"], rows, caps)}
 
   def run_file_path(self, run_id, rel) -> Path:
     """A file of a run copied back (to download)."""
