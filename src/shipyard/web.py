@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import contextlib
+import functools
 import gzip
 import json
 import logging
@@ -26,6 +27,15 @@ def repin_arg(x):
   return [str(k) for k in x] if isinstance(x, list) else bool(x)
 
 
+def shows(fn):
+  """A POST that only shows (a form's preview): as a GET it waits for no Submit and no Save under way (yard.py showing)."""
+  @functools.wraps(fn)
+  def wrapped(self, *args):
+    with self.hub.showing():
+      return fn(self, *args)
+  return wrapped
+
+
 # Module scripts need a JavaScript type (not mimetypes' guess)
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8"}
 _STATIC: dict = {}  # {path: (mtime_ns, size, data, gzipped)}: the page files, read again when one changes
@@ -44,6 +54,10 @@ def static_file(p: Path) -> tuple[bytes, bytes]:
 class Handler(BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
+
+  def do_GET(self):
+    with self.hub.showing():
+      super().do_GET()
 
   def page(self, arg):
     """The shell, with the page files' version in their URLs and a modulepreload for each module (all asked for at
@@ -302,11 +316,13 @@ class Handler(BaseHandler):
   def get_path_check(self, arg):  # (a code's path on this computer: there, a clone, its build system; reads only)
     self.send_json(path_check(arg.get("path", "")))
 
+  @shows
   def post_config_explain(self, arg):
     """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved."""
     self.send_json(self.hub.config_explain(arg.get("name") or None, form=arg.get("form"), raw=arg.get("raw"),
                                            want={"machine": arg.get("machine"), "variant": arg.get("variant")}))
 
+  @shows
   def post_config_draft(self, arg, kind):
     """The form (or TOML) as Save would check and write it, nothing written: the Summary (config_draft)."""
     self.send_json(self.hub.config_draft(kind, arg.get("orig") or None, form=arg.get("form"), raw=arg.get("raw"),
@@ -413,38 +429,48 @@ class Handler(BaseHandler):
     self.send_json(self.hub.save_study(None, arg.get("form") or {}, arg.get("location"), restore=arg.get("restore") or None,
                                        restore_of=arg.get("restore_of") or None))
 
+  @shows
   def post_study_preview(self, arg):
     self.send_json(self.hub.study_preview(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
 
+  @shows
   def post_study_check(self, arg):  # (the form, or its study.toml as typed: raw, checked as Save would)
     raw = arg.get("raw")
     self.send_json(self.hub.study_check(arg.get("name") or None, None if raw is not None else arg.get("form") or {},
                                         None if raw is None else str(raw), arg.get("location"), arg.get("base")))
 
+  @shows
   def post_study_extract(self, arg):
     self.send_json(self.hub.try_extract(arg.get("name") or None, arg.get("form") or {}, arg.get("run"), arg.get("sample")))
 
+  @shows
   def post_study_profile_check(self, arg):
     self.send_json(self.hub.profile_check(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), int(arg.get("job") or 0)))
 
+  @shows
   def post_study_builds(self, arg):
     self.send_json(self.hub.study_builds(arg.get("name") or None, arg.get("form") or {}, arg.get("location")))
 
   def post_study_build(self, arg):
     self.send_json(self.hub.build_study(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("only")))
 
+  @shows
   def post_study_programs(self, arg):
     self.send_json(self.hub.build_programs(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick"), arg.get("build")))
 
+  @shows
   def post_study_source_preview(self, arg):
     self.send_json(self.hub.source_preview(arg.get("name") or None, arg.get("form") or {}, arg.get("location"), arg.get("pick")))
 
+  @shows
   def post_source_files(self, arg):  # (tab Patch: the files of the source it is made on)
     self.send_json(self.hub.source_files(arg.get("name") or None, arg.get("form") or {}))
 
+  @shows
   def post_source_file(self, arg):  # (a file of it to edit, with the study's patch of it)
     self.send_json(self.hub.source_file(arg.get("name") or None, arg.get("form") or {}, arg.get("file"), arg.get("diff")))
 
+  @shows
   def post_patch_diff(self, arg):  # (an edited file: its diff)
     self.send_json(self.hub.patch_diff(arg.get("name") or None, arg.get("form") or {}, arg.get("file"), arg.get("text") or ""))
 
@@ -560,6 +586,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.build_runs(name, repin_arg(arg.get("repin")), arg.get("points") or None, arg.get("on") or None,
                                        [list(x) for x in arg.get("builds") or []] or None))
 
+  @shows
   def post_study_process(self, arg, name):
     self.send_json(self.hub.process_preview(name, arg.get("post") or {}, arg.get("run"), arg.get("file"),
                                             bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None,
@@ -573,6 +600,7 @@ class Handler(BaseHandler):
   def get_study_captured(self, arg, name):
     self.send_kept(arg, f"captured:{name}", lambda: self.hub.captured_files(name))
 
+  @shows
   def post_study_outputs(self, arg, name):
     self.send_json(self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote")), arg.get("run")))
 
@@ -599,6 +627,7 @@ class Handler(BaseHandler):
   def post_study_assume(self, arg, name):  # (what runs had of a value added since: {NAME: value, null: not known}; runs: ids, null: all that lack it)
     self.send_json(self.hub.assume(name, arg.get("values") or {}, arg.get("runs")))
 
+  @shows
   def post_study_outdated(self, arg, name):  # (what changed since runs ran, those of the same change together; accepted: of those accepted)
     self.send_json(self.hub.changes_of(name, arg.get("runs"), arg.get("batch"), bool(arg.get("accepted"))))
 

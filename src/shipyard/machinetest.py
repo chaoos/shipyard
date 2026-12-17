@@ -64,7 +64,7 @@ echo "git: $(git --version 2>&1)"
       out += f"\n\n--- environment {e}\n" + body.strip()
     if not targets:
       out += f"\n\n{m.name} has no environment yet: nothing is built there until it has one (with the env lines that load it)"
-    requires = self.test_requires(m, cfg, targets, root, as_edited)
+    requires = self.test_requires(m, cfg, targets, root)
     if requires:
       out += "\n\nrequires_env of the codes built here:\n" + "\n".join(
         f"{r['what']}: {r['lines'][0]}" if not r["ok"] and not r["missing"]  # (it does not render)
@@ -72,26 +72,21 @@ echo "git: $(git --version 2>&1)"
         + "".join("\n  " + l for l in r["lines"]) for r in requires)
     return {"output": out, "root": root, "of": {"host": m.host, "root": m.root_expr}, "as_edited": as_edited, "envs": envs, "requires": requires}
 
-  def test_requires(self, m: Machine, cfg: Config, targets, root, draft) -> list[dict]:
+  def test_requires(self, m: Machine, cfg: Config, targets, root) -> list[dict]:
     """The environment variables the codes built there require (with the environment of each): [{what, ok, missing,
-    lines}] (a build that does not render: its error the line). draft: cfg is not the saved configuration (rendered
-    with it, under the lock; the ssh outside)."""
+    lines}] (a build that does not render: its error the line), rendered with cfg (as edited, maybe)."""
     parts, out = [], []
-    with self.lock:
-      keep = self._config
-      if draft:
-        self._config = cfg  # (render reads the configuration from here)
-      try:
-        for code in cfg.codes:
-          for v, t in [(v, t) for v in cfg.variants(code) for t in cfg.machines_of(code, v) if t in targets]:
-            what = f"{code}@{t}:{v}"
-            try:
-              r = self.render(code, t, v, root)
-            except ValueError as e:
-              out.append({"what": what, "ok": False, "missing": [], "lines": [str(e)]})
-              continue
-            if r["requires_env"]:
-              parts.append((what, f'''d=$(mktemp -d)
+    with self.as_config(cfg):
+      for code in cfg.codes:
+        for v, t in [(v, t) for v in cfg.variants(code) for t in cfg.machines_of(code, v) if t in targets]:
+          what = f"{code}@{t}:{v}"
+          try:
+            r = self.render(code, t, v, root)
+          except ValueError as e:
+            out.append({"what": what, "ok": False, "missing": [], "lines": [str(e)]})
+            continue
+          if r["requires_env"]:
+            parts.append((what, f'''d=$(mktemp -d)
 cat > "$d/env.sh" <<'{EOF}'
 {r["env_sh"]}{EOF}
 cat > "$d/fp.sh" <<'{EOF}'
@@ -100,8 +95,6 @@ echo "{MARK} {what}"
 {r["wrapper"]} bash -l "$d/fp.sh" "$d/env.sh" 2> /dev/null < /dev/null | grep -E '^(required|missing) '
 rm -rf "$d"
 '''))
-      finally:
-        self._config = keep
     if parts:
       res = m.sh("\n".join(p for _, p in parts), timeout=60 + 60 * len(parts)).decode("utf-8", "replace")
       for chunk in res.split(MARK + " ")[1:]:

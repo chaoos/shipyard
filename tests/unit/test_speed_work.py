@@ -34,12 +34,9 @@ class RowsTest(SpeedCase):
   """What q keeps within one_answer."""
   def asked(self, f):
     """The queries the database got."""
-    out = []
-    self.y.db.set_trace_callback(out.append)
-    try:
+    out, rows_now = [], self.y.rows_now
+    with mock.patch.object(self.y, "rows_now", lambda sql, args=(): out.append(sql) or rows_now(sql, args)):
       f()
-    finally:
-      self.y.db.set_trace_callback(None)
     return out
 
   def n(self):

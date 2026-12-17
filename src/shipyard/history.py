@@ -313,6 +313,8 @@ class History:
     if last and last["origin"] == "deleted" and kind == "studies":  # (a new study of that id: its own history)
       self.history_aside(kind, name)
       last = None
+    if last and last["origin"] != "deleted" and last["path"] and json.loads(last["files"] or "{}") == {k: blob_hash(t) for k, t in now.items()}:
+      return  # (nothing to write: who only looks waits for nobody)
     self.history_record(kind, name, now, "found" if last is None or last["origin"] == "deleted" else "outside",
                         "again" if last and last["origin"] == "deleted" else None)
 

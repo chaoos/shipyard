@@ -32,7 +32,8 @@ def main():
   if args.state_dir.resolve() == (Path.home() / ".shipyard").resolve():
     p.error("--state-dir: a copy, not the one in use")
   y = Yard(args.state_dir, args.config)
-  y.db.set_trace_callback(asked.append)
+  rows_now = y.rows_now
+  y.rows_now = lambda sql, args=(): asked.append(sql) or rows_now(sql, args)
   y.start_looks()
   server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
   server.daemon_threads = True

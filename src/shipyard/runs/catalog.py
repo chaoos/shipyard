@@ -73,6 +73,8 @@ class Catalog:
     """The files of runs of before (runs/migrate.py) put in their place, of the studies names: they were not listed when
     the database was opened. Once each (what could not move: when shipyard starts again)."""
     tried = self.__dict__.setdefault("_pool_tried", set())
+    if not names & self.pool_left - tried:  # (a plan asks each time: it waits for nobody)
+      return
     with self.lock:
       files = {k: s.path for k, s in self._listed.items() if k in names & self.pool_left - tried and isinstance(s, Study)}
       tried.update(files)
@@ -94,8 +96,10 @@ class Catalog:
     for k in [r["key"] for r in self.q("SELECT key FROM settings WHERE substr(key, 1, ?)=?", (len(ANEW), ANEW))]:
       n = k[len(ANEW):]
       s = self.studies().get(n) if name in (None, n) else None
+      if not isinstance(s, Study) or n in self.pool_left or n in busy:
+        continue
       with self.lock:
-        if not isinstance(s, Study) or n in self.pool_left or n in busy:
+        if n in self.pool_left or n in busy:
           continue
         busy.add(n)
       try:

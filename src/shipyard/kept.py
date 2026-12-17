@@ -9,7 +9,6 @@ import copy
 import gzip
 import hashlib
 import json
-import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -140,9 +139,7 @@ class Kept:
     with every write of another, this shipyard's and any other's."""
     with self._watch_lock:
       if self._watch is None:
-        self._watch = sqlite3.connect(self.dir / "shipyard.sqlite", check_same_thread=False, timeout=30)
-        self._watch.row_factory = sqlite3.Row
-        self._watch.execute("PRAGMA query_only=ON")
+        self._watch = self.read_only()
       yield self._watch
 
   def still(self, a: Answer, look=False, now: dict | None = None) -> bool:
@@ -236,7 +233,7 @@ class Kept:
   # making
   def kept_work(self):
     """The thread that makes them, one at a time: the user's own first, then the last asked for."""
-    cv = self._kept_cv
+    cv, self._one.shows = self._kept_cv, True
     while True:
       with cv:
         while not (due := [x for x in self._asks.values() if x.due <= self.kept_clock()]):

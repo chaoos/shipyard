@@ -141,7 +141,8 @@ class Editing(Impact):
     configuration now), new (its id), data (its table), text (its TOML), overrides {file: text}, target (its file),
     also [the codes and studies a rename rewrites: rename_overrides], notes [a machine's: machine_notes]}; a code that
     names an environment removed: refused (removed_refs). draft: a title missing or taken is not refused
-    (its Summary says so). restore_of: a removed one made again from the form keeps its id (kept_id). Under self.lock."""
+    (its Summary says so). restore_of: a removed one made again from the form keeps its id (kept_id).
+    To be saved: under self.lock."""
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
     what = kind[:-1]
@@ -249,7 +250,7 @@ class Editing(Impact):
     of a removed one, its history's key: the new one's history goes on from it), note: the user's (its first line,
     up to 200 characters). base: what the page had when it opened it (entity_base): changed since (its file, another
     page), a Conflict, unless force."""
-    with self.lock:
+    with self.lock, contextlib.ExitStack() as ends:
       if not create and base and not force:
         self.check_base(kind, name, base)
       p = self.entity_plan(kind, name, form=form, raw=raw, create=create, data=data, renames=renames, restore_of=restore_of)
@@ -263,6 +264,9 @@ class Editing(Impact):
       also = [a for a in p["also"] if a["rewritten"]]
       for a in also:
         self.history_sync(a["kind"], a["name"])
+      if parts := self.renamed_parts(cfg, after, kind, name, renames) if not create else {}:
+        self._renaming = True  # (who only shows waits, too, until its builds and runs have gone along: config)
+        ends.callback(setattr, self, "_renaming", False)
       with contextlib.ExitStack() as held:
         for k, n in [(kind, new), *((a["kind"], a["name"]) for a in also)]:
           held.enter_context(self.history_hold(k, n))
@@ -276,7 +280,7 @@ class Editing(Impact):
         for a in also:
           self.history_saved(a["kind"], a["name"], "rename", a["note"])
       moved = []
-      for o, n in (self.renamed_parts(cfg, after, kind, name, renames) if not create else {}).items():
+      for o, n in parts.items():
         if kind == "codes":
           moved.append(f"variant {o} → {n}: {self.rename_history('variants', o, n, code=name)} builds")
           continue
@@ -336,7 +340,7 @@ class Editing(Impact):
       out["errors"].append({"msg": str(e), "path": getattr(e, "path", None), "step": getattr(e, "step", None)})
       out["error"] = out["errors"][0]["msg"]
       return out
-    with self.lock:
+    with self.one_answer():
       try:
         cfg = self.config()
       except ValueError as e:
@@ -396,7 +400,7 @@ class Editing(Impact):
   def config_explain(self, name, form=None, raw=None, want=None) -> dict:
     """How the commands of a build of a code would come about with the form (or TOML) as it is, not saved
     (explain_draft; name None: a new one)."""
-    with self.lock:
+    with self.one_answer():
       p = self.entity_plan("codes", name, form=form, raw=raw, create=not name, draft=True)
       return self.explain_draft(p["cfg"], p["overrides"], p["new"], want or {})
 
@@ -577,7 +581,7 @@ class Editing(Impact):
   def explain_draft(self, cfg: Config, overrides: dict, code: str, want: dict) -> dict:
     """{targets [[machine, variant]], machine, variant, explain, inherited | error} of a code as a form would save it
     (want: {machine, variant}; another build of the code if it has no such one; inherited: what the build takes from
-    before the code's own settings). Under self.lock."""
+    before the code's own settings)."""
     try:
       after = Config(cfg.path, overrides)
     except ValueError as e:
@@ -588,16 +592,13 @@ class Editing(Impact):
     m, v = want.get("machine"), want.get("variant") or "default"
     if [m, v] not in targets:
       m, v = next(([a, b] for a, b in targets if a == m), None) or next(([a, b] for a, b in targets if b == v), None) or targets[0]
-    keep = self._config
-    self._config = after  # (render reads the configuration from here)
     try:
-      r = self.render(code, m, v, explain=True)
-      return {"targets": targets, "machine": m, "variant": v, "explain": self.explain_cache(r["explain"], code, m, v),
-              "inherited": inherited(after, code, m, v, r["explain"], r["order"])}
+      with self.as_config(after):
+        r = self.render(code, m, v, explain=True)
+        return {"targets": targets, "machine": m, "variant": v, "explain": self.explain_cache(r["explain"], code, m, v),
+                "inherited": inherited(after, code, m, v, r["explain"], r["order"])}
     except ValueError as e:
       return {"targets": targets, "machine": m, "variant": v, "error": str(e)}
-    finally:
-      self._config = keep
 
   def project_names(self, code=None, system=None, path=None) -> dict:
     """What the form's build-system fields offer for a code: {system, maps: {field: [{name, help, default, type, src}]}};
@@ -633,15 +634,14 @@ class Editing(Impact):
   def render_all(self, cfg: Config) -> dict:
     """{(code, machine, variant): {recipe} or {error}} of every build of a configuration (render: placeholders, layers,
     the CMake preset). The saved configuration's is kept until it, a machine's root or a scan of a clone (its CMake
-    files, its presets) changes. Under self.lock."""
+    files, its presets) changes."""
     roots = tuple((r["key"], r["value"]) for r in self.q("SELECT key, value FROM settings WHERE key LIKE 'root:%' ORDER BY key"))
     saved, kept, now = cfg is self._config, self._render_all, time.time()
     if (saved and kept and kept[0] is cfg and kept[1] == (cfg.mtime, roots)
             and all(SCANNED.get(k, (None,))[0] == t and now - t < SCAN_AGE for k, t in kept[3].items())):
       return kept[2]
-    keep, out = self._config, {}
-    self._config = cfg  # (render reads the configuration from here)
-    try:
+    out = {}
+    with self.as_config(cfg):
       for code in cfg.codes:
         for v in cfg.variants(code):
           for m in cfg.machines_of(code, v):
@@ -649,8 +649,6 @@ class Editing(Impact):
               out[(code, m, v)] = {"recipe": self.render(code, m, v)["recipe"]}
             except ValueError as e:
               out[(code, m, v)] = {"error": str(e)}
-    finally:
-      self._config = keep
     if saved:  # (with the scans it read: a draft scanning anew renders the saved one anew too)
       now = time.time()
       self._render_all = (cfg, (cfg.mtime, roots), out, {k: t for k, (t, _) in SCANNED.items() if now - t < SCAN_AGE})

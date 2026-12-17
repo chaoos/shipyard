@@ -773,7 +773,7 @@ class ConfigDraftTest(YardCase):
     saved, calls, render = self.y.config(), [], self.y.render
 
     def counted(*a, **kw):
-      calls.append(self.y._config is saved)
+      calls.append(self.y.config() is saved)
       return render(*a, **kw)
     with mock.patch.object(self.y, "render", counted):
       self.y.config_draft("codes", "demo", form=self.demo(build_type="Debug"))

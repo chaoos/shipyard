@@ -82,8 +82,8 @@ class CellsTest(Case):
     asked = []
     self.y.matrix()
     self.y.x("DELETE FROM builds WHERE state IN ('running', 'queued')")
-    self.y.db.set_trace_callback(lambda s: asked.append(s) if s.startswith("SELECT") else None)
-    self.addCleanup(self.y.db.set_trace_callback, None)
+    rows_now = self.y.rows_now
+    self.enterContext(mock.patch.object(self.y, "rows_now", lambda sql, args=(): asked.append(sql) or rows_now(sql, args)))
     self.y.matrix()
     self.assertLessEqual(len(asked), 10, asked)
     asked.clear()

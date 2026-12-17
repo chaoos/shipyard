@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import contextlib
+import queue
 import sqlite3
 import threading
 import time
@@ -53,7 +54,10 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.version_cv = threading.Condition()  # (waited on by the page's event streams)
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self._config, self.config_error = None, None
-    self._one = threading.local()  # (one_answer: the configuration and the rows its thread answers from)
+    self._renaming = False  # (a Save that renames: the configuration is the new one, its builds and runs go along)
+    self._one = threading.local()  # (one_answer: the configuration and the rows its thread answers from; showing; as_config)
+    self._readers = queue.LifoQueue(8)  # (connections that only read: reading)
+    self.cleanups_lock = threading.RLock()
     self.kept_init()
     self.looks_init()
     self._render_all = None  # (the saved configuration, its roots, render_all of it, the scans it read)
@@ -76,19 +80,65 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     """The rows; within one_answer each query asked once, until this shipyard writes (also past x: total_changes)."""
     kept = getattr(self._one, "rows", None)
     if kept is None:
-      with self.lock:
-        return [dict(r) for r in self.db.execute(sql, args)]
-    if self._one.changes != self.db.total_changes:
+      return self.rows_now(sql, args)
+    if self._one.changes != (now := (self.db.total_changes, self.db.in_transaction)):  # (a write is seen beside it once it is committed)
       kept.clear()
+      self._one.changes = now
     if (rows := kept.get(key := (sql, tuple(args)))) is None:
-      with self.lock:
-        rows = [dict(r) for r in self.db.execute(sql, args)]
-        if not kept:
-          self._one.changes = self.db.total_changes
-        if not self.db.in_transaction:  # (amid a write that may be taken back: not kept)
-          kept[key] = rows
+      rows = self.rows_now(sql, args)
+      if not (self.lock._is_owned() and self.db.in_transaction):  # (amid a write of its own that may be taken back: not kept)
+        kept[key] = rows
       self.saw_rows(key, rows)
     return [r.copy() for r in rows]  # (the caller may change them)
+
+  def rows_now(self, sql, args=()) -> list[dict]:
+    """The rows as the database has them: on a connection that only reads where the thread only shows, else under
+    the lock."""
+    if self.only_shows():
+      with self.reading() as db:
+        return [dict(r) for r in db.execute(sql, args)]
+    with self.lock:
+      return [dict(r) for r in self.db.execute(sql, args)]
+
+  @contextlib.contextmanager
+  def showing(self):
+    """What this thread reads in it is only shown: it waits for no Submit and no Save under way, and has what is committed
+    by then. Not for what acts on what it reads (the scheduler, the polls, a POST): that waits for the lock, so that it
+    never sees half of one (a Submit's runs there, their builds not asked for yet: they would go in with the old ones)."""
+    was, self._one.shows = getattr(self._one, "shows", False), True
+    try:
+      yield
+    finally:
+      self._one.shows = was
+
+  def only_shows(self) -> bool:
+    """Whether this thread reads beside the one that holds the lock: it only shows (showing, one_answer). Not if it holds
+    the lock itself: it must see what it has not committed yet."""
+    return (getattr(self._one, "shows", False) or getattr(self._one, "on", False)) and not self.lock._is_owned()
+
+  @contextlib.contextmanager
+  def reading(self):
+    """A connection that only reads, of those kept (a new one when all are in use): the database is in WAL mode, one who reads
+    waits for nobody who writes."""
+    try:
+      db = self._readers.get_nowait()
+    except queue.Empty:
+      db = self.read_only()
+    try:
+      yield db
+    except BaseException:  # (maybe amid its rows: it would go on seeing the database as it was)
+      db.close()
+      raise
+    try:
+      self._readers.put_nowait(db)
+    except queue.Full:
+      db.close()
+
+  def read_only(self) -> sqlite3.Connection:
+    db = sqlite3.connect(self.dir / "shipyard.sqlite", check_same_thread=False, timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA query_only=ON")
+    return db
 
   def x(self, sql, args=()) -> tuple[int, int]:
     """(lastrowid, rowcount)"""
@@ -136,9 +186,13 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
 
   # configuration
   def config(self) -> Config:
-    """The configuration, read again when one of its files changed (not within one_answer); raises its error."""
+    """The configuration, read again when one of its files changed (not within one_answer); raises its error. Within
+    as_config: that one."""
     if (one := getattr(self._one, "cfg", None)) is not None:
       return one
+    c = self._config
+    if self.only_shows() and not self._renaming and c is not None and c.path == self.config_path and c.stamp() == c.mtime:
+      return self.config_read(c)
     with self.lock:
       c = self._config
       if c is None or c.stamp() != c.mtime or c.path != self.config_path:
@@ -152,30 +206,42 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
           self.changed()                                              # state, reading it, would ask for its state again)
         if self._config is not None:  # (what changed outside shipyard: kept in the history)
           self.history_scan_config(self._config)
-      self.saw("config", None, self._config.mtime if self._config is not None else self.config_error)
-      if self._config is None:
-        raise ValueError(self.config_error)
-      if getattr(self._one, "on", False):
-        self._one.cfg = self._config
-      return self._config
+      return self.config_read(self._config)
+
+  def config_read(self, c: Config | None) -> Config:
+    self.saw("config", None, c.mtime if c is not None else self.config_error)
+    if c is None:
+      raise ValueError(self.config_error)
+    if getattr(self._one, "on", False):
+      self._one.cfg = c
+    return c
+
+  @contextlib.contextmanager
+  def as_config(self, cfg: Config):
+    """config() in it, in this thread only, is cfg: one not saved (a draft), to render with."""
+    was, self._one.cfg = getattr(self._one, "cfg", None), cfg
+    try:
+      yield
+    finally:
+      self._one.cfg = was
 
   @contextlib.contextmanager
   def one_answer(self, record=False):
     """One look for one answer: config() in it, in this thread, is the one it read first, also when a code or a machine
     is changed or deleted meanwhile (then the next answer's), and q() asks each query once (until something is written).
-    One in another: the outer one goes on. For what only reads: not what writes and then waits or asks a machine, nor a
-    Save or a Test (they put another configuration in its place to render with). record: what it is made from is written
-    down (kept.py)."""
+    One in another: the outer one goes on. For what only reads (as showing: it waits for no Submit): not what writes and
+    then waits or asks a machine. record: what it is made from is written down (kept.py)."""
     if getattr(self._one, "on", False):
       yield
       return
+    cfg = getattr(self._one, "cfg", None)  # (as_config's)
     self._one.on, self._one.rows, self._one.changes = True, {}, None
     self._one.seen, self._one.seen_rows = ({}, {}) if record else (None, None)
     self._one.partly = self._one.lacks = False
     try:
       yield
     finally:
-      self._one.on, self._one.cfg, self._one.rows = False, None, None
+      self._one.on, self._one.cfg, self._one.rows = False, cfg, None
       self._one.seen = self._one.seen_rows = None
       self._one.partly = self._one.lacks = False
 

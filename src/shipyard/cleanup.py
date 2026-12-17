@@ -18,12 +18,12 @@ class Cleanup:
   def cleanup_state(self, name) -> dict:
     """{state: none, looking, found, removing, removed, cancelled, error; items (found); removed; error; progress:
     {files, done, kb, current}; started}: the clean-up of machine name as it is now."""
-    with self.lock:
+    with self.cleanups_lock:
       st = getattr(self, "_cleanups", {}).get(name)
       return json.loads(json.dumps(st)) if st else {"state": "none"}
 
   def _cleanup_set(self, name, **kw):
-    with self.lock:
+    with self.cleanups_lock:
       if not hasattr(self, "_cleanups"):
         self._cleanups = {}
       st = self._cleanups.setdefault(name, {})
@@ -36,7 +36,7 @@ class Cleanup:
     """Starts looking at machine name for what is left (orphans), in the background."""
     import threading
     self.machine(name)
-    with self.lock:
+    with self.cleanups_lock:
       if self.cleanup_state(name)["state"] in ("looking", "removing"):
         return self.cleanup_state(name)
       self._cleanup_set(name, fresh=True, state="looking", started=time.time())
@@ -53,7 +53,7 @@ class Cleanup:
     """Starts removing the chosen of what was found on machine name, in the background, its progress counted by
     the files and directories found (cleanup_state)."""
     import threading
-    with self.lock:
+    with self.cleanups_lock:
       st = self.cleanup_state(name)
       if st["state"] in ("looking", "removing"):
         raise ValueError(f"{name}: the clean-up is busy ({st['state']})")
@@ -67,7 +67,7 @@ class Cleanup:
                                   "done": 0, "current": ""}, removing_since=time.time())
 
     def progress(n, path):
-      with self.lock:
+      with self.cleanups_lock:
         p = self._cleanups[name]["progress"]
         p.update(done=n, current=path or p["current"])
 
@@ -79,7 +79,7 @@ class Cleanup:
           self._cleanup_set(name, state="cancelled")
         else:
           gone = {(i["code"], i["dir"], i["env"]) for i in got}
-          with self.lock:
+          with self.cleanups_lock:
             st = self._cleanups[name]
             st["removed"] = [i for i in st.get("items") or [] if (i["code"], i["dir"], i["env"]) in gone]
             st["items"] = [i for i in st.get("items") or [] if (i["code"], i["dir"], i["env"]) not in gone]
@@ -90,14 +90,14 @@ class Cleanup:
     return self.cleanup_state(name)
 
   def cleanup_cancel(self, name) -> dict:
-    with self.lock:
+    with self.cleanups_lock:
       if self.cleanup_state(name)["state"] == "removing":
         self._cleanup_set(name, cancel=True)
     return self.cleanup_state(name)
 
   def cleanup_close(self, name) -> dict:
     """Forgets the clean-up of machine name (not while it is busy)."""
-    with self.lock:
+    with self.cleanups_lock:
       st = self.cleanup_state(name)
       if st["state"] in ("looking", "removing"):
         raise ValueError(f"{name}: the clean-up is busy ({st['state']}): wait, or cancel it")
