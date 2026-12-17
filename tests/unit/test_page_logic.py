@@ -1110,5 +1110,64 @@ class PartsTest(unittest.TestCase):
     self.assertEqual(got, {"none": {"name": "a", "title": "a", "counts": None, "done": None}, "listed": {"new": 2}, "other": "A",
                            "head": {"name": "a", "title": "A2", "counts": {"new": 2}, "done": False, "dir": "/d"}})
 
+class PointTableTest(unittest.TestCase):
+  """The points' table of What varies (form/points.js): what varies, then what is derived of it (the scaling's, the
+  computed values); a point whose computed values differ by machine: a row each, with the machine."""
+  STRONG = {"scaling": {"kind": "strong", "over": "nodes"}, "computed": [{"name": "half", "expr": "local_size / 2"}, {"name": "ranks", "expr": "nodes * r"}]}
+
+  def setUp(self):
+    need_node(self)
+
+  def rows(self, runs, form):
+    return run_js("form/points.js", f"m.pointTable({json.dumps(runs)}, {json.dumps(form)})")
+
+  @staticmethod
+  def one(target, nodes, computed, rep=1, problem=None, **more):
+    return {"target": target, "unit": "demo", "slug": f"nodes={nodes}", "rep": rep, "problem": problem, "computed": computed,
+            "values": {"nodes": nodes, "size": 64, "nodes_grid": str(nodes), "local_size": 64 // nodes, "global_size": 64}, **more}
+
+  def test_columns(self):
+    """{global_size} given, {local_size} and {nodes_grid} derived (weak: {global_size}, by its key size), the computed values in
+    the form's order, each with its expression."""
+    got = self.rows([self.one("a", 1, {"ranks": "2", "half": "32"})], self.STRONG)
+    self.assertEqual([(c["key"], c["title"], c.get("derived", False)) for c in got["cols"]],
+                     [("nodes", "nodes", False), ("size", "global_size", False), ("local_size", "local_size", True), ("nodes_grid", "nodes_grid", True),
+                      ("half", "half", True), ("ranks", "ranks", True)])
+    self.assertEqual([c["tip"] for c in got["cols"][2:]], ["derived: global size / nodes", "derived: {nodes} as a grid, part by part (a count alone: the count)",
+                                                          "computed: half = local_size / 2", "computed: ranks = nodes * r"])
+    self.assertEqual(got["rows"], [{"slug": "nodes=1", "problem": None, "where": None, "cells": ["1", "64", "64", "1", "32", "2"]}])
+    weak = self.rows([self.one("a", 1, {})], {"scaling": {"kind": "weak", "over": "nodes"}})["cols"]
+    self.assertEqual([(c["key"], c["title"], c.get("derived", False)) for c in weak],
+                     [("nodes", "nodes", False), ("local_size", "local_size", False), ("size", "global_size", True), ("nodes_grid", "nodes_grid", True)])
+
+  def test_by_machine_only_where_they_differ(self):
+    """nodes=1 the same on both machines: a row; nodes=2 differs: a row each, with its machine; repeat 2 left out."""
+    got = self.rows([self.one("a", 1, {"half": "32", "ranks": "2"}), self.one("b", 1, {"half": "32", "ranks": "2"}),
+                     self.one("a", 2, {"half": "16", "ranks": "4"}), self.one("b", 2, {"half": "16", "ranks": "8"}),
+                     self.one("a", 2, {"half": "0", "ranks": "0"}, rep=2)], self.STRONG)
+    self.assertEqual([(r["slug"], r["where"], r["cells"][-1]) for r in got["rows"]],
+                     [("nodes=1", None, "2"), ("nodes=2", [{"target": "a", "unit": None}], "4"), ("nodes=2", [{"target": "b", "unit": None}], "8")])
+    self.assertTrue(got["where"])
+
+  def test_not_known_here_and_problems(self):
+    """A computed value not known here: why, in its cell; a point with a problem: its values, no computed ones."""
+    got = self.rows([self.one("a", 1, {"half": "32", "ranks": {"why": "needs {r}: unknown placeholder {r}"}}),
+                     self.one("a", 3, None, problem="64 / 3 does not divide")], self.STRONG)
+    self.assertEqual([(r["cells"], r["problem"]) for r in got["rows"]],
+                     [(["1", "64", "64", "1", "32", {"why": "needs {r}: unknown placeholder {r}"}], None),
+                      (["3", "64", "21", "3", "", ""], "64 / 3 does not divide")])
+    self.assertFalse(got["where"])
+
+  def test_values_in_one_run(self):
+    """A run of several points (subs): a row of each, with its own computed values; a page of before (no computed): none."""
+    runs = [{"target": "a", "slug": "m=3", "rep": 1, "problem": None, "values": {"m": 3}, "computed": {"k": {"why": "needs {n}"}, "j": "6"},
+             "subs": [{"slug": "n=1_m=3", "values": {"n": 1, "m": 3}, "computed": {"k": "3", "j": "6"}},
+                      {"slug": "n=2_m=3", "values": {"n": 2, "m": 3}, "computed": {"k": "6", "j": "6"}}]}]
+    got = self.rows(runs, {"computed": [{"name": "k", "expr": "n * m"}, {"name": "j", "expr": "m * 2"}]})
+    self.assertEqual(([c["key"] for c in got["cols"]], [r["cells"] for r in got["rows"]]), (["n", "m", "k", "j"], [["1", "3", "3", "6"], ["2", "3", "6", "6"]]))
+    old = self.rows([{"target": "a", "slug": "n=1", "rep": 1, "problem": None, "values": {"n": 1}}], {"computed": [{"name": "k", "expr": "n"}]})
+    self.assertEqual(([c["key"] for c in old["cols"]], old["rows"][0]["cells"]), (["n"], ["1"]))
+
+
 if __name__ == "__main__":
   unittest.main()

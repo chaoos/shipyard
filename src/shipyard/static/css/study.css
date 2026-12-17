@@ -309,6 +309,8 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .inh pre { max-height: 30vh; overflow: auto; }
 details.inh { font-size: 12px; }
 .ptable { margin-top: 6px; width: auto; }
+/* (what is derived of what varies: set apart by a line; two rows of heads, neither stays at the top) */
+.ptable th { position: static; } .ptable .pd { border-left: 1px solid var(--line); }
 @media (max-width: 700px) { .srow.axes, .srow.extract, .srow.outfile { grid-template-columns: minmax(0, 1fr); } }
 .instlist div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 2px 0; }
 /* the toasts: a stack, newest last; an error's stays until closed */

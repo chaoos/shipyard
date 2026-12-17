@@ -827,6 +827,11 @@ class StudyPlanTest(unittest.TestCase):
                  "{launcher} {demo.prefix}/bin/demo --n {n}\n# shipyard: end\n")
     sb.add_study("computed", 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n[axes]\nn = [1, 2, 5]\nL = [12]\n'
                              '[computed]\nloc = "L / n"\n', JOB.replace("--n {n}", "--n {n} --loc {loc}"))
+    sb.add_study("table", 'code = "demo"\ntargets = ["local%r2", "local%r4"]\nscript = "job.sh"\n[scaling]\nkind = "strong"\nover = "nodes"\n'
+                          'counts = [1, 2]\nsize = [64]\n[axes]\nn = [1]\n[computed]\nhalf = "local_size / 2"\nranks = "nodes * node_ranks"\nlate = "repeat * half"\n', JOB)
+    sb.add_study("tableone", 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\none_run = ["n"]\n[axes]\nn = [1, 2]\nm = [3]\n'
+                             '[computed]\nk = "n * m"\nj = "m * 2"\n',
+                 "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=10\n{env}\n# shipyard: for n\n{launcher} {prefix}/bin/demo --n {n} --k {k}\n# shipyard: end\n")
     sb.add_study("tasks", 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\ntasks = "{n} * 2"\n[axes]\nn = [1, 2]\n',
                  JOB.replace("--nodes=1", "--ntasks=2").replace("00:05:00", "30"))
     sb.add_study("pernode", 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\ntasks = 8\n[axes]\nk = ["1x1x2x2"]\n',
@@ -834,6 +839,7 @@ class StudyPlanTest(unittest.TestCase):
     with open(sb.config.parent / "machines/local.toml", "a") as f:  # (an environment with sbatch options)
       f.write('[machines.local.envs.big]\nrun = { sbatch = ["--ntasks-per-node=4", "-c 8", "--mem={ntasks * 2}G", "--exclusive"], '
               'launch = "srun -c {sbatch:cpus_per_task}" }\n')
+      f.write('[machines.local.envs.r2]\nrun = { vars = { node_ranks = "2" } }\n[machines.local.envs.r4]\nrun = { vars = { node_ranks = "4" } }\n')
     sb.add_study("options", 'code = "demo"\ntargets = ["local%big"]\nscript = "job.sh"\ntasks = 8\n[axes]\nn = [1]\n',
                  JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("--n {n}", "--mem {sbatch:mem}"))
     sb.add_study("optgroup", 'code = "demo"\nvariant = ["default", "dbg"]\ntargets = ["local%big"]\nscript = "job.sh"\n'
@@ -992,6 +998,34 @@ class StudyPlanTest(unittest.TestCase):
       _, rr, *_ = self.y.preview_run(self.y.study("optgroup"), None)
     self.assertEqual(rr["script"].count("--n 8\n"), 2)  # (a copy of the block for each build)
     self.assertEqual(rr["groups"]["options"]["sbatch:mem"], "environment big of machine local")
+
+  def test_the_points_table_has_the_computed_values(self):
+    """The preview's runs of the first repeat: each point's computed values, by machine (a run var of each: they differ),
+    one not known here with why; values in one run: each point of the run with its own; a point with a problem: none."""
+    with self.sb.patched_env():
+      runs = self.y.study_preview("table", self.y.study_form("table")["form"])["runs"]
+      one = self.y.study_preview("tableone", self.y.study_form("tableone")["form"])["runs"]
+      bad = self.y.study_preview("computed", self.y.study_form("computed")["form"])["runs"]
+    late = {"why": "needs {repeat}: the run's own, known in its job script"}
+    self.assertEqual([(r["target"], r["slug"], r["computed"]) for r in runs], [
+      ("local%r2", "nodes=1_size=64_n=1", {"half": "32", "ranks": "2", "late": late}), ("local%r2", "nodes=2_size=64_n=1", {"half": "16", "ranks": "4", "late": late}),
+      ("local%r4", "nodes=1_size=64_n=1", {"half": "32", "ranks": "4", "late": late}), ("local%r4", "nodes=2_size=64_n=1", {"half": "16", "ranks": "8", "late": late})])
+    self.assertEqual(runs[1]["values"], {"nodes": 2, "size": 64, "nodes_grid": "2", "local_size": 32, "global_size": 64, "n": 1})
+    self.assertEqual([(x["slug"], x["values"], x["computed"]) for x in one[0]["subs"]],
+                     [("n=1_m=3", {"n": 1, "m": 3}, {"k": "3", "j": "6"}), ("n=2_m=3", {"n": 2, "m": 3}, {"k": "6", "j": "6"})])
+    self.assertEqual([(r["slug"], r.get("computed"), bool(r["problem"])) for r in bad],
+                     [("n=1_L=12", {"loc": "12"}, False), ("n=2_L=12", {"loc": "6"}, False), ("n=5_L=12", None, True)])
+    runs_of = type(self.y).runs_of  # (of the runs of repeat 2: none, the answer stays small)
+    with self.sb.patched_env(), mock.patch.object(type(self.y), "runs_of", lambda y, s: ([dict(r, rep=2) for r in runs_of(y, s)[0]], [])):
+      self.assertFalse(any("computed" in r for r in self.y.study_preview("table", self.y.study_form("table")["form"])["runs"]))
+
+  def test_computed_shown_when_the_preview_fails(self):
+    """No run to preview (an error): the points as they are, each with its computed values; one that does not divide, said."""
+    with self.sb.patched_env():
+      form = self.y.study_form("computed")["form"]
+      with mock.patch.object(type(self.y), "preview_run", side_effect=ValueError("no runs: choose targets")):
+        runs = self.y.study_preview("computed", form)["runs"]
+    self.assertEqual([r.get("computed") for r in runs[:2]], [{"loc": "12"}, {"loc": "6"}])
 
   def test_preview_runs_name_their_builds(self):
     """Whose job script a run of the preview has: its build, a run group's each."""

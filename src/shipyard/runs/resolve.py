@@ -18,7 +18,8 @@ from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
                        ph_names, calc_names, RUN_SCRIPT, merge_options, option_values, option_key, group_run, run_dir_name,
                        RUNTIME_USES, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
-                       drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME, alias_size)
+                       drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME, alias_size, Unmet, UnknownName, calc, grid_text)
+from ..studies.exprs import unknown_ph
 from .helpers import view_of, unit_label, run_layer_name
 from .launched import LAUNCH, WRAP, mark_words, unmarked
 
@@ -29,6 +30,32 @@ VAR_PH = re.compile(r"(?<!\$)\{\{[\w.]+\}\}|" + PLACEHOLDER.pattern)  # (a place
 
 if TYPE_CHECKING:
   from ..studies import Study
+
+
+def computed_shown(s: Study, vals: dict, point: dict | None = None) -> dict:
+  """The computed values of a run as the points' table shows them: {name: text}; one not worked out with what is known
+  of it here (the plan's, not the job script's): {name: {"why": …}}. point: the values of one of the points of a run of
+  several (values in one run): worked out with those."""
+  out = {} if point else {k: value_text(vals[k]) for k in s.computed if k in vals and not isinstance(vals[k], Unmet)}
+  if len(out) == len(s.computed):
+    return out
+  have = {k: x for k, x in {**vals, **(point or {})}.items() if k not in s.computed and not isinstance(x, Unmet)}
+  why = {}  # (of each not worked out: the name it needs in the end, and why that is not known)
+  for k, expr in s.computed.items():  # (as computed_of, in their order; each on its own: one that does not divide stops no other)
+    if k in out:
+      have[k] = vals[k]
+      continue
+    try:
+      have[k] = out[k] = grid_text(calc(expr, have))
+    except UnknownName as e:
+      n = e.name
+      why[k] = why.get(n) or (n, f"{vals[n].why}" if isinstance(vals.get(n), Unmet) else "the run's own, known in its job script"
+                              if n in (*RUN_NAMES, "launcher", "env_name") else unknown_ph(n, vals))
+      out[k] = {"why": f"needs {{{why[k][0]}}}: {why[k][1]}"}
+    except (ValueError, ZeroDivisionError, TypeError) as e:
+      why[k] = (k, f"= {expr}: {e}")
+      out[k] = {"why": f"{expr}: {e}"}
+  return out
 
 
 class Resolving:
@@ -104,7 +131,7 @@ class Resolving:
     for t in every:
       settings, here = None, g.for_target(t)
       for p in points:
-        problem, res, every_inst = p["problem"], {}, []
+        problem, res, every_inst, computed, of_subs = p["problem"], {}, [], None, None
         try:
           for c, v in bs:  # (each build's instance: a run of some of the points has those of its points, narrow_run)
             if problem:
@@ -115,7 +142,7 @@ class Resolving:
               cfg.check_cell(c, t, every_inst[-1][1])
           if not problem:
             settings = settings or self.run_settings(g, t, bs)
-            res = self.run_resources(g, t, p["values"], settings)
+            res, computed, of_subs = self.run_resources(g, t, p["values"], settings, p.get("subs"))
             if res.get("ntasks_from") is None and t not in launches:
               launches[t] = self.ntasks_user(g, t, settings)
             if res.get("ntasks_from") is None and launches[t]:
@@ -125,7 +152,7 @@ class Resolving:
         inst = multi_inst(every_inst) + ("|" if len(every_inst) == 1 else "") if not problem else None  # (one: still a group's run)
         for rep in range(1, base.repeats + 1):
           out.append({"code": None, "variant": multi_inst([(c, v) for c, v in bs]), "target": t, "point": p, "rep": rep, "instance": inst,
-                      "problem": problem, "res": res, "node_hours": base.node_hours(res) if res else None,
+                      "problem": problem, "res": res, "computed": computed if not problem else None, "sub_computed": of_subs if not problem else None, "node_hours": base.node_hours(res) if res else None,
                       "insts": every_inst if not problem else None, "outside": outside, "builds_of": {build_id(c, v): (c, v) for c, v in bs}})
     return out
 
@@ -153,7 +180,7 @@ class Resolving:
     for t in s.targets[v]:
       settings = self.run_settings(s, t, [(s.code, v)])
       for p in points:
-        problem, inst, res, commit = p["problem"], None, {}, None
+        problem, inst, res, commit, computed, of_subs = p["problem"], None, {}, None, None, None
         if not problem:
           try:
             commit, problem = commit_of(p)
@@ -163,7 +190,7 @@ class Resolving:
           try:
             inst = s.instance(v, p["values"], commit)
             cfg.check_cell(s.code, t, inst)
-            res = self.run_resources(s, t, p["values"], settings)
+            res, computed, of_subs = self.run_resources(s, t, p["values"], settings, p.get("subs"))
             if res.get("ntasks_from") is None and t not in launches:
               launches[t] = self.ntasks_user(s, t, settings)
             if res.get("ntasks_from") is None and launches[t]:
@@ -173,7 +200,8 @@ class Resolving:
             problem = str(e)
         for rep in range(1, s.repeats + 1):
           out.append({"code": s.code, "variant": v, "target": t, "point": p, "rep": rep, "instance": inst, "problem": problem,
-                      "res": res, "node_hours": s.node_hours(res) if res else None})
+                      "res": res, "node_hours": s.node_hours(res) if res else None,
+                      "computed": computed if not problem else None, "sub_computed": of_subs if not problem else None})
     return out
 
   @staticmethod
@@ -361,16 +389,18 @@ class Resolving:
     return [(n, {"label": what, "line": text, "where": w}) for what, text, w in used for n in sorted(ph_names(text) & mine)]
 
   @classmethod
-  def run_resources(cls, s: Study, target, values, settings: dict) -> dict:
-    """{nodes, ntasks, time} of a point's job (its #SBATCH lines, with Slurm the configuration's options too; placeholders
-    not known yet stay). settings: run_settings of its builds there."""
+  def run_resources(cls, s: Study, target, values, settings: dict, subs=None) -> tuple[dict, dict, list | None]:
+    """({nodes, ntasks, time} of a point's job (its #SBATCH lines, with Slurm the configuration's options too; placeholders
+    not known yet stay), its computed values as the points' table shows them (computed_shown), with values in one run
+    (subs: its points) those of each of its points, else None). settings: run_settings of its builds there."""
     s = s.for_target(target)
     rv = {k: v for k, v in settings["vars"].items() if k not in values}
     sc = s.script_of({**settings["values"], **rv, **values}, lenient=True, options=settings["options"], runvars=list(rv),
                      slurm=(s.launcher or settings["run"]["launcher"] or "slurm") == "slurm")
     if sc["problem"]:
       raise ValueError(sc["problem"])
-    return sc["res"]
+    of_subs = [computed_shown(s, sc["values"], x["values"]) for x in subs] if subs and getattr(s, "one_run", None) else None  # (not a run group's: its points differ by their build only)
+    return sc["res"], computed_shown(s, sc["values"]), of_subs
 
   def shared_dir(self, s: Study, study_dir, target, inst, slug, build=None) -> str:
     """{shared_dir}: the directory on the machine that runs of the study share ([shared]: by scope, the repeats of a

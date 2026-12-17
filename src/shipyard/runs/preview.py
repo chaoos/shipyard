@@ -19,6 +19,7 @@ from ..studies import (build_id, split_multi, uenv_run, point_rows, patch_names,
                        job_script, merge_options, merge_run, task_file, own_options, point_dir_of, study_sources, study_to_form,
                        study_toml, point_values)
 from .helpers import cells_of, one_build_of, unit_label, code_of, udiff
+from .resolve import computed_shown
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -33,7 +34,8 @@ class Previews:
     names its builds (CODE:VARIANT: a run group's each): whose job script it has."""
     runs, problems = self.runs_of(s)
     brief = [{"code": r["code"], "unit": r["unit"], "target": r["target"], "slug": r["point"]["slug"], "rep": r["rep"], "values": r["point"]["values"],
-              "builds": list(r.get("builds_of") or [build_id(r["code"], r["variant"])]), "problem": r["problem"], "node_hours": r["node_hours"], "instance": r["instance"]} for r in runs]
+              "builds": list(r.get("builds_of") or [build_id(r["code"], r["variant"])]), "problem": r["problem"], "node_hours": r["node_hours"], "instance": r["instance"],
+              **(self.table_part(r) if r["rep"] == 1 else {})} for r in runs]  # (the points' table: of the first repeat, the answer stays small)
     pick = pick or {}
     run = next((r for r in runs if r["target"] == pick.get("target") and r["point"]["slug"] == pick.get("slug")
                 and r["rep"] == int(pick.get("rep") or 1)), None)
@@ -55,6 +57,15 @@ class Previews:
          "requires_run_env": rr["requires_run_env"], "launcher": rr["launcher"]}
     return run, rr, a, brief, problems
 
+  @staticmethod
+  def table_part(r: dict) -> dict:
+    """What the points' table of What varies shows of a run beside its values: {computed}, values in one run {subs
+    [{slug, values, computed}]} (computed_shown)."""
+    out = {"computed": r["computed"]} if r.get("computed") is not None else {}
+    if r.get("sub_computed") is not None:
+      out["subs"] = [{"slug": x["slug"], "values": x["values"], "computed": c} for x, c in zip(r["point"]["subs"], r["sub_computed"])]
+    return out
+
   def study_preview(self, name, form, location=None, pick=None) -> dict:
     """The page's form, worked out without saving it: its runs, and for one run its job script, its files, the
     placeholders it has and the script of its job array."""
@@ -73,7 +84,8 @@ class Previews:
         if not out["runs"]:
           try:
             pts, _ = s.points()
-            out["runs"] = [{"target": "", "slug": p["slug"], "rep": 1, "values": p["values"], "problem": p["problem"]} for p in pts]
+            out["runs"] = [{"target": "", "slug": p["slug"], "rep": 1, "values": p["values"], "problem": p["problem"],
+                            **({} if p["problem"] else {"computed": computed_shown(s, p["values"])})} for p in pts]
           except ValueError:
             pass
         return out

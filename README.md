@@ -647,6 +647,11 @@ examples:
      ranks = "prod(ranks_grid)"
      ```
      with `--rx {ranks_grid[0]}` … in the job script. One may use `{nodes}` and `{ntasks}`.
+   - The table of the points at the end of the tab: what varies, then, set apart under *derived*, what
+     is worked out of it (the scaling's other size and `{nodes_grid}`, each computed value: its expression
+     in the tip of its head); one not known before the run's job script says why (`{repeat}`, `{run_dir}`).
+     Computed values that differ by machine (a run var of each): a row per machine, with it. A point
+     with a problem: its values, and the problem.
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point. Whole numbers also as a range,
      `start:stop:step` or `start:stop` (step 1), the stop included: `L`: `4:16:4` is 4, 8, 12, 16,

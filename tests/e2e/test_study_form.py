@@ -136,6 +136,25 @@ class StudyFormTest(PageTest):
       [axes]
       n = [1, 2]
       """, DEMO_JOB.replace("--n {n}", "--n {n} --s {size} --g {global_size} --l {local_size}"))
+    sb.add_study("ptderived", """\
+      name = "ptderived"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [scaling]
+      kind = "strong"
+      over = "nodes"
+      counts = [1, 2]
+      size = [8]
+
+      [axes]
+      n = [1]
+
+      [computed]
+      half = "local_size / 2"
+      late = "repeat * 2"
+      """, DEMO_JOB.replace("--n {n}", "--n {n} --h {half}"))
     for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3", "keys1", "keys2", "keys3"):
       sb.add_study(name, f"""\
         # a comment the TOML tab keeps
@@ -879,6 +898,22 @@ class StudyFormTest(PageTest):
     expect(pg.locator('[data-sfpanel="script"] [data-phbad]')).to_have_text("")
     expect(pg.locator("#sf-ph [data-ph]", has_text="{global_size}").first).to_be_visible()
     self.assertEqual(pg.locator("#sf-ph [data-ph]").evaluate_all("es => es.map(e => e.dataset.ph).filter(n => n === 'size')"), [])
+
+  def test_the_points_table_has_what_is_derived(self):
+    """The table of the points: what varies, then, set apart under *derived*, the scaling's derived values and the computed
+    ones (their expressions in the tips); one not known before the job script says why."""
+    pg = self.settings("ptderived", "varies")
+    page_modules(pg)
+    tb = pg.locator("#sf-points table")
+    expect(tb.locator("tr").first.locator("th.pd")).to_have_text("derived")
+    heads = tb.locator("tr").nth(1).locator("th")
+    expect(heads).to_have_text(["{nodes}", "{global_size}", "{n}", "{local_size}", "{nodes_grid}", "{half}", "{late}", ""])
+    expect(heads.nth(5)).to_have_attribute("title", "computed: half = local_size / 2")
+    expect(heads.nth(3)).to_have_class(re.compile(r"\bpd\b"))
+    row = tb.locator("tr").nth(3).locator("td")
+    expect(row).to_have_text(["2", "8", "1", "4", "2", "2", "needs {repeat}: the run's own, known in its job script", ""])
+    pg.locator('#study-form [data-srow="computed"] [data-r="expr"]').first.fill("local_size / 4")
+    expect(row.nth(5)).to_have_text("1")  # (worked out anew as it is typed)
 
   def test_no_marks_before_a_preview(self):
     """A new study: no editor red before a preview has answered (PROGRAM neither); once one has, PROGRAM is."""
