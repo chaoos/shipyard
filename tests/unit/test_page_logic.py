@@ -29,8 +29,8 @@ class NamesTest(unittest.TestCase):
 
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
-                     ["JOB_FOR", "JOB_OF", "buildMsgT", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shownVal", "specWord", "tT", "targetHtml",
-                      "titleOf"])
+                     ["JOB_FOR", "JOB_OF", "buildMsgT", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shownNames", "shownVal", "sizeNames", "specWord", "tT", "targetHtml",
+                      "titleOf", "valueTitle"])
 
   def test_title_of(self):
     self.assertEqual(run_js("lib/names.js", "m.titleOf('machines', 'daint')"), "daint")  # (none known: the id)
@@ -54,6 +54,16 @@ class NamesTest(unittest.TestCase):
        m.targetHtml('3%gnu'), m.targetHtml('local%default')])""")
     self.assertEqual(got, ["Daint GPU%gnu", "Daint GPU", "local%default", "9%x", "Daint GPU", "Kokkos", "demo",
                            '<span title="id 3">Daint GPU</span>%gnu', "local%default"])
+
+  def test_the_whole_size_by_its_name(self):
+    """{global_size} of a scaling: the key size shown by it, and global_size beside it left out (the same); a study without
+    the alias as it is. The form: the one given and the one worked out (sizeNames)."""
+    got = run_js("lib/names.js", """[m.valueTitle('size', true), m.valueTitle('local_size', true), m.valueTitle('size', false), m.valueTitle('size'),
+      m.shownNames(['nodes', 'size', 'local_size', 'global_size'], true), m.shownNames(['global_size', 'n'], true), m.shownNames(['size', 'global_size'], false)]""")
+    self.assertEqual(got, ["global_size", "local_size", "size", "size", ["nodes", "size", "local_size"], ["global_size", "n"], ["size", "global_size"]])
+    self.assertEqual(run_js("lib/names.js", "[m.sizeNames({kind: 'strong', over: 'nodes'}), m.sizeNames({kind: 'weak', over: ' gpus '})]"),
+                     [{"given": "global_size", "derived": "local_size", "how": "global size / nodes"},
+                      {"given": "local_size", "derived": "global_size", "how": "local size × gpus"}])
 
   def test_builds_and_values(self):
     """A build of a study (CODE:VARIANT, @REF) by its code's title; a point's value code by its title, the others as

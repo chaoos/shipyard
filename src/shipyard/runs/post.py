@@ -14,6 +14,7 @@ from ..studies import (point_rows, csv_cells, csv_columns, BIG_FILE, glob_re, pa
                        pick_files, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form,
                        derive_values, file_pattern, listing_cache, row_env, run_files, summary_csv, FINAL, check_extract, run_path,
                        extract_from_form, extract_metrics, point_dir_of)
+from ..studies.values import point_values
 from .helpers import run_limited
 from .select import current_of
 from .states import run_order
@@ -29,7 +30,7 @@ class PostProcessing:
     code's) before the others."""
     rid, _, sub = str(run_id if run_id is not None else "").partition(".")
     mine = [r for r in rows if rid.isdigit() and r["id"] == int(rid)] or [r for r in rows if Path(r["local"]).is_dir()]
-    fits = lambda r: not code or json.loads(r["point"] or "{}").get("code", code) == code  # noqa: E731
+    fits = lambda r: not code or point_values(r).get("code", code) == code  # noqa: E731
     return next((r for r in mine if sub.isdigit() and r.get("sub") == int(sub)), None) or next(
       (r for r in mine if fits(r)), None) or next(iter(mine), None)
 
@@ -106,7 +107,7 @@ class PostProcessing:
     def work():
       out = []
       for r in rows:
-        values, local = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}, Path(r["local"])  # (and the computed values)
+        values, local = {**point_values(r), **json.loads(r.get("computed") or "{}")}, Path(r["local"])  # (and the computed values)
         metrics, problems = extract_metrics(stub, local, values, point_dir_of(r)) if local.is_dir() else ({}, ["its files are not copied back"])
         rep = r["place"] or r["rep"]  # (one that does not count: as submitted)
         derived, more = derive_values(derive, row_env(values, metrics, dict(r, rep=rep)))
@@ -120,7 +121,7 @@ class PostProcessing:
                     "in": (r["use"] if picked else not r["off"] and (r["use"] or bool(r["outdated"] or r["aside"]))) and run_selected(only, r["target"], ps, rep)})
       shown = None
       if pick:
-        local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
+        local, values = Path(pick["local"]), {**point_values(pick), **json.loads(pick.get("computed") or "{}")}
         pat = file_pattern(s.output_paths.get(name_of, name_of), values, point_dir_of(pick))
         found = run_files(local, pat)
         shown = {"run": pick["id"], "sub": pick.get("sub"), "name": name_of, "pattern": pat, "files": [str(f.relative_to(local)) for f in found][:200]}
@@ -161,7 +162,7 @@ class PostProcessing:
                                      "g": list(m.span(g)) if g else None})
       columns = {}
       for h in (heads or [])[:20] if pick else []:  # (the columns a CSV value can read: of the file it reads, in the run shown)
-        local, values = Path(pick["local"]), {**json.loads(pick["point"] or "{}"), **json.loads(pick.get("computed") or "{}")}
+        local, values = Path(pick["local"]), {**point_values(pick), **json.loads(pick.get("computed") or "{}")}
         found = run_files(local, file_pattern(s.output_paths.get(str(h), str(h)), values, point_dir_of(pick)))
         if found:
           try:
@@ -202,7 +203,7 @@ class PostProcessing:
       return out
     r = next((x for x in rows if run_id is not None and str(x["id"]) == str(run_id)), rows[0])
     out["run"] = {"id": r["id"], "name": nm(r), "state": r["state"], "last": r is rows[0]}
-    values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
+    values = {**point_values(r), **json.loads(r.get("computed") or "{}")}
     if remote:
       text = self.machine(r["target"]).sh(f"cd {shlex.quote(r['run_dir'])} 2>/dev/null && find . -type f -printf '%s\\t%P\\n' 2>/dev/null | head -20000; true",
                                           timeout=60).decode("utf-8", "replace")
@@ -236,7 +237,7 @@ class PostProcessing:
       if not local.is_dir():
         continue
       n += 1
-      values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
+      values = {**point_values(r), **json.loads(r.get("computed") or "{}")}
       have = [f.relative_to(local).as_posix() for f in local.rglob("*") if f.is_file()]
       for o in s.outputs:
         pat = file_pattern(o["path"], values, point_dir_of(r))

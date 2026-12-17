@@ -1,5 +1,6 @@
 // The Plot tab: its plots' cards and figures, the data loaded for them, editing them
 import {app} from '../app.js';
+import {shownNames, valueTitle} from '../lib/names.js';
 import {paint, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml} from '../lib/util.js';
@@ -69,18 +70,18 @@ function plotCardHtml(p, i) {
       <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
       <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
   if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
-  const runs = plotRuns(p), o = app.runPlot.out || {}, {values, numbers} = plotFields(o.runs || []);
+  const runs = plotRuns(p), o = app.runPlot.out || {}, {values: vals, numbers} = plotFields(o.runs || []), values = shownNames(vals);
   const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version, batch: to fix too)
   const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l ?? v)}</option>`;
   const sel = (k, cur, opts, title, w) => `<select data-pk="${k}" style="width:auto${w ? ';max-width:' + w : ''}" title="${esc(title || '')}">${opts.map(o2 => Array.isArray(o2) ? opt(o2[0], cur, o2[1]) : opt(o2, cur)).join('')}${opts.some(o2 => String(Array.isArray(o2) ? o2[0] : o2) === String(cur ?? '')) ? '' : opt(cur, cur, `${cur} (not in the runs)`)}</select>`;
   const chk = (k, l, title, def = false) => `<label title="${esc(title)}"><input type="checkbox" data-pk="${k}" ${(p[k] ?? def) ? 'checked' : ''}> ${l}</label>`;
   const txt = (k, ph, w, title) => `<input type="text" data-pk="${k}" value="${esc(p[k] || '')}" placeholder="${esc(ph)}" style="width:${w}" spellcheck="false" title="${esc(title)}">`;
-  const xs = [...new Set([...values, ...numbers, 'machine', ...more])];
+  const xs = [...new Set([...values, ...numbers, 'machine', ...more])].map(v => [v, valueTitle(v)]);
   const as = p.as || 'value';
   const P = plotAll(p), d = P.d;
   app.runPlot.cache[i] = P;
   const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
-  const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(a)} (all: they are mixed into the points)">${esc(a)} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(plotShown(a, v)))).join('')}</select></label>`).join('');
+  const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(valueTitle(a))} (all: they are mixed into the points)">${esc(valueTitle(a))} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(plotShown(a, v)))).join('')}</select></label>`).join('');
   const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? closeBtn(`data-pyrm="${j}"`, 'Remove this y') : ''}</span>`).join('');
   const has = k => p[k] && Object.keys(p[k]).length;
   const mode = plotDark() ? 'dark' : 'light', selS = (attr, cur, opts, title, auto) => `<select ${attr} class="psel${cur ? ' on' : ''}" title="${esc(title)}">${auto ? `<option value="">${esc(auto)}</option>` : ''}${opts.map(([v, l]) => opt(v, cur || '', l)).join('')}</select>`;
@@ -110,11 +111,11 @@ function plotCardHtml(p, i) {
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
       ${as !== 'value' && as !== 'per_x' || p.ideal ? `<label>scaling ${sel('scaling', p.scaling || 'strong', [['strong', 'strong'], ['weak', 'weak']], 'strong: the same problem on more (ideal: t₀·x₀/x); weak: the problem grows with x (ideal: t₀)')}</label>` : ''}
       ${chk('ideal', 'ideal line', 'the ideal of each line, from its first point (dashed)')}</div>
-    <div class="plotctl"><label title="a plot per value of this, side by side (columns of them in a row); in each the lines of the series">plot series ${sel('panels', p.panels || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.series).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.series).map(v => [v, v])], 'a plot per value of this, side by side (a plot series)')}</label>
+    <div class="plotctl"><label title="a plot per value of this, side by side (columns of them in a row); in each the lines of the series">plot series ${sel('panels', p.panels || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.series).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.series).map(v => [v, valueTitle(v)])], 'a plot per value of this, side by side (a plot series)')}</label>
       ${p.panels ? `<label title="the plots in a row; then the next row (empty: ${Math.min(P.list.length || 1, 3)})">columns <input type="number" data-pk="columns" value="${esc(p.columns ?? '')}" placeholder="${Math.min(P.list.length || 1, 3)}" min="1" step="1" style="width:56px"></label>
         ${chk('share_x', 'shared x', 'one x-axis range in all the plots (its numbers under the bottom row only)')}${chk('share_y', 'shared y', 'one y-axis range in all the plots (its numbers in the left column only)')}
         <label>plot title ${txt('panel_title', `${p.panels} = {${p.panels}}`, '150px', 'the title of each plot: {NAME} of its value filled in; the figure\'s title (title, below) above them all')}</label>` : ''}</div>
-    <div class="plotctl"><label>series ${sel('series', p.series || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.panels).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.panels).map(v => [v, v])], 'a line (and colour) per value of this')}</label>
+    <div class="plotctl"><label>series ${sel('series', p.series || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.panels).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.panels).map(v => [v, valueTitle(v)])], 'a line (and colour) per value of this')}</label>
       ${fixedHtml ? `<span class="meta">fixed:</span>${fixedHtml}` : ''}</div>
     <div class="plotctl"><label>point ${sel('stat', p.stat || 'mean', [['mean', 'mean'], ['median', 'median'], ['min', 'minimum']], 'how the repeats of a point make the point')}</label>
       <label>error bars ${sel('error', p.error || 'std', PLOT_ERR, 'the spread of the repeats: standard deviation; standard error of the mean (σ/√n); 95% confidence interval of the mean (t-distribution); their minimum and maximum; derived (speedup, efficiency): the relative errors of t₀ and t combined')}</label>

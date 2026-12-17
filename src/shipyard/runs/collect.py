@@ -24,6 +24,7 @@ from ..common import MARK, log
 from ..names import base_of, sh_path
 from ..studies import (point_metrics, ALWAYS_COLLECT, CURRENT, failure_reason, RESERVED_FILES, summary_csv,
                        FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed)
+from ..studies.values import point_values
 from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, TIMES_SH, read_times, sacct_ids, sacct_time, time_kept
 from .arrays import not_warm
 from .steps import loads, squeue_sh, squeue_steps, steps_asked
@@ -306,7 +307,7 @@ class Collecting:
       if here and r["points"]:  # (several points: the values of each, from its files)
         self.x("UPDATE runs SET points=? WHERE id=?", (json.dumps(point_metrics(s, local, r)), run_id))
       elif here:
-        metrics, more = extract_metrics(s, local, json.loads(r["point"]))
+        metrics, more = extract_metrics(s, local, point_values(r))
         problems += more
       if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"]:  # (why: from its output)
         self.x("UPDATE runs SET error=? WHERE id=?", (failure_reason(local, r["exit_code"]) or None, run_id))

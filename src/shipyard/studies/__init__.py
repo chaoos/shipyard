@@ -18,7 +18,8 @@ from .keys import (STUDY_KEYS, JOB_KEYS, OUTPUT_KEYS, STD_FILES, EXTRACT_KEYS, E
 from .values import (time_hours, zip_groups, parts_of, number, size_value, GRID_RE, grid_parts, counts_of,
                      time_hours_or_none, UNIT_PREFIX, UNIT_BASE, unit_scale, unit_factor, show_unit, column_keys,
                      set_columns, col_of, column_units, split_names, units_text, SPLIT_COL, list_text, RANGE_RE,
-                     RANGE_MAX, range_values, has_range, axis_values, values_text, parse_list)
+                     RANGE_MAX, range_values, has_range, axis_values, values_text, parse_list,
+                     alias_size, own_point, point_values, row_points)
 from .exprs import (DERIVE_FUNCS, GRID_FULL, GRID_LIT, REDUCE_FUNCS, PART_FUNCS, CALC_FUNCS, UnknownName, Unmet, grid_text,
                     as_grid, calc_names, calc, is_calc, check_calc, computed_order, expr_value, check_derive, derive_values, row_env)
 from .patches import source_path, PATCH_PH, patch_lines, patch_names, fill_patch, patch_file, study_sources

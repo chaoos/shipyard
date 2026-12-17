@@ -1,6 +1,7 @@
 """Values of a study: numbers, grids, times, ranges, units and value columns."""
 
 from __future__ import annotations
+import json
 import re
 
 from ..params import value_text
@@ -61,6 +62,33 @@ def number(x, where: str):
 def size_value(xs: list):
   """A size as a point value: a number, or AxBxC."""
   return xs[0] if len(xs) == 1 else "x".join(value_text(x) for x in xs)
+
+
+# the scaling's whole problem: {global_size}, {size} the same (its name of before: the points' keys, slugs and the rows
+# of runs have size only)
+def alias_size(values: dict) -> dict:
+  """values with {global_size} (= size), if they are a scaling's (size and local_size) and have none."""
+  if "size" in values and "local_size" in values and "global_size" not in values:
+    return {**values, "global_size": values["size"]}
+  return values
+
+
+def own_point(values: dict) -> dict:
+  """values as a row of runs keeps them: without the alias {global_size} (alias_size), as before it was."""
+  if "local_size" in values and "size" in values and values.get("global_size", object()) == values["size"]:
+    return {k: v for k, v in values.items() if k != "global_size"}
+  return values
+
+
+def point_values(row) -> dict:
+  """The values of a row of runs (its point; a point of point_rows), with the alias {global_size}."""
+  return alias_size(json.loads((row.get("point") if hasattr(row, "get") else row["point"]) or "{}"))
+
+
+def row_points(row) -> list | None:
+  """The points of a row of runs of several (None: one point), each's values with the alias {global_size}."""
+  pts = json.loads((row.get("points") if hasattr(row, "get") else row["points"]) or "null")
+  return [{**x, "values": alias_size(x["values"])} if "values" in x else x for x in pts] if pts else pts
 
 
 GRID_RE = re.compile(r"\s*[^\sx,]+(?:\s*x\s*[^\sx,]+)*\s*")  # (2x2x1: no x at an end, none doubled)

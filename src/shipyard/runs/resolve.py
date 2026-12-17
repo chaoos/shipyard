@@ -18,7 +18,7 @@ from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
                        ph_names, calc_names, RUN_SCRIPT, merge_options, option_values, option_key, group_run, run_dir_name,
                        RUNTIME_USES, set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
-                       drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME)
+                       drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME, alias_size)
 from .helpers import view_of, unit_label, run_layer_name
 from .launched import LAUNCH, WRAP, mark_words, unmarked
 
@@ -397,6 +397,8 @@ class Resolving:
       s = copy.copy(s)
       s.script_text = mark_words(s.script_text)
     t, inst, p = run["target"], run["instance"], run["point"]
+    if getattr(s, "size_alias", False):  # ({global_size}: a row of runs has size only)
+      p = {**p, "values": alias_size(p["values"]), "subs": p.get("subs") and [{**x, "values": alias_size(x["values"])} for x in p["subs"]]}
     pairs = split_multi(inst)  # (a run of several builds, a run group: [(code, its instance)])
     slots = build_slots(pairs, getattr(s, "several", ())) if pairs else []  # ([(slot, code, instance)]: the code, or CODE:VARIANT of a code with several there)
     insts, code_at = {sl: i for sl, _, i in slots}, {sl: c for sl, c, _ in slots}
@@ -437,12 +439,13 @@ class Resolving:
     values.update(g["values"])
     rv = self.fill_vars(g["vars"], values)
     values.update(rv)
-    for k in p["values"]:
-      if (k in values or any(k in m["vars"] for m in g["runs"])) and k not in ("code", "variant"):  # (the code and variant as values: the build's anyway)
+    alias = {"global_size"} if getattr(s, "size_alias", False) and ("global_size" in values or any("global_size" in m["vars"] for m in g["runs"])) else set()
+    for k in p["values"]:  # (a run var global_size of the configuration: it wins over the alias)
+      if (k in values or any(k in m["vars"] for m in g["runs"])) and k not in ("code", "variant", *alias):  # (the code and variant as values: the build's anyway)
         raise ValueError(f"the value {k} has the name of one of shipyard's placeholders ({{{k}}}): rename it")
-    values.update({k: value_text(x) for k, x in p["values"].items()})
+    values.update({k: value_text(x) for k, x in p["values"].items() if k not in alias})
     launch = [srun, merged["rank_wrapper"]] if not mark else [LAUNCH, srun, WRAP, merged["rank_wrapper"]]
-    subs = [{**x["values"], "point_dir": f"{run_dir}/{x['slug']}"} for x in p.get("subs") or []] or None  # (a run of several points: each its own directory)
+    subs = [{**{k: v for k, v in x["values"].items() if k not in alias}, "point_dir": f"{run_dir}/{x['slug']}"} for x in p.get("subs") or []] or None  # (a run of several points: each its own directory)
     if subs and many:  # (several builds of a code: each point its build's {CODE.prefix} …, {CODE.env}: its block's)
       def own(x):
         sl = f"{x.get('code') or s.code}:{x.get('variant')}"  # (one code: no value code)
@@ -504,7 +507,7 @@ class Resolving:
         sc["text"] = put_env(sc["text"], block)
     sc["text"] = add_capture(sc["text"], script_header_end)  # (shipyard_capture: its function, if the script uses it)
     there = [o["there"] for o in s.outputs if "there" in o]  # (the output files written elsewhere: copied into its directory when it ends, each point's into its own)
-    at_end = [(shell_path(x, {**values, **p["values"], **vs}), d) for d, vs in (
+    at_end = [(shell_path(x, {**values, **{k: v for k, v in p["values"].items() if k not in alias}, **vs}), d) for d, vs in (
       [(x["slug"], {**x["values"], **c}) for x, c in zip(p["subs"], sc.get("points") or [{}] * len(p["subs"]))] if subs else [("", {})]) for x in there]
     sc["text"] = add_outputs(sc["text"], script_header_end, at_end, [*sorted(RESERVED_FILES), *files])
     files[RUN_SCRIPT] = sc["text"]
@@ -710,7 +713,7 @@ class Resolving:
       elif k in p["values"]:
         n = pl
         src = ("varies (What varies)" if k in s.axes else "varies, paired with others (What varies)" if k in s.zip
-               else "the scaling: worked out of the problem size" if scaling and k in (scaling, f"{scaling}_grid", "size", "local_size")
+               else "the scaling: worked out of the problem size" if scaling and k in (scaling, f"{scaling}_grid", "size", "global_size", "local_size")
                else "a value of the study, worked out for this point")
       elif k in s.computed:
         src, n = f"computed (What varies): {k} = {s.computed[k]}", pl

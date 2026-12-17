@@ -617,14 +617,17 @@ examples:
      job script, files and output paths), how many
      (`1, 2, 4, 8`, or grids `1x1x1, 2x1x1, 2x2x1` for a problem split per direction), and the
      problem size: the whole problem (strong) or per one of the resource (weak), one or several
-     (a curve each). Shipyard works out the other: `{size}` and `{local_size}`
-     (= size / count, per direction for grids; it must divide), and the count under the resource's
+     (a curve each): `{global_size}` (strong) or `{local_size}` (weak), the one you give. Shipyard
+     works out the other, shown below it as *derived*: `{local_size}` = global size / count (per
+     direction for grids; it must divide), or `{global_size}` = local size × count; `{size}` is
+     `{global_size}` too (its name of before: the points' keys, run names and the columns of
+     results.csv keep `size`), and the count under the resource's
      name (`{nodes}`, and `{nodes_grid}`: the grid, `2x2x1`, or the count alone). The parts of a
      value like `2x3x4` (a grid, a size `64x64x32`, a value of your own) are `{NAME[0]}`,
      `{NAME[1]}`, … counted from 0, wherever placeholders are filled in (`--px {nodes_grid[0]}`);
      the placeholders panel lists them under the value. A placeholder can also be arithmetic of
      values and their parts, worked out for each run: `{nodes_grid[0] * node_ranks[0]}`,
-     `{size[3] / nodes_grid[3]}`, `{max(nodes, 2)}` (`+ - * / // % **`, `( )`, min, max, round …).
+     `{global_size[3] / nodes_grid[3]}`, `{max(nodes, 2)}` (`+ - * / // % **`, `( )`, min, max, round …).
      Grids go part by part: `2x3x4 * 3` = `6x9x12`, `2x3x4 * 5x6x7` = `10x18x28` (grids of
      different lengths: an error); `/` must divide (`//` rounds down); `prod(g)`, `sum(g)`,
      `len(g)`, `mean(g)` give one number, `min`, `max` of a grid or part by part, `g[0]` a part.
@@ -697,9 +700,9 @@ examples:
        repository (`tools/set_size.py`) and its arguments, as on a command line, `{}` or `{NAME}` the
        value (`--size {} --verbose`: `--size 16 --verbose`; empty: the value alone). *How it is
        called* under it shows the call for each value. A script can set several values in one go
-       (its first field is a multiple choice: `nodes_grid`, `size`, `local_size`): it gets each by
-       its name (`$size`), `$VALUE` and `{}` are the first, and its arguments can use all of them
-       (`--grid {} --size {size} --local {local_size}`). Shipyard looks for the script at
+       (its first field is a multiple choice: `nodes_grid`, `global_size`, `local_size`): it gets each by
+       its name (`$global_size`), `$VALUE` and `{}` are the first, and its arguments can use all of them
+       (`--grid {} --size {global_size} --local {local_size}`). Shipyard looks for the script at
        the commit the study builds (a missing one keeps the runs from being submitted);
        a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
        performance regression; *+ Compare branches* adds it, and the form lists the clone's branches
@@ -966,7 +969,7 @@ examples:
    lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
    varies*, and not in the job script, an input file, a use's text, an output path, a build
    parameter, profiling or the hooks): runs that would differ only in their names. Each is listed;
-   for `{nodes_grid}` or `{size}` (or `{nodes}`, `{local_size}`) a note says when the other of the
+   for `{nodes_grid}` or `{global_size}` (or `{nodes}`, `{local_size}`; `{size}` counts as `{global_size}`) a note says when the other of the
    pair is used (enough if the program needs only that). Another warning lists values like
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
    And a value chosen in a use that its text does not use (no `{}`, `{NAME}`, `{NAME[i]}`; in a

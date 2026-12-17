@@ -14,7 +14,7 @@ from ..common import ACTIVE, BAD, log
 from ..names import base_of
 from ..params import split_instance
 from ..render import build_paths
-from ..studies import build_slots, split_multi, Study, is_warm
+from ..studies import build_slots, split_multi, Study, is_warm, own_point, point_values, row_points
 from .helpers import cells_of, view_of, code_of, program_paths, run_fp, run_texts, on_target
 
 
@@ -116,6 +116,7 @@ class Submitting:
       new = self.new_runs(s, runs, rows, self.run_states(s, rows, runs), mode, ids, batch, only, on, values)
       chosen, want, now, bid = [r for r in new if not r["problem"]], set(), time.time(), None
       warm = defaultdict(list)  # ((target, point): the warm-up runs of this batch)
+      own = own_point if s.size_alias else lambda v: v
       try:  # (all of them, or none)
         if chosen:
           bid = self.db.execute("INSERT INTO batches (study, kind, created) VALUES (?, ?, ?)", (s.name, kind, now)).lastrowid
@@ -124,8 +125,8 @@ class Submitting:
           rid = self.db.execute(
             "INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, attempt, queued, warm, group_inst, batch, after) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', 1, ?, ?, ?, ?, ?)",
-            (s.name, run["target"], p["key"], run["rep"], p["slug"], json.dumps(p["values"]),
-             json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
+            (s.name, run["target"], p["key"], run["rep"], p["slug"], json.dumps(own(p["values"])),  # (no {global_size}: as rows of before)
+             json.dumps([{"slug": x["slug"], "values": own(x["values"])} for x in p["subs"]]) if p.get("subs") else None,
              run["instance"], now, run["warm"], run["group_inst"] if run["group_inst"] != run["instance"] else None, bid,
              json.dumps(sorted({*run["after"], *(i for k in keys for i in warm[k])})))).lastrowid
           for k in run["warm_of"]:
@@ -262,7 +263,7 @@ class Submitting:
         if row["assumed"]:  # (a value added since it was queued, what it has of it given: the study's point with it)
           row = {**self.row_now(row, given.get(row["id"])), "own_points": row["points"]}
         run = {"id": row["id"], "target": target, "instance": inst, "rep": row["rep"], "build": build_id,
-               "point": {"slug": row["slug"], "values": json.loads(row["point"]), "subs": json.loads(row["points"] or "null")}}
+               "point": {"slug": row["slug"], "values": point_values(row), "subs": row_points(row)}}
         if row["group_inst"] and split_multi(row["group_inst"]):  # (a run of some of a group's builds: {shared_dir} the group's, of its first build)
           first = self.output(*[(c, target, i) for c, i in split_multi(row["group_inst"])][0])
           run["shared_build"] = first["id"] if first else build_id

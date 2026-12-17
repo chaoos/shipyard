@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {keepOpen, xcol} from '../config/explain.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {textView} from '../lib/log.js';
-import {cT, msgT, tT} from '../lib/names.js';
+import {cT, msgT, shownNames, tT, valueTitle} from '../lib/names.js';
 import {paint, unpressed} from '../lib/paint.js';
 import {$, api, asBtn, esc, fmtH, foldBtn, ico, itemsHtml, shPath, valText} from '../lib/util.js';
 import {helpFold, langOf} from '../lib/widgets.js';
@@ -43,11 +43,11 @@ export function pointsHtml() {
   const p = app.runPrev;
   if (!p || !p.runs || !p.runs.length) return '';
   const seen = new Set(), pts = p.runs.filter(r => !seen.has(r.slug) && seen.add(r.slug));
-  const keys = [...new Set(pts.flatMap(r => Object.keys(r.values || {})))];
+  const alias = !!((app.runForm || {}).scaling || {}).kind, keys = shownNames([...new Set(pts.flatMap(r => Object.keys(r.values || {})))], alias);
   const shown = pts.slice(0, 12);
   const insts = new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance));
   const builds = insts.size ? `<div class="meta">→ ${insts.size} build${insts.size > 1 ? 's' : ''} (one per combination of the values used at compile time, per machine and variant)</div>` : '';
-  return `${builds}<table class="runs ptable"><tr>${keys.map(k => `<th class="mono">{${esc(k)}}</th>`).join('')}<th></th></tr>${shown.map(r =>
+  return `${builds}<table class="runs ptable"><tr>${keys.map(k => `<th class="mono">{${esc(valueTitle(k, alias))}}</th>`).join('')}<th></th></tr>${shown.map(r =>
     `<tr>${keys.map(k => `<td class="mono">${esc(r.values[k] === undefined ? '' : valText(r.values[k]))}</td>`).join('')}<td>${r.problem ? `<span class="bad" title="${esc(msgT(r.problem))}">${errHtml(r.problem)}</span>` : ''}</td></tr>`).join('')}</table>
     ${pts.length > shown.length ? `<div class="meta">… and ${pts.length - shown.length} more points</div>` : ''}`;
 }

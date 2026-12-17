@@ -203,6 +203,26 @@ class SelectTest(Case):
     [row] = csv.DictReader(io.StringIO(self.y.selection_results(self.name, "all")["summary"]))
     self.assertEqual((row["n"], float(row["t"])), ("1", 2))
 
+  def test_the_whole_size_by_both_names(self):
+    """{global_size} of a scaling is {size} too: the tables have the columns of before (size, local_size; scripts read them),
+    a run of before is in the same row of the summary as one of now; where and a value's file by either name."""
+    self.study('repeats = 2\ncombine = "mean"', axes="", tail='[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [2]\nsize = [12]\n\n'
+               + VALUES + '\nfile = "t_{global_size}.txt"', script="#!/bin/bash\n#SBATCH --nodes={nodes}\n#SBATCH --time=00:05:00\n{env}\n{launcher} {prefix}/bin/demo --size {size}\n")
+    old = self.run_("nodes=2_size=12", point=json.dumps({"nodes": 2, "nodes_grid": "2", "size": 12, "local_size": 6}))
+    new = self.run_("nodes=2_size=12", queued=2)
+    self.assertNotIn("global_size", json.loads(self.y.one("SELECT point FROM runs WHERE id=?", (new,))["point"]))
+    self.local(old, **{"t_12.txt": "t 1\n"})
+    self.local(new, **{"t_12.txt": "t 3\n"})
+    r = self.y.selection_results(self.name, "all")
+    head = r["csv"].splitlines()[0].split(",")
+    self.assertEqual([k for k in head if "size" in k], ["size", "local_size"])
+    self.assertEqual([x["metrics"]["t"] for x in r["rows"]], [1.0, 3.0])
+    [row] = csv.DictReader(io.StringIO(r["summary"]))
+    self.assertEqual((row["size"], row["repeats"], float(row["t"])), ("12", "2", 2))
+    self.assertNotIn("global_size", row)
+    self.assertEqual(self.rows("all where global_size=12"), [old, new])
+    self.assertEqual(self.rows("all where size=12"), [old, new])
+
   def test_kept_while_nothing_changes(self):
     self.study(tail=VALUES)
     a = self.ended("n=1", 1, 1)

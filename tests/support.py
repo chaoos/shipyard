@@ -169,12 +169,13 @@ class Sandbox:
     s = y.study(study)
     r = next(x for x in y.runs_of(s)[0] if x["point"]["slug"] == slug)
     from shipyard.runs.helpers import run_fp
+    from shipyard.studies import own_point
     m = y.machine(r["target"])
     root = y.root(m, resolve=False) or m.root_expr
     fp = run_fp(y.resolve_run(s, {"id": "new", "target": r["target"], "instance": r["instance"], "rep": 1, "res": {}, "point": r["point"]}, root, None), root)
-    p = r["point"]
-    row = {"study": s.name, "target": r["target"], "pkey": p["key"], "rep": 1, "slug": slug, "point": json.dumps(p["values"]),
-           "points": json.dumps([{"slug": x["slug"], "values": x["values"]} for x in p["subs"]]) if p.get("subs") else None,
+    p, own = r["point"], (own_point if s.size_alias else lambda v: v)  # (as submit writes it: no {global_size})
+    row = {"study": s.name, "target": r["target"], "pkey": p["key"], "rep": 1, "slug": slug, "point": json.dumps(own(p["values"])),
+           "points": json.dumps([{"slug": x["slug"], "values": own(x["values"])} for x in p["subs"]]) if p.get("subs") else None,
            "variant": r["instance"], "state": state, "run_env": json.dumps({"fp": fp}), "finished": 1, **cols}
     return y.x(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))[0]
 

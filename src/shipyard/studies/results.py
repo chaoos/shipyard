@@ -39,11 +39,16 @@ def is_warm(r) -> bool:
   return bool(r.get("warm"))
 
 
+def alias_of(study, axes) -> set:
+  """{global_size}, if it is {size}'s other name (alias_size): no column of its own (scripts read size)."""
+  return set() if "global_size" in {*axes, *getattr(study, "computed", {})} else {"global_size"}
+
+
 def summary_csv(study, runs: list[dict], how: str) -> str:
   """The repeats of each point combined (its completed runs, per machine; the warm-up repeats left out): each number
   the mean, median, min or max of its repeats (with mean: NAME_std too), and repeats: how many there were."""
   axes = study.axis_names()
-  derived = sorted({k for r in runs for k in r["values"] if k not in axes})
+  derived = sorted({k for r in runs for k in r["values"] if k not in axes} - alias_of(study, axes))
   groups = {}
   for r in runs:
     if r["state"] == "completed" and not is_warm(r):
@@ -81,7 +86,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   """The results table: one row per finished run, with its point, provenance, metrics and which run it is (RUN_COLUMNS:
   but those the study has a value of the name of)."""
   axes = study.axis_names()
-  derived = sorted({k for r in runs for k in r["values"] if k not in axes})
+  derived = sorted({k for r in runs for k in r["values"] if k not in axes} - alias_of(study, axes))
   metrics = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in getattr(study, "derive_cols", [])]
                                + [k for r in runs for k in r["metrics"]]))
   prof = ["profiled"] if any(j.profile for j in study.all_jobs()) else []

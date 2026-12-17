@@ -20,6 +20,9 @@ import {errSpot} from './spots.js';
 // the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
 // the values a use selects that it does not use (its text has no {}, {NAME}, {NAME[i]}, nor it in arithmetic; a script written here: no $NAME)
 const has = (us, n) => us.some(u => u.name === n);
+// a name and those it also goes by: {global_size} of a scaling is {size} too
+const akas = (f, n) => (f.scaling || {}).kind && n === 'global_size' ? [n, 'size'] : [n];
+const hasOf = (f, us, n) => akas(f, n).some(m => has(us, m));
 function useRefs(u) {
   const names = useNames(u).filter(Boolean), t = String(u.text || ''), k = n => n.replace(/\W/g, '');
   if (['env', 'template'].includes(u.as)) return names;  // (the whole value, always)
@@ -64,7 +67,7 @@ function inputFilePlaces(f) {
 // the study's own values (the scaling's, those of What varies): [{name, what}]
 export function studyValues(f) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
-  return [...(sc.kind ? [over, over + '_grid', 'size', 'local_size'].map(n => [n, 'scaling']) : []),
+  return [...(sc.kind ? [over, over + '_grid', 'global_size', 'local_size'].map(n => [n, 'scaling']) : []),
     ...(f.axes || []).map(a => [a.name.trim(), (a.about || '').trim() || 'yours']).filter(([n]) => n)].map(([name, what]) => ({name, what}));
 }
 // the form's texts the server fills in, with the values each line uses (form/phnames.js): [{tab, label, line, uses}]
@@ -94,13 +97,13 @@ function valuePlaces(f) {
   return [...studyValues(f), ...computed].map(v => {  // (a place with warn: chosen, but not used there)
     const n = v.name, places = [];
     for (const u of f.uses || []) {
-      if (useRefs(u).includes(n) || (['flag', 'file'].includes(u.as || 'flag') && has(phUses(u.text), n))) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
-      else if (useNames(u).includes(n)) places.push({tab: 'varies', label: `chosen in a ${(USE_KIND[u.as] || USE_KIND.flag)[2]}, but not in its ${u.as === 'script' && u.src === 'repo' ? 'arguments' : 'text'}`, line: useText(u), warn: true});
+      if (akas(f, n).some(m => useRefs(u).includes(m)) || (['flag', 'file'].includes(u.as || 'flag') && hasOf(f, phUses(u.text), n))) places.push({tab: 'varies', label: (USE_KIND[u.as] || USE_KIND.flag)[2], line: useText(u)});
+      else if (akas(f, n).some(m => useNames(u).includes(m))) places.push({tab: 'varies', label: `chosen in a ${(USE_KIND[u.as] || USE_KIND.flag)[2]}, but not in its ${u.as === 'script' && u.src === 'repo' ? 'arguments' : 'text'}`, line: useText(u), warn: true});
     }
-    if (!v.computed) for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (has(patchUses(l), n)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
-    for (const {uses, ...x} of spots) if (has(uses, n)) places.push(x);
-    if (new RegExp(`["']${k(n)}["']`).test(String(f.hooks || ''))) places.push({tab: 'where', label: 'hooks', line: ''});
-    places.push(...((configUses() || {})[n] || []).map(x => ({href: formatRoute({view: 'config', kind: x.kind, name: x.id, tab: 'form', step: x.step}), label: x.label, line: x.line})));
+    if (!v.computed) for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (hasOf(f, patchUses(l), n)) places.push({tab: 'patch', label: `patch of ${p.file} (compile time)`, line: l.trim()});
+    for (const {uses, ...x} of spots) if (hasOf(f, uses, n)) places.push(x);
+    if (akas(f, n).some(m => new RegExp(`["']${k(m)}["']`).test(String(f.hooks || '')))) places.push({tab: 'where', label: 'hooks', line: ''});
+    places.push(...akas(f, n).flatMap(m => (configUses() || {})[m] || []).map(x => ({href: formatRoute({view: 'config', kind: x.kind, name: x.id, tab: 'form', step: x.step}), label: x.label, line: x.line})));
     if (v.computed) places.push(...afterRuns(f, n));
     return {...v, places, used: places.some(x => !x.warn)};
   });
@@ -108,7 +111,7 @@ function valuePlaces(f) {
 const asking = f => app.runPrev ? runPrevBusy && !configUses() : !!formRuns(f);  // (whether the configuration uses them: on its way, so none said unused yet)
 function valuePlacesHtml(f, vs) {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
-  const partner = {[over]: over + '_grid', [over + '_grid']: over, size: 'local_size', local_size: 'size'};
+  const partner = {[over]: over + '_grid', [over + '_grid']: over, global_size: 'local_size', local_size: 'global_size'};
   const via = v => sc.kind && partner[v.name] && (vs.find(w => w.name === partner[v.name]) || {}).used ? partner[v.name] : '';
   if (!vs.length) return '<p class="meta">No values yet (What varies).</p>';
   return `<table class="kv vplaces">${vs.map(v => `<tr><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : v.what === 'computed' ? 'a computed value' : esc(v.what)}</div></th><td>${(v.used ? '' : via(v) ? `<div class="meta">not itself: {${esc(via(v))}} is used (the same, another way)</div>` : asking(f) ? '<div class="meta pulse">looking…</div>' : '<div class="warnt">not used anywhere</div>') + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}>${x.tab ? `<a${asBtn()} data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>` : x.href ? `<a href="${esc(x.href)}" title="Go to it, in the configuration">${esc(x.label)}</a>` : esc(x.label)}${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
@@ -118,7 +121,7 @@ function unusedValues(f, vs) {
   const over = ((f.scaling || {}).over || 'nodes').trim() || 'nodes';
   const sc = (f.scaling || {}).kind ? {  // (what it is, its partner: the same thing another way)
     [over]: [`how many ${over} (the scaling)`, over + '_grid'], [over + '_grid']: [`how the ${over} are split per direction (the scaling)`, over],
-    size: ['the whole problem (the scaling)', 'local_size'], local_size: [`the problem per one of the ${over} (the scaling)`, 'size']} : {};
+    global_size: ['the whole problem (the scaling)', 'local_size'], local_size: [`the problem per one of the ${over} (the scaling)`, 'global_size']} : {};
   const used = n => vs.some(v => v.name === n && v.used);
   // (a scaling value whose partner is used: the same thing another way, it changes with it; not unused)
   return vs.filter(v => !v.used && !(sc[v.name] && used(sc[v.name][1]))).map(v => ({names: [v.name], what: v.computed ? 'a computed value' : (sc[v.name] || ['a value of yours'])[0], computed: v.computed}));
@@ -141,8 +144,8 @@ function partlyUsedValues(f) {
   });
   const out = [];
   for (const {name: n} of studyValues(f)) {
-    const its = uses.filter(u => u.name === n);
-    if (its.some(u => u.part === null) || wholeUse(n)) continue;
+    const its = uses.filter(u => akas(f, n).includes(u.name));
+    if (its.some(u => u.part === null) || akas(f, n).some(wholeUse)) continue;
     const used = [...new Set(its.map(u => u.part))].sort((a, b) => a - b);
     const parts = nparts(n);
     if (used.length && parts > 1 && used.length < parts) out.push({name: n, parts, used});

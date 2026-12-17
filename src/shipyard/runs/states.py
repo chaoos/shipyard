@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from ..params import split_instance, value_text
 from ..studies import (ALWAYS_COLLECT, FINAL, PROFILERS, STD_FILES, build_id, collect_globs, dirs_stamp, file_pattern, glob_re, listing_cache,
                        path_matches, point_dir_of, point_rows, run_files, split_multi)
+from ..studies.values import point_values, row_points
 from .helpers import UNDER_WAY, code_of
 
 if TYPE_CHECKING:
@@ -125,7 +126,7 @@ class States:
   def run_state(self, s: Study, r, points: Points, runs, accepted=None) -> dict:
     """run_states of one run, but for its place. accepted: the changes accepted for it ({change: when})."""
     run, extra = points.of(self, r)
-    subs = json.loads(r["points"] or "null")
+    subs = row_points(r)
     e = {"run": run, "point": None, "instance": None, "problem": None, "current": None, "why": [], "missing": [], "gone": None, "accepted": None, "lacks": points.lacks(r),
          "short": None}
     sub, e["short"] = points.sub_of(run, r, extra) if run is not None and subs is None else (None, None)
@@ -242,7 +243,7 @@ class States:
   @staticmethod
   def paths_of(x, rows) -> list[str]:
     """Where one of what the study copies back (copied_back) is in a run's directory, of its points rows: its patterns filled in."""
-    return [file_pattern(p, {**json.loads(y["point"] or "{}"), **json.loads(y["computed"] or "{}")}, point_dir_of(y)) for y in rows for p in x["paths"]]
+    return [file_pattern(p, {**point_values(y), **json.loads(y["computed"] or "{}")}, point_dir_of(y)) for y in rows for p in x["paths"]]
 
   @staticmethod
   def copied_back(s: Study, r) -> list[dict]:

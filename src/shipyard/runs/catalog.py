@@ -20,6 +20,7 @@ from ..config import Config
 from ..kept import mtime_of, study_stamp
 from ..status import AllJobs, brief
 from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml
+from ..studies.values import point_values
 from .helpers import UNDER_WAY
 from .migrate import ANEW, Busy, migrate
 from .states import run_order
@@ -441,7 +442,7 @@ class Catalog:
     """What a study is, none of its runs looked at: the same in its head (study_head) and its plan (study_plan)."""
     return {"name": s.name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "results": str(s.results_dir), "description": s.description,
             "code": s.code, "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of, "variants": s.variants, "targets": s.targets,
-            "commit": s.commit, "repeats": s.repeats, "warmup": s.warmup, "launcher": s.launcher,
+            "commit": s.commit, "repeats": s.repeats, "warmup": s.warmup, "launcher": s.launcher, "size_alias": s.size_alias,
             "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups]}
 
   def study_head(self, name) -> dict:
@@ -477,7 +478,7 @@ class Catalog:
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     states = self.run_states(s, rows)
     return [dict(self.run_shown(r, states[r["id"]]), target=r["target"], slug=r["slug"], rep=states[r["id"]]["rep"], variant=r["variant"],
-                 gone=states[r["id"]]["gone"], values=json.loads(r["point"] or "{}"))
+                 gone=states[r["id"]]["gone"], values=point_values(r))
             for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))]
 
 

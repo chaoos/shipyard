@@ -19,6 +19,18 @@ export const buildT = b => { const i = (b || '').indexOf(':'); return i < 0 ? cT
 export const buildsT = bs => (bs || []).map(buildT).join(' + ');  // (several: a run group's)
 // the build a run runs (its instance: VARIANT[…]); of a run group (CODE:VARIANT|CODE:VARIANT) each, by its code's title
 export const instT = inst => (inst || '').includes('|') ? buildsT(inst.split('|').filter(Boolean)) : inst || '';
+// The scaling's whole problem is {global_size}; size is its name of before, the key that stays (points, runs, saved plots):
+// shown as global_size, and global_size beside it left out (the same value). alias: the study has it (the server's size_alias)
+const sizeAlias = () => !!(app.runData || {}).size_alias;
+export const valueTitle = (n, alias = sizeAlias()) => alias && n === 'size' ? 'global_size' : n;
+export const shownNames = (ns, alias = sizeAlias()) => alias && ns.includes('size') ? ns.filter(n => n !== 'global_size') : ns;
+// The scaling's two sizes: the one given (strong: the whole problem; weak: the problem per one of over) and the one worked out
+// of it (how); {size} is {global_size}'s name of before, the same value
+export function sizeNames(sc) {
+  const over = ((sc || {}).over || 'nodes').trim() || 'nodes';
+  return (sc || {}).kind === 'weak' ? {given: 'local_size', derived: 'global_size', how: `local size × ${over}`}
+    : {given: 'global_size', derived: 'local_size', how: `global size / ${over}`};
+}
 // a value of a point as shown: the value code (a study of several codes) by its title
 export const shownVal = (n, v) => n === 'code' && typeof v === 'string' ? cT(v) : v;
 // that, escaped, with the machine's id in a tooltip (nameHtml)

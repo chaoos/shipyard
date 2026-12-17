@@ -197,6 +197,8 @@ class Study(StudyViews, StudyChecks, StudyPoints):
         raise ValueError(f"{self.name}: {', '.join(sorted(clash))}: a name the scaling gives already (rename the value)")
     self.computed = computed_order(d.get("computed", {}), set(self.axes) | set(self.zip) | (
       {sc["over"], f"{sc['over']}_grid", "size", "local_size"} if sc else set()), self.name)
+    # {global_size}: the scaling's whole problem, {size} its name of before (alias_size); a value of the study of that name wins
+    self.size_alias = bool(sc) and "global_size" not in {*self.axes, *self.zip, *self.computed}
     # the job script: written by the page (a file of the study), or made of what was there before it
     # the builds (CODE:VARIANT) and those that share runs (run_groups = [[…], …], a run has a build of each; one_run =
     # ["code"] of before: all of them); the others run alone

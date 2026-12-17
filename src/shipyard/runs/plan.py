@@ -14,6 +14,7 @@ from ..params import recipe_id, split_instance
 from ..render import recipe_text
 from ..studies import (column_units, col_of, split_names, env_levels, multi_inst, split_multi, failure_reason, derive_values,
                        row_env, FAILED, FINAL)
+from ..studies.values import point_values, row_points
 from .helpers import UNDER_WAY, cells_of, code_of, on_target, view_of
 from .states import fetchable, run_order
 from .steps import loads
@@ -264,7 +265,7 @@ class Planning:
                        "run": self.run_shown(row, e) if row else None, "row": row})
     gone = []  # (runs kept of a point, machine or run group the study no longer has: shown apart, why)
     for row in (x["row"] for x in gone_rows):
-      vals, e = json.loads(row["point"] or "{}"), states[row["id"]]
+      vals, e = point_values(row), states[row["id"]]
       gone.append({"code": vals.get("code"), "target": row["target"], "variant": row["variant"], "slug": row["slug"], "key": row["pkey"],
                    "values": vals, "rep": None, "ran_rep": row["rep"], "warm": e["warm"], "instance": None, "problem": None, "res": None, "node_hours": row["node_hours"],
                    "in": self.run_in_results(s, row, e, row["slug"]), "gone": e["gone"], "run": self.run_shown(row, e), "row": row})
@@ -278,7 +279,7 @@ class Planning:
       if s.derive_cols:  # (its derived columns, as results.csv has them: with its values taken; of each point)
         for x in r["run"].get("points") or [r["run"]]:
           own = e["points"].get(x.get("slug", row["slug"]), e)
-          vals = {**json.loads(rd["point"] or "{}"), **json.loads(rd.get("computed") or "{}")} if x is r["run"] else \
+          vals = {**point_values(rd), **json.loads(rd.get("computed") or "{}")} if x is r["run"] else \
             {**x["values"], **json.loads(rd.get("computed") or "{}"), **x.get("computed", {})}  # (as point_rows)
           got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, dict(rd, rep=own["rep"] or row["rep"])))
           x["metrics"] = {**(x.get("metrics") or {}), **got}
@@ -438,4 +439,4 @@ class Planning:
                               "started", "finished", "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "est_start",
                               "error", "run_dir", "settings", "copying", "copied_at", "fetching", "batch", "dir_gone")} | {"metrics": json.loads(r["metrics"] or "{}"),
                                                      "problems": json.loads(r["problems"] or "[]"), "steps": loads(r.get("steps")),
-                                                     **({"points": json.loads(r["points"])} if r["points"] else {})}
+                                                     **({"points": row_points(r)} if r["points"] else {})}

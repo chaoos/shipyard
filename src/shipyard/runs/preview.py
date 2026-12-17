@@ -2,7 +2,6 @@
 profile."""
 
 from __future__ import annotations
-import json
 import os
 import re
 import shlex
@@ -18,7 +17,7 @@ from ..render import build_paths, prepare_body, recipe_text, script_label, templ
 from ..studies import (build_id, split_multi, uenv_run, point_rows, patch_names, source_path, RUN_SCRIPT,
                        check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics,
                        job_script, merge_options, merge_run, task_file, own_options, point_dir_of, study_sources, study_to_form,
-                       study_toml)
+                       study_toml, point_values)
 from .helpers import cells_of, one_build_of, unit_label, code_of, udiff
 
 if TYPE_CHECKING:
@@ -124,7 +123,10 @@ class Previews:
             ph.append({"name": k, "value": value_text(rr["values"][k]), "group": group, **({"where": src[k]} if src else {})})
       lead = list(s.lead_axes())
       over = (s.scaling or {}).get("over")
-      add("scaling", [over, f"{over}_grid", "size", "local_size"] if over else [])
+      add("scaling", [over, f"{over}_grid", "global_size", "size", "local_size"] if over else [])
+      for x in ph if getattr(s, "size_alias", False) else []:  # ({size}: {global_size}'s name of before)
+        if x["name"] == "size":
+          x["alias"] = "global_size"
       add("point", [k for k in rr["groups"]["point"] if k not in lead])
       add("computed", rr["groups"]["computed"], {k: f"= {s.computed[k]}" for k in rr["groups"]["computed"]})
       add("launch", rr["groups"]["launch"])
@@ -491,7 +493,7 @@ class Previews:
         d = self.local_run_dir(s, r)
         if not d.exists():
           raise ValueError(f"run {run_id}: its files are not copied back (it has not ended)")
-        values = json.loads(point_rows(r)[0]["point"] or "{}")  # (a run of several points: its first)
+        values = point_values(point_rows(r)[0])  # (a run of several points: its first)
         pdir = point_dir_of(point_rows(r)[0])
       else:
         sample = sample or {}

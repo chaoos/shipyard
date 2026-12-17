@@ -14,6 +14,7 @@ from ..names import base_of
 from ..params import value_text
 from ..studies import (CURRENT, FINAL, clean_selection, col_of, derive_values, extract_metrics, file_pattern, is_spec, listing_cache, parse_selection,
                        ph_names, point_dir_of, point_metrics, point_rows, results_csv, row_env, run_dir_name, run_files, selection_text, summary_csv)
+from ..studies.values import point_values
 from .states import run_order
 
 if TYPE_CHECKING:
@@ -75,7 +76,7 @@ class Selecting:
     names = set(sel.get("where") or ()) - set(WHERE_COLUMNS) - set(s.all_values()) - set(s.computed)
     for r in self.q("SELECT point, computed, points FROM runs WHERE study=?", (s.name,)) if names else []:
       for x in point_rows(r):
-        names -= {**json.loads(x["point"] or "{}"), **json.loads(x["computed"] or "{}")}.keys()
+        names -= {**point_values(x), **json.loads(x["computed"] or "{}")}.keys()
     if names:
       raise ValueError(f"where {', '.join(sorted(names))}: no column of the results, nor a value of the study ({', '.join([*s.all_values(), *WHERE_COLUMNS])})")
 
@@ -126,7 +127,7 @@ class Selecting:
   def where_values(self, s: Study, r, e, x, p, vers, kinds) -> dict:
     """What where reads of a row of the results (x: point_rows): its columns, then the values of the point, which win."""
     return {**self.run_columns(r, e, p, vers, kinds), "target": r["target"], "machine": r["target"], "repeat": p["rep"] or r["rep"], "warmup": "yes" if p["warm"] else "no",
-            "state": r["state"], **json.loads(x["point"] or "{}"), **json.loads(x.get("computed") or "{}"), "_machine": r["target"]}
+            "state": r["state"], **point_values(x), **json.loads(x.get("computed") or "{}"), "_machine": r["target"]}
 
   def fits(self, where: dict, have: dict) -> bool:
     """Whether a row (where_values) has one of the values of each name: as text, or as a number; a machine or target by its id
@@ -184,15 +185,15 @@ class Selecting:
         continue
       local = self.local_run_dir(s, r)
       metrics = json.loads(r["metrics"] or "{}")
-      values = {**json.loads(r["point"] or "{}"), **json.loads(r.get("computed") or "{}")}
+      values = {**point_values(r), **json.loads(r.get("computed") or "{}")}
       if (again or anew) and local.is_dir() and not r.get("point_slug"):
-        metrics, problems = extract_metrics(s, local, json.loads(r["point"] or "{}"))
+        metrics, problems = extract_metrics(s, local, point_values(r))
         problems = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ")] + problems  # (of its copy: still so)
         if again and (json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]")):
           self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
       under_point = f"files/{run_dir_name(r['target'])}/{ps}/{r['id']}"
       under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/{r['id']}"  # (a file all the points of a run share: once)
-      rc = json.loads(r["point"] or "{}").get("code")
+      rc = point_values(r).get("code")
       ex_file = {col_of(x): x.get("file") or "stdout" for x in s.extract if x.get("code") in (None, rc)}
       dep = s.one_run_dep | ({"code", "variant"} if r.get("point_slug") and s.groups else set()) | ({"point_dir"} if r.get("point_slug") else set())  # (a run of several builds: each its code, variant)
       under = lambda name: under_point if ph_names(s.output_paths.get(name, name)) & dep else under_run  # noqa: E731

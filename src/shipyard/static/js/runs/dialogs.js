@@ -1,6 +1,6 @@
 // The dialogs of a study's runs: Try, Run, the builds' commits
 import {app} from '../app.js';
-import {buildT, buildsT, mT, msgT, shownVal, tT} from '../lib/names.js';
+import {buildT, buildsT, mT, msgT, shownVal, shownNames, tT, valueTitle} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {api, esc, fmtH, shPath, valText} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
@@ -19,11 +19,11 @@ export function askTry(d) {
     const vary = Object.entries(d.axes || {}).filter(([, vs]) => (vs || []).length > 1);  // (the values to choose of)
     const builds = buildsByPoint(d);
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
-    const valsText = p => (axes.length ? axes : Object.keys(p.values)).filter(n => !oneRun.includes(n)).map(n => `${n}=${p.values[n] === undefined ? '' : valText(shownVal(n, p.values[n]))}`).join('  ');
+    const valsText = p => (axes.length ? axes : shownNames(Object.keys(p.values))).filter(n => !oneRun.includes(n)).map(n => `${valueTitle(n)}=${p.values[n] === undefined ? '' : valText(shownVal(n, p.values[n]))}`).join('  ');
     const dl = openDialog(`<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
       <p class="meta">One run of each, to check that the study runs and its values come back. They are runs of the study like any other${d.warmup ? ', the first of a point its warm-up' : ''}: <b>Run…</b> adds what is missing.</p>
       ${vary.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
-      <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(n)}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
+      <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(valueTitle(n))}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
         `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" checked><span class="mono">${esc(valText(shownVal(n, v)))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
       <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
       <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(msgT(p.problem) || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span><span class="mono">${esc(valsText(p))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(p.slug)))}</span>` : ''}<span class="mono" data-tnp></span></span><span class="meta">${esc(msgT(p.problem) || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>

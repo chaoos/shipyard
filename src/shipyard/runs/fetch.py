@@ -22,6 +22,7 @@ from ..names import base_of
 from ..outputs import strip_outputs
 from ..studies import (ALWAYS_COLLECT, RESERVED_FILES, RUN_SCRIPT, collect_globs, extract_metrics, glob_re, path_matches, ph_names,
                        point_metrics, point_rows, shell_path)
+from ..studies.values import point_values, row_points
 from ..studies.checks import set_vars
 from ..studies.extract import VAR_RE
 from .collect import COPY_STALL, NOT_READ
@@ -367,7 +368,7 @@ class Fetching:
       return "", f"how its job script sets {', '.join(dict.fromkeys(m[1] or m[2] for m in VAR_RE.finditer(there)))} is not known here"
     if not path.startswith(("/", "~", "$")):  # (OUT=out: in its directory)
       path = f"{r['run_dir']}/{path}"
-    no = sorted(ph_names(path) - {*json.loads(r["point"] or "{}"), *(json.loads(r["points"] or "null") or [{"values": {}}])[0]["values"],
+    no = sorted(ph_names(path) - {*point_values(r), *(row_points(r) or [{"values": {}}])[0]["values"],
                                   *json.loads(r["computed"] or "{}"), "repeat"})
     return path, f"its {', '.join(no)} is not known" if no else None
 
@@ -375,7 +376,7 @@ class Fetching:
   def filled(path, y) -> str | None:
     """That path as shell_path, with the values of a run or of a point of it (y: point_rows); None: it is none."""
     try:
-      return shell_path(path, {**json.loads(y["point"] or "{}"), **json.loads(y["computed"] or "{}"), "repeat": str(y["rep"])})
+      return shell_path(path, {**point_values(y), **json.loads(y["computed"] or "{}"), "repeat": str(y["rep"])})
     except ValueError:
       return None
 
@@ -519,5 +520,5 @@ class Fetching:
       new = [{**x, "metrics": y["metrics"], "problems": y["problems"]} for x, y in zip(json.loads(r["points"]), point_metrics(s, local, now))]
       self.x("UPDATE runs SET points=?, problems=? WHERE id=?", (json.dumps(new), json.dumps(kept), r["id"]))
     else:
-      metrics, problems = extract_metrics(s, local, json.loads(now["point"] or "{}"))
+      metrics, problems = extract_metrics(s, local, point_values(now))
       self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(kept + problems), r["id"]))

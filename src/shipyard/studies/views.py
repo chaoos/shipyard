@@ -328,7 +328,7 @@ class StudyViews:
     """Every value a point has by name: the code and variant (of several), the scaling's (with what it works out)
     and the study's own."""
     sc = self.scaling
-    lead = [sc["over"], f"{sc['over']}_grid", "size", "local_size"] if sc else []
+    lead = [sc["over"], f"{sc['over']}_grid", *(["global_size"] if getattr(self, "size_alias", False) else []), "size", "local_size"] if sc else []
     return list(self.lead_values()) + lead + list(self.axes) + list(self.zip)
 
   def run_groups(self) -> tuple[list[dict], list[str]]:

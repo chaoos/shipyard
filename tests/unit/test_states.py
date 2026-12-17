@@ -259,6 +259,24 @@ class StatesTest(Case):
     self.local(a, **{"out.txt": "1"})
     self.assertEqual(self.states()[a]["current"], "yes")
 
+  def test_the_whole_size_by_both_names(self):
+    """{global_size} of a scaling is {size} too: a run of before has size only, and is current, its output file with
+    {global_size} in its path found; a run submitted now has no global_size either (a shipyard of before reads it alike)."""
+    self.study(axes="", tail='[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [1, 2]\nsize = [12]\n\n[[output]]\nname = "o"\npath = "out_{global_size}.txt"',
+               script="#!/bin/bash\n#SBATCH --nodes={nodes}\n#SBATCH --time=00:05:00\n{env}\n{launcher} {prefix}/bin/demo --size {size} --local {local_size}\n")
+    before = {"nodes": 1, "nodes_grid": "1", "size": 12, "local_size": 12}
+    a = self.run_(slug="nodes=1_size=12", point=json.dumps(before))
+    self.local(a, **{"stdout": "x", "out_12.txt": "1"})
+    e = self.states()[a]
+    self.assertEqual((e["current"], e["missing"], e["point"]["values"]["global_size"]), ("yes", [], 12))
+    self.assertEqual(json.loads(self.y.one("SELECT point FROM runs WHERE id=?", (a,))["point"]), before)
+    try:
+      self.y.submit_study(self.name, only=["nodes=2_size=12"])
+    finally:
+      self.y.x("DELETE FROM builds")  # (the one it queued: not the others')
+    row = self.y.one("SELECT point FROM runs WHERE study=? AND slug=?", (self.name, "nodes=2_size=12"))
+    self.assertEqual(json.loads(row["point"]), {"nodes": 2, "nodes_grid": "2", "size": 12, "local_size": 6})
+
 
 class NewRunsTest(Case):
   def test_fill(self):

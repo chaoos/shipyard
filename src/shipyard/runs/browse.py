@@ -16,6 +16,7 @@ from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
                        FINAL, Study, point_dir_of, RUN_SCRIPT, run_dir_name, split_key, exit_how, run_errors)
+from ..studies.values import point_values
 from .helpers import RUN_FILES_SHOWN
 from .steps import last_round, launches
 
@@ -509,7 +510,7 @@ class Browsing:
     pats = []
     for o in s.outputs:
       for p in point_rows(r):
-        pat = file_pattern(o["path"], {**json.loads(p.get("point") or "{}"), **json.loads(p.get("computed") or "{}")}, point_dir_of(p))
+        pat = file_pattern(o["path"], {**point_values(p), **json.loads(p.get("computed") or "{}")}, point_dir_of(p))
         pats.append((o, glob_re(pat), pat))
     for f in files:
       o = next((o for o, rx, pat in pats if path_matches(rx, f["name"], pat)), None)

@@ -121,6 +121,21 @@ class StudyFormTest(PageTest):
       [axes]
       n = [1, 2]
       """)
+    sb.add_study("scalsize", """\
+      name = "scalsize"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [scaling]
+      kind = "strong"
+      over = "nodes"
+      counts = [1, 2]
+      size = [8]
+
+      [axes]
+      n = [1, 2]
+      """, DEMO_JOB.replace("--n {n}", "--n {n} --s {size} --g {global_size} --l {local_size}"))
     for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3", "keys1", "keys2", "keys3"):
       sb.add_study(name, f"""\
         # a comment the TOML tab keeps
@@ -825,6 +840,27 @@ class StudyFormTest(PageTest):
     expect(hl.locator(".hc .phbad, .hc.phbad", has_text="{nodze}")).to_have_count(1)
     expect(hl.locator(".phbad", has_text="{zz - yy}")).to_have_count(0)
     expect(line).to_have_text("unknown: {nodse}, {nodze}")
+
+  def test_the_scaling_s_sizes_given_and_derived(self):
+    """Strong: {global_size} is given, {local_size} worked out of it, said below it; weak the other way round. {size}
+    (its name of before) in the job script is no unknown placeholder, and the lists show {global_size} only."""
+    pg = self.settings("scalsize", "varies")
+    page_modules(pg)
+    name = pg.locator('#study-form .vrow:has([data-s="scaling.size"]) .vname')
+    expect(name.locator(".phchip").first).to_have_text("{global_size}")
+    expect(name.locator(".vderived")).to_have_text(re.compile(r"\{local_size\}\s*derived: global size / nodes"))
+    pg.locator('#study-form label.choice:has(input[value="weak"])').click()
+    expect(name.locator(".phchip").first).to_have_text("{local_size}")
+    expect(name.locator(".vderived")).to_have_text(re.compile(r"\{global_size\}\s*derived: local size × nodes"))
+    pg.locator('#study-form label.choice:has(input[value="strong"])').click()
+    self.tab(pg, "script")
+    expect(pg.locator("#sf-ph")).to_contain_text("Values: of")
+    hl = pg.locator('.ced:has(textarea[data-s="script"]) .ced-hl')
+    expect(hl.locator(".hp", has_text="{size}").first).to_be_visible()
+    expect(hl.locator(".phbad")).to_have_count(0)
+    expect(pg.locator('[data-sfpanel="script"] [data-phbad]')).to_have_text("")
+    expect(pg.locator("#sf-ph [data-ph]", has_text="{global_size}").first).to_be_visible()
+    self.assertEqual(pg.locator("#sf-ph [data-ph]").evaluate_all("es => es.map(e => e.dataset.ph).filter(n => n === 'size')"), [])
 
   def test_no_marks_before_a_preview(self):
     """A new study: no editor red before a preview has answered (PROGRAM neither); once one has, PROGRAM is."""

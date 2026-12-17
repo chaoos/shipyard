@@ -1,6 +1,6 @@
 // The Plot tab's model: its looks, the fields and values of the runs, the data of a plot, its titles and labels
 import {app} from '../app.js';
-import {cT, tT} from '../lib/names.js';
+import {cT, tT, valueTitle} from '../lib/names.js';
 import {esc} from '../lib/util.js';
 import {isCurrent, leftOutText} from '../runs/data.js';
 import {batchText, oldRunCount, outWhy} from '../runs/facts.js';
@@ -297,6 +297,6 @@ export function plotFill(text, vars) {  // ({name}, {name[0]}, {prod(lattice)}: 
   });
 }
 export const plotTitle = (p, d) => plotFill(p.title !== undefined && p.title !== '' ? p.title : p.name, shownVars(d.vars || {}));
-export const plotXText = (p, d) => plotFill(p.xlabel || withUnit(p.x, unitOf(p.x)), shownVars(d.vars || {}));
+export const plotXText = (p, d) => plotFill(p.xlabel || withUnit(valueTitle(p.x), unitOf(p.x)), shownVars(d.vars || {}));
 export const plotYText = (p, d) => plotFill(plotLabelY(p), shownVars(d.vars || {}));
 export const plotLineLabel = p => [(p.y || []).length > 1 ? '{y}' : '', p.series ? (p.series === 'machine' ? '{machine}' : `${p.series}={${p.series}}`) : ''].filter(Boolean).join(' · ') || '{y}';

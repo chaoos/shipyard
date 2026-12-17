@@ -15,6 +15,7 @@ from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..render import build_paths
 from ..studies import split_multi
+from ..studies.values import point_values, row_points
 from .helpers import code_of, FP_PARTS, files_fp, own_files, run_norm, run_fp, run_texts, udiff, recipe_lines
 from .states import to_accept
 
@@ -106,7 +107,7 @@ class Outdated:
     root: anew only; kept until the configuration or the study changes)."""
     point = {"slug": row["slug"], "values": point["values"], "subs": point.get("subs") and [
       {"slug": x["slug"], "values": x["values"]} for x in point["subs"]]} if point else \
-      {"slug": row["slug"], "values": json.loads(row["point"] or "{}"), "subs": json.loads(row["points"] or "null")}
+      {"slug": row["slug"], "values": point_values(row), "subs": row_points(row)}
     cache, cfg = self.__dict__.setdefault("_fp_now", {}), self.config()
     rr = root = None
     with contextlib.suppress(Exception):

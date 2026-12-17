@@ -135,6 +135,16 @@ class RunSettingsTest(unittest.TestCase):
       with self.subTest(head):
         self.assertIn("64 / 3 does not divide", self.both(name, head, env="vars")[0]["problem"] or "")
 
+  def test_a_run_var_global_size_wins_over_the_scaling_s(self):
+    """{global_size} of a scaling is {size} too, unless the configuration has a run var of that name: then that (no error, as
+    before {global_size} was the scaling's)."""
+    sc = '|[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [2]\nsize = [12]\n'
+    rr = self.agree("gsize", 2, 2, "--nodes={nodes}", "{global_size} {size} {local_size}", sc, axes="")
+    self.assertIn("/bin/demo 12 12 6\n", rr["script"])
+    self.sb.write("codes/gsz.toml", f'[codes.gsz]\npath = "{self.sb.code}"\nmachines = ["local"]\nbuild_system = "cmake"\nrun = {{ vars = {{ global_size = "mine" }} }}\n')
+    rr = self.agree("gsize2", 2, 2, "--nodes={nodes}", "{global_size} {size} {local_size}", sc, code='"gsz"', axes="")
+    self.assertIn("/bin/demo mine 12 6\n", rr["script"])
+
   def test_run_vars_of_values_in_one_run(self):
     """In a block the value's own; an option cannot have it: a problem."""
     script = "#!/bin/bash\n#SBATCH --nodes=1\n{env}\n# shipyard: for n\n{launcher} {prefix}/bin/demo {n} {same}\n# shipyard: end\n"

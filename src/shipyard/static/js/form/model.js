@@ -115,7 +115,7 @@ export function scriptTemplate(f, unit = f && f.one_script && formUnits(f).lengt
 }
 export function exampleFile(f) {
   const sc = f.scaling || {}, lines = ['# read by the program; {NAME} is filled in for each run'];
-  if (sc.kind) lines.push(`${sc.over || 'nodes'} = {${sc.over || 'nodes'}}`, 'size = {size}', 'local_size = {local_size}');
+  if (sc.kind) lines.push(`${sc.over || 'nodes'} = {${sc.over || 'nodes'}}`, 'global_size = {global_size}', 'local_size = {local_size}');
   for (const a of f.axes || []) if (a.name.trim()) lines.push(`${a.name.trim()} = {${a.name.trim()}}`);
   if (lines.length === 1) lines.push('steps = 100', 'seed = {repeat}');
   return {name: 'input.txt', text: lines.join('\n') + '\n', fill: true, source: ''};
@@ -124,7 +124,8 @@ export const PH_HELP = {launcher: 'the launch command of the machine and code (C
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
   profile: 'the profiler\'s command (Job script → Profiling) in the runs profiled (repeat 1, or every run), empty in the others and without a profiler: {launcher} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, else the configuration\'s sbatch options; unless a value of yours is called nodes)', ntasks: 'tasks of the run (tasks per run; else its #SBATCH lines and the configuration\'s sbatch options: --ntasks, or nodes × --ntasks-per-node)',
-  size: 'the whole problem (a grid, 64x64x32: its parts are {size[0]}, {size[1]}, …)', local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',
+  global_size: 'the whole problem (a grid, 64x64x32: its parts are {global_size[0]}, {global_size[1]}, …); {size} is the same', size: 'the same as {global_size}',
+  local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',
   nodes_grid: 'how the nodes are split per direction, 2x3x4 (a count alone: the count); its parts: {nodes_grid[0]}, {nodes_grid[1]}, …',
   study: 'the name of the study', study_dir: "the study's directory on the machine", target: 'the machine (and environment)',
   repeat: 'which repeat (1, 2, …)', point: 'the values of the run in a word (also its directory name)', run_dir: "the run's own directory (it runs there)", shared_dir: 'a directory runs share, e.g. a tune cache (Repeats: shared by the repeats of a point, by default; a new one per build)',

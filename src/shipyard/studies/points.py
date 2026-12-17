@@ -52,7 +52,7 @@ class StudyPoints:
           if q is False:
             continue
           if q is not None:
-            p = dict(q)
+            p = self.same_size(p, dict(q))
           problem = self.hook("check", dict(p)) or None
         except ValueError as e:
           problem = str(e).removeprefix(f"{self.name}: ")
@@ -63,12 +63,28 @@ class StudyPoints:
     return out, problems
 
   def derive(self, p: dict):
-    """The scaling: {OVER} the count (a grid: its product, and {OVER_grid}); strong: {size} is the whole problem,
-    {local_size} = size / count (per direction for a grid: it must divide); weak: {local_size} is the problem per
-    one, {size} = local_size × count."""
+    """The scaling: {OVER} the count (a grid: its product, and {OVER_grid}); strong: {global_size} is the whole problem,
+    {local_size} = global_size / count (per direction for a grid: it must divide); weak: {local_size} is the problem per
+    one, {global_size} = local_size × count. {size} is {global_size} (its name of before: the points' keys have it)."""
     sc = self.scaling
     if not sc:
       return
+    self.size_of(p)
+    if getattr(self, "size_alias", False):
+      p["global_size"] = p["size"]
+
+  def same_size(self, p: dict, q: dict) -> dict:
+    """A point (q) as the hook point gave it back (of p): {size} and {global_size} one value, the one it changed (both:
+    global_size)."""
+    if getattr(self, "size_alias", False) and "size" in p:
+      if q.get("global_size", p["size"]) != p["size"]:
+        q["size"] = q["global_size"]
+      elif "size" in q:
+        q["global_size"] = q["size"]
+    return q
+
+  def size_of(self, p: dict):
+    sc = self.scaling
     over, strong = sc["over"], sc["kind"] == "strong"
     grid = counts_of(p[over], over)
     count = 1
@@ -77,7 +93,8 @@ class StudyPoints:
     p[over] = count
     p[f"{over}_grid"] = "x".join(map(str, grid))  # (always: a count alone is a grid of one)
     given = "size" if strong else "local_size"
-    s = [number(x, given) for x in grid_parts(p[given], given, "a number or a grid (256x256x256)")]
+    said = "global_size" if strong and getattr(self, "size_alias", False) else given  # (as the page names it)
+    s = [number(x, said) for x in grid_parts(p[given], said, "a number or a grid (256x256x256)")]
     p[given] = size_value(s)
     if len(s) == 1:
       n = s[0]
@@ -91,11 +108,11 @@ class StudyPoints:
       p[f"{over}_grid"] = "x".join(map(str, grid))
     if len(grid) != len(s):
       eg = "x".join(["2"] + ["1"] * (len(s) - 1))
-      raise ValueError(f"{given} {size_value(s)} has {len(s)} dimensions: give {over} as grids of {len(s)} "
+      raise ValueError(f"{said} {size_value(s)} has {len(s)} dimensions: give {over} as grids of {len(s)} "
                        f"(e.g. {eg}): how the problem is split")
     if strong:
       if any(not isinstance(n, int) or n % g for n, g in zip(s, grid)):
-        raise ValueError(f"size {size_value(s)} does not split evenly over {over} {'x'.join(map(str, grid))}")
+        raise ValueError(f"{said} {size_value(s)} does not split evenly over {over} {'x'.join(map(str, grid))}")
       p["local_size"] = size_value([n // g for n, g in zip(s, grid)])
     else:
       p["size"] = size_value([number(n * g, "size") for n, g in zip(s, grid)])

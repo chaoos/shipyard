@@ -284,6 +284,45 @@ class StudyDefinitionTest(unittest.TestCase):
     self.assertEqual([(v["gpus"], v["local_size"], v["size"]) for _, v, _ in pts], [(1, 100, 100), (4, 100, 400)])
     self.assertIn("local_size", s.all_values())
 
+  def test_global_size_is_the_whole_problem_and_size_its_other_name(self):
+    for kind, given, whole, local in (("strong", 12, 12, [12, 6]), ("weak", 12, [12, 24], 12)):
+      with self.subTest(kind=kind):
+        s = self.load(HEAD + f'[scaling]\nkind = "{kind}"\nover = "nodes"\ncounts = [1, 2]\nsize = [{given}]\n',
+                      JOB.replace("--n {n}", "--g {global_size} --s {size} --l {local_size}"))
+        self.assertTrue(s.size_alias)
+        pts = s.points()[0]
+        self.assertEqual([p["values"]["global_size"] for p in pts], [p["values"]["size"] for p in pts])
+        self.assertEqual([p["values"]["global_size"] for p in pts], whole if isinstance(whole, list) else [whole] * 2)
+        self.assertEqual([p["values"]["local_size"] for p in pts], local if isinstance(local, list) else [local] * 2)
+        # (the keys, names and what varies as before: size, never global_size)
+        lead = "size" if kind == "strong" else "local_size"
+        self.assertEqual([p["slug"] for p in pts], [f"nodes=1_{lead}=12", f"nodes=2_{lead}=12"])
+        self.assertEqual([json.loads(p["key"]) for p in pts], [{"nodes": 1, lead: 12}, {"nodes": 2, lead: 12}])
+        self.assertEqual(list(s.all_values()), ["nodes", lead])
+        self.assertIn("global_size", s.value_names())
+    s = self.load(HEAD + '[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [2]\nsize = [12]\n[computed]\ngs2 = "global_size * 2"\nsz2 = "size * 2"\n',
+                  JOB.replace("--n {n}", "--g {global_size} --s {size} --l {local_size} --c {gs2} {sz2} {global_size[0]} {prod(global_size)}"))
+    v = s.points()[0][0]["values"]
+    self.assertIn("--g 12 --s 12 --l 6 --c 24 24 12 12\n", s.script_of({**v, "launcher": "srun", "prefix": "/p"})["text"])
+
+  def test_a_value_named_global_size_wins_over_the_alias(self):
+    s = self.load(HEAD + '[axes]\nglobal_size = [99]\n[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [2]\nsize = [12]\n',
+                  JOB.replace("--n {n}", "--n {global_size} {size}"))
+    self.assertFalse(s.size_alias)
+    v = s.points()[0][0]["values"]
+    self.assertEqual((v["global_size"], v["size"]), (99, 12))
+    s = self.load(HEAD + '[axes]\nsize = [1]\n', JOB.replace("{n}", "{size}"))  # (no scaling, a value size: no alias)
+    self.assertFalse(s.size_alias)
+    self.assertNotIn("global_size", s.points()[0][0]["values"])
+
+  def test_a_hook_that_changes_one_of_the_two_sizes_changes_both(self):
+    for hook, want in (("p['size'] = 20", 20), ("p['global_size'] = 30", 30), ("p['size'] = 20\n  p['global_size'] = 30", 30)):
+      with self.subTest(hook=hook):
+        s = self.load(HEAD + 'hooks = "h.py"\n[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [2]\nsize = [12]\n',
+                      JOB.replace("{n}", "{size}"), files={"h.py": f"def point(p):\n  {hook}\n  return p\n"})
+        v = s.points()[0][0]["values"]
+        self.assertEqual((v["size"], v["global_size"]), (want, want))
+
   def test_scaling_name_taken_by_a_value_is_an_error(self):
     with self.assertRaisesRegex(ValueError, "size"):
       self.load(HEAD + '[axes]\nsize = [1]\n[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [1]\nsize = [8]\n')

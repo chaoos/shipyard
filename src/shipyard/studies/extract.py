@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 
 from ..params import value_text
 from .keys import BIG_FILE, OUTPUT_KEYS, STD_FILES, EXTRACT_KEYS, EXTRACT_FILES, EXTRACT_HOW, ANY_PH, RESERVED_FILES
-from .values import parts_of, unit_factor, set_columns, col_of, split_names, units_text
+from .values import parts_of, unit_factor, set_columns, col_of, split_names, units_text, alias_size
 from .exprs import DERIVE_FUNCS, calc_names, expr_value
 
 if TYPE_CHECKING:
@@ -448,7 +448,7 @@ def point_metrics(study, local: Path, r) -> list[dict]:
   out = []
   with listing_cache():  # (the run's files: listed once for all its points)
     for x in json.loads(r["points"] or "[]"):
-      m, pr = extract_metrics(study, local, {**x["values"], **x.get("computed", {})}, x["slug"])
+      m, pr = extract_metrics(study, local, {**alias_size(x["values"]), **x.get("computed", {})}, x["slug"])
       out.append({**x, "metrics": m, "problems": pr})
   return out
 

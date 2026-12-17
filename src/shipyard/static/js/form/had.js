@@ -46,7 +46,7 @@ export function hadHtml(f, name) {
   const x = askedOf(f)[name];
   if (!x) return '';
   const v = (f.had || {})[name] || '', say = `The ${x.n === 1 ? 'run there is' : `${x.n} runs there are`} had:`;
-  return `<div class="hint vhint had"><label>${say} <input type="text" data-s="had.${esc(name)}" value="${esc(v)}" spellcheck="false" class="mono" placeholder="not known" title="What the runs submitted so far had of ${esc(name)}, if you know it: one value (others of some of them: later, in Runs). Kept with the runs, not in study.toml; their job scripts and files stay as they ran"></label> <span data-hadnote="${esc(name)}">${esc(note(x, v.trim()))}</span></div>`;
+  return `<div class="hint vhint had"><label>${say} <input type="text" data-s="had.${esc(name)}" value="${esc(v)}" spellcheck="false" class="mono" placeholder="not known" title="What the runs submitted so far had of ${esc((f.scaling || {}).kind && name === 'size' ? 'global_size' : name)}, if you know it: one value (others of some of them: later, in Runs). Kept with the runs, not in study.toml; their job scripts and files stay as they ran"></label> <span data-hadnote="${esc(name)}">${esc(note(x, v.trim()))}</span></div>`;
 }
 export function wireHad() {
   document.addEventListener('input', ev => {  // (its note, as the values and the answer are typed)

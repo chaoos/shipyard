@@ -19,6 +19,7 @@ from .patches import source_path, fill_patch
 from .script import script_blocks, block_names, ph_names, script_header_end
 from .envs import build_id, unit_script
 from .extract import VAR_RE, where_text
+from .values import point_values, row_points
 from .results import run_selected
 
 
@@ -303,7 +304,7 @@ class StudyChecks:
         for k in self.output_keys(names, r["target"], r["point"].get("subs") or [r["point"]], r["rep"]):
           keys.setdefault(k, r["point"]["slug"])
       for r in old:
-        own = json.loads(r["points"] or "null") or [{"slug": r["slug"], "values": {**json.loads(r["computed"] or "{}"), **json.loads(r["point"] or "{}")}}]
+        own = row_points(r) or [{"slug": r["slug"], "values": {**json.loads(r["computed"] or "{}"), **point_values(r)}}]
         if hit := next((keys[k] for k in sorted(self.output_keys(names, r["target"], own, r["rep"]), key=str) if k in keys), None):
           by.append((r, hit))
       if by:
@@ -436,7 +437,7 @@ class StudyChecks:
         dim = [n]
       elif group:
         dim = group
-      elif sc and n in (sc["over"], f"{sc['over']}_grid", "size", "local_size"):
+      elif sc and n in (sc["over"], f"{sc['over']}_grid", "size", "global_size", "local_size"):
         raise ValueError(f"{self.name}: one_run: {n} is the scaling's: it decides the job's size, never in one run")
       elif n in ("code", "variant"):
         raise ValueError(f"{self.name}: one_run: {n}: the builds that share a run: run_groups = [[CODE:VARIANT, …]]")

@@ -11,6 +11,7 @@ from ..hub import NotFound
 from ..names import base_of, env_of
 from ..params import value_text
 from ..studies import FAILED, point_rows
+from ..studies.values import point_values, row_points
 from .helpers import UNDER_WAY, shown_run
 from .states import key_values, run_order
 
@@ -62,7 +63,7 @@ class Batches:
       else:
         old = {k: v for k, v in key_values(r["pkey"])[0].items() if k not in ("code", "variant", "run_group")}
         pts = [{"key": None, "values": {**{k: v for k, v in x["values"].items() if k in axes}, **old}, "old": old}
-               for x in json.loads(r["points"] or "null") or [{"values": json.loads(r["point"] or "{}")}]]
+               for x in row_points(r) or [{"values": point_values(r)}]]
       for x in pts:
         have.add(x["key"])
         vals = {**x["values"], **(x.get("axes") or {})}
@@ -209,7 +210,7 @@ class Batches:
     """(whether the study takes values of a completed run (row_now), why it has none: None, it has those of one point)."""
     asked, problems = False, []
     for x in point_rows(r):
-      code = json.loads(x["point"] or "{}").get("code")
+      code = point_values(x).get("code")
       if any(e.get("code") in (None, "", code) or code is None for e in s.extract):
         asked, mine = True, json.loads(x["problems"] or "[]")
         if json.loads(x["metrics"] or "{}") and not mine:
