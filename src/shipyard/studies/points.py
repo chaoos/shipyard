@@ -501,7 +501,8 @@ class StudyPoints:
     for k, parts in (late or {}).items():
       early[k] = vals[k] = " ".join(x for x in (self.fill(p, early, k, lenient) for p in parts) if x.strip())
     rt = self.runtime_of(early, lenient)
-    vals["args"] = rt["args"]
+    if "args" not in getattr(self, "values_known", ()):  # (a value named args wins)
+      vals["args"] = rt["args"]
     on = profiled and self.profiled()
     vals["profile"] = self.profile["command"] if on else ""
     if on:
@@ -541,7 +542,8 @@ class StudyPoints:
         self.settle(x, runvars, wait=frozenset(("args",)))
         self.mark_unmet(x, runvars, {}, True)
       x.update(self.computed_of({k: v for k, v in x.items() if k not in self.computed}, partial=lenient)[0])
-      x["args"] = self.runtime_of(x, lenient)["args"]
+      if "args" not in getattr(self, "values_known", ()):
+        x["args"] = self.runtime_of(x, lenient)["args"]
       if any(isinstance(x[k], Unmet) for k in runvars):  # (those of {args})
         x = {k: v for k, v in x.items() if k not in runvars or not isinstance(v, Unmet)}
         self.settle(x, runvars, wait=frozenset())

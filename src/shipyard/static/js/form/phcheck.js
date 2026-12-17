@@ -8,7 +8,7 @@ import {buildIds, formCodes} from './fields.js';
 import {PH_HELP} from './model.js';
 import {exprUses} from './phnames.js';
 let known = null, base = null, badNamed = null;  // (the names known; the preview's last list; the one it refused)
-const RUN_OWN = ['code', 'variant', 'args', 'repeat', 'point_dir', 'shared_dir', 'profile', 'ntasks'];
+const RUN_OWN = ['code', 'variant', 'repeat', 'point_dir', 'shared_dir', 'profile', 'ntasks'];
 const BLOCK_FOR = /^[ \t]*#[ \t]*shipyard:[ \t]*for[ \t]+(.*?)[ \t]*$/gm;  // (its names: values or codes)
 export function resetKnown() { known = base = badNamed = null; }
 export function setKnown(f, p) {  // (after each preview)
@@ -33,12 +33,15 @@ function phMark(cls, t) {
   if (!known) return '';
   if (!cls) return t === 'PROGRAM' ? 'phbad' : '';
   if (cls !== 'hp' || t.startsWith('{{')) return '';
+  if (t === '{args}') return 'phbad';  // (of before: the values used as flags; ARGS_GONE)
   return phNames(t).some(n => n === badNamed || (!known.has(n) && !asWritten(n))) ? 'phbad' : '';
 }
 export function wirePhMarks() { hlMarks.study = phMark; }
 export const unknownIn = text => [...new Set(hlPieces(String(text || ''), 'sh').filter(([, t, as]) => phMark(as, t)).map(x => x[1]))];
-// The line under a job script (PROGRAM: said by its mark, form/marks.js)
-export const phBadText = text => (xs => xs.length ? `unknown: ${xs.join(', ')}` : '')(unknownIn(text).filter(x => x !== 'PROGRAM'));
+// The line under a job script (PROGRAM: said by its mark, form/marks.js); {args} of before: what instead
+const ARGS_GONE = '{args} is no longer used: write the values ({NAME}) there';
+export const phBadText = text => { const xs = unknownIn(text), bad = xs.filter(x => x !== 'PROGRAM' && x !== '{args}');
+  return [...(bad.length ? [`unknown: ${bad.join(', ')}`] : []), ...(xs.includes('{args}') ? [ARGS_GONE] : [])].join(' · '); };
 export function paintPhBad(root) {
   for (const e of root.querySelectorAll('[data-phbad]')) {
     const ta = e.parentElement.querySelector('textarea[data-s="script"], textarea[data-j="script"]'), s = ta ? phBadText(ta.value) : '';

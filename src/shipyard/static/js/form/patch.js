@@ -13,16 +13,14 @@ import {studyValues} from './summary.js';
 // point (a build per value: compile time); other braces stay as they are.
 export const ptAdded = d => String(d || '').split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++ ')).map(l => l.slice(1));
 const ptValueNames = f => studyValues(f).map(v => v.name);
-// (the values filled into the edit of a file: those it names (values), else a value used as "patch the code" only into the
-// edits it names)
-export const ptNamesFor = (f, file) => (p => ptValueNames(f).filter(n => p && Array.isArray(p.values) ? p.values.includes(n)
-  : (us => !us.length || us.some(u => (u.patches || []).includes(file)))((f.uses || []).filter(u => u.as === 'patch' && u.value === n))))((f.patches || []).find(x => x.file === file));
+// (the values filled into the edit of a file: those it names (values), else all)
+const ptNamesFor = (f, file) => (p => ptValueNames(f).filter(n => !p || !Array.isArray(p.values) || p.values.includes(n)))((f.patches || []).find(x => x.file === file));
 function ptPlaceholders(diff, names) {  // ({used: ['{size[1]}', …], other: ['{i}', …]})
   const used = new Set(), other = new Set();
   for (const l of ptAdded(diff)) for (const m of l.matchAll(/\{([A-Za-z_]\w*)(\[\d+\])?\}/g)) (names.includes(m[1]) ? used : other).add(m[0]);
   return {used: [...used], other: [...other]};
 }
-export const ptMark = (html, names) => names.length ? html.replace(new RegExp(`\\{(${names.map(n => n.replace(/\W/g, '')).join('|')})(\\[\\d+\\])?\\}`, 'g'), m => `<mark class="ptph">${m}</mark>`) : html;
+const ptMark = (html, names) => names.length ? html.replace(new RegExp(`\\{(${names.map(n => n.replace(/\W/g, '')).join('|')})(\\[\\d+\\])?\\}`, 'g'), m => `<mark class="ptph">${m}</mark>`) : html;
 const ptCount = d => [(d.match(/^\+(?!\+\+ )/gm) || []).length, (d.match(/^-(?!-- )/gm) || []).length];
 // (the edits opened, of this study: they stay open as the list is redrawn; one just saved opens)
 const ptShown = new Set(), ptShowKey = file => `${app.runSel || ''}\0${file}`;
@@ -106,7 +104,7 @@ function patchEditsHtml() {
   const names = ptValueNames(app.runForm);
   return ps.map((p, i) => { const [a, r] = ptCount(p.diff), ph = ptPlaceholders(p.diff, ptNamesFor(app.runForm, p.file));
     const phs = (ph.used.length ? `<div class="meta">fills in ${ph.used.map(x => `<code>${esc(x)}</code>`).join(', ')} for each point: compile time, a build per value${ph.used.length > 1 ? ' (combination)' : ''}</div>` : '')
-      + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: a value used as patch of other edits (<a${asBtn()} data-sftab="varies">What varies</a>), left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
+      + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: not among the values filled into this edit, left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
         + (no.length ? `<div class="meta">${no.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${no.length > 1 ? 'they are' : 'it is'}</div>` : ''))(
         [ph.other.filter(x => names.includes(x.replace(/^\{(\w+).*$/, '$1'))), ph.other.filter(x => !names.includes(x.replace(/^\{(\w+).*$/, '$1')))]) : '');
     return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a${foldBtn(ptShown.has(ptShowKey(p.file)), p.file)} class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(shPath(p.file))}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>

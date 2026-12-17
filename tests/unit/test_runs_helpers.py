@@ -878,8 +878,6 @@ class StudyCheckTest(unittest.TestCase):
       ({"files": [{"name": "../in.txt", "text": "x"}]}, ["files", 0, "name"], "files"),
       ({"files": [{"name": "", "text": "x"}]}, ["files", 0, "name"], "files"),
       ({"outputs": [{"name": "t", "path": ""}]}, ["outputs", 0, "path"], "outputs"),
-      ({"uses": [{"value": "", "text": "x"}]}, ["uses", 0, "value"], "varies"),
-      ({"uses": [{"value": "n", "as": "patch", "patches": []}]}, ["uses", 0, "patches"], "varies"),
       ({"jobs": [{"machines": [], "script": "echo"}]}, ["jobs", 0, "machines"], "script"),
       ({"jobs": [{"machines": ["local%default"], "script": " "}]}, ["jobs", 0, "script"], "script"),
       ({"script": "", "jobs": [{"machines": ["local%default"], "script": "echo"}]}, ["script"], "script"),

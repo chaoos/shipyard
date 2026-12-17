@@ -5,11 +5,11 @@ import {curUnit, errGo, formUnits, markScaling} from '../form/fields.js';
 import {autoPrograms, buildOf, loadBuilds, lookPrograms, reloadBuilds, updateBuildParts} from '../form/build.js';
 import {PROFILERS, insertIntoScript, insertPlaceholder, jobToggle, profCheck, saveStudy, sharedLoad} from '../form/jobs.js';
 import {paintCounts} from '../form/marks.js';
-import {callPreviewHtml, exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
+import {exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
 import {paintPhBad} from '../form/phcheck.js';
 import {loadPreview, pickRun, runOfUnit, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
-import {addRefValue, usePatchLinesHtml, useWarnHtml} from '../form/summary.js';
+import {addRefValue} from '../form/summary.js';
 import {tabBack} from '../lib/keys.js';
 import {mT, tT} from '../lib/names.js';
 import {findByKey, focusKey, isTextEntry, pressing, unpressed} from '../lib/paint.js';
@@ -113,22 +113,12 @@ export function wireRunView() {
       const ta = ev.target.closest('[data-srow]').querySelector('textarea.ced-ta[data-r="text"]');
       if (ta) { if (ev.target.checked) ta.dataset.hlmark = 'study'; else delete ta.dataset.hlmark; cedPaint(ta); }
     }
-    if (ev.target.dataset.s === 'build_target' || ev.target.dataset.btcode || ev.target.closest('[data-bcode]')) {  // (other changes to the build: other builds, their state)
+    if (ev.target.closest('[data-bcode]')) {  // (other changes to the build: other builds, their state)
       reloadBuilds(); updateBuildParts(); }
     app.runFormDirty = true;  // (the head follows: updateFormTabs)
     paintCounts();
-    const up = ev.target.closest('[data-upatches]');
-    if (up) up.querySelector('summary').textContent = [...up.querySelectorAll('[data-upatch]:checked')].map(x => x.value).join(', ') || 'choose…';
-    const mv = ev.target.closest('[data-mvals]');
-    if (mv) mv.querySelector('summary').textContent = [...mv.querySelectorAll('[data-mv]:checked')].map(x => x.value).join(', ') || 'choose…';
-    const cps = document.querySelectorAll('[data-callprev]'), uws = document.querySelectorAll('[data-usewarn]');
-    if (cps.length || uws.length) {
-      const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script');
-      cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); });
-      uws.forEach((e, i) => { if (ff.uses[i]) e.innerHTML = useWarnHtml(ff.uses[i]); });
-    }
-    const ff2 = document.querySelector('[data-upatchlines]') && readStudyForm();
-    if (ff2) document.querySelectorAll('#study-form [data-srow="uses"]').forEach((r, i) => { const e = r.querySelector('[data-upatchlines]'); if (e && ff2.uses[i]) e.innerHTML = usePatchLinesHtml(ff2.uses[i]); });
+    const mv = ev.target.closest('[data-mvals]');  // (a script on the source: the values it is given)
+    if (mv) mv.querySelector('summary').textContent = [...mv.querySelectorAll('[data-mv]:checked')].map(x => x.value).join(', ') || 'no values';
     updateFormTabs();
     formCheck.kick(); schedulePreview();
   });
@@ -212,7 +202,7 @@ export function wireRunView() {
     else if (t.id === 'run-on' || t.matches('[data-onfilter]')) { app.runOn = t.value; renderRun(); }
   });
   document.addEventListener('click', ev => {  // (a dropdown of several values closes on a click outside it)
-    document.querySelectorAll('details[data-mvals][open], details[data-upatches][open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; });
+    document.querySelectorAll('details[data-mvals][open]').forEach(d => { if (!d.contains(ev.target)) d.open = false; });
   });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target;
@@ -360,7 +350,6 @@ export function wireRunView() {
       let n = 'BRANCH'; for (let i = 2; names.has(n); i++) n = 'BRANCH' + i;
       const c = app.runForm.code, was = buildOf(app.runForm, c).ref.trim();  // (the builds of each branch: [build] ref)
       if (was && !confirm(`The builds are of ${was} now (Build → Source): of each value of ${n} instead?`)) return;
-      app.runForm.uses = (app.runForm.uses || []).filter(u => u.as !== 'branch');
       app.runForm.axes = [...(app.runForm.axes || []), {name: n, values: refs.slice(0, 2).join(', '), zip: ''}];
       app.runForm.build = {...app.runForm.build, [c]: {...buildOf(app.runForm, c), ref: `{${n}}`}};
       renderRunInnerKeep();
@@ -373,9 +362,7 @@ export function wireRunView() {
     if (add) {
       app.runForm = readStudyForm(); app.runFormDirty = true;
       const k = add.dataset.sadd;
-      const firstFree = () => { const ns = [...(app.runForm.axes || []).map(a => a.name.trim()).filter(Boolean)]; return ns.find(n => !(app.runForm.uses || []).some(u => u.value === n)) || ns[0] || ''; };
-      app.runForm[k] = [...(app.runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'computed' ? {name: '', expr: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true}
-        : k === 'uses' ? {value: firstFree(), as: 'flag', text: '', file: '', lang: 'shell'} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
+      app.runForm[k] = [...(app.runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'computed' ? {name: '', expr: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
       renderRunInnerKeep();
       const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector(k === 'axes' || k === 'computed' ? '[data-r=name]' : 'input').focus();
       return;

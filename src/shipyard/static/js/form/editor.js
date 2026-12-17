@@ -14,13 +14,13 @@ import {hadHtml} from './had.js';
 import {buildTabHtml, progsHtml} from './build.js';
 import {PROFILERS, jobAddHtml, jobCardsHtml, jobCaret, jobIsOpen, jobPickHtml, jobProfiles, jobsOf, profCommand, profWarnHtml, profileHtml, runShared, sharedHtml} from './jobs.js';
 import {countHtml} from './marks.js';
-import {PH_HELP, USE_KIND, USE_KINDS, callPreviewHtml, srcCheckHtml, useDefault, useNames} from './model.js';
-import {ptAdded, ptNamesFor, sfFileKey, sfFileShown, sfFileSum} from './patch.js';
+import {PH_HELP} from './model.js';
+import {sfFileKey, sfFileShown, sfFileSum} from './patch.js';
 import {phBadText} from './phcheck.js';
 import {computedValHtml, outCopiesHtml, outFileSelect, outName, placeholdersHtml, previewHtml, runDirHtml, whenCountHtml, whenNames} from './preview.js';
 import {pointsHtml} from './ptable.js';
 import {FORM_TAB, formChanges, formDirty, matchHtml, readStudyForm} from './read.js';
-import {addRefValue, summaryHtml, usePatchLinesHtml, useWarnHtml} from './summary.js';
+import {summaryHtml} from './summary.js';
 // help: its text, or [lead, more, key]: the rest folded after the lead
 export const step = (n, title, help, body, extra = '') => `<section class="step"><h4><span class="num">${n}</span>${title}${extra}</h4>${help ? `<div class="help">${Array.isArray(help) ? helpFold(help[2], help[0], help[1]) : help}</div>` : ''}${body}</section>`;
 // the machines row with none to tick: no code chosen; the codes chosen built on no machine (Configuration: theirs); or
@@ -81,49 +81,6 @@ export function studyEditorHtml(isNew) {
     <span class="meta fsum">${sfFileSum(x.text)}</span>
     <span style="margin-left:auto"><button class="small" data-srm="files" data-i="${i}">Remove</button></span></div>
     <textarea data-r="text" data-lang="${langOf(x.name)}"${x.fill !== false ? ' data-hlmark="study"' : ''} class="mono" rows="${Math.min(20, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="global_size = {global_size}\nsolver = {SOLVER}">${esc(x.text || '')}</textarea></div>`;
-  const valueNames = [...(sc.kind ? [over, over + '_grid', 'global_size', 'local_size'] : []), ...(f.axes || []).map(a => a.name.trim()).filter(Boolean)];
-  const useRow = (u, i) => {
-    const k = USE_KIND[u.as] || USE_KIND.flag, opts = valueNames.includes(u.value) || !u.value ? valueNames : [u.value, ...valueNames];  // ({size}: {global_size}'s name of before)
-    const grp = (when, label) => `<optgroup label="${label}">${USE_KINDS.filter(x => x[1] === when && (when === 'run' || x[0] === k[0])).map(x => `<option value="${x[0]}" ${x[0] === k[0] ? 'selected' : ''}>${x[2]}</option>`).join('')}</optgroup>`;
-    const sel = useNames(u).filter(Boolean);
-    const valueField = k[0] === 'script' ? `<details class="mval" data-mvals><summary class="mono" title="the values the script sets (one or several): the first is {} and $VALUE">${esc(sel.join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the values it sets in one go (the first: <code>{}</code>, <code>$VALUE</code>)</div>${valueNames.map(m => `<label><input type="checkbox" data-mv value="${esc(m)}" ${sel.includes(m) ? 'checked' : ''}> <code>${esc(m)}</code></label>`).join('')}</div></details>` : '';
-    return `<div class="srow use" data-srow="uses"><div class="row">
-      ${valueField || `<select data-r="value" title="the value">${opts.map(n => `<option value="${esc(n)}" ${n === u.value ? 'selected' : ''}>${esc(n)}${valueNames.includes(n) || (sc.kind && n === 'size') ? '' : ' (no such value)'}</option>`).join('') || '<option value="">(add a value first)</option>'}</select>`}
-      <span class="meta">used as</span>
-      <select data-r="as" title="how it gets into the runs">${grp('run', 'at run time: the same build for every value')}${k[1] === 'build' ? grp('build', 'at compile time: a build per value (now: tab Build)') : ''}</select>
-      ${codeSelHtml(f, u.code, k[1] === 'build' ? 'the code it is compiled into' : 'the runs of which code it is used in (all: every code\'s)', k[1] !== 'build')}
-      ${k[0] === 'file' ? comboHtml('sf-usefile-' + i, u.file || '', (f.files || []).filter(x => x.name).map(x => [x.name, 'files of the run (step Input)']), 'input.txt', false, {attrs: 'data-r="file"', width: '150px', title: 'the run\'s file'}) : ''}
-      ${k[0] === 'patch' ? (ps => `<details class="mval" data-upatches><summary class="mono" title="the edits of the code it is filled into (tab Build, Patches)">${esc((u.patches || []).join(', ') || 'choose…')}</summary><div class="mval-list"><div class="meta">the edits it is filled into</div>${ps.length ? ps.map(p => `<label><input type="checkbox" data-upatch value="${esc(p.file)}" ${(u.patches || []).includes(p.file) ? 'checked' : ''}> <code>${esc(p.file)}</code></label>`).join('') : '<div class="meta">no edits yet: tab <a role="button" tabindex="0" data-sftab="build">Build</a>, Patches</div>'}${(u.patches || []).filter(x => !ps.some(p => p.file === x)).map(x => `<label><input type="checkbox" data-upatch value="${esc(x)}" checked> <code>${esc(x)}</code> (no such edit)</label>`).join('')}</div></details>`)(f.patches || []) : ''}
-      ${k[0] === 'template' ? `<input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="include/config.h.in" spellcheck="false" class="mono" style="width:200px" title="the file, a path in the code's repository">` : ''}
-      ${k[0] === 'script' ? `<select data-r="src" title="where the script is">${[['here', 'written here'], ['repo', 'a script of the code (its repository)']].map(([x, l]) => `<option value="${x}" ${x === (u.src || 'here') ? 'selected' : ''}>${l}</option>`).join('')}</select>
-          ${u.src === 'repo' ? `<span class="meta">path</span><input type="text" data-r="file" value="${esc(u.file || '')}" placeholder="tools/set_size.py" spellcheck="false" class="mono" style="width:190px" title="its path in the code's repository">
-            ` : ''}
-          <select data-r="lang" title="what runs it">${[['shell', u.src === 'repo' ? 'bash' : 'shell (bash)'], ['python', u.src === 'repo' ? 'python3' : 'Python']].map(([x, l]) => `<option value="${x}" ${x === (u.lang || (/\.py$/.test(u.file || '') ? 'python' : 'shell')) ? 'selected' : ''}>${l}</option>`).join('')}</select>`
-        : k[0] === 'patch' ? '<span style="flex:1"></span>' : `<input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="${esc(useDefault(u))}" spellcheck="false" class="mono" style="flex:1;min-width:140px" title="empty: ${esc(useDefault(u))}">`}
-      <span class="pill ${k[1] === 'build' ? 'build' : ''}">${k[1] === 'build' ? 'a build per value' : 'run time'}</span>
-      ${k[0] === 'template' || k[0] === 'script' ? '<button class="small" data-ssrcprev title="Try it on a copy of the source (here, not on the machine) and show what it changes">Preview the change</button>' : ''}
-      <button class="small" data-srm="uses" data-i="${i}">Remove</button></div>
-      ${k[0] === 'branch' ? refChipsHtml(u.value) : ''}
-      ${k[0] === 'script' && u.src === 'repo' ? `<div class="row argsrow"><span class="meta">arguments</span><input type="text" data-r="text" value="${esc(u.text || '')}" placeholder="--size {}" spellcheck="false" class="mono" style="flex:1;min-width:240px" title="what the script is called with, as on a command line: {} (or {${esc(u.value || 'NAME')}}) is the value; the parts of a value like 2x3x4: {${esc(u.value || 'NAME')}[0]}, {${esc(u.value || 'NAME')}[1]}, … Empty: just the value"></div>` : ''}
-      <div data-usewarn>${useWarnHtml(u)}</div>
-      ${k[0] === 'patch' ? `<div data-upatchlines>${usePatchLinesHtml(u)}</div>` : ''}
-      ${k[0] === 'script' ? `<div class="callprev" data-callprev>${callPreviewHtml(u, f)}</div>` : ''}
-      ${k[0] === 'script' && u.src === 'repo' ? `<div class="srcchk" data-srcfile="${esc(u.file || '')}">${srcCheckHtml(u.file)}</div>` : ''}
-      ${k[0] === 'script' && u.src !== 'repo' ? `<textarea data-r="text" data-lang="${u.lang === 'python' ? 'py' : 'sh'}" class="mono" rows="${Math.min(14, (u.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="${u.lang === 'python' ? "import os, re\np = 'src/params.h'\ntext = open(p).read()\nopen(p, 'w').write(re.sub(r'#define N .*', '#define N ' + os.environ['VALUE'], text))" : 'sed -i "s/^#define N .*/#define N $VALUE/" src/params.h'}">${esc(u.text || '')}</textarea>` : ''}
-      <div class="hint">${k[4]}</div></div>`;
-  };
-  const refChipsHtml = n => {  // (the code's branches and tags: a pick adds one to the value's values)
-    const rk = c.ref_kinds || (c.refs || []).map(r => [r, 'branch']), ax = (f.axes || []).find(a => a.name.trim() === n), have = new Set(ax ? axisValues(ax).map(x => x.trim()) : []);
-    if (!rk.length) return '<div class="srcchk meta">no branches found in the code\'s local clone</div>';
-    const label = {branch: 'branches', origin: 'branches on origin', tag: 'tags'};
-    const opts = rk.filter(([r]) => !have.has(r)).map(([r, k]) => [r, label[k] || k]);
-    return `<div class="srcchk refs row" style="gap:6px"><span class="meta">add a branch or tag of ${esc(cT(f.code))} to ${esc(n)}:</span>${comboHtml('sf-ref-' + n.replace(/\W/g, '_'), '', opts,
-      `${opts.length} branches and tags: pick, or type one (Enter)`, false, {width: '340px', pick: r => addRefValue(n, r)})}</div>`;
-  };
-  const usedBy = n => [...(f.uses || []).filter(u => useNames(u).includes(n)).map(u => (USE_KIND[u.as] || USE_KIND.flag)[2]),
-    ...(f.patches || []).filter(p => ptNamesFor(f, p.file).includes(n) && !(f.uses || []).some(u => u.as === 'patch' && u.value === n)
-      && ptAdded(p.diff).some(l => new RegExp(`\\{${n.replace(/\W/g, '')}(\\[\\d+\\])?\\}`).test(l))).map(p => `patch of ${p.file} (compile time)`)];
-  const usesSummary = valueNames.filter(n => !n.endsWith('_grid') || usedBy(n).length).map(n => `<code>${esc(n)}</code>: ${usedBy(n).join(' + ') || '<span class="meta">a placeholder only</span>'}`).join(' · ');
   const EX_HOW = {regex: ['text pattern', 'Elapsed: ([0-9.]+) s', 'a regular expression: the part in ( ) is the value'],
     csv: ['CSV column', 'time', 'the column: its name in the first line, or its number from 0 (comma, semicolon, tab or space separated)'],
     json: ['JSON key', 'timings.solve', 'the key, with dots for keys inside (a list item by its number: steps.0)'],
@@ -199,9 +156,6 @@ export function studyEditorHtml(isNew) {
       ${(f.axes || []).length ? `<div class="vtab">${vhead}${(f.axes || []).map(axisRow).join('')}</div>` : ''}
       <div class="subhead">Computed values <span class="help">worked out for each run from the others, e.g. <code>ranks_grid</code> = <code>nodes_grid * node_ranks</code> (with a run var <code>node_ranks</code> of each run environment: how one node's ranks split), <code>local_lattice</code> = <code>size / ranks_grid</code>.${helpFold('computed', '', `Grids go part by part: <code>2x3x4 * 3</code> = <code>6x9x12</code>, <code>2x3x4 * 5x6x7</code> = <code>10x18x28</code>; <code>/</code> must divide (<code>//</code> rounds down); <code>prod(g)</code>, <code>sum</code>, <code>min</code>, <code>max</code>, <code>g[0]</code>. Each is a placeholder, <code>{NAME}</code>, and a column of the results`)}</span><button class="small" data-sadd="computed">+ Computed value</button></div>
       ${(f.computed || []).length ? `<div class="vtab">${chead}${(f.computed || []).map(computedRow).join('')}</div>` : ''}
-      <div class="subhead">How each value gets into the runs <span class="help">a value can be used several ways (e.g. a flag of the program and a line of an input file); used no way, it is a placeholder: <code>{NAME}</code> wherever you write it (job script, files, the changes to the build). Values used at compile time: tab <a${asBtn()} data-sftab="build">Build</a></span><button class="small" data-sadd="uses" ${valueNames.length ? '' : 'disabled title="add a value first"'}>+ Use</button></div>
-      ${(f.uses || []).map(useRow).join('')}
-      ${valueNames.length ? `<div class="meta" style="margin:4px 0">${usesSummary}</div>` : ''}
 
       <div class="meta" id="sf-count" style="margin:8px 0 4px">${countHtml(f, ['varies'])}</div>
       <div id="sf-points">${pointsHtml()}</div>`],
@@ -273,8 +227,11 @@ export function studyEditorHtml(isNew) {
     </div><aside class="sph" id="sf-ph">${placeholdersHtml()}</aside></div></div>`;
 }
 // The head's buttons: Revert only with changes; Save green only with them (Create: always), else it writes the study again
-export const NOT_SAVED = '• not saved', SAVE_SAME = 'Nothing changed: Save writes the study again (normalized, without the TOML\'s comments)', actsKey = (dirty, n) => dirty ? 'n' + n : '';
-const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty ? 'primary' : ''}" data-ssave${isNew || dirty ? '' : ` title="${esc(SAVE_SAME)}"`}>${isNew ? 'Create' : 'Save'}</button>`;
+const SAVE_SAME = 'Nothing changed: Save writes the study again (normalized, without the TOML\'s comments)';
+export const NOT_SAVED = '• not saved', actsKey = (dirty, n) => dirty ? 'n' + n : '';
+// (a study of before, converted when opened: Save writes it so, though nothing else changed)
+export const SAVE_CONV = 'Save writes the study in its form of now (Summary: converted from an older form)', saveTitle = (isNew, dirty) => isNew || dirty ? '' : ((app.runFormOrig || {}).converted || []).length ? SAVE_CONV : SAVE_SAME;
+const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty || saveTitle(isNew, dirty) === SAVE_CONV ? 'primary' : ''}" data-ssave${saveTitle(isNew, dirty) ? ` title="${esc(saveTitle(isNew, dirty))}"` : ''}>${isNew ? 'Create' : 'Save'}</button>`;
 export function formActsHtml(isNew, dirty, n) {
   return (isNew ? '' : '<button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
     + (dirty ? `<button data-srevert title="${isNew ? 'Start the new study again' : `Back to the study as saved (${n} change${n !== 1 ? 's' : ''})`}">Revert</button>` : '')
@@ -290,7 +247,6 @@ export function phCatalog(f) {
   if (sc.kind) add('scaling', 'varies', [over, over + '_grid', 'global_size', 'local_size']);
   add('point', 'varies', ((f && f.axes) || []).map(a => a.name.trim()));
   add('computed', 'varies', ((f && f.computed) || []).map(c => c.name.trim()));
-  add('launch', 'varies', ['args']);
   add('launch', 'config', ['launcher']);
   add('launch', 'script', ['nodes', 'ntasks', 'profile']);
   add('run', 'repeats', ['repeat']);

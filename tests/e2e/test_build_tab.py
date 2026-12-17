@@ -96,7 +96,7 @@ class BuildTabTest(PageTest):
     self.add(pg, box, "make_args", "V=1")
     blk = box.locator('[data-bblock$=":target"]')
     blk.locator("> summary").click()
-    blk.locator('[data-s="build_target"]').fill("demo")
+    blk.locator('[data-b="target"]').fill("demo")
     page_modules(pg)
     self.assertIn("build", pg.evaluate("shipyard.formChanges(shipyard.readStudyForm()).map(c => c[0])"))
     pg.locator("#study-form > .shead [data-ssave]").click()

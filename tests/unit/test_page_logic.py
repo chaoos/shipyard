@@ -967,7 +967,7 @@ class ErrSpotTest(unittest.TestCase):
       ["scripts", "tools/set.py", "args", "build", "Build: script tools/set.py"],
       [None, None, None, "build", "Build: script on the source"],
       ['[data-bcode="kronos"] [data-b="ref"]', None, None, "build", "Build: source (kronos)"],
-      ['[data-s="build_target"]', None, None, "build", "Build: build target"],
+      ['[data-b="target"]', None, None, "build", "Build: build target"],
       [None, None, None, "build", "Build"],
       [None, None, None, "build", "patch of src/a.c"]])
 

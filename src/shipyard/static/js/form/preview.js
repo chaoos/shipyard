@@ -14,7 +14,7 @@ import {curUnit, errHtml, formRuns, formUnits, jobErrs, rangeNoteHtml} from './f
 import {autoPrograms, blockOpen, loadBuilds, updateBuildParts} from './build.js';
 import {profWarnHtml} from './jobs.js';
 import {markFields} from './marks.js';
-import {PH_GROUPS, PH_HELP, callPreviewHtml, runTry, srcCheckHtml} from './model.js';
+import {PH_GROUPS, PH_HELP, runTry, srcCheckHtml} from './model.js';
 import {loadPatchFiles} from './patch.js';
 import {phRepaint, setKnown} from './phcheck.js';
 import {pointsHtml} from './ptable.js';
@@ -323,8 +323,6 @@ export function whenCountHtml(o) {
 }
 export function updatePreviewParts() {  // (the focus kept: a placeholder, a link)
   document.querySelectorAll('[data-srow="computed"]').forEach(r => { const e = r.querySelector('[data-cval]'), n = r.querySelector('[data-r="name"]'); if (e && n) e.innerHTML = computedValHtml(n.value.trim()); });
-  const cps = document.querySelectorAll('[data-callprev]');  // (the values the preview's runs have)
-  if (cps.length) { const ff = readStudyForm(), us = ff.uses.filter(u => u.as === 'script'); cps.forEach((e, i) => { if (us[i]) e.innerHTML = callPreviewHtml(us[i], ff); }); }
   document.querySelectorAll('[data-rundir]').forEach(e => { e.innerHTML = runDirHtml(); });
   const fo = (readStudyForm() || {}).outputs || [];
   document.querySelectorAll('[data-owhen]').forEach(e => { const o = fo[+e.dataset.owhen]; e.innerHTML = o ? whenCountHtml(o) : ''; });

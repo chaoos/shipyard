@@ -198,23 +198,24 @@ class BuildFieldsTest(unittest.TestCase):
     d = self.load(toml).dir
     form = study_to_form(data, d)
     self.assertEqual(form["build"]["demo"]["cmake_args"], ["-Dn={n}"])
-    self.assertEqual(form["build_target"], "a b")  # (the field of today shows [build] target)
+    self.assertEqual((form["build"]["demo"]["target"], form["build_target"]), ("a b", ""))  # (build_target: of before only)
     again, _ = study_from_form(form, data)
     self.assertEqual(again["build"], data["build"])
     page_of_before = {k: v for k, v in form.items() if k != "build"}
     self.assertEqual(study_from_form(page_of_before, data)[0]["build"], data["build"])  # (a page of before: kept)
-    self.assertEqual(study_from_form({**form, "build_target": "c"}, data)[0]["build"]["target"], ["c"])  # (the field: [build] target)
-    self.assertNotIn("target", study_from_form({**form, "build_target": ""}, data)[0]["build"])
+    self.assertEqual(study_from_form({**form, "build_target": "c"}, data)[0]["build"]["target"], ["c"])  # (a page of before's field: [build] target)
+    self.assertEqual(study_from_form({**form, "build_target": ""}, data)[0]["build"]["target"], ["a", "b"])  # (it shows none: kept)
+    self.assertNotIn("target", study_from_form({**form, "build": {"demo": {**form["build"]["demo"], "target": ""}}}, data)[0]["build"])
     out = study_toml(again)
     self.assertEqual(tomllib.loads(out)["build"], data["build"])
     self.assertLess(out.index("[build]"), out.index("[[build.marker]]"))
     s = self.load(out)
     self.assertEqual(s.recipe({"n": 4}), self.load(toml).recipe({"n": 4}))
-    # build_target of before stays build_target where there is no [build]; several codes: [build.CODE]
+    # build_target of before: [build] target (converted); several codes: [build.CODE]
     plain = tomllib.loads(HEAD + 'build_target = ["x"]\n[axes]\nn = [4]\n')
     f = study_to_form(plain, d)
-    self.assertEqual((f["build_target"], f["build"]), ("x", {}))
-    self.assertEqual({k: v for k, v in study_from_form(f, plain)[0].items() if "build" in k}, {"build_target": ["x"]})
+    self.assertEqual((f["build_target"], f["build"]["demo"]["target"]), ("", "x"))
+    self.assertEqual({k: v for k, v in study_from_form(f, plain)[0].items() if "build" in k}, {"build": {"target": ["x"]}})
     two = tomllib.loads('code = ["demo", "mini"]\ntargets = ["local%default"]\nscript = "job.sh"\n[build.mini]\nmake_args = ["x={n}"]\n'
                         '[[build.mini.marker]]\nfile = "a"\nmarker = "@"\ntext = "{n}"\n[axes]\nn = [4]\n')
     f = study_to_form(two, d)

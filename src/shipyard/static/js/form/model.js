@@ -1,4 +1,4 @@
-// A study's form: its defaults, its values renamed, the example job script, the help on placeholders and uses
+// A study's form: its defaults, its values renamed, the example job script, the help on placeholders
 import {app} from '../app.js';
 import {esc, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
@@ -13,8 +13,8 @@ export let runTry = {src: '', file: 'stdout', text: '', out: null, busy: false};
 const onlyCode = () => (cs => cs.length === 1 ? cs[0] : '')(Object.keys(runMeta.codes || {}));
 export const STUDY_DEFAULTS = () => {  // (the code: the only one; of several, none chosen until one is ticked)
   const f = {name: '', title: '', description: '', code: onlyCode(), variants: ['default'], targets: [],
-    commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
-    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], build: {}, profile: {tool: '', command: '', setup: ''}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
+    commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], tasks: '',
+    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], build: {}, profile: {tool: '', command: '', setup: ''}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
 };
@@ -39,7 +39,7 @@ export const valueSlots = f => {
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim();
   return [...(sc.kind ? [['over', over], ['grid', over + '_grid']] : []), ...(f.axes || []).map((a, i) => ['axis' + i, (a.name || '').trim()])];
 };
-// a value renamed (a → b): what refers to it follows: the uses (their value, text, arguments), the changes to the build, the job script, the
+// a value renamed (a → b): what refers to it follows: the changes to the build, the job script, the
 // files, the output paths and conditions, profiling ({a}, {a[0]}, and $a, ${a} in a script on the source), the computed values,
 // Post-process and the plots
 export function renameValue(f, a, b) {
@@ -50,11 +50,6 @@ export function renameValue(f, a, b) {
   const ph = x => typeof x === 'string' ? x.replace(/(?<!\{)\{([^{}]*)\}(?!\})/g, (m, e) => `{${e.replace(new RegExp(`(?<![\\w.:])${q}(?![\\w(.])`, 'g'), b)}}`) : x;  // ({a}, {a[0]}, {prod(a)}, {a * b}: not {{a}}, {x.a}, {a.env}, {sbatch:a})
   const nm = x => typeof x === 'string' ? ph(x).replace(new RegExp(`(?<![\\w.:])${q}(?![\\w(])`, 'g'), b) : x;
   const sh = x => typeof x === 'string' ? ph(x).replace(new RegExp(`\\$(\\{${q}\\}|${q}(?!\\w))`, 'g'), m => m[1] === '{' ? '${' + b + '}' : '$' + b) : x;
-  for (const u of f.uses || []) {
-    if (u.value === a) u.value = b;
-    if (Array.isArray(u.values)) u.values = u.values.map(n => n === a ? b : n);
-    u.text = u.as === 'script' ? sh(u.text) : ph(u.text);
-  }
   for (const bd of Object.values(f.build || {})) {  // (the changes to the build: their fields, a script's values; one written here: $a)
     bd.ref = ph(bd.ref); bd.cmake_args = (bd.cmake_args || []).map(ph); bd.make_args = (bd.make_args || []).map(ph);
     for (const m of bd.markers || []) m.text = ph(m.text);
@@ -89,15 +84,13 @@ export function scriptTemplate(f, unit = f && f.one_script && formUnits(f).lengt
   L.push('#SBATCH --time=00:30:00', '');
   if (over === 'threads') L.push('export OMP_NUM_THREADS={threads}');
   else if (over && !['nodes', 'ntasks', 'gpus'].includes(over)) L.push(`# {${over}}: how many ${over} this run has`);
-  // the program's command line: {args} (the values used as flags), each other value of the study as --NAME {NAME}, the first input file
-  const uses = (f.uses || []).filter(u => u.value), flags = uses.some(u => u.as === 'flag');
-  const used = new Set(uses.flatMap(u => [u.value, ...(u.values || [])]));
+  // the program's command line: each value of the study as --NAME {NAME}, the first input file
   const named = (f.axes || []).filter(a => (a.name || '').trim()), dims = [];  // (each value, paired values together: a block each)
   for (const a of named) {
     const z = zipOf(a), d = z && dims.find(x => x.zip === z);
     if (d) { d.names.push(a.name.trim()); d.one = d.one || !!a.one_run; } else dims.push({zip: z, names: [a.name.trim()], one: !!a.one_run});
   }
-  const args = [...(flags ? ['{args}'] : []), ...named.map(a => a.name.trim()).filter(n => !used.has(n)).map(n => `--${n} {${n}}`), ...((f.files || []).length ? [f.files[0].name] : [])];
+  const args = [...named.map(a => `--${a.name.trim()} {${a.name.trim()}}`), ...((f.files || []).length ? [f.files[0].name] : [])];
   const prog = prefix => `{launcher} ${(f.profile || {}).tool ? '{profile} ' : ''}${prefix}/bin/PROGRAM${args.length ? ' ' + args.join(' ') : ''} > out.txt`;
   const codes = unit ? unitCodes(unit) : formCodes(f);
   if (!(unit && unit.group !== undefined) && codes.length <= 1 && !dims.some(d => d.one)) {  // (one code (or none chosen yet), a run per point: no blocks)
@@ -127,7 +120,6 @@ export function exampleFile(f) {
   return {name: 'input.txt', text: lines.join('\n') + '\n', fill: true, source: ''};
 }
 export const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Runs): srun by default, empty without Slurm; {srun} is its old name',
-  args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
   profile: 'the profiler\'s command (Job script → Profiling) in every run, empty without a profiler: {launcher} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, else the configuration\'s sbatch options; unless a value of yours is called nodes)', ntasks: 'tasks of the run (tasks per run; else its #SBATCH lines and the configuration\'s sbatch options: --ntasks, or nodes × --ntasks-per-node)',
   global_size: 'the whole problem (a grid, 64x64x32: its parts are {global_size[0]}, {global_size[1]}, …); {size} is the same', size: 'the same as {global_size}',
@@ -140,41 +132,19 @@ export const PH_HELP = {launcher: 'the launch command of the machine and code (C
   env: "the environment of the run, on a line of its own before the first launch: the build's env.sh (modules, paths), then the run settings of machine, environment, code and study, and a stop if a variable they must set is not",
   env_name: 'the environment of the machine (MACHINE%ENV: ENV)'};
 export const PH_GROUPS = [['scaling', 'Scaling'], ['point', 'Your values'], ['computed', 'Computed'], ['launch', 'Launch'], ['run', 'This run'], ['build', 'Build'], ['machine', 'Machine'], ['vars', 'Build vars'], ['runvars', 'Run vars']];
-// how a value gets into the runs ([[use]]): [kind, when, label, default text ({name}: the value's name), help]
-export const USE_KINDS = [
-  ['flag', 'run', 'command-line flag', '--{name} {}', 'the argument(s), <code>{}</code> the value: all flags go to <code>{args}</code> of the job script, e.g. <code>{launcher} {prefix}/bin/app {args}</code>'],
-  ['file', 'run', 'line in an input file', '{name} = {}', 'the line, <code>{}</code> the value: it replaces the lines of the run\'s file that begin the same way (<code>steps =</code> …), else it is added at the end (a file of step Files, or a new one)'],
-  ['env', 'run', 'environment variable', '{name}', 'its name: set to the value (exported) before the job script runs'],
-  ['cmake', 'build', 'CMake flag', '-D{name}={}', 'added to the cmake call of the code\'s configure command (or where it has <code>{study_cmake_args}</code>); <code>{}</code> the value, <code>{NAME[0]}</code> the first part of 8x8x4'],
-  ['make', 'build', 'make variable', '{name}={}', 'given to make as on its command line (by MAKEFLAGS, or where the build command has <code>{study_make_args}</code>)'],
-  ['template', 'build', 'marker in a file of the code', '@{name}@', 'the marker, replaced by the value in that file of the source (path in the repository); <code>config.h.in</code> is written to <code>config.h</code>, other files are changed in place'],
-  ['branch', 'build', 'branch, tag or commit of the code', '{}', 'each value is a branch, tag or commit of the code (in its local clone, else <code>origin/</code>…): a build of each, to compare them (e.g. a performance regression). With <i>commit: pin</i> each is pinned to its commit when the study is first submitted; <i>follow</i> builds what it is at each submit. The text is the name, <code>{}</code> the value (e.g. <code>release/{}</code>). One value only'],
-  ['patch', 'build', 'patch the code', '', 'filled into the edits chosen (tab <a role="button" tabindex="0" data-sftab="build">Build</a>, Patches): <code>{NAME}</code>, or a part of 8x8x4 <code>{NAME[0]}</code>, in the lines an edit adds or changes is the value of each point, before the code is built. A value of the study without this use is filled into every edit it is in'],
-  ['script', 'build', 'script on the source', '', 'run in the source directory after the checkout, before configuring, in the build\'s environment (its modules); the value is <code>$VALUE</code> (and <code>$NAME</code>). Written here, or a script of the code itself: its path in the repository (checked at the commit the study builds) and its <i>arguments</i>, written as on a command line, where <code>{}</code> (or <code>{NAME}</code>) is the value: <code>--size {} --verbose</code> calls it with <code>--size 16 --verbose</code> for the value 16; the parts of a value like <code>2x3x4</code> are <code>{NAME[0]}</code>, <code>{NAME[1]}</code>, … (<code>--px {NAME[0]} --py {NAME[1]}</code>). <i>How it is called</i> shows the call for each value'],
-];
-export const USE_KIND = Object.fromEntries(USE_KINDS.map(k => [k[0], k]));
-export const useDefault = (u) => (USE_KIND[u.as] || USE_KIND.flag)[3].replaceAll('{name}', u.value || 'NAME');
-export const useText = u => {
-  const k = USE_KIND[u.as] || USE_KIND.flag;
-  if (u.as === 'branch') return `${u.value} → branch of the code${(u.text || '').trim() && u.text.trim() !== '{}' ? `: ${u.text.trim()}` : ''}`;
-  if (u.as === 'patch') return `${u.value} → patch of the code: ${(u.patches || []).join(', ') || '(no edit chosen)'}`;
-  if (u.as === 'script') return `${useNames(u).join(', ')} → ${u.src === 'repo' ? `script of the code: ${u.file} ${(u.text || '').trim() || '{}'}` : `script on the source (${u.lang || 'shell'})`}`;
-  return `${u.value} → ${k[2]}: ${(u.text || '').trim() || useDefault(u)}${u.file ? ` in ${u.file}` : ''}`;
-};
-export const useNames = u => u.as === 'script' && (u.values || []).filter(Boolean).length ? [...new Set(u.values.filter(Boolean))] : [u.value || ''];
-export function callPreviewHtml(u, f) {  // (how a script on the source is called, for the first values of its value(s))
-  const names = useNames(u).map(n => n || 'NAME'), n = names[0];
+export function callPreviewHtml(s, f) {  // (how a script on the source is called (Build), for the first values it is given)
+  const names = (s.values || []).filter(Boolean), n = names[0];
   const axisOf = m => ((f && f.axes) || []).find(a => a.name.trim() === m);
   // (the combinations of its values the runs have: from the preview, e.g. what the scaling works out; else as typed)
   const fromRuns = [...new Map(((app.runPrev && app.runPrev.runs) || []).filter(r => r.values && names.every(m => r.values[m] !== undefined && r.values[m] !== null))
     .map(r => { const c = names.map(m => valText(r.values[m])); return [c.join('\u0000'), c]; })).values()];
   const typed = names.length === 1 && axisOf(n) ? axisValues(axisOf(n)).map(x => [x.trim()]) : [];
   const all = typed.length ? typed : fromRuns, combos = all.slice(0, 4);
-  const fill = (t, c) => names.reduce((t2, m, j) => t2.replaceAll(`{${m}}`, c[j]).replace(new RegExp(`\\{${m}\\[(\\d+)\\]\\}`, 'g'), (_, i) => String(c[j]).split('x')[+i] ?? ''), t.replaceAll('{}', c[0]));
-  const exe = u.lang === 'python' ? 'python3' : 'bash';
+  const fill = (t, c) => names.reduce((t2, m, j) => t2.replaceAll(`{${m}}`, c[j]).replace(new RegExp(`\\{${m}\\[(\\d+)\\]\\}`, 'g'), (_, i) => String(c[j]).split('x')[+i] ?? ''), t);
+  const exe = s.lang === 'python' ? 'python3' : 'bash';
   const env = c => [`VALUE=${c[0]}`, ...names.map((m, j) => `${m}=${c[j]}`)].join(' ');
-  const call = c => u.src === 'repo' ? `${env(c)} ${exe} ${(u.file || '').trim() || 'PATH'} ${fill((u.text || '').trim() || '{}', c)}`
-    : `${env(c)} ${u.lang === 'python' ? 'python3 - <<EOF   # the script above' : 'bash -c "the script above"'}`;
+  const call = c => s.src === 'repo' ? `${env(c)} ${exe} ${(s.file || '').trim() || 'PATH'} ${fill((s.args || '').trim(), c)}`.trim()
+    : `${env(c)} ${s.lang === 'python' ? 'python3 - <<EOF   # the script above' : 'bash -c "the script above"'}`;
   const lines = (combos.length ? combos : [names.map(m => `<${m}>`)]).map(c => call(c));
   const what = names.length > 1 ? `the values of <code>${names.map(esc).join('</code>, <code>')}</code> together` : `<code>${esc(n)}</code>`;
   return `<span class="meta">How it is called, in the source directory after the checkout (before configuring)${combos.length ? `, for ${combos.length < all.length ? `the first ${combos.length} of ${all.length}` : 'each of'} ${what}` : ` — <code>&lt;NAME&gt;</code> is its value: ${runPrevBusy ? 'working out its values…' : 'its values show once the form gives runs'}`}:</span><pre class="log" data-lang="sh">${esc(lines.join('\n'))}</pre>`;

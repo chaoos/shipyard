@@ -498,14 +498,14 @@ examples:
    Each code has its variants (`variant = { kronos = "benchmarking", quda = ["a", "b"] }`; a code
    left out: its `default`) and its own job script (`script = { kronos = "job.kronos.sbatch", quda =
    "job.quda.sbatch" }`, so two codes may ask for different `#SBATCH` options; one `script = "…"` is
-   for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]`, `[[extract]]` or `[[derive]]` makes it
+   for all codes). `code = "…"` on a `[[patch]]`, `[[files]]`, `[[extract]]` or `[[derive]]` makes it
    that code's only (a value taken, or a derived column, under the same name of each code is one column when they are
    all in the same unit in the results (`show`, below): `unit = "MFlop/s"` of grid with `show = "GFlop/s"`, read
    in MFlop/s, `× 0.001`, is one column with kronos's in `GFlop/s`; in different units, one column of each,
-   `Gflops_M [GFlop/s]` and `Gflops_M [MFlop/s]`, a run's in its code's, the others `-`); a use compiled
-   in and a patch must name their code. Each run builds and runs only its own code. On the form: the
+   `Gflops_M [GFlop/s]` and `Gflops_M [MFlop/s]`, a run's in its code's, the others `-`); a patch must name
+   its code. Each run builds and runs only its own code. On the form: the
    variants of each code under *variants*; *Job script* has a tab per code (*Copy from* another);
-   a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
+   a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
    *Build* has the changes to the build of each code, a section each, and one list of patches (the source of the
    code chosen above its file list; each edit shows its code).
 
@@ -601,7 +601,7 @@ examples:
 2. **What varies between runs:**
    - *Strong scaling* (the same problem on more resources) or *weak scaling* (the problem grows with
      them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name; renaming it, or one
-     of your values, renames what uses it: the uses, `{nodes}`, `{nodes_grid[0]}`, `$nodes` in the
+     of your values, renames what uses it: `{nodes}`, `{nodes_grid[0]}`, `$nodes` in the
      job script, files and output paths), how many
      (`1, 2, 4, 8`, or grids `1x1x1, 2x1x1, 2x2x1` for a problem split per direction), and the
      problem size: the whole problem (strong) or per one of the resource (weak), one or several
@@ -659,8 +659,7 @@ examples:
      group): its values do not make runs of their own. Each run has all of them, and so is several
      points: `solver = cg, bicg` and `lattice = 4x4, 8x8, 16x16` in one run is 2 runs (per target and
      repeat) of 3 points each. The job script goes through them, either with a block that shipyard writes
-     once per value, its placeholders that value's (also the computed values worked out of it, and
-     `{args}` for one used as a flag):
+     once per value, its placeholders that value's (also the computed values worked out of it):
      ```sh
      # shipyard: for lattice
      {launcher} {prefix}/bin/app --lattice {lattice} > out.{lattice}.txt
@@ -669,10 +668,9 @@ examples:
      (blocks nest; `# shipyard: for a, b` goes through both; each copy starts with a comment naming its
      value; a block of a value not in one run is written once, with the run's value, so ticking or
      unticking *in one run* needs no change to the script), or with a loop of your own: outside a block `{lattice}` is all its values, separated by
-     spaces (`for L in {lattice}; do …; done`). `{lattice[0]}`, arithmetic of it and `{args}` only where
+     spaces (`for L in {lattice}; do …; done`). `{lattice[0]}` and arithmetic of it only where
      it has one value; the `#SBATCH` lines, *tasks per run* and the input files cannot use it (the job,
-     its size and its files are the run's), nor can a use at compile time, as an environment variable or
-     as a line of a file. A job script that goes through none of its values is a problem of the study
+     its size and its files are the run's), nor can the changes to the build. A job script that goes through none of its values is a problem of the study
      (its runs are not submitted). Repeats are always runs of their own (each may land on other nodes).
      Each point is a row of the results, Post-process and Plot: its values are taken from the files of
      its run, the output paths filled with its values, so each needs its own (`out.{lattice}.txt` as an
@@ -682,38 +680,26 @@ examples:
      the value being written (a value of `kronos` reading `{point_dir}/bench_out/*.csv`: a kronos
      point's file). Elapsed time and node-hours are the run's
      (the plot warns of them over such a value). The table of runs has one row for them, with their number (*points*).
-   - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
-     and a flag of the program; `{}` is the value):
-     - at run time, with one build for every value: a *command-line flag* (`--solver {}`; all
-       flags go to `{args}` of the job script), a *line in an input file* (`steps = {}`: it
-       replaces the file's lines that begin with `steps =`, else it is added at the end), an *environment variable* (exported before the job script);
-     - at compile time, with a build per value (written in the tab *Build*, below; a `[[use]]` of before keeps its
-       way and is shown here): a *CMake flag* (`-DPROBLEM_SIZE={}`, added to the
-       cmake call of the code's configure command, or where it has `{study_cmake_args}`), a *make
-       variable* (`PROBLEM_SIZE={}`, given to make by `MAKEFLAGS`, or where the build command has
-       `{study_make_args}`), a *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`,
-       written to `include/config.h`; other files are changed in place), *patch the code* (filled
-       into the edits chosen of the patches (tab Build), one or more: `{NAME}` or `{NAME[i]}` in the lines they
-       add; the lines with it are shown), a *script on the source*
-       (shell or Python, run in the checkout before configuring, in the build's environment, the
-       value in `$VALUE`): written in the form, or a script of the code itself, its path in the
-       repository (`tools/set_size.py`) and its arguments, as on a command line, `{}` or `{NAME}` the
-       value (`--size {} --verbose`: `--size 16 --verbose`; empty: the value alone). *How it is
-       called* under it shows the call for each value. A script can set several values in one go
-       (its first field is a multiple choice: `nodes_grid`, `global_size`, `local_size`): it gets each by
-       its name (`$global_size`), `$VALUE` and `{}` are the first, and its arguments can use all of them
-       (`--grid {} --size {global_size} --local {local_size}`). Shipyard looks for the script at
-       the commit the study builds (a missing one keeps the runs from being submitted);
-       a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
-       performance regression; *+ Compare branches* adds it, and the form lists the clone's branches
-       and tags): each is a build of its own commit (the local branch, else `origin/…`), pinned
-       when the study is first submitted (`commit = pin`) or as it is at each submit (`follow`); the
-       results table has the commit of each run;
-     - neither: a placeholder `{NAME}`, wherever you write it.
+   - **How each value gets into the runs:** by its placeholder `{NAME}`, wherever you write it: at run time, with
+     one build for every value, in the job script (`--solver {solver}`; an environment variable: `export
+     SOLVER={solver}` after `{env}`) and the input files (`steps = {steps}`); at compile time, with a build per value,
+     in the changes to the build (tab *Build*, below): a *CMake argument* (`-DPROBLEM_SIZE={size}`, added to the
+     cmake call of the code's configure command, or where it has `{study_cmake_args}`), a *make argument*
+     (`PROBLEM_SIZE={size}`, given to make by `MAKEFLAGS`, or where the build command has `{study_make_args}`), a
+     *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`, written to `include/config.h`; other files
+     are changed in place), the lines a *patch* adds (tab Build: `{NAME}` or `{NAME[i]}`), a *script on the source*
+     (shell or Python, run in the checkout before configuring, in the build's environment, each value it is given
+     as `$NAME`, the first also `$VALUE`): written in the form, or a script of the code itself, its path in the
+     repository (`tools/set_size.py`) and its arguments, as on a command line, with the values filled in
+     (`--size {size} --verbose`: `--size 16 --verbose`). *How it is called* under it shows the call for each value.
+     Shipyard looks for the script at the commit the study builds (a missing one keeps the runs from being
+     submitted); a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
+     performance regression; *+ Compare branches* adds it, and the form lists the clone's branches and tags): each
+     is a build of its own commit (the local branch, else `origin/…`), pinned when the study is first submitted
+     (`commit = pin`) or as it is at each submit (`follow`); the results table has the commit of each run.
      The study's changes to a build are kept by their hash: its build is
      `VARIANT[+HASH]`, shared by every study
-     that changes the build the same way. A compile-time use takes only its own value (another
-     would make a build of every point).
+     that changes the build the same way.
      In study.toml the changes to the build are `[build]` (several codes: `[build.CODE]`, `[[build.CODE.marker]]` …):
      `ref = "release/{V}"` (the branch, tag or commit), `cmake_args = ["-DPROBLEM_SIZE={size}"]`, `make_args =
      ["BLOCK={block}"]`, `target = ["check2"]`, `[[build.marker]]` `file`, `marker`, `text = "{block}"`, `[[build.script]]`
@@ -721,7 +707,12 @@ examples:
      `values = ["N"]` on a `[[patch]]`: only these are filled into it (`[]`: none). A value in any of them is a build per
      value; they take the study's values and the computed ones worked out of them, not the code, the variant, the
      repeat or what a run has of its own (`{nodes}` of its `#SBATCH` lines): what is built is the same for each.
-     A `[[use]]` and `build_target` of before are read as they were (the same builds); *Save* keeps `[build]` as it is.
+     A study of before (`[[use]]`, `build_target`, `{args}` in the job script) runs as it did. Opened in the page it is
+     converted, each to its placeholders (the Summary says where each went: `{args}` becomes the flags, an
+     environment variable an `export` after `{env}`, a line of a file that line, the others `[build]`), and *Save*
+     writes it so: the same builds and runs, but for a value that was an environment variable (its runs become
+     outdated). `{args}` left where the flags of the codes differ (a job script of some machines, the profiler's
+     command) is for you to write: *Save* refuses it until then.
    - A table shows the points with every value they have, and how many builds they need.
 3. **Repeats:** how many times each point runs (`{repeat}`: 1, 2, …, the place a run goes in at), and the
    *warm-up repeats* (e.g. 1, when the first run tunes and writes what the others use): the first runs of each
@@ -761,27 +752,25 @@ examples:
    applies (the code changed) stops the build with a message. Kept in the study's `patches/`
    (`[[patch]]` in study.toml); a build with edits is a build of its own. A value of the study in a
    line the edit adds or changes, `{N}` or a part of one like `8x4x2`: `{size[1]}`, is filled in for
-   each point (the chips above the editor insert them): a build per value, so a value varies at
-   compile time without a use of its own (*What varies* lists it as used by the patch); with a use
-   *patch the code* it is filled only into the edits that use names (`patches = [...]` in its
-   `[[use]]`), and left as it is in the others. Only those
+   each point (the chips above the editor insert them): a build per value (*Where each value is used* lists the
+   patch); `values = ["N"]` on its `[[patch]]` fills only these into it. Only those
    lines are filled, and only the names of the study's values; other braces stay as they are. A
    marker in a file of the code (`@NAME@`) is the other way, for text already in the code.
    *The builds:* the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
    each and a link to the build view. *List of targets to build* (if the code has `build_target`): the targets to
-   build instead of all (`build_target = ["check2"]` in `study.toml`, `[build] target` where the study has `[build]`; empty: the code's `targets`, if any), much faster for a study that
+   build instead of all (`[build] target = ["check2"]` in study.toml; empty: the code's `targets`, if any), much faster for a study that
    runs one program; such a build is a build of its own, without an install step unless the code has
    `install_target` (run the programs from `{build}`). A study of several codes has a list per
-   code, a field each (`build_target = { demo = ["check2"] }`, a code left out
-   builds everything; a plain list is an error there); the table has a row per code. *Build* builds what is not up to date (all, or one), with the
+   code, a field each (`[build.demo] target = ["check2"]`, a code left out
+   builds everything); the table has a row per code. *Build* builds what is not up to date (all, or one), with the
    codes it needs, while you go on editing; the study need not be saved. Submitting later uses
    these builds (a build is named by its compile-time values and its commit). Once the build of the
    run picked in the preview is done, *Job script* shows its programs by itself.
 5. **Input:** input files the program reads, written into the run's directory, with
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
-   script, a use's text, another input file).
+   script, another input file).
 6. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
    partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. A new study starts with
    one that fits it, as does *Example* (and it follows the study while it is not edited): only the
@@ -805,12 +794,12 @@ examples:
    )
    # shipyard: end
    ```
-   (values used as flags: `{args}` instead; the output file then `{point_dir}/out.txt`). *Programs in the build*
+   (the output file then `{point_dir}/out.txt`). *Programs in the build*
    looks on the machine what the build of the run picked has in `{prefix}` (without an install
    step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
    directory. **`{env}`** loads its environment, on a line of its own before the first launch: the
    build's `env.sh` (of its snapshot), the run settings of machine, environment, code and study
-   (Configuration → *Runs*, values used as environment variables, the profiler's
+   (Configuration → *Runs*, the profiler's
    setup lines), a stop if a variable they must set is not (`requires_run_env`), and a record of the
    environment as it then is (`shipyard-run.txt`). Nothing else loads it, so the run's `job.sh` is
    whole: `sbatch job.sh` (or `bash job.sh`) in its directory runs it as the job did. A script
@@ -862,7 +851,7 @@ examples:
    Profiler (`rocprof-compute`, was Omniperf), or another tool, and
    its *command*, the tool and its options (`perf record -o perf.data --`; choosing one of those fills
    in its usual one, to adjust; `[profile] command`, before `options`: still read). `{profile}` is the
-   command in every run (empty without a profiler): `{launcher} {profile} {prefix}/bin/app {args}`; the form
+   command in every run (empty without a profiler): `{launcher} {profile} {prefix}/bin/app --n {n}`; the form
    shows it as the job script has it (and the placeholders beside it). A report per MPI rank: `%p` in
    its name, the process's id (the default of `nsys` and `ncu`: `--output=profile.%p`; of `rocprofv3`:
    `-d rocprof/%h.%p`, a directory per host and process; `rocprof-sys` and `rocprof-compute` name theirs per
@@ -904,7 +893,7 @@ examples:
    and/or stderr into a file, each line marked as one or the other and, if asked, timed:
    ```bash
    shipyard_capture -f FILE [-o | -e | -b] [-a] [-t] [-u] -- COMMAND [ARGS…]
-   shipyard_capture -f {point_dir}/binary1.log -t -- {launcher} {prefix}/bin/binary1 {args}
+   shipyard_capture -f {point_dir}/binary1.log -t -- {launcher} {prefix}/bin/binary1 --n {n}
    ```
    `-f`/`--file` (required): the file, relative to where the script is (or `{point_dir}/…`); `-o`/`--out`,
    `-e`/`--err`, `-b`/`--both` (the default): which streams; `-a`/`--append`: as `>>`; `-t`/`--timestamp`:
@@ -1019,22 +1008,20 @@ examples:
 9. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
    and node-hours of a run, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
-   lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
-   varies*, and not in the job script, an input file, a use's text, an output path, a build
+   lists the study's placeholders that nothing uses (its values, the scaling's: not in the job script,
+   an input file, an output path, a build
    parameter, profiling or the hooks): runs that would differ only in their names. Each is listed;
    for `{nodes_grid}` or `{global_size}` (or `{nodes}`, `{local_size}`; `{size}` counts as `{global_size}`) a note says when the other of the
    pair is used (enough if the program needs only that). Another warning lists values like
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
-   And a value chosen in a use that its text does not use (no `{}`, `{NAME}`, `{NAME[i]}`; in a
-   script written in the form no `$NAME`) is a warning there and beside the use; such a value
-   counts as not used. *Where each value is used* lists, for each of the study's values (its own and
-   the scaling's), every place that uses it: the uses in *What varies*, the lines of the job
+   *Where each value is used* lists, for each of the study's values (its own and
+   the scaling's), every place that uses it: the lines of the job
    script and input files, output paths, profiling and hooks (each a link to
    its tab), or that it is not used. A value in a computed value is *used via {C}* (a link to C's row;
    A → B → C: A via B, B via C), beside its own places: used if C is. If C is not used, neither is
    it (*via {C}, which is not used*, and in the warning).
    With several job scripts (of some machines, of each code or run group) a value of two or more
-   values that one of them does not use, nor anything else its runs get (a use, an input file, an
+   values that one of them does not use, nor anything else its runs get (an input file, an
    output written elsewhere, a patch, the hooks, the run settings of its machines), is said of that
    one: *{P} is not used in the job script for daint: its runs with P = 1, 2, 4 are all the same*, a
    link to it, here, in its row and in the tab *Job script*. One used in none: once, as above.

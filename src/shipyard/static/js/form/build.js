@@ -24,7 +24,7 @@ import {addRefValue, studyValues, summaryHtml} from './summary.js';
 // opened or closed by hand (kept as the form is drawn anew)
 const bOpen = new Map(), bKey = k => `${app.runSel || ''}\0${k}`;
 export const blockOpen = (k, has) => bOpen.has(bKey(k)) ? bOpen.get(bKey(k)) : has;
-export const buildOf = (f, c) => ({ref: '', markers: [], scripts: [], cmake_args: [], make_args: [], ...((f.build || {})[c] || {})});
+export const buildOf = (f, c) => ({ref: '', markers: [], scripts: [], cmake_args: [], make_args: [], target: '', ...((f.build || {})[c] || {})});
 // the values a change to the build takes: the study's own (not those in one run), and the computed ones worked out of
 // them only (studies/build.py own_computed: not of the code, the variant, a run's {nodes} …)
 function buildValues(f) {
@@ -45,7 +45,7 @@ const PREV_BTN = '<button class="small" data-ssrcprev title="Try the changes to 
 const n1 = (k, w) => `${k} ${w}${k !== 1 ? 's' : ''}`;
 // a block's words beside its title: what it has (none: what it is then)
 function bSum(f, c, kind) {
-  const b = buildOf(f, c), tg = (formCodes(f).length > 1 ? (f.build_targets || {})[c] : f.build_target) || '';
+  const b = buildOf(f, c), tg = String(b.target || '');
   const xs = kind === 'cmake_args' || kind === 'make_args' ? b[kind].filter(a => String(a).trim()) : b[kind];
   return {ref: () => b.ref.trim() ? `<code>${esc(b.ref.trim())}</code>` : "the variant's", target: () => tg.trim() ? `<code>${esc(tg.trim())}</code>` : 'everything (as the code builds)',
     patches: () => (ps => ps.length ? n1(ps.length, 'file') + ' edited' : 'none')(f.patches || [])}[kind]?.() ?? (xs.length ? `${xs.length}` : 'none');
@@ -74,7 +74,7 @@ function kindGives(f, c, kind) {
 // how a script on the source is called, for the first values it is given (none: once, the same for every build)
 function scriptCall(s, f) {
   const vs = (s.values || []).filter(Boolean), repo = s.src === 'repo';
-  if (vs.length) return callPreviewHtml({as: 'script', value: vs[0], values: vs, src: repo ? 'repo' : 'here', file: s.file, text: repo ? s.args : s.text, lang: s.lang}, f);
+  if (vs.length) return callPreviewHtml({...s, values: vs}, f);
   const exe = s.lang === 'python' ? 'python3' : 'bash';
   return `<span class="meta">How it is called, in the source directory after the checkout (before configuring), the same for every build:</span><pre class="log" data-lang="sh">${esc(repo ? `${exe} ${String(s.file || '').trim() || 'PATH'} ${String(s.args || '').trim()}`.trim() : s.lang === 'python' ? 'python3 - <<EOF   # the script above' : 'bash -c "the script above"')}</pre>`;
 }
@@ -109,17 +109,16 @@ function refChipsHtml(f, c, n) {
   return `<div class="srcchk refs row" style="gap:6px"><span class="meta">add a branch or tag of ${esc(cT(c))} to ${esc(n)}:</span>${comboHtml('sf-ref-' + n.replace(/\W/g, '_'), '', opts,
     `${opts.length} branches and tags: pick, or type one (Enter)`, false, {width: '340px', pick: r => addRefValue(n, r)})}</div>`;
 }
-// the targets built of a code: a field (a combo of the targets found); one code: build_target, several: a field each
+// the targets built of a code: a field (a combo of the targets found)
 function buildTargetHtml(f, code) {
-  const multi = formCodes(f).length > 1, i = formCodes(f).indexOf(code);
-  const val = multi ? (f.build_targets || {})[code] || '' : f.build_target || '';
+  const i = formCodes(f).indexOf(code), val = String(buildOf(f, code).target || '');
   const c = (runMeta.codes || {})[code] || {}, tf = c.targets_found || {}, seen = new Set(), opts = [];
   for (const [list, label] of [[c.build_targets, 'its configuration'], [tf.listed, 'build directory'], [tf.make, 'Makefile'], [tf.cmake, 'CMake files']])
     for (const x of list || []) if (!seen.has(x)) { seen.add(x); opts.push([x, label]); }
   const warn = val.trim() && !c.build_target ? `<div class="banner warn" style="margin-top:6px">${esc(cT(code))} has no <i>build target</i> command (Configuration → ${esc(cT(code))} → build target, with <code>{build_target}</code>, e.g. <code>make -j {jobs} {build_target}</code>): its builds would fail. Add it there, or build everything (empty).</div>` : '';
   return `<div class="fields">${sfld('targets', 'build_target', val, {
     html: comboHtml(`sf-build-target-${i}`, val, opts, (c.targets || []).length ? `the code's: ${c.targets.join(' ')} (empty), or pick or type targets` : c.build_target ? 'everything (empty), or pick or type targets' : 'everything (the code has no build target command)', true,
-                    {attrs: multi ? `data-btcode="${esc(code)}"` : 'data-s="build_target"', full: true}) + warn,
+                    {attrs: 'data-b="target"', full: true}) + warn,
     hint: `the targets of the code the runs need, e.g. the one program they run: much faster than building everything. Empty: as the code builds (everything, or its own build only these targets). They replace the code's; such a build is a build of its own, without an install step unless the code has an install target. ${opts.length ? `${opts.length} targets of ${esc(cT(code))} to pick from (▾, or type to search; several separated by spaces).` : c.build_target ? `Configuration → ${esc(cT(code))} → targets, or its <i>list targets</i> command, gives targets to pick from.` : ''}`})}</div>`;
 }
 function patchesBlock(f) {
@@ -128,7 +127,7 @@ function patchesBlock(f) {
 }
 // the changes of one code, in the order a build makes them (the patches: of every code, once, where there are several)
 function codeChangesHtml(f, c, multi) {
-  const b = buildOf(f, c), k = x => `${c}:${x}`, tg = ((multi ? (f.build_targets || {})[c] : f.build_target) || '').trim();
+  const b = buildOf(f, c), k = x => `${c}:${x}`, tg = String(b.target || '').trim();
   const box = (kind, body) => `${body}<div data-bgives="${esc(c)}:${kind}">${kindGives(f, c, kind)}</div>`;
   const refNames = phUses(b.ref).map(u => u.name).filter(n => (f.axes || []).some(a => a.name.trim() === n));
   return `<div class="bcode" data-bcode="${esc(c)}">${multi ? `<div class="subhead">${esc(cT(c))}</div>` : ''}
@@ -165,8 +164,8 @@ export function readBuild(root, f0) {
   root.querySelectorAll('[data-bcode]').forEach(box => {
     const c = box.dataset.bcode, was = buildOf(f0, c), rows = k => [...box.querySelectorAll(`[data-srow="${k}"]`)];
     const val = (r, k, d = '') => { const e = r.querySelector(`[data-r="${k}"]`); return e ? e.value : d; };
-    const ref = box.querySelector('[data-b="ref"]');
-    out[c] = {...was, ref: ref ? ref.value : was.ref,
+    const ref = box.querySelector('[data-b="ref"]'), tg = box.querySelector('[data-b="target"]');
+    out[c] = {...was, ref: ref ? ref.value : was.ref, target: tg ? tg.value : was.target,
       markers: rows('markers').map(r => ({file: val(r, 'file'), marker: val(r, 'marker'), text: val(r, 'text')})),
       scripts: rows('scripts').map((r, i) => { const w = was.scripts[i] || {};  // (the fields of the other kind: as they were)
         return {src: val(r, 'src', 'here'), lang: val(r, 'lang', 'shell'), file: val(r, 'file', w.file || ''), args: val(r, 'args', w.args || ''), text: val(r, 'text', w.text || ''),
@@ -186,15 +185,15 @@ export function normBuild(f) {
         return {src: repo ? 'repo' : 'here', lang: t(s.lang) || (repo && /\.py$/.test(t(s.file).trim()) ? 'python' : 'shell'), file: repo ? t(s.file).trim() : '', args: repo ? t(s.args).trim() : '',
                 text: repo ? '' : t(s.text).replace(/\s+$/, ''), values: [...new Set((s.values || []).map(v => t(v).trim()).filter(Boolean))]}; })
         .filter(s => s.file || s.args || s.text.trim() || s.values.length),
-      cmake_args: args('cmake_args'), make_args: args('make_args')};
-    if (x.ref || x.markers.length || x.scripts.length || x.cmake_args.length || x.make_args.length) out[c] = x;
+      cmake_args: args('cmake_args'), make_args: args('make_args'), target: t(b.target).split(/[,\s]+/).filter(Boolean).join(' ')};
+    if (x.ref || x.markers.length || x.scripts.length || x.cmake_args.length || x.make_args.length || x.target) out[c] = x;
   }
   return out;
 }
 // a code's changes to the build in words, one each (normBuild's)
 export const buildLines = x => [...(x.ref ? [`branch ${x.ref}`] : []), ...x.markers.map(m => `marker ${m.marker} in ${m.file} → ${m.text}`),
   ...x.scripts.map(s => `script ${s.src === 'repo' ? `${s.file} ${s.args}`.trim() : `written here (${s.lang}, ${n1(s.text.split('\n').length, 'line')})`}${s.values.length ? ' given ' + s.values.join(', ') : ''}`),
-  ...x.cmake_args.map(a => `CMake ${a}`), ...x.make_args.map(a => `make ${a}`)];
+  ...x.cmake_args.map(a => `CMake ${a}`), ...x.make_args.map(a => `make ${a}`), ...(x.target ? [`target ${x.target}`] : [])];
 export function buildChangeHtml(a, b) {  // (the Summary's changes: of each code, what came and went)
   const multi = new Set([...Object.keys(a), ...Object.keys(b)]).size > 1 || formCodes(app.runForm || {}).length > 1;
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].map(c => {
@@ -248,7 +247,7 @@ export function reloadBuilds() {  // (other changes, other builds: their list ag
   app.runBuilds.timer = setTimeout(() => { if ($('#study-form') && app.runFormTab === 'build') loadBuilds(); }, 700);
 }
 // --- the builds the form's runs need: their state, Build (all, or one), a log each
-const runBuildsIntro = f => Object.keys(buildNames(f)).length || (f.uses || []).some(u => ['cmake', 'make', 'template', 'branch', 'patch', 'script'].includes(u.as))
+const runBuildsIntro = f => Object.keys(buildNames(f)).length
   ? 'one per combination of the values used at compile time (and per commit, for branches)' : 'no value is used at compile time, so one build per machine';
 const buildKey = b => (b.code || '') + '\u0000' + b.target + '\u0000' + b.variant;
 const BUILD_BUSY = ['queued', 'starting', 'running'];

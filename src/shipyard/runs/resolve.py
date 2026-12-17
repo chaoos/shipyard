@@ -572,7 +572,7 @@ class Resolving:
     sc["text"] = add_outputs(sc["text"], script_header_end, at_end, [*sorted(RESERVED_FILES), *files])
     files[RUN_SCRIPT] = sc["text"]
     groups = {"run": list(run_vals), "launch": [*(list(dict.fromkeys([*(f"{c}.env" for c in code_at.values()), *(f"{sl}.env" for sl in many)])) if insts else ["env"]),
-                                                "launcher", "nodes", "ntasks", "args"],
+                                                "launcher", "nodes", "ntasks"],
               "point": list(p["values"]),
               "build": [k for k in r["values"] if k not in ("jobs", "study_cmake_args", "study_make_args") and k not in r["machine_keys"]
                         and k not in r["var_src"] and (not insts or k not in ("prefix", "build", "src"))]

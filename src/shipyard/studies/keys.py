@@ -34,15 +34,7 @@ MARKER_KEYS = {"file", "marker", "text"}
 SCRIPT_KEYS = {"lang", "text", "file", "args", "values"}
 BUILD_ORDER = ("marker", "script", "cmake", "make")
 PATCH_KEYS = {"file", "diff", "code", "values"}  # (values: only these are filled into it; without: all)
-# How a value gets into the runs ([[use]], of before: studies/old.py): at run time (the same build for every value), or at compile time (a build
-# per value: the study's recipe, see params.py). {} in a text is the value.
-RUNTIME_USES = ("flag", "file", "env")
-COMPILE_USES = ("cmake", "make", "template", "script", "branch", "patch")  # (branch: the code's branch, tag or commit;
-# patch: the value filled into the study's patches named, [[patch]]; a value without such a use: into every patch)
 REF_RE = re.compile(r"[\w][\w./+@-]*")
-USE_KEYS = {"value", "as", "text", "file", "lang", "patches", "code"}
-USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}", "cmake": "-D{name}={}", "make": "{name}={}",
-                    "template": "@{name}@", "branch": "{}", "patch": "{{name}}"}
 # Profilers ([profile]): {profile} in the job script is the tool and its options in every run (without one: empty);
 # their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
 # A report per rank, whatever the launcher (srun, mpirun, none): %p, the process's id (SLURM_PROCID: only srun sets it);

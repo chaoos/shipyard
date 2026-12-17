@@ -108,7 +108,7 @@ class Previews:
                         ntasks=a["ntasks"], jobdir=a["jobdir"], env_sh=a["env_sh"], run_dir=rr["run_dir"], study=s.name,
                         task=task_file(rr), files=sorted(k for k in rr["files"] if k != RUN_SCRIPT))
       out["machines"] = self.machines_run(s)
-      out["warnings"] = list(dict.fromkeys(runs_dropped(dr["old"]) + s.profile_warnings([{"target": r["target"], "res": r["res"], "problem": r["problem"]}
+      out["warnings"] = list(dict.fromkeys(runs_dropped(dr["old"]) + s.args_warnings() + s.profile_warnings([{"target": r["target"], "res": r["res"], "problem": r["problem"]}
                                             for r in rr["all_runs"]], {m["target"]: m["launcher"] for m in out["machines"]}))) + s.output_warnings(rr["all_runs"])
       out["warnings"] += [x["text"] for x in out.get("unused", [])]
       out["expected"] = s.when_counts(rr["all_runs"])  # (the Output tab's: of how many runs each file with a condition is copied back)

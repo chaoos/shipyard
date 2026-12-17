@@ -228,11 +228,20 @@ class StudyFormTest(PageTest):
 
       [computed]
       w = "n + 1"
+      """, DEMO_JOB.replace("--n {n}", "--n {n * k}"))
+    sb.add_study("older", """\
+      name = "older"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2]
 
       [[use]]
       value = "n"
       as = "flag"
-      text = "--n {n * k}"
+      text = "--n {}"
       """, DEMO_JOB.replace("--n {n}", "{args}"))
     sb.add_study("sumconf", """\
       name = "sumconf"
@@ -1268,13 +1277,35 @@ class StudyFormTest(PageTest):
     self.assertEqual((pr["tool"], "runs" in pr), ("nsys", False))
 
   def test_summary_only_a_computed_value_unused(self):
-    """Only a computed value not used: what it is then, not that the runs differ only in their names; a value in one
-    use's text that another is chosen in is used (the table as the banner)."""
+    """Only a computed value not used: what it is then, not that the runs differ only in their names; a value in a
+    placeholder with another is used (the table as the banner)."""
     pg = self.settings("sumcalc", "summary")
     warn = pg.locator("#sf-summary .banner.warn", has_text="Not used anywhere")
     expect(warn).to_have_text("Not used anywhere: {w}.\nA computed value not used is only a column of the results.")
     row = pg.locator("#sf-summary table.vplaces tr", has_text="{k}").first
     expect(row).to_contain_text("--n {n * k}")
+
+  def test_an_older_study_opens_converted(self):
+    """A study of before ([[use]], {args}): opened converted, not as a change; the Summary says where each went, Save
+    is green (its title why); saved: written so, the banner gone."""
+    pg = self.settings("older", "summary")
+    conv = pg.locator("#sf-summary [data-converted]")
+    expect(conv).to_contain_text("Converted from an older form")
+    expect(conv).to_contain_text("--n {n} in the job script, where {args} was")
+    self.assertEqual(self.changes(pg), [])
+    save = pg.locator("#study-form > .shead [data-ssave]")
+    expect(save).to_have_class(PRIMARY)
+    expect(save).to_have_attribute("title", re.compile("converted from an older form"))
+    conv.locator('[data-sftab="script"]').click()
+    expect(pg.locator('[data-sfpanel="script"] textarea[data-s="script"]')).to_have_value(re.compile(r"/bin/demo --n \{n\}\n"))
+    self.assertEqual(self.changes(pg), [])
+    save.click()
+    self.sb.wait_for(lambda: "use" not in self.toml("older"), 20, msg="study.toml without [[use]]")
+    self.assertIn("/bin/demo --n {n}\n", (self.sb.studies / "older" / "job.sh").read_text())
+    self.wait_saved(pg, "!(f.converted || []).length")
+    self.tab(pg, "summary")
+    expect(conv).to_have_count(0)
+    expect(save).not_to_have_class(PRIMARY)
 
   # the TOML tab
   def test_toml_tab_checked_as_typed(self):
@@ -2149,7 +2180,6 @@ class StudyFormTest(PageTest):
         profile: [{tool: ''}, {tool: 'perf', command: '', setup: ''}],
         axes: [[{name: 'n', values: '1, 2', zip: '', about: ''}], [{name: 'n', values: '1, 3', zip: '', about: ''}]],
         computed: [[{name: 'a', expr: '1', about: ''}], [{name: 'a', expr: '2', about: ''}, {name: 'b', expr: 'a', about: ''}]],
-        uses: [[], [{value: 'n', as: 'flag', text: '--n {}', file: ''}]],
         files: [[{name: 'in', text: 'a', fill: true}], [{name: 'in', text: 'b', fill: false}]],
         outputs: [[], [{name: 'o', path: 'o.txt', about: '', keep: true}]],
         extract: [[], [{name: 't', file: 'stdout', how: 'regex', regex: 't=(\\S+)', match: 'last'}]],

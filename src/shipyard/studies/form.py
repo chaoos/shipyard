@@ -13,6 +13,7 @@ from .patches import source_path, patch_file
 from .plots import SHOW_REPEATS, plot_form, plots_from_form
 from .envs import build_id
 from .extract import glob_re, path_matches, where_text
+from .old import convert, args_left
 
 
 def derive_from_form(rows: list) -> list[dict]:
@@ -34,7 +35,7 @@ def derive_from_form(rows: list) -> list[dict]:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "build_target", "tasks", "script", "run_groups", "collect",
+STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "tasks", "script", "run_groups", "collect",
                "hooks", "results", "keep", "combine", "only", "show_repeats", "one_run", "array_limit"]
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
@@ -61,10 +62,8 @@ def build_form(data: dict, codes: list[str]) -> dict:
               **({"order": [str(k) for k in x["order"]]} if isinstance(x.get("order"), list) and x["order"] else {})} for c, x in raw.items()}
 
 
-def build_from_form(f: dict, old: dict, codes: list[str]) -> tuple[dict, dict]:
-  """({code: its [build] table}, {code: its build_target}) of the form's build (a form without it, of a page of before:
-  study.toml's, as it is) and its field build_target: a code with changes to the build takes it as [build] target, another
-  as build_target (as before)."""
+def build_from_form(f: dict, old: dict, codes: list[str]) -> dict:
+  """{code: its [build] table} of the form's build (a form without it, of a page of before: study.toml's, as it is)."""
   if isinstance(f.get("build"), dict):
     form = f["build"]
   else:
@@ -109,17 +108,7 @@ def build_from_form(f: dict, old: dict, codes: list[str]) -> tuple[dict, dict]:
     if scripts:
       item["script"] = scripts
     out[c] = item
-  legacy = {}
-  if "build_target" in f or "build_targets" in f:  # (the field of the targets built: a page of before, and of today)
-    bts = f.get("build_targets") if isinstance(f.get("build_targets"), dict) else {}
-    for c in codes:
-      ts = split_words(str((bts.get(c) if len(codes) > 1 else f.get("build_target")) or ""))
-      if out[c]:
-        out[c].pop("target", None)
-        out[c] |= {"target": ts} if ts else {}
-      elif ts:
-        legacy[c] = ts
-  return {c: x for c, x in out.items() if x}, legacy
+  return {c: x for c, x in out.items() if x}
 
 
 def study_to_form(data: dict, d: Path) -> dict:
@@ -180,16 +169,16 @@ def study_to_form(data: dict, d: Path) -> dict:
   keep = set(data.get("keep", list(STD_FILES) + [o["name"] for o in outputs]))
   by_path = {o["path"]: o["name"] for o in outputs}
   out_name = lambda p: p if p in known else by_path.get(p, p)  # noqa: E731  (a value's file stays as written, a path: not this)
-  build, bt = build_form(data, codes), data.get("build_target")
-  targets = {c: " ".join(split_words(bt.get(c) if isinstance(bt, dict) else bt if c == codes[0] else "")) or (build.get(c) or {}).get("target", "") for c in codes}
-  return {
+  bt = data.get("build_target")  # (of before: [build] target, as convert puts it)
+  targets = {c: " ".join(split_words(bt.get(c) if isinstance(bt, dict) else bt if c == codes[0] else "")) for c in codes}
+  form = {
     "name": str(data.get("name", "")), "title": str(data.get("title", "")), "description": str(data.get("description", "")).strip(), "code": codes[0],
     "codes": codes, "variants_of": variants_of, "run_groups": together, "variants": variants_of[codes[0]], "targets": list(data.get("targets", [])),
     "commit": data.get("commit", "pin"), "repeats": str(data.get("repeats", 1)),
     "warmup": str(data.get("warmup", "") or ""),
     "shared": {"scope": str((data.get("shared") or {}).get("scope", "point")), "per_build": (data.get("shared") or {}).get("per_build", True) is not False},
-    "build": build,  # ([build], [build.CODE]: of the codes it has a table of)
-    "build_target": targets.get(codes[0], ""),  # (the targets built: build_target of before, or [build] target)
+    "build": build_form(data, codes),  # ([build], [build.CODE]: of the codes it has a table of)
+    "build_target": targets.get(codes[0], ""),  # (of before: build_target)
     **({"build_targets": {c: x for c, x in targets.items() if x}} if len(codes) > 1 and targets else {}),
     "tasks": str(data.get("tasks", "")),
     "launcher": {"none": "shell"}.get(data.get("scheduler", ""), data.get("scheduler", "")),
@@ -232,6 +221,8 @@ def study_to_form(data: dict, d: Path) -> dict:
                  **({"values": [str(v) for v in x["values"]]} if isinstance(x.get("values"), list) else {})} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
+  form, form["converted"] = convert(form)  # ([[use]], build_target, {args} of before: where they go now; written on the next save)
+  return form
 
 
 def outputs_from_form(rows: list, old=()) -> list[dict]:
@@ -323,6 +314,10 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   """(the data of study.toml, {file in the study's directory: text}) of the page's form; old: the data so far (its
   file names stay)."""
   old = old or {}
+  if f.get("uses") or f.get("build_target") or f.get("build_targets"):  # (a page of before: where they go now)
+    codes0 = [str(c) for c in old["code"]] if isinstance(old.get("code"), list) else [str(f.get("code") or "")]
+    f = convert(f if isinstance(f.get("build"), dict) else {**f, "build": build_form(old, codes0)}, strip_args=False)[0]
+  args_left(f, old)
   t = lambda k, src=f: str(src.get(k) or "").strip()  # noqa: E731
   data = {}
   if old.get("name"):  # (its id, if study.toml gives one: else its directory's name; it never changes)
@@ -373,11 +368,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     except ValueError as e:
       raise FieldError(str(e), ["tasks"], "script") from None
     data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
-  build, bt = build_from_form(f, old, codes)
+  build = build_from_form(f, old, codes)
   if build:  # ([build.CODE] of each code that has changes)
     data["build"] = build if multi else build[codes[0]]
-  if bt:  # (the targets built of a code without them: as before)
-    data["build_target"] = bt if multi else bt[codes[0]]
   if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
     data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
   files = {}
@@ -575,40 +568,6 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   pr = profile_from_form(f.get("profile") or {})
   if pr:
     data["profile"] = pr
-  uses = []
-  for i, u in enumerate(f.get("uses") or []):
-    if not t("value", u):
-      if t("text", u):
-        raise FieldError("a use without the value it uses", ["uses", i, "value"], "varies")
-      continue
-    item = {"value": t("value", u), "as": t("as", u) or "flag"} | ({"code": t("code", u)} if t("code", u) else {})
-    several = [str(x).strip() for x in (u.get("values") or []) if str(x).strip()]
-    if item["as"] == "script" and len(set(several)) > 1:  # (a script that sets several values)
-      item["value"] = list(dict.fromkeys(several))
-    text = str(u.get("text") or "").replace("\r\n", "\n")
-    if text.strip():
-      item["text"] = text if item["as"] == "script" else text.strip()
-    repo = item["as"] == "script" and t("src", u) == "repo"
-    if item["as"] in ("file", "template") or repo:
-      item["file"] = t("file", u)
-      if repo and not item["file"]:
-        raise FieldError(f"{item['value']} used as a script of the code: its path in the repository (e.g. tools/set_size.py)",
-                         ["uses", i, "file"], "varies")
-    if repo and "text" in item:
-      item["text"] = item["text"].strip()
-    if item["as"] == "patch":
-      item.pop("text", None)
-      item["patches"] = [str(x).strip() for x in u.get("patches") or [] if str(x).strip()]
-      if not item["patches"]:
-        raise FieldError(f"{item['value']} used as patch of the code: choose the patch(es) it is filled into (tab Patch has them)",
-                         ["uses", i, "patches"], "varies")
-    if item["as"] == "script":
-      lang = t("lang", u) or ("python" if repo and item["file"].endswith(".py") else "shell")
-      if lang != ("python" if repo and item["file"].endswith(".py") else "shell"):
-        item["lang"] = lang
-    uses.append(item)
-  if uses:
-    data["use"] = uses
   dv = derive_from_form(f.get("derive") or [])
   if dv:
     data["derive"] = dv
@@ -741,7 +700,7 @@ def study_toml(data: dict) -> str:
     for k in ("marker", "script"):
       for e in x.get(k) or []:
         lines += ["", f"[[{head}.{k}]]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in e.items()]
-  for t in ("use", "patch", "files", "output", "extract", "derive", "plot"):
+  for t in ("patch", "files", "output", "extract", "derive", "plot"):
     for e in data.get(t, []):
       subs = {k: v for k, v in e.items() if t == "plot" and k == "functions" and isinstance(v, list) and all(isinstance(x, dict) for x in v)}
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items() if k not in subs]
