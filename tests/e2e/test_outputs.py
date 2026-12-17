@@ -148,6 +148,9 @@ class OutputsElsewhereTest(PageTest, Runs):
     expect(count).to_have_text("expected of 1 of 2 runs")
     expect(when).not_to_have_class(FERR)
     expect(row.locator(".omatch")).to_contain_text("res_1.log")
+    pg.keyboard.press("Tab")  # (by keys: on to the names, the row drawn anew as the field is left)
+    expect(names.locator("[data-wname]").first).to_be_focused()
+    expect(names).to_be_visible()
     page_modules(pg)
     self.assertEqual(pg.evaluate("""(() => { const f = shipyard.readStudyForm(); f.outputs[0].when = `{n} = 1 or env in ["n", 'n'] or n2 > 0`;
       shipyard.renameValue(f, 'n', 'k'); return f.outputs[0].when; })()"""), '{k} = 1 or env in ["n", \'n\'] or n2 > 0')
