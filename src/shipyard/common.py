@@ -230,10 +230,12 @@ TRIGGERS = [
   f"""CREATE TRIGGER IF NOT EXISTS run_made AFTER INSERT ON runs BEGIN
   {_EV} VALUES (NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, 'asked', NULL);
   {_EV} VALUES (NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, NEW.state, NEW.reason); END""",
-  # (one that began and ended between two looks: running first, when it started)
+  # (one that began and ended between two looks: running first, when it started; not one cancelled that took 0 s: Slurm
+  # gives a job cancelled while pending a start too)
   f"""CREATE TRIGGER IF NOT EXISTS run_state AFTER UPDATE OF state ON runs WHEN NEW.state IS NOT OLD.state BEGIN
   {_EV} SELECT NEW.id, NEW.started, {_NOW}, 'running', NEW.nodelist
-    WHERE {_ENDED} AND OLD.state IS NOT 'running' AND NEW.started IS NOT NULL AND (NEW.elapsed IS NULL OR NEW.elapsed > 0);
+    WHERE {_ENDED} AND OLD.state IS NOT 'running' AND NEW.started IS NOT NULL
+      AND (NEW.state IS NOT 'cancelled' OR NEW.elapsed IS NULL OR NEW.elapsed > 0);
   {_EV} VALUES (NEW.id,
     CASE WHEN NEW.state = 'running' THEN coalesce(NEW.started, {_NOW}) WHEN {_ENDED} THEN coalesce(NEW.finished, {_NOW}) ELSE {_NOW} END,
     {_NOW}, NEW.state,

@@ -144,6 +144,15 @@ class RowsTest(HistoryCase):
       "fetched: 1 copied, 1 not there", "accepted as current", "no longer accepted as current", "copied back: 3 files"])
     self.assertEqual(h[-1]["at"], 9)
 
+  def test_ended_at_once(self):
+    """Pending, then ended within the second it started (0 s): running first all the same; cancelled while pending (Slurm
+    gives it a start too): not."""
+    a, b = self.run_(state="pending", queued=10), self.run_(slug="n=2", state="pending", queued=10)
+    self.y.x("UPDATE runs SET state='completed', started=20, finished=20, elapsed=0, nodelist='nid1' WHERE id=?", (a,))
+    self.y.x("UPDATE runs SET state='cancelled', started=20, finished=20, elapsed=0 WHERE id=?", (b,))
+    self.assertEqual([(e["what"], e["at"]) for e in self.y.run_history(a)][-2:], [("running", 20), ("completed", 20)])
+    self.assertEqual(self.whats(b)[-2:], ["pending", "cancelled"])
+
   def test_rowcount_and_lastrowid(self):
     """As without the triggers: x gives them back, and code relies on them."""
     ids = [self.run_(state="waiting") for _ in range(2)]
