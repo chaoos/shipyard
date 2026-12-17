@@ -764,7 +764,7 @@ examples:
    *The builds:* the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
-   each and a link to the build view. *List of targets to build* (if the code has `build_target`): the targets to
+   each and a link to the build view. *Build target* (if the code has `build_target`): the targets to
    build instead of all (`[build] target = ["check2"]` in study.toml; empty: the code's `targets`, if any), much faster for a study that
    runs one program; such a build is a build of its own, without an install step unless the code has
    `install_target` (run the programs from `{build}`). A study of several codes has a list per
