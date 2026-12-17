@@ -508,7 +508,7 @@ def cmd_study_history(y: Yard, args):
   for e in y.run_history(r["id"]):
     if not e["known"] and not kept:
       kept = True
-      print("  (of before shipyard kept each state: its times only)")
+      print("  (of before, shipyard kept its times only, not each state:)")
     late = f"  (seen {when(e['seen'])})" if e["seen"] and e["at"] and e["seen"] - e["at"] > 60 else ""
     print(f"{when(e['at'])}  {rpaint(e['say'], e['what'])}{late}")
 
