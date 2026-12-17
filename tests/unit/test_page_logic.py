@@ -13,6 +13,7 @@ from tests import support  # noqa: F401  (src on the path)
 from tests.jsrun import JS, need_node, run_js
 from tests.unit.test_params_names import SH_PATHS
 
+from shipyard.runs.steps import step_at_text
 from shipyard.studies import Study, calc_names, is_spec, parse_selection, patch_names, ph_names, selection_text
 
 
@@ -383,6 +384,17 @@ class RunFactsTest(unittest.TestCase):
     """Not to count, by itself or as its Try or Run: its button says Count (it then counts by itself)."""
     got = run_js("runs/facts.js", "[{off: false}, {off: true}, {off: false, aside: 'of a Try that is not to count'}].map(x => m.countOff({run: x}))")
     self.assertEqual(got, [False, True, True])
+
+  def test_step_of_a_run_running(self):
+    """At which job step a run running is, as the CLI says it (runs/steps.py step_at_text); its title the step's program."""
+    cases = [({"of": 93, "about": False, "n": 12}, "running"), ({"of": 20, "about": True, "n": 12}, "running"), ({"of": 1, "about": True, "n": 7}, "running"),
+             ({"of": 12, "about": False, "n": 13}, "running"), ({"of": 1, "about": False, "n": 1}, "running"), ({"of": 93, "about": False}, "running"),
+             ({"of": 93, "n": 12}, "completed"), (None, "running")]
+    got = run_js("runs/facts.js", f"{json.dumps(cases)}.map(([s, state]) => m.stepText({{steps: s, state}}))")
+    self.assertEqual(got, [step_at_text(st, state) for st, state in cases])
+    self.assertEqual(got[:4], ["step 12 of 93", "step 12 of about 20", "step 7", "step 13"])
+    self.assertEqual(run_js("runs/facts.js", "m.stepTip({steps: {of: 20, about: true, n: 12, what: 'demo in a → o.txt'}})"),
+                     "step 12: demo in a → o.txt (as Slurm says)\nsrun lines in a loop or if: how many run is not known before")
 
   def test_machine_badge(self):
     for k, want in (("ok", ("s-done", "✓ ok")), ("outdated", ("s-outdated", "outdated")), ("failed", ("s-failed", "failed")), ("no values", ("s-failed", "no values")),

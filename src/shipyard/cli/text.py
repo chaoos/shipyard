@@ -10,7 +10,7 @@ from collections import defaultdict
 from ..common import BAD
 from ..logs import tests_text
 from ..names import as_word, on_branch
-from ..runs.steps import steps_text
+from ..runs.steps import step_at_text, steps_text
 from ..studies.keys import FAILED
 
 
@@ -304,8 +304,8 @@ def rpaint(text, state):
 
 
 def run_text(r) -> str:
-  """A run's state in a few words: pending (Priority, ~10:00), running 3m on nid001, failed (exit 7), completed (2 of 6 steps
-  failed)."""
+  """A run's state in a few words: pending (Priority, ~10:00), running 3m on nid001 · step 2 of 6, failed (exit 7), completed
+  (2 of 6 steps failed)."""
   if not r:
     return "new"
   st, out = r["state"], r["state"]
@@ -321,6 +321,8 @@ def run_text(r) -> str:
     out += f" ({r.get('error') or 'exit ' + str(r['exit_code']).split(':')[0]})"
   if steps := steps_text(r.get("steps"), st):  # (completed (15 of 93 steps failed))
     out += f" ({steps})"
+  if at := step_at_text(r.get("steps"), st):  # (running 41m on nid001 · step 12 of 93)
+    out += f" · {at}"
   return out
 
 

@@ -2,7 +2,8 @@
 a comment, around shipyard_capture), what sacct says (| and newlines in SubmitLine, het, CANCELLED by), the two matched by
 time and program (an srun that made no step, captures only, the function shipyard adds); when Slurm is asked: one sacct for
 runs that ended together, steps it says are running asked again (three times at most), runs of before from their files
-here only; how many failed, in words (the page, the CLI)."""
+here only; how many failed, in words (the page, the CLI). A run running: how many launches (at submission; one submitted
+before: of its job script as submitted, once), at which step it is (squeue -s in the poll, between steps, nothing said)."""
 
 import json
 import time
@@ -13,7 +14,8 @@ from tests.unit.test_submitting import SubmitCase
 
 from shipyard.capture import add_capture
 from shipyard.cli.text import run_text
-from shipyard.runs.steps import last_round, launches, sacct_steps, steps_counts, steps_of, steps_text
+from shipyard.runs.steps import (last_round, launches, sacct_steps, squeue_steps, step_at_text, step_what, steps_counts, steps_of,
+                                  steps_planned, steps_text)
 from shipyard.studies import script_header_end
 
 HEAD = "#!/bin/bash\n#SBATCH --nodes=2\n#SBATCH --time=01:00:00\nsource /x/env.sh\nset +e\n"
@@ -194,6 +196,39 @@ class TextTest(unittest.TestCase):
     self.assertEqual(run_text({"state": "completed"}), "completed")
 
 
+class StepNowTest(unittest.TestCase):
+  def test_squeue(self):
+    """squeue -s: the highest step running + 1 (Slurm counts from 0; steps at once: the highest begun); .batch, .extern
+    only (between two steps): not said; a het step: its first part's number."""
+    text = ("809562_3.0|monitor|41:02|nid001\n809562_3.11|Benchmark_wilson|0:12|nid[001-002]\n809562_3.batch|batch|41:03|nid001\n"
+            "809562_3.extern|extern|41:03|nid001\n809562_4.batch|batch|1:00|nid003\n809562_4.extern|extern|1:00|nid003\n"
+            "809570.4+0|het|0:01|nid9\nsqueue: error: Invalid job id specified\n")
+    self.assertEqual(squeue_steps(text), {"809562_3": {"n": 12, "name": "Benchmark_wilson"}, "809570": {"n": 5, "name": "het"}})
+    self.assertEqual(squeue_steps(""), {})
+
+  def test_words(self):
+    run = lambda **st: step_at_text(st, "running")  # noqa: E731
+    self.assertEqual(run(of=93, about=False, n=12), "step 12 of 93")
+    self.assertEqual(run(of=20, about=True, n=12), "step 12 of about 20")
+    self.assertEqual(run(of=1, about=True, n=7), "step 7")  # (one srun in a loop: how many not known)
+    self.assertEqual(run(of=12, about=False, n=13), "step 13")  # (more than its job script has)
+    self.assertEqual(run(of=1, about=False, n=1), "")  # (one step in all)
+    self.assertEqual(run(of=93, about=False), "")  # (not known yet)
+    self.assertEqual(step_at_text({"of": 93, "n": 12}, "completed"), "")
+    self.assertRegex(run_text({"state": "running", "started": time.time() - 65, "nodelist": "nid001", "steps": {"of": 3, "about": False, "n": 2}}),
+                     r"^running 6\ds on nid001 · step 2 of 3$")
+
+  def test_what(self):
+    ls, _ = launches(HEAD + "cd /s/a\nsrun ./x\nshipyard_capture -f o.txt -- srun bash -c 'cd b; ./y'\nsrun ./z\n")
+    self.assertEqual([step_what(ls, 1, "x"), step_what(ls, 2, "bash"), step_what(ls, 3, "w"), step_what(ls, 9, "q")],
+                     ["x in a", "y in a → o.txt", "w", "q"])  # (its line's program not the step's: an srun made no step)
+
+  def test_planned(self):
+    self.assertEqual(steps_planned(HEAD + "srun ./a\nsrun ./b\nmylaunch ./c\n", "mylaunch"), {"of": 3, "about": False})
+    self.assertEqual(steps_planned(HEAD + "for i in 1 2; do srun ./a $i; done\n"), {"of": 1, "about": True})
+    self.assertEqual(steps_planned(None), {"of": 0, "about": False})
+
+
 JOB3 = "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\nset +e\n{launcher} true\n{launcher} false\nshipyard_capture -f out.txt -- {launcher} true\n"
 
 
@@ -217,7 +252,7 @@ class AskedTest(SubmitCase):
       self.sb.wait_for(lambda: all(self.row(i)["steps"] for i in ids), 30, every=0.1)
     self.assertEqual(asked, [ids])
     for i in ids:
-      self.assertEqual(self.steps(i), {"n": 3, "failed": 1, "from": "slurm+captures", "first": ["step 2 (false): exit 1"]})
+      self.assertEqual(self.steps(i), {"of": 3, "about": False, "n": 3, "failed": 1, "from": "slurm+captures", "first": ["step 2 (false): exit 1"]})
       self.assertEqual(self.state(i), ["completed"])
     rows = self.y.run_steps(ids[0])
     self.assertEqual([(x["job_step"], x["what"], x["file"], x["state"], x["failed"]) for x in rows],
@@ -257,6 +292,38 @@ class AskedTest(SubmitCase):
         self.y.poll_runs(force_study=self.name)
       self.assertEqual(self.steps(a).get("late"), 2 if k == 2 else None)
     self.assertEqual(self.steps(a)["failed"], 1)  # (what it had stays)
+
+  def test_at_which_step(self):
+    """Running (hold): how many launches when it went in; at which step as squeue -s says, in the poll (no line in its
+    history); between two steps, or nothing said: the last stays. One that went in before (no count): counted at its
+    first poll, of its job script as submitted."""
+    self.study("repeats = 1", axes="n = [1]", script=JOB3)
+    (self.slurm / "hold").touch()
+    try:
+      [a] = self.submit()
+      self.go()
+      self.sb.wait_for(lambda: self.y.poll_runs(force_study=self.name) or self.state(a) == ["running"], 30, every=0.1)
+      self.assertEqual(self.steps(a), {"of": 3, "about": False})
+      job, events = self.row(a)["job"], len(self.y.run_history(a))
+      now = self.slurm / f"now_{job}.1"
+      now.write_text(f"{job}.batch|batch|0:09|fakenode\n{job}.1|false|0:02|fakenode\n")
+      self.y.poll_runs(force_study=self.name)
+      self.assertEqual(self.steps(a), {"of": 3, "about": False, "n": 2, "what": "false"})
+      self.assertEqual(len(self.y.run_history(a)), events)
+      brief = next(r["run"] for r in self.y.study_plan(self.name)["runs"] if r["run"])
+      self.assertEqual(step_at_text(brief["steps"], brief["state"]), "step 2 of 3")
+      now.unlink()  # (between two steps)
+      self.y.poll_runs(force_study=self.name)
+      self.assertEqual(self.steps(a)["n"], 2)
+      (self.slurm / f"now_{job}.2").write_text(f"{job}.2|true|0:01|fakenode\n")
+      self.y.poll_runs(force_study=self.name)
+      self.assertEqual((self.steps(a)["n"], self.steps(a)["what"]), (3, "true → out.txt"))
+      (self.slurm / f"now_{job}.2").unlink()
+      self.y.x("UPDATE runs SET steps=NULL WHERE id=?", (a,))  # (went in before)
+      self.y.poll_runs(force_study=self.name)
+      self.assertEqual(self.steps(a), {"of": 3, "about": False})
+    finally:
+      (self.slurm / "hold").unlink(missing_ok=True)
 
   def test_runs_of_before_from_their_files_here(self):
     """No machine asked: what shipyard.capture says; nothing there: none, not looked at again. A run deleted: its steps too."""

@@ -451,7 +451,7 @@ class SubmissionApiTest(Runs, ServerTest):
 
 
 class SubmissionPageTest(Runs, PageTest):
-  """The run view: a run submitting (its step, ticking; the banner), running and cancelled from its view, failed."""
+  """The run view: a run submitting (its step, ticking; the banner), running (at which job step) and cancelled from its view, failed."""
 
   @classmethod
   def prepare(cls, sb):
@@ -459,6 +459,7 @@ class SubmissionPageTest(Runs, PageTest):
     for name in ("psub", "prun", "ppend"):
       sb.add_study(name)
     sb.add_study("pfail", script=FAIL_JOB)
+    sb.add_study("pstep", script=DEMO_JOB + "{launcher} {prefix}/bin/demo --n 2\n{launcher} true\n")
     d = sb.add_study("pwarm", script=DEMO_JOB + "echo x >> {shared_dir}/cache\n")
     f = d / "study.toml"
     f.write_text(f.read_text().replace('script = "job.sh"\n', 'script = "job.sh"\nrepeats = 2\nwarmup = 1\n'))
@@ -546,6 +547,30 @@ class SubmissionPageTest(Runs, PageTest):
     self.assertEqual(self.run_of("prun", "n=2")["state"], "cancelled")
     self.assertIn("CANCELLED", self.task_file("done", x["job"]))
     expect(cancel).to_be_disabled()
+
+  def test_running_at_its_step(self):
+    """A run running (hold) of a job script of three sruns says at which step it is, as squeue -s says (the poll): in its
+    cell and its head, its title the step's program."""
+    self.slurm_flag("hold")
+    self.cancel_at_end("pstep")
+    self.try_("pstep", "n=1")
+    x = self.wait_run("pstep", "n=1", lambda x: x["state"] == "running" and x["steps"], msg="pstep: running")
+    self.assertEqual(x["steps"], {"of": 3, "about": False})
+    pg = self.open_runs("pstep")
+    cell = self.cell(pg, x["id"])
+    expect(cell.locator(".badge")).to_have_text("running")
+    expect(cell).not_to_contain_text("step")
+    (self.sb.slurm / f"now_{x['job']}.1").write_text(f"{x['job']}.1|demo|0:02|fakenode\n")
+    self.addCleanup(lambda: (self.sb.slurm / f"now_{x['job']}.1").unlink(missing_ok=True))
+    self.sb.post("/api/study/pstep/poll")
+    why = cell.locator(".why")
+    expect(why).to_have_text(re.compile(r"^\d+s · step 2 of 3 · fakenode$"), timeout=30000)
+    self.assertIn("step 2: demo (as Slurm says)", why.get_attribute("title"))
+    cell.click()
+    at = pg.locator("#run-detail .meta .stepat")
+    expect(at).to_have_text("step 2 of 3")
+    self.assertIn("demo", at.get_attribute("title"))
+    self.assertEqual(pg.errors, [])
 
   def test_pending_shown_then_one_cancelled_from_its_view(self):
     """Runs kept pending: each cell says pending and squeue's reason; Cancel in one's view cancels only that

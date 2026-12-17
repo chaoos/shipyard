@@ -26,6 +26,7 @@ from ..studies import (point_metrics, ALWAYS_COLLECT, CURRENT, failure_reason, R
                        FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed)
 from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, TIMES_SH, read_times, sacct_ids, sacct_time, time_kept
 from .arrays import not_warm
+from .steps import loads, squeue_sh, squeue_steps, steps_asked
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -109,9 +110,12 @@ class Collecting:
                    f'$([ -e {d}/shipyard.cancel ] && echo c)"')
     for aid, jd in runners.items():
       parts.append(f'echo "A {aid}|{job_state_sh(q(jd + "/runner"))}|$([ -e {q(jd)}/runner/cancel ] && echo c)"')
+    stepping = self.stepping(rs)
+    if stepping:  # (at which job step those running are: slurmctld lists the steps of these jobs only)
+      parts += [f'echo "{MARK}"', squeue_sh(sorted({r["job"] for r in stepping}))]
     out = m.sh("\n".join(parts) + "\n", timeout=120).decode("utf-8", "replace")
     self.poll_errors.pop(name, None)
-    sq_text, sa_text, files_text = (out.split(MARK + "\n") + ["", "", ""])[:3]
+    sq_text, sa_text, files_text, now_text = (out.split(MARK + "\n") + ["", "", "", ""])[:4]
     sq = {}
     for line in sq_text.splitlines():
       f = line.split("|")
@@ -191,6 +195,26 @@ class Collecting:
         self.x(f"UPDATE runs SET {', '.join(f'{k}=?' for k in upd)} WHERE id=?", (*upd.values(), r["id"]))
         if upd["state"] in FINAL:
           ended.append(r["id"])
+    try:
+      self.steps_now([r for r in stepping if r["id"] not in ended], squeue_steps(now_text))
+    except Exception as e:
+      log.warning(f"runs on {name}: at which job step: {e}")
+
+  def stepping(self, rs) -> list:
+    """Of a machine's runs under way, those running with Slurm whose job step is asked (steps_asked); runs that went in
+    before their launches were counted: counted now, once."""
+    out = []
+    for r in rs:
+      try:
+        st = loads(r["steps"])
+        if st is None or "of" not in st:
+          st = self.steps_first(r)
+      except Exception as e:
+        log.warning(f"run {r['id']}: its job steps: {e}")
+        continue
+      if r["launcher"] == "slurm" and r["state"] == "running" and r["job"] and steps_asked(st):
+        out.append(r)
+    return out
 
   def copy_apart(self, name, ids, copies: list):
     """Runs of a machine that ended (marked copying) copied back on a thread of its own, behind those it is at: added to

@@ -10,7 +10,7 @@ import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, acceptedOf, batchOf, batchText, buildLinks, buildsByPoint, countsOf, fetching, missingText, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside, shownOf, stepsText, whyNotShown} from './facts.js';
+import {RUN_FAILED, acceptedOf, batchOf, batchText, buildLinks, buildsByPoint, countsOf, fetching, missingText, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside, shownOf, stepText, stepTip, stepsText, whyNotShown} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
@@ -138,12 +138,12 @@ function infoHtml(r) {
   if (x.state === 'waiting') return `<span class="why waits">${waitsHtml(x.waits, false, x.after)}</span>`;
   const info = copyingBack(x) ? `copying its files back… (${fmtSecs(Date.now() / 1000 - x.copying)})`
     : fetching(x) ? `${fmtSecs(Date.now() / 1000 - x.fetching)} · ${FETCHING}`
-    : x.state === 'running' ? (x.started ? fmtSecs(Date.now() / 1000 - x.started) : '') + (x.nodelist ? ' · ' + x.nodelist : '')
+    : x.state === 'running' ? [x.started ? fmtSecs(Date.now() / 1000 - x.started) : '', stepText(x), x.nodelist].filter(Boolean).join(' · ')
     : x.state === 'submitting' ? submitStep(x)
     : x.state === 'pending' ? (x.reason || '') + (x.est_start ? ` · start ~${String(x.est_start).replace('T', ' ').slice(0, 16)}` : '')
     : x.state === 'completed' ? fmtSecs(x.elapsed) + (x.node_hours >= 0.005 ? ` · ${fmtH(x.node_hours)} nh` : '')
     : buildMsgT(msgT(x.error)) || (x.exit_code != null ? `exit ${String(x.exit_code).split(':')[0]}` : '');
-  return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : ['completed', 'running'].includes(x.state) ? 'why inl' : 'why'}" title="${esc(info)}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
+  return `<span class="${copyingBack(x) || fetching(x) || x.state === 'submitting' ? 'why pulse' : failed ? 'bad' : ['completed', 'running'].includes(x.state) ? 'why inl' : 'why'}" title="${esc(info + (stepText(x) ? '\n' + stepTip(x) : ''))}"${submitTick(x)}${fetching(x) ? ` data-since="${x.fetching}" data-post="${FETCHING}"` : ''}>${failed ? buildLinks(esc(info)) : esc(info)}${x.state === 'pending' && (x.after || []).length ? ` · after ${warmUps(x.after)}` : ''}</span>`;
 }
 // the values a run gave, and those that could not be taken
 function valuesHtml(r) {

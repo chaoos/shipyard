@@ -1172,6 +1172,11 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   of the job script. A run some of whose steps failed says how many, yellow: *completed · 15 of 93 steps failed* (it counts
   all the same; a failed run too, not for its only step), the first five in its title; `study status` too. A step cancelled in
   a run that completed is not counted as failed (a monitor in the background ends with the job). `GET /api/run/ID/steps`.
+  A run running says at which step it is: *running 41m · step 12 of 93* (in its cell, its head, `study status`), *step 12 of
+  about 20* where an `srun` is in a loop or an if (how many run is not known before); its title the step's program or file.
+  The number of launches is counted when it is submitted (the runs submitted before: at their first poll); the step is asked
+  in the poll's own call (`squeue -s` of the jobs with a run running: no further connection). Without Slurm steps (`mpirun`, the
+  shell launcher), or one step in all: none said.
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
   output files; meanwhile the run says so, *completed · copying back*, its files shown as they are on
   the machine; a copy cut short, shipyard stopped, is done again), the values are extracted there, and the results folder (`<study>/results/`, or the

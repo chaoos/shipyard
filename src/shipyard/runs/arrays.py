@@ -14,8 +14,9 @@ from collections import Counter
 from ..hub import EOF, TIMESTAMPER, Disconnected, NoAnswer, job_script as detached_script
 from ..common import log
 from ..names import base_of
-from ..studies import ENV_FILE, FINAL, OWNER_FILE, Study, env_file, is_warm, job_script, shell_runner, task_file
+from ..studies import ENV_FILE, FINAL, OWNER_FILE, RUN_SCRIPT, Study, env_file, is_warm, job_script, shell_runner, task_file
 from .helpers import waiting_arrays
+from .steps import steps_planned
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"  # (what sbatch --parsable says; the shell launcher: shellPID)
 
@@ -166,8 +167,8 @@ class Arrays:
         if row["points"] and rr.get("point_computed"):  # (each point's computed values, as submitted)
           self.db.execute("UPDATE runs SET points=? WHERE id=?", (json.dumps(
             [{**x, "computed": c} if c else x for x, c in zip(json.loads(row.get("own_points") or row["points"]), rr["point_computed"])]), row["id"]))
-        self.db.execute("UPDATE runs SET array=?, task=?, run_dir=?, run_env=?, computed=? WHERE id=?", (
-          aid, i, rr["run_dir"],
+        self.db.execute("UPDATE runs SET array=?, task=?, run_dir=?, steps=?, run_env=?, computed=? WHERE id=?", (
+          aid, i, rr["run_dir"], json.dumps(steps_planned(rr["files"].get(RUN_SCRIPT), rr.get("launch_word"))),
           json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"), "fp_src": rr.get("fp_src"),
                       **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}),
           json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"]))
@@ -283,7 +284,7 @@ echo "shell$!" > "$d/job" """)
       self.db.execute(f"UPDATE runs SET run_dir=NULL WHERE array=? AND job IS NULL AND id NOT IN ({','.join('?' * len(own))})", (aid, *own))
       if reason:
         self.db.execute("UPDATE runs SET state='waiting', submitted=NULL, run_dir=NULL, reason=? WHERE array=? AND state='submitting'", (reason, aid))
-      self.db.execute("UPDATE runs SET array=NULL, task=NULL, run_env=NULL, computed=NULL WHERE array=? AND job IS NULL", (aid,))
+      self.db.execute("UPDATE runs SET array=NULL, task=NULL, steps=NULL, run_env=NULL, computed=NULL WHERE array=? AND job IS NULL", (aid,))
       self.db.commit()
     self.changed()
 

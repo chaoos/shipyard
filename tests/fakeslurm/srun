@@ -1,12 +1,15 @@
 #!/bin/bash
 # Fake srun (tests only): runs the command here. In a job of the fake sbatch each call is a step of it, kept in
-# $FAKESLURM_STATE/steps_JOB_TASK as sacct prints it (JobID|State|ExitCode|Start|End|NNodes|NTasks|JobName|SubmitLine).
+# $FAKESLURM_STATE/steps_JOB_TASK as sacct prints it (JobID|State|ExitCode|Start|End|NNodes|NTasks|JobName|SubmitLine),
+# while it runs in now_JOB_TASK.N as squeue -s prints it (StepID|Name|Time|Nodes).
 all="$*"
 while [ "${1#-}" != "$1" ]; do shift; done
 [ -n "$SLURM_JOB_ID" ] && [ -n "$FAKESLURM_STATE" ] || exec "$@"
 j=${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}${SLURM_ARRAY_TASK_ID:+_$SLURM_ARRAY_TASK_ID}; f=$FAKESLURM_STATE/steps_$j
 n=$(cat "$f" 2>/dev/null | wc -l); start=$(date +%FT%T)
+echo "$j.$n|$(basename "$1")|0:00|fakenode" > "$FAKESLURM_STATE/now_$j.$n"
 "$@"; rc=$?
+rm -f "$FAKESLURM_STATE/now_$j.$n"
 st=COMPLETED; [ $rc -eq 0 ] || st=FAILED
 echo "$j.$n|$st|$rc:0|$start|$(date +%FT%T)|1|1|$(basename "$1")|srun $all" >> "$f"
 exit $rc

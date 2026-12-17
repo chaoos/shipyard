@@ -2,7 +2,9 @@
 shipyard_capture (shipyard.capture: start, end and exit of each); which of them failed. Slurm is asked once, when the run
 ended: on the machine's thread of copies, one sacct for all that ended in that poll (steps it still says are running,
 its database being late: asked again at the next polls, three times at most). Runs of before get theirs from their
-files here (shipyard.capture), no machine asked. Kept: run_steps (a row each), runs.steps (how many: every plan reads it)."""
+files here (shipyard.capture), no machine asked. Kept: run_steps (a row each), runs.steps (how many: every plan reads it).
+A run under way: how many launches its job script has (of, at submission), and at which step it is (n, in the poll's own
+ssh: squeue -s of the jobs with a run running)."""
 
 from __future__ import annotations
 import bisect
@@ -32,6 +34,7 @@ SAY = {"TIMEOUT": "time limit", "OUT_OF_MEMORY": "out of memory", "NODE_FAIL": "
 TRIES = 3  # (Slurm asked at most so often of a run's steps)
 STEP_ID = re.compile(r"(\d+(?:_\d+)?)(?:\.(\w+)(?:\+(\d+))?)?\|")
 FIELDS = "JobID,State,ExitCode,Start,End,NNodes,NTasks,JobName"
+STEP_NOW = re.compile(r"(\d+(?:_\d+)?)\.(\d+)(?:\+\d+)?\|")  # (squeue -s: 809562_3.12|)
 
 
 # what the job script launches
@@ -363,6 +366,57 @@ def steps_text(steps, state=None) -> str:
   return f"{steps['failed']} of {steps['n']} step{'s' if steps['n'] != 1 else ''} failed"
 
 
+# where a run under way is
+def steps_planned(script: str | None, word: str | None = None) -> dict:
+  """runs.steps of a run as it goes in: {of: how many launches its job script has (launches), about: how many run is not
+  known before (one in a loop, an if …)}."""
+  try:
+    ls, about = launches(script or "", word)
+  except Exception as e:  # (one that cannot be read: none known)
+    log.warning(f"a job script not read for its steps: {e}")
+    ls, about = [], False
+  return {"of": len(ls), "about": about}
+
+
+def steps_asked(steps) -> bool:
+  """Whether squeue is asked where a run running is: more than one launch in its job script, or one in a loop or if."""
+  return isinstance(steps, dict) and ((steps.get("of") or 0) > 1 or bool(steps.get("about")) and (steps.get("of") or 0) > 0)
+
+
+def squeue_sh(jobs: list[str]) -> str:
+  """squeue of the steps running of the jobs (array tasks: JOB_TASK): slurmctld lists theirs only."""
+  return f"squeue -s -h -j {','.join(jobs)} -o '%i|%j|%M|%N' 2>/dev/null; true"
+
+
+def squeue_steps(text: str) -> dict[str, dict]:
+  """{job: {n: the step it is at (the highest of those running, + 1: Slurm counts from 0), name: that step's}} of squeue_sh's
+  output. A job with none running (between two; .batch, .extern only) not in it: nothing is known of it then."""
+  out: dict[str, dict] = {}
+  for ln in text.splitlines():
+    m = STEP_NOW.match(ln)
+    if m and int(m[2]) + 1 > out.get(m[1], {}).get("n", 0):
+      out[m[1]] = {"n": int(m[2]) + 1, "name": (ln.split("|") + [""])[1].strip() or None}
+  return out
+
+
+def step_what(launched: list[dict], n: int, name: str | None) -> str | None:
+  """What step n of a run running is: its line's program (and the cd before it, its capture's file) where that line's
+  program is the step's (an srun that made no step moves the numbers); else the step's name as Slurm says it."""
+  x = launched[n - 1] if 0 < n <= len(launched) else None
+  if x and (name is None or name in (x["prog"], x["launcher"]) or name in SHELLS):
+    return x["what"] + (f" → {x['file']}" if x["file"] else "")
+  return name
+
+
+def step_at_text(steps, state=None) -> str:
+  """Where a run running is: step 12 of 93, step 12 of about 20, step 13 (more than its job script has); '' not known,
+  or one step in all."""
+  if state != "running" or not isinstance(steps, dict) or not steps.get("n") or not steps_asked(steps):
+    return ""
+  n, of = steps["n"], steps["of"]
+  return f"step {n}" if n > of else f"step {n} of {'about ' if steps.get('about') else ''}{of}"
+
+
 def loads(text) -> dict | None:
   try:
     v = json.loads(text) if text else None
@@ -451,13 +505,35 @@ class Steps:
         caps = last_round(parse_captures((local / CAPTURES).read_text(errors="replace")))
       except OSError:
         pass
-    if script is None:
-      try:
-        h = ((json.loads(r["run_env"] or "{}").get("fp_src") or {}).get("files") or {}).get(RUN_SCRIPT)
-        script = self.blob_get(h) if h else None
-      except (ValueError, AttributeError, TypeError):
-        script = None
-    return script, caps
+    return script if script is not None else self.submitted_script(r), caps
+
+  def submitted_script(self, r) -> str | None:
+    """A run's job script as it was submitted (fp_src: without the lines shipyard adds); None: not known."""
+    try:
+      h = ((json.loads(r["run_env"] or "{}").get("fp_src") or {}).get("files") or {}).get(RUN_SCRIPT)
+      return self.blob_get(h) if h else None
+    except (ValueError, AttributeError, TypeError):
+      return None
+
+  def steps_first(self, r) -> dict:
+    """(poller) runs.steps of a run under way that went in before its launches were counted: of its job script as
+    submitted, once (written)."""
+    steps = {**(loads(r["steps"]) or {}), **steps_planned(self.submitted_script(r))}
+    self.x("UPDATE runs SET steps=? WHERE id=?", (json.dumps(steps), r["id"]))
+    return steps
+
+  def steps_now(self, rows, said: dict) -> None:
+    """(poller) Where runs running are (said: squeue_steps of their machine): runs.steps' n (and what: that step's program
+    or file) written where it changed. A run of which nothing is said (between two steps; squeue could not tell) keeps
+    its last. No state changes: no line in its history."""
+    for r in rows:
+      x = said.get(r["job"])
+      steps = loads((self.q("SELECT steps FROM runs WHERE id=?", (r["id"],)) or [{}])[0].get("steps"))
+      if not x or steps is None or steps.get("n") == x["n"]:
+        continue
+      launched = launches(self.submitted_script(r) or "")[0] if 0 < x["n"] <= steps.get("of", 0) else []
+      steps.update(n=x["n"], what=step_what(launched, x["n"], x["name"]))
+      self.x("UPDATE runs SET steps=? WHERE id=? AND state='running'", (json.dumps(steps), r["id"]))
 
   def steps_again(self, name, ids) -> None:
     """(the machine's thread of copies) Of runs whose steps Slurm said were running, or could not be asked: asked again."""

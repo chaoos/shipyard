@@ -3,6 +3,7 @@
 from __future__ import annotations
 import copy
 import json
+import posixpath
 import re
 import time
 from pathlib import Path
@@ -522,6 +523,7 @@ class Resolving:
     shared_used = any(shared_dir in x for x in [sc["text"], *files.values(), *run_env])  # (only then made, and exported)
     out = {"run_dir": run_dir, "point_dirs": [x["point_dir"] for x in subs or []], "shared_dir": shared_dir, "shared_used": shared_used, "point_computed": sc.get("points"),
            "run_env": run_env, "launch": f"bash {RUN_SCRIPT}", "sbatch": sbatch, "launcher": launcher,
+           "launch_word": posixpath.basename((srun or "").split()[0]) if (srun or "").split() else None,  # (its launches: runs/steps.py)
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": "\n".join(rc["env_sh"] for rc in renders.values()), "script": sc["text"],
            "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}

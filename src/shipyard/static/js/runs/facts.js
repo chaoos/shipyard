@@ -105,6 +105,19 @@ export function stepsText(x) {
   if (!s || !s.failed || (s.n === 1 && s.failed === 1 && RUN_FAILED.includes(x.state))) return '';
   return `${s.failed} of ${s.n} step${s.n !== 1 ? 's' : ''} failed`;
 }
+// where a run running is (x.steps: runs/steps.py): 'step 12 of 93', 'step 12 of about 20', 'step 13' (more than its job
+// script has); '' not known, or one step in all
+export function stepText(x) {
+  const s = x && x.steps;
+  if (!s || x.state !== 'running' || !s.n || !(s.of > 1 || (s.about && s.of > 0))) return '';
+  return s.n > s.of ? `step ${s.n}` : `step ${s.n} of ${s.about ? 'about ' : ''}${s.of}`;
+}
+// (its title: the step's program or file, as Slurm says it is at; why 'about')
+export function stepTip(x) {
+  const s = x.steps;
+  return [`step ${s.n}${s.what ? `: ${s.what}` : ''} (as Slurm says)`,
+    s.about ? 'srun lines in a loop or if: how many run is not known before' : s.n > s.of ? `its job script has ${s.of} srun lines` : ''].filter(Boolean).join('\n');
+}
 // (Fetch is at its missing files)
 export const fetching = x => !!(x && x.fetching);
 // the order of a study's counts (the list and its header): under way, ended, then those not run yet, those it no longer has
