@@ -129,6 +129,38 @@ class LateTest(PageTest):
     expect(t).to_have_value("StudyX one")
     expect(pg.locator("#study-form [data-sfdirty]")).to_contain_text("not saved")
 
+  def test_last_known_list_of_before(self):
+    """The list of studies as last known while a new one is worked out (its time of the study of before a change): the
+    form, typed in or not, is neither loaded again (what is typed then would be lost) nor said to be changed meanwhile."""
+    pg = self.open("#/runs/one/settings", wait=TITLE)
+    expect(pg.locator(TITLE)).to_have_value("Study one")
+    stale = []
+
+    def old(route):
+      r = route.fetch(headers={k: v for k, v in route.request.headers.items() if k.lower() != "if-none-match"})  # (all of it: not 304)
+      body = r.json()
+      for s in (body.get("studies") or []):
+        if s["name"] == "one":
+          s["mtime"] -= 100
+      stale.append(1)
+      route.fulfill(response=r, json=body, headers={**{k: v for k, v in r.headers.items() if k.lower() not in ("etag", "content-length", "content-encoding")},
+                                                    "x-shipyard-working": "1"})
+    pg.route(re.compile(r"/api/studies\?kept=1"), old)
+    for typed in (False, True):
+      if typed:
+        self.type_title(pg)
+      n = len(stale)
+      pg.locator('[data-run="poll"]').click()
+      self.wait(pg, lambda: len(stale) > n, "the list asked for again")
+      pg.wait_for_timeout(500)
+      if typed:  # (the focus on ⟳ now)
+        expect(pg.locator(TITLE)).to_have_value("typed meanwhile")
+        expect(pg.locator("#study-form [data-sfdirty]")).to_contain_text("not saved")
+      else:
+        expect(pg.locator(TITLE)).to_have_value("Study one")
+      expect(pg.locator("#sf-conflict .banner")).to_have_count(0)
+    pg.unroute(re.compile(r"/api/studies\?kept=1"))
+
   def test_another_study_while_verifying(self):
     """Another study chosen while one is verified: the toast says whose it was, the other's Verify is its own; back, it is
     as verified, and while it goes on, still being checked."""

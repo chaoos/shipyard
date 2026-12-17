@@ -142,7 +142,7 @@ function listIn(turn, r, e) {
     if (takeOnlyCode() || now || !there) renderRunInnerKeep({poll: !now && !there});
     return;
   }
-  studyLive();  // (its form loaded again, above)
+  if (!(r && r.working)) studyLive();  // (its form loaded again, above; not by the last known while a new one is worked out: its time may be of before a change, Save's own)
   renderRunList({poll: !now});
   if (app.runSel === turn.want) drawStudy(turn);
 }
