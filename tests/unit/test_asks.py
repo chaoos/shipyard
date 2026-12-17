@@ -60,7 +60,17 @@ class AsksTest(unittest.TestCase):
   def test_so_many_per_machine(self):
     """ASKS_EACH under way per machine, the next in order once one ended; another machine's not held up."""
     self.y.ASKS_EACH = 2
-    asks = [self.y.ask("log", "far", self.held(f"far{i}")) for i in range(4)]
+    gos = [threading.Event() for _ in range(4)]  # (each let go by itself: one place free at a time)
+    for g in gos:
+      self.addCleanup(g.set)
+
+    def held(i):
+      def fn():
+        self.came.append(f"far{i}")
+        gos[i].wait(20)
+        return b"1", 200
+      return fn
+    asks = [self.y.ask("log", "far", held(i)) for i in range(4)]
     other = self.y.ask("log", "near", lambda: (b"1", 200))
     other.done.wait(5)
     self.assertEqual(other.data, b"1")
@@ -68,7 +78,12 @@ class AsksTest(unittest.TestCase):
     time.sleep(0.05)
     self.assertEqual(sorted(self.came), ["far0", "far1"])
     self.assertEqual([a.said()["on"] for a in asks], ["far"] * 4)
-    self.go.set()
+    gos[1].set()
+    until(lambda: len(self.came) == 3)
+    time.sleep(0.05)
+    self.assertEqual(self.came[2:], ["far2"])  # (the first that waits)
+    for g in gos:
+      g.set()
     for a in asks:
       a.done.wait(5)
     self.assertEqual(self.came[2:], ["far2", "far3"])
