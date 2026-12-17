@@ -388,6 +388,20 @@ def cmd_study_accept(y: Yard, args):
   return 1 if out["changed"] or out["unknown"] else 0
 
 
+def cmd_study_count(y: Yard, args):
+  """Runs to count again, also those of a Try or Run that does not (they by themselves), or (dont-count) not any more: at once, the results anew."""
+  n = y.dont_count(args.study, [[i, None] for i in args.runs], off=args.off)
+  s = y.study(args.study)
+  states = y.run_states(s, y.q(f"SELECT * FROM runs WHERE study=? AND id IN ({','.join('?' * len(args.runs))})", (s.name, *args.runs)))
+  for i in dict.fromkeys(args.runs):
+    e = states[i]
+    say = "not to count" if args.off else "counts" if e["counts"] else \
+      f"set to count, but it does not: {'outdated (study accept, if the change does not matter)' if e['current'] == 'outdated' else e['current'] or 'it did not complete'}"
+    print(f"#{i}: {say}")
+  print(f"{n} changed" if n else "Nothing changed: they were so already.")
+  return 0
+
+
 def cmd_study_assume(y: Yard, args):
   """What runs had of a value the study varies since they ran (Q=1); no value: the runs that lack one."""
   titles = y.config().titles()
@@ -586,6 +600,14 @@ def add_study_parser(sub):
   q.add_argument("--undo", action="store_true", help="Not any more: outdated again.")
   q.add_argument("-y", "--yes", action="store_true", help="Without asking.")
   q.set_defaults(fn=cmd_study_accept)
+  for cmd, off, say in (("count", False, "Count these runs again (repeats of their points, in the results), also those of a Try or Run that does not "
+                        "count: they by themselves (an outdated one once it is accepted)."),
+                       ("dont-count", True, "These runs do not count: no repeats of their points, not in the results (they stay; Run… then runs what is "
+                        "missing). For all the runs of a Try or Run: study batches --dont-count.")):
+    q = ss.add_parser(cmd, help=say)
+    q.add_argument("study")
+    q.add_argument("runs", nargs="+", type=int, metavar="RUN", help="Its id (in study status).")
+    q.set_defaults(fn=cmd_study_count, off=off)
   q = ss.add_parser("assume", help="What the runs there are had of a value the study varies since they ran (Q=1): they are then "
                     "runs of its points with it, current or outdated; their own values stay as they ran. No value: the runs that lack one.")
   q.add_argument("study")

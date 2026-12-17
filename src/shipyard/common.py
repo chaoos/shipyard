@@ -196,5 +196,6 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("builds", "settings", "TEXT"), ("runs", "settings", "INTEGER"),
            ("runs", "warm", "INTEGER"),  # 1: submitted as a warm-up run; 2: an extra one, asked for; what it is now: run_states
            ("runs", "after", "TEXT"),  # JSON [run ids]: the warm-up runs of its point it waits for, under way when it was submitted
-           ("runs", "group_inst", "TEXT")]  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)
+           ("runs", "group_inst", "TEXT"),  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)
+           ("runs", "do_count", "TEXT")]  # it counts though its Try or Run does not: 1 (all its points), or a JSON list of the points (slugs)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last

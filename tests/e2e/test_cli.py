@@ -735,8 +735,8 @@ class CliBatchesTest(unittest.TestCase):
       y = sb.yard()
       try:
         cls.run_, cls.tri = (y.x("INSERT INTO batches (study, kind, created) VALUES ('bt', ?, ?)", (k, 1765800000 + i))[0] for i, k in enumerate(("run", "try")))
-        for i, (slug, state, b) in enumerate((("n=1", "completed", cls.run_), ("n=2", "failed", cls.run_), ("n=1", "completed", cls.tri))):
-          sb.add_run(y, "bt", slug, state, queued=i + 1, batch=b)
+        cls.ids = [sb.add_run(y, "bt", slug, state, queued=i + 1, batch=b)
+                   for i, (slug, state, b) in enumerate((("n=1", "completed", cls.run_), ("n=2", "failed", cls.run_), ("n=1", "completed", cls.tri)))]
       finally:
         y.db.close()
 
@@ -768,6 +768,25 @@ class CliBatchesTest(unittest.TestCase):
     self.assertTrue(out[0].endswith('· "after the fix" · does not count'), out[0])
     self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+completed\b.*\(1/2, 1 other\)$")  # (the Run's, that counts: not the newer Try's)
     self.assertNotIn("does not count", self.out("batches", "bt", "--count", str(self.tri)))
+
+  def test_b_count_one(self):
+    """One run of a Try that does not count counts by itself; the Try says so; not any more; the Try ticked again: forgotten."""
+    one = str(self.ids[2])
+    self.out("batches", "bt", "--dont-count", str(self.tri))
+    try:
+      self.assertEqual(self.out("count", "bt", one), f"#{one}: counts\n1 changed\n")
+      self.assertTrue(self.out("batches", "bt").splitlines()[0].endswith("· does not count (1 of its runs counts)"))
+      self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+completed\b.*\(2/2, 1 other\)$")
+      self.assertEqual(self.out("count", "bt", one), f"#{one}: counts\nNothing changed: they were so already.\n")
+      self.assertEqual(self.out("dont-count", "bt", one), f"#{one}: not to count\n1 changed\n")
+      self.assertTrue(self.out("batches", "bt").splitlines()[0].endswith("· does not count"))
+      self.out("count", "bt", one)
+    finally:
+      self.out("batches", "bt", "--count", str(self.tri))
+    self.assertTrue(self.out("batches", "bt", "--dont-count", str(self.tri)).splitlines()[0].endswith("· does not count"))  # (ticked again: its run's Count forgotten)
+    self.out("batches", "bt", "--count", str(self.tri))
+    r = self.sb.cli("study", "count", "bt", "99999", check=False)
+    self.assertEqual((r.returncode, "no run 99999" in r.stderr), (2, True))
 
   def test_b_accept(self):
     """What changed shown first; not asked at a terminal, nor -y: nothing accepted; then, and undone; of which runs: to say."""

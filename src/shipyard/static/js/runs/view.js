@@ -26,7 +26,7 @@ import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink} from './batches.js';
 import {DONE_MARK, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
-import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, fetching, isOutdated, missingText, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, missingText, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch} from './facts.js';
 import {fetchBtn1, fetchedText} from './fetch.js';
 import {headHtml} from './head.js';
 import {headNow, planOld} from './parts.js';
@@ -332,11 +332,12 @@ function placesLine(r) {
 // when what happened to it, in one line
 const historyLine = x => (h => h.length ? `<div class="meta runhist">${h.join(' · ')}</div>` : '')(
   [...[['queued', x.queued], ['submitted', x.submitted], ['started', x.started], ['ended', x.finished], ['copied back', x.copied_at]].filter(([, t]) => t).map(([k, t]) => `${k} ${fmtWhen(t)}`), esc(fetchedText(x)), x.accepted ? `accepted as current ${fmtWhen(x.accepted.at)}` : ''].filter(Boolean));
-// Don't count, or Count again: the run by itself (one of a Try or Run that does not count: there)
-function countBtn(r) {
-  const off = r.run.off && !asideOf(r), why = asideOf(r) ? `It does not count: ${asideOf(r)} (tick “counts” of it, above the table)`
-    : off ? 'Count it again: a repeat of its point when it is current, in the results' : 'It stays, but is no repeat of its point and not in the results: Run… then runs what is missing';
-  return `<button class="small" data-run="count1" ${asideOf(r) ? 'disabled' : ''} title="${esc(why)}">${off ? 'Count' : 'Don\'t count'}</button>`;
+// Don't count, or Count again: the run by itself (one of a Try or Run that does not count: it alone, its Try or Run stays so)
+function countBtn(r, b) {
+  const off = countOff(r), old = isOutdated(r) ? ' It is outdated: it counts once accepted as current.' : '';
+  const why = asideOf(r) ? `Count this run only: its ${b && b.kind === 'run' ? 'Run' : 'Try'} stays not to count.${old}`
+    : off ? `Count it again: a repeat of its point when it is current, in the results.${old}` : 'It stays, but is no repeat of its point and not in the results: Run… then runs what is missing';
+  return `<button class="small" data-run="count1" title="${esc(why)}">${off ? 'Count' : 'Don\'t count'}</button>`;
 }
 function runLogHtml(d) {
   const r = runById(d, app.runPick);
@@ -346,7 +347,7 @@ function runLogHtml(d) {
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${b ? ` · ${batchLink(d, b)}` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now, name: (d.versions.names || {})[d.versions.ids[x.settings]]}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run (scancel; the shell launcher: skips it)' : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy || r.problem ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : r.problem ? `It cannot run: ${esc(msgT(r.problem))}` : 'One new run of its point (of its points the study has), with the study as it is now; this one stays as it ran'}">${b && b.kind === 'try' ? 'Try' : 'Run'} again</button>`}
-        ${fetchBtn1(x)}${acceptBtn1(r)}${countBtn(r)}
+        ${fetchBtn1(x)}${acceptBtn1(r)}${countBtn(r, b)}
         <button class="small danger" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its files copied back, its row in the results and its state go, and its directory on the machine if ticked (asks first); the other runs of its point stay'}">Delete…</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
     ${historyLine(x)}${givenLine(r)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}

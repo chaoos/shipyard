@@ -380,7 +380,7 @@ class Catalog:
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     cfg = self.config()
     sig = (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), id(cfg), cfg.mtime,
-           tuple(tuple(r[k] for k in ("id", "state", "warm", "variant", "batch", "dont_count", "assumed", "fetched", "copying", "fetching")) + (hash(r["copied"]),) for r in rows),
+           tuple(tuple(r[k] for k in ("id", "state", "warm", "variant", "batch", "dont_count", "do_count", "assumed", "fetched", "copying", "fetching")) + (hash(r["copied"]),) for r in rows),
            tuple((b["id"], b["counts"]) for b in self.q("SELECT id, counts FROM batches WHERE study=?", (s.name,))),
            json.dumps(self.accepted_changes(s.name), sort_keys=True), repr(self.q("SELECT state, COUNT(*), MAX(id) FROM builds GROUP BY state")),
            json.dumps(self.pins(s.name), sort_keys=True) if s.commit == "pin" else None)

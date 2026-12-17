@@ -105,6 +105,31 @@ class BatchesTest(Case):
     with self.assertRaisesRegex(NotFound, "no Try or Run #99999"):
       self.y.set_batch(self.name, 99999, note="x")
 
+  def test_count_one_of_a_try(self):
+    """One run of a Try that does not count counts by itself, the other not; Don't count, Count; the Try ticked again: its
+    runs say nothing of their own then, unticked again none counts."""
+    self.study("repeats = 3")
+    t = self.batch("try", 0)
+    a, b = self.run_(batch=t), self.run_(queued=2, batch=t)
+    cols = lambda: [tuple(self.y.one("SELECT dont_count, do_count FROM runs WHERE id=?", (x,)).values()) for x in (a, b)]  # noqa: E731
+    counting = lambda: next((x["counts"], x["counting"]) for x in self.y.study_batches(self.name) if x["id"] == t)  # noqa: E731
+    self.assertEqual((self.places(a, b), counting()), ([(None, False), (None, False)], (False, 0)))
+    self.assertEqual(self.y.dont_count(self.name, [[b, None]], off=False), 1)
+    self.assertEqual((self.places(a, b), cols(), counting()), ([(None, False), (1, False)], [(None, None), (None, "1")], (False, 1)))
+    self.assertEqual([self.states()[x]["aside"] for x in (a, b)], ["of a Try that is not to count", None])
+    self.assertEqual(self.y.dont_count(self.name, [[b, None]], off=False), 0)  # (it is so already)
+    self.y.dont_count(self.name, [[b, None]])
+    self.assertEqual((self.places(a, b), cols(), counting()), ([(None, False), (None, False)], [(None, None), (1, None)], (False, 0)))
+    self.y.dont_count(self.name, [[b, None]], off=False)
+    self.assertEqual(cols(), [(None, None), (None, "1")])
+    self.y.set_batch(self.name, t, counts=True)
+    self.assertEqual((self.places(a, b), cols(), counting()), ([(1, False), (2, False)], [(None, None), (None, None)], (True, 0)))
+    self.y.dont_count(self.name, [[a, None]])
+    self.y.dont_count(self.name, [[a, None]], off=False)  # (its Try counts: nothing of its own)
+    self.assertEqual(cols(), [(None, None), (None, None)])
+    self.y.set_batch(self.name, t, counts=False)
+    self.assertEqual(self.places(a, b), [(None, False), (None, False)])
+
   def test_deleted(self):
     """Its runs, with their directories; not those of others, nor one under way."""
     self.study("repeats = 3")

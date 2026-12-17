@@ -30,8 +30,10 @@ export function buildMark(rel, all, building, chosen) {
     : bad.length ? `<span class="badge s-failed" title="${esc(bad.map(b => `${tT(b.target)}: ${(b.error && buildMsgT(b.error)) || (b.reasons || []).map(reasonText).join(', ') || 'config error'}`).join('\n'))}">${bad.length} with a config error</span>`
     : rel.length ? `<span class="badge s-up-to-date" title="${chosen ? 'The chosen builds are built' : 'Everything the runs need is built'}">✓ built</span>` : '';
 }
+// of a Try or Run that does not count, its runs set to count by themselves (Count): ' (1 of its runs counts)'
+export const countingText = b => b.counting ? ` (${b.counting} of its runs count${b.counting === 1 ? 's' : ''})` : '';
 // A Try or Run in a line: #12 · Try · P=2 · Beverin mi300 · 1 run ✓ · 15 Dec 14:02 · “its note” · does not count
-export const batchLabel = b => [`#${b.id}`, b.kind === 'try' ? 'Try' : 'Run', b.what, fmtWhen(b.created), b.note ? `“${b.note}”` : '', b.counts ? '' : 'does not count'].filter(Boolean).join(' · ');
+export const batchLabel = b => [`#${b.id}`, b.kind === 'try' ? 'Try' : 'Run', b.what, fmtWhen(b.created), b.note ? `“${b.note}”` : '', b.counts ? '' : 'does not count' + countingText(b)].filter(Boolean).join(' · ');
 // how the study went on a machine (d.machines: the server's machine_states), by the run each of its points there shows (that counts, else the newest)
 const MACHINE_STATE = {ok: ['done', '✓ ok'], outdated: ['outdated', 'outdated'], failed: ['failed', 'failed'], 'no values': ['failed', 'no values'], 'under way': ['running', 'under way'], none: ['new', 'not run']};
 export const machineText = m => buildMsgT(msgT(m.text));  // (what is said of it, by titles)

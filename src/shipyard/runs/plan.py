@@ -191,7 +191,7 @@ class Planning:
   def run_counted(r, e) -> dict:
     """What counts asks of a run (e: run_states of it)."""
     return {"state": r["state"], "outdated": e["why"], "missing": bool(e["missing"]), "counts": any(x["counts"] for x in e["points"].values()),
-            "off": bool(e["aside"]) or all(x["off"] for x in e["points"].values())}
+            "off": all(x["off"] or x["aside"] for x in e["points"].values())}
 
   def study_plan(self, name) -> dict:
     """What the study is, and what submitting it would do: its runs (with their state so far), the builds they need,

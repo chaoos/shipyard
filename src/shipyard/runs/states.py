@@ -83,9 +83,10 @@ class States:
     missing: the files it lacks (missing_files), of a completed one, whatever it is else,
     stay: where files of it still are that runs/migrate.py did not move to its place (files_stay),
     points: {name of its point, or of each it has: {key: the study's point now (None), counts: it is one of the
-      study's repeats, off: it is not to count (dont_count), use: it is in the results, rep: its place
-      among those that count (None: it does not), warm}},
-    aside: why none of it counts, whatever its own say (its Try or Run is not to count; None: it may),
+      study's repeats, off: it is not to count (dont_count), aside: why it does not count whatever its tick (its Try or
+      Run is not to count, and it was not set to count by itself: do_count; None: it may), use: it is in the results,
+      rep: its place among those that count (None: it does not), warm}},
+    aside: that of all its points, if they have the same (else None),
     rep, warm, counts: of its first point that counts, subs_gone: its points that are no longer the study's}}."""
     if runs is None:
       runs, _ = self.runs_of(s)
@@ -97,18 +98,20 @@ class States:
     places = defaultdict(list)  # ((target, point): the runs that count, in their order)
     for r in sorted(rows, key=run_order):
       e = out[r["id"]] = self.run_state(s, r, points, runs, accepted.get(r["id"]))
-      no = json.loads(str(r["dont_count"])) if r["dont_count"] else None
-      e["aside"], e["stay"] = aside.get(r["batch"]), [x["at"] for x in stay.get(r["id"], []) if not x["copy"] or e["missing"]]
-      for slug, x in e["points"].items():
+      no, yes = (json.loads(str(r[k])) if r[k] else None for k in ("dont_count", "do_count"))
+      e["stay"] = [x["at"] for x in stay.get(r["id"], []) if not x["copy"] or e["missing"]]
+      for slug, x in e["points"].items():  # (its own Don't count, then its own Count, then its batch's)
         mine = x["key"] is not None
         off = no == 1 or isinstance(no, list) and slug in no
+        x["aside"] = None if yes == 1 or isinstance(yes, list) and slug in yes else aside.get(r["batch"])
         fits = mine and e["current"] in ("yes", "accepted", "files missing")
-        x["counts"] = mine and not off and not e["aside"] and (r["state"] in ("waiting", "submitting") or fits and (r["state"] in UNDER_WAY or r["state"] == "completed"))
+        x["counts"] = mine and not off and not x["aside"] and (r["state"] in ("waiting", "submitting") or fits and (r["state"] in UNDER_WAY or r["state"] == "completed"))
         x["off"] = off
-        x["use"] = r["state"] in FINAL and not off and not e["aside"] and (fits or mine and e["current"] is None)
+        x["use"] = r["state"] in FINAL and not off and not x["aside"] and (fits or mine and e["current"] is None)
         x["rep"], x["warm"] = None, bool(r["warm"])
         if x["counts"]:
           places[(r["target"], x["key"])].append((r, x))
+      e["aside"] = next(iter(why)) if len(why := {x["aside"] for x in e["points"].values()}) == 1 else None
     for mine in places.values():
       n = 0
       for i, (r, x) in enumerate(mine):

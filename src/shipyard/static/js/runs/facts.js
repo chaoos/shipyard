@@ -84,6 +84,8 @@ export const acceptedOf = x => (x && x.run && x.run.accepted) || (x && x.accepte
 export const runsN = n => `${n} run${n === 1 ? '' : 's'}`;
 // why a run does not count whatever its own tick: its Try or Run is not to count (a trial of before); null
 export const asideOf = x => (x && x.run && x.run.aside) || (x && x.aside) || null;
+// a run that is not to count, by itself or as its Try or Run (Count: it counts by itself, its Try or Run stays not to count)
+export const countOff = r => !!r.run.off || !!asideOf(r);
 // (what keeps it out of the current results: not as it would run now, or that)
 export const outWhy = x => [...outdatedOf(x), ...(asideOf(x) ? [asideOf(x)] : [])];
 // The runs not as they would run now (outdated: the study, its build or its job script changed since; a point the

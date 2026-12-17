@@ -118,6 +118,22 @@ class StatesTest(Case):
     self.assertEqual(self.places(a, b), [(None, False), (1, False)])
     self.assertEqual([self.states()[x]["aside"] for x in (a, b)], ["of a Try that is not to count", None])
 
+  def test_a_run_that_counts_by_itself(self):
+    """Its own Don't count first, then its own Count, then its Try's; of each point."""
+    self.study('repeats = 3\none_run = ["n"]', script=ONE_RUN)
+    [run] = self.y.runs_of(self.y.study(self.name))[0][:1]
+    a = self.run_(run["point"]["slug"], batch=self.batch("try", 0))
+    of = lambda: {k: (x["counts"], x["aside"], x["use"]) for k, x in self.states()[a]["points"].items()}  # noqa: E731
+    no = "of a Try that is not to count"
+    self.assertEqual((of(), self.states()[a]["aside"]), ({"n=1": (False, no, False), "n=2": (False, no, False)}, no))
+    self.y.x("UPDATE runs SET do_count=? WHERE id=?", ('["n=1"]', a))
+    self.assertEqual((of(), self.states()[a]["aside"]), ({"n=1": (True, None, True), "n=2": (False, no, False)}, None))  # (not the same: none said of the run)
+    self.y.x("UPDATE runs SET dont_count=? WHERE id=?", ('["n=1"]', a))
+    self.assertEqual(of()["n=1"], (False, None, False))  # (its own Don't count wins)
+    self.y.x("UPDATE runs SET do_count=1, dont_count=NULL WHERE id=?", (a,))
+    self.assertEqual((of(), self.states()[a]["aside"]), ({"n=1": (True, None, True), "n=2": (True, None, True)}, None))
+    self.assertEqual(self.places(a, slug="n=2"), [(1, False)])
+
   def test_warm_up(self):
     """The first ones that count, so many as the study has now; an extra one asked for beside them, whichever they are."""
     self.study("repeats = 3\nwarmup = 1")

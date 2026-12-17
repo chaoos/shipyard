@@ -22,7 +22,7 @@ import {batchShown} from './batches.js';
 import {loadDataTab} from './data.js';
 import {deletable, deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
-import {buildsOf, ofBatch, repSay} from './facts.js';
+import {buildsOf, countOff, ofBatch, repSay} from './facts.js';
 import {loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
@@ -461,7 +461,7 @@ export function wireRunView() {
     if (act === 'count1') {  // (it is to count, or not any more)
       if (!one || runBusy.has(act)) return;
       runBusy.add(act);  // (its button not disabled: the focus stays on it)
-      try { await api(`/api/study/${encodeURIComponent(app.runSel)}/dont_count`, {runs: [[one.run.id, null]], off: !one.run.off}); resultsAnew(); }
+      try { await api(`/api/study/${encodeURIComponent(app.runSel)}/dont_count`, {runs: [[one.run.id, null]], off: !countOff(one)}); resultsAnew(); }
       catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
       return;

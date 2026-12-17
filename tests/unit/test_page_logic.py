@@ -372,10 +372,17 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(got, [{"name": "s", "batches": [{"id": 2, "kind": "try"}], "runs": [{"run": {"id": 1, "batch": 2}}], "gone": [{"run": {"id": 5, "batch": 2}}]}, True, "Try #2", ""])
 
   def test_batch_label(self):
-    label = lambda **b: run_js("runs/chips.js", f"m.batchLabel({json.dumps(dict(id=12, kind='try', what='P=2 · Beverin mi300 · 1 run ✓', created=None, note=None, counts=True, **b) if 'id' not in b else b)})")  # noqa: E731
+    label = lambda **b: run_js("runs/chips.js", f"m.batchLabel({json.dumps({**dict(id=12, kind='try', what='P=2 · Beverin mi300 · 1 run ✓', created=None, note=None, counts=True), **b} if 'id' not in b else b)})")  # noqa: E731
     self.assertEqual(label(), "#12 · Try · P=2 · Beverin mi300 · 1 run ✓")
     self.assertRegex(label(id=3, kind="run", what="all values · daint · 8 runs ✓", created=1765800000, note="after the fix", counts=False),
                      r"^#3 · Run · all values · daint · 8 runs ✓ · .*\d+.* · “after the fix” · does not count$")
+    self.assertEqual(label(counts=False, counting=1), "#12 · Try · P=2 · Beverin mi300 · 1 run ✓ · does not count (1 of its runs counts)")
+    self.assertTrue(label(counts=False, counting=2).endswith("does not count (2 of its runs count)"))
+
+  def test_count_off(self):
+    """Not to count, by itself or as its Try or Run: its button says Count (it then counts by itself)."""
+    got = run_js("runs/facts.js", "[{off: false}, {off: true}, {off: false, aside: 'of a Try that is not to count'}].map(x => m.countOff({run: x}))")
+    self.assertEqual(got, [False, True, True])
 
   def test_machine_badge(self):
     for k, want in (("ok", ("s-done", "✓ ok")), ("outdated", ("s-outdated", "outdated")), ("failed", ("s-failed", "failed")), ("no values", ("s-failed", "no values")),

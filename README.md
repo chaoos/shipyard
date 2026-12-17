@@ -1056,7 +1056,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   note of yours (*after the OpenMP fix*) and whether they count. `shipyard study batches NAME` lists them
   (`--note N TEXT`, `--dont-count N`, `--count N`, `--delete N`).
 - **Which runs count:** those under way, and those completed that are as they would run now (*current*), unless you say
-  *Don't count* (one run: in its view or unticked in Post-process; a whole Try or Run: *counts* beside its note).
+  *Don't count* (one run: in its view or unticked in Post-process, `shipyard study dont-count NAME RUN…`; a whole Try or
+  Run: *counts* beside its note). A run of a Try or Run that does not count can count by itself: *Count* in its view
+  (ticked in Post-process, `shipyard study count NAME RUN…`); its Try or Run stays unticked, *(1 of its runs counts)*
+  beside it. The Try or Run ticked again, that is forgotten: unticked once more, none of its runs counts.
   Those are the repeats of their point: what *Run…* counts and the results have. They are named `r1`, `r2` …, the oldest
   first (the first *warm-up repeats* of them its warm-up); any other run is `#ID`. The names move when an
   older one stops counting; the number stays, and so does the `{repeat}` a run was submitted with.

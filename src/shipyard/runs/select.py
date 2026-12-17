@@ -87,7 +87,7 @@ class Selecting:
     vers, kinds = self.version_numbers(s), self.batch_kinds(s)
     ok = lambda r, e, x, p: not where or self.fits(where, self.where_values(s, r, e, x, p, vers, kinds))  # noqa: E731
     in_range = lambda n: n is not None and any(a <= n <= b for a, b in sel["versions"])  # noqa: E731
-    takes = {"current": lambda r, e, p: p["use"] or off and p["off"] and p["key"] is not None and not e["aside"] and e["current"] in (None, "yes", "accepted", "files missing"),
+    takes = {"current": lambda r, e, p: p["use"] or off and p["off"] and p["key"] is not None and not p["aside"] and e["current"] in (None, "yes", "accepted", "files missing"),
              "latest": lambda r, e, p: r["state"] == "completed", "all": lambda r, e, p: True,
              "batches": lambda r, e, p: r["batch"] in sel["batches"], "versions": lambda r, e, p: in_range(vers.get(r["settings"]))}[sel["use"]]
     for r in sorted(rows, key=run_order):

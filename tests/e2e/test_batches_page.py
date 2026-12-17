@@ -124,7 +124,7 @@ class BatchesPageTest(PageTest):
     expect(pg.locator("#batch-note")).to_have_value("")
 
   def test_c_whether_it_counts(self):
-    """Unticked: its runs no repeats, one more to run; its runs' own Don't count says why it cannot be."""
+    """Unticked: its runs no repeats, one more to run; its run's own button counts it alone."""
     pg = self.page_at(f"?batch={self.tri}")
     chips = pg.locator("#run-view .detail .row:has(h3) .chips.counts")
     expect(chips).to_have_text(re.compile(r"2 completed\s*1 failed\s*2 to run"))
@@ -134,11 +134,52 @@ class BatchesPageTest(PageTest):
     expect(pg.locator("#run-view td.rc")).to_contain_text("does not count")
     pg.locator("#run-view td.rc a.rclink").click()
     btn = pg.locator('#run-detail [data-run="count1"]')
-    expect(btn).to_be_disabled()
-    self.assertIn("of a Try that is not to count", btn.get_attribute("title"))
+    expect(btn).to_have_text("Count")
+    expect(btn).to_be_enabled()
+    self.assertIn("Count this run only: its Try stays not to count", btn.get_attribute("title"))
     pg.locator("#batch-counts").check()
     expect(chips).to_have_text(re.compile(r"2 completed\s*1 failed\s*2 to run"))
-    expect(btn).to_be_enabled()
+    expect(btn).to_have_text("Don't count")
+
+  def test_c_whether_one_counts(self):
+    """Of a Try that does not count, one run counts by itself: the Try stays unticked, says so; its other run stays out.
+    Don't count, Count; the Try ticked again: all count, nothing of their own is left."""
+    y = self.sb.yard()
+    try:
+      other = self.sb.add_run(y, NAME, "n=2", "completed", queued=1765800009, batch=self.tri)
+    finally:
+      y.db.close()
+    try:
+      pg = self.page_at(f"/run/{self.ids[2]}?batch={self.tri}")
+      chips = pg.locator("#run-view .detail .row:has(h3) .chips.counts")
+      pg.locator("#batch-counts").uncheck()
+      expect(chips).to_have_text(re.compile(r"1 completed\s*1 failed\s*3 to run"))
+      btn, said = pg.locator('#run-detail [data-run="count1"]'), pg.locator("#batch-counting")
+      expect(btn).to_have_text("Count")
+      btn.click()
+      expect(btn).to_have_text("Don't count")
+      expect(pg.locator("#batch-counts")).not_to_be_checked()
+      expect(said).to_have_text("(1 of its runs counts)")
+      expect(self.picked(pg)).to_contain_text("does not count (1 of its runs counts)")
+      expect(pg.locator(f'#run-view td.rc[data-rid="{other}"]')).to_contain_text("does not count")
+      expect(pg.locator(f'#run-view td.rc[data-rid="{self.ids[2]}"]')).not_to_contain_text("does not count")
+      btn.click()
+      expect(btn).to_have_text("Count")
+      expect(said).to_have_count(0)
+      btn.click()
+      expect(said).to_have_count(1)
+      pg.locator("#batch-counts").check()
+      expect(said).to_have_count(0)
+      expect(pg.locator(f'#run-view td.rc[data-rid="{other}"]')).not_to_contain_text("does not count")
+      expect(btn).to_have_text("Don't count")
+    finally:
+      y = self.sb.yard()
+      try:
+        y.x("UPDATE batches SET counts=1 WHERE id=?", (self.tri,))
+        y.x("DELETE FROM runs WHERE id=?", (other,))
+        self.assertEqual(y.one("SELECT dont_count, do_count FROM runs WHERE id=?", (self.ids[2],)), {"dont_count": None, "do_count": None})
+      finally:
+        y.db.close()
 
   def test_d_a_run(self):
     """Its Run a link to the runs of it; what happened to it, when; Don't count, and Count again."""

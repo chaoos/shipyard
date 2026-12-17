@@ -30,7 +30,8 @@ class Batches:
 
   def batch_list(self, s: Study, plan=None, rows=None, states=None) -> list[dict]:
     """The study's Tries and Runs that have runs, the newest first: [{id, kind (try, run), created, note, counts, runs:
-    how many, what: of which values, where, and how its runs are now: P=2 · Beverin mi300 · 1 run ✓}]. plan, rows,
+    how many, counting: how many of them are set to count by themselves (do_count), of one that does not, what: of which values,
+    where, and how its runs are now: P=2 · Beverin mi300 · 1 run ✓}]. plan, rows,
     states: its runs_of, rows of runs and run_states, worked out already."""
     plan = self.runs_of(s)[0] if plan is None else plan
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,)) if rows is None else rows
@@ -45,7 +46,8 @@ class Batches:
       if rs := mine[b["id"]]:
         ts = sorted(dict.fromkeys(r["target"] for r in rs), key=lambda t: targets.index(t) if t in targets else len(targets))
         what = [self.batch_values(s, rs, states, keys, titles), self.batch_machines(ts, titles), self.batch_runs(rs, states)]
-        out.append({**b, "counts": bool(b["counts"]), "runs": len(rs), "what": " · ".join(x for x in what if x)})
+        mine_count = sum(any(not x["aside"] and not x["off"] for x in states[r["id"]]["points"].values()) for r in rs) if not b["counts"] else 0
+        out.append({**b, "counts": bool(b["counts"]), "runs": len(rs), "counting": mine_count, "what": " · ".join(x for x in what if x)})
     return out
 
   @staticmethod
@@ -126,6 +128,8 @@ class Batches:
     if note is not None:
       self.x("UPDATE batches SET note=? WHERE id=?", (" ".join(str(note).split()) or None, int(bid)))
     if counts is not None and self.x("UPDATE batches SET counts=? WHERE id=? AND counts!=?", (int(bool(counts)), int(bid), int(bool(counts))))[1]:
+      if counts:  # (its runs set to count by themselves say nothing then: a later Don't count of it is for all of them)
+        self.x("UPDATE runs SET do_count=NULL WHERE batch=? AND do_count IS NOT NULL", (int(bid),))
       self.write_results(s)
     self.changed()
     b = self.batch_of(s, bid)

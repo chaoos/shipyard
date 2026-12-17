@@ -71,7 +71,7 @@ class PostProcessing:
       e = states[r["id"]]
       p = e["points"].get(x.get("point_slug") or r["slug"]) or next(iter(e["points"].values()))
       why = e["why"] or ([f"{x['point_slug']} is no longer one of the study's points"] if x.get("point_slug") and p["key"] is None else [])
-      return dict(x, local=str(self.local_run_dir(s, r)), outdated=why, accepted=e["accepted"], aside=e["aside"],
+      return dict(x, local=str(self.local_run_dir(s, r)), outdated=why, accepted=e["accepted"], aside=p["aside"],
                   place=p["rep"], warm=p["warm"], off=p["off"], use=p["use"], current=current_of(e, p))
     rows = [row_of(r, x) for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))
             for x in point_rows(self.row_now(r, states[r["id"]]))]  # (a run of several points: a row per point)
@@ -248,16 +248,16 @@ class PostProcessing:
 
   def dont_count(self, name, runs, off=True) -> int:
     """Runs of the study ([[id, a point of it or None: all of its points]]) not to count any more (no repeats of the
-    study, not in its results: Run submits others), or (off False) to count again: at once, the results anew. How many
-    changed."""
+    study, not in its results: Run submits others), or (off False) to count again, also where its Try or Run does not
+    (do_count): at once, the results anew. How many changed."""
     s, want = self.study(name), {}
     for x in runs or []:
       rid, slug = x if isinstance(x, (list, tuple)) and len(x) == 2 else (x, None)
       want.setdefault(int(rid), set()).add(str(slug) if slug else None)
     n = 0
     with self.lock:
-      rows = {r["id"]: r for r in self.q(f"SELECT id, slug, points, dont_count FROM runs WHERE study=? AND id IN ({','.join('?' * len(want))})",
-                                         (s.name, *want))}
+      rows = {r["id"]: r for r in self.q(f"SELECT r.id, r.slug, r.points, r.dont_count, r.do_count, b.counts FROM runs r LEFT JOIN batches b ON b.id=r.batch "
+                                         f"WHERE r.study=? AND r.id IN ({','.join('?' * len(want))})", (s.name, *want))}
       if len(rows) < len(want) or not want:
         raise ValueError(f"{s.name}: no run {', '.join(str(x) for x in sorted(set(want) - set(rows))) or 'named'}")
       for rid, slugs in want.items():
@@ -266,11 +266,11 @@ class PostProcessing:
         bad = slugs - {None, *mine}
         if bad:
           raise ValueError(f"run {rid}: no point {', '.join(sorted(bad))}")
-        was = json.loads(str(r["dont_count"])) if r["dont_count"] else []
-        now = set(mine if was == 1 else was) & set(mine)
-        now = now | set(mine if None in slugs else slugs) if off else now - set(mine if None in slugs else slugs)
-        v = None if not now else 1 if len(now) == len(set(mine)) else json.dumps([x for x in mine if x in now])
-        n += self.x("UPDATE runs SET dont_count=? WHERE id=? AND dont_count IS NOT ?", (v, rid, v))[1]
+        these, no, yes = set(mine if None in slugs else slugs), *(points_in(r[k], mine) for k in ("dont_count", "do_count"))
+        # (on: set to count by itself where its Try or Run does not)
+        no, yes = (no | these, yes - these) if off else (no - these, yes | these if r["counts"] == 0 else yes - these)
+        v, w = points_value(no, mine), points_value(yes, mine)
+        n += self.x("UPDATE runs SET dont_count=?, do_count=? WHERE id=? AND (dont_count IS NOT ? OR do_count IS NOT ?)", (v, w, rid, v, w))[1]
     if n:
       self.write_results(s)
       self.changed()
@@ -299,3 +299,14 @@ class PostProcessing:
     if show_repeats is not None:
       form["show_repeats"] = show_repeats
     return self.save_study(name, form, results=False, origin="plots")
+
+
+def points_in(v, mine) -> set:
+  """The points (slugs) of a run (mine: all of them) a column of it says (dont_count, do_count: 1, or a JSON list)."""
+  was = json.loads(str(v)) if v else []
+  return set(mine if was == 1 else was) & set(mine)
+
+
+def points_value(now: set, mine) -> int | str | None:
+  """What such a column holds for those points: None, 1 (all), or a JSON list."""
+  return None if not now else 1 if len(now) == len(set(mine)) else json.dumps([x for x in mine if x in now])

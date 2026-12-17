@@ -8,7 +8,7 @@ import {$, api, esc} from '../lib/util.js';
 import {syncRoute} from '../nav.js';
 import {acceptBtns} from './accept.js';
 import {giveBtn} from './assume.js';
-import {batchLabel, machineBadge, machineText} from './chips.js';
+import {batchLabel, countingText, machineBadge, machineText} from './chips.js';
 import {batchOf, batchText, isShort, ofBatch} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {planOld} from './parts.js';
@@ -24,7 +24,7 @@ export function batchBarHtml(d) {
   if (!all.length && app.runBatch == null) return '';
   return `<div class="batchbar"><label class="meta">Show <select id="run-batch" title="The runs of one Try or Run only (each submission is one), or all"><option value="">All runs</option>${all.map(x => `<option value="${x.id}" ${x === b ? 'selected' : ''}>${esc(batchLabel(x))}</option>`).join('')}</select></label>
     ${b ? `<input type="text" id="batch-note" value="${esc(typed ?? b.note ?? '')}" placeholder="a note on this ${b.kind === 'try' ? 'Try' : 'Run'}" aria-label="note on ${batchText(b)}" title="A note, e.g. what it was for: shown in the list (saved as you leave the field or press Enter; Escape: as it was)">
-    <label class="meta" title="Its runs count: repeats of their points, in the results. Unticked: none of them (they stay; Run… then runs what is missing)"><input type="checkbox" id="batch-counts" ${b.counts ? 'checked' : ''}> counts</label>`
+    <label class="meta" title="Its runs count: repeats of their points, in the results. Unticked: none of them but those set to count by themselves (Count of the run; they stay; Run… then runs what is missing)"><input type="checkbox" id="batch-counts" ${b.counts ? 'checked' : ''}> counts</label>${!b.counts && b.counting ? `<span class="meta" id="batch-counting" title="Set to count by themselves (Count of the run): they stay so while it is unticked; ticked, all its runs count">${esc(countingText(b).trim())}</span>` : ''}`
       : app.runBatch != null && planOld() ? `<span class="meta pulse">loading #${app.runBatch}…</span>` : app.runBatch != null ? `<span class="meta">No Try or Run #${app.runBatch} with runs here (deleted?): all runs are shown</span>` : ''}
     ${fetchBtn([...ofBatch(d, b).runs.filter(runIn), ...(b && !runPoints.size && !app.runOn ? ofBatch(d, b).gone : [])], runPoints.size || app.runOn ? 'Fetch missing files of the chosen' : undefined)}
     ${giveBtn(ofBatch(d, b).runs.filter(r => isShort(r) && runIn(r)), 'here')}
