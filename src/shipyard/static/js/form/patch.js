@@ -7,11 +7,10 @@ import {blockOpen} from './build.js';
 import {formCodes} from './fields.js';
 import {gitDiffHtml} from './preview.js';
 import {readStudyForm, updateFormTabs} from './read.js';
-import {studyValues} from './summary.js';
+import {ptAdded, studyValues} from './places.js';
 // --- the patches: the study's edits of the code's files (git diffs of the source at the commit its builds use) -----
 // A patch's added lines, and the placeholders in them: {NAME}, {NAME[i]} of the study's values are filled in for each
 // point (a build per value: compile time); other braces stay as they are.
-export const ptAdded = d => String(d || '').split('\n').filter(l => l.startsWith('+') && !l.startsWith('+++ ')).map(l => l.slice(1));
 const ptValueNames = f => studyValues(f).map(v => v.name);
 // (the values filled into the edit of a file: those it names (values), else all)
 const ptNamesFor = (f, file) => (p => ptValueNames(f).filter(n => !p || !Array.isArray(p.values) || p.values.includes(n)))((f.patches || []).find(x => x.file === file));

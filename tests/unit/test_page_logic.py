@@ -971,6 +971,15 @@ class ErrSpotTest(unittest.TestCase):
       [None, None, None, "build", "Build"],
       [None, None, None, "build", "patch of src/a.c"]])
 
+  def test_err_spot_of_a_value_in_one_run_compiled_in(self):
+    """A value in one run in a change to the build (the server refuses it): that field, the value selected in it."""
+    msg = "s: {} is in one run, but used at compile time ({}): a build per value cannot be in one run (yet)"
+    spots = run_js("form/spots.js", repr([msg.format("L", w) for w in ["CMake arguments", "make arguments (kronos)", "marker @N@ in a.h.in", "script t.py", "the branch (k)", "script on the source"]])
+                   + ".map(m.errSpot).map(x => [x.css || x.row || null, x.name || null, x.field || null, x.in || null, x.ph, x.label])")
+    self.assertEqual(spots, [["cmake_args", None, "arg", None, "L", "Build: CMake arguments"], ["make_args", None, "arg", '[data-bcode="kronos"]', "L", "Build: make arguments (kronos)"],
+                             ["markers", "@N@", "text", None, "L", "Build: marker @N@ in a.h.in"], ["scripts", "t.py", "args", None, "L", "Build: script t.py"],
+                             ['[data-bcode="k"] [data-b="ref"]', None, None, None, "L", "Build: the branch (k)"], [None, None, None, None, "L", "Build: script on the source"]])
+
 
   def test_err_spot_of_several_job_scripts(self):
     """Which one (job): its machines, or its number; its line; its tasks per run. One job script: none named."""
@@ -1095,6 +1104,73 @@ class PhNamesTest(unittest.TestCase):
     """A in C (not used) and in D (used): used, both said; a name of Object's own (constructor) is a name too."""
     self.assertEqual(self.via({"C": "A + 1", "D": "A * constructor"}, ["D"]),
                      [{"A": ["C", "D"], "constructor": ["D"]}, ["A", "D", "constructor"]])
+
+
+class PlacesTest(unittest.TestCase):
+  """Where each value is used (form/places.js): the places of each kind with their spots (the field, the line, the
+  placeholder), and what is said under the value's row in What varies (usedIn)."""
+  def setUp(self):
+    need_node(self)
+
+  FORM = {"code": "k", "codes": ["k"], "axes": [{"name": "A", "values": "1, 2"}, {"name": "B", "values": "x, y"}, {"name": "Z", "values": "1, 2"}],
+          "computed": [{"name": "C", "expr": "A * 2"}],
+          "script": "#SBATCH -N 1\nrun --a {A} --c {C}", "jobs": [{"machines": ["m2"], "script": "run {B}", "tasks": "{A} * 2"}],
+          "files": [{"name": "in.txt", "text": "b = {B}\n"}], "outputs": [{"name": "o", "path": "out_{A}.json"}],
+          "build": {"k": {"ref": "", "markers": [{"file": "a.h.in", "marker": "@X@", "text": ""}, {"file": "b.h.in", "marker": "@B@", "text": "{B}"}],
+                          "scripts": [{"src": "repo", "file": "t.py", "args": "--n {A}", "values": ["B"]}], "cmake_args": ["", "-DC={C}"], "make_args": ["M={B}"]}},
+          "patches": [{"file": "src/a.c", "diff": "+int b = {B};\n"}]}
+  SCRIPTS = [{"text": "#SBATCH -N 1\nrun --a {A} --c {C}", "label": "job script 1"}, {"text": "run {B}", "label": "job script 2", "k": 1}]
+
+  def places(self, form=None, config=None):
+    return run_js("form/places.js", f"m.valuePlaces({json.dumps(form or self.FORM)}, {{scripts: {json.dumps(self.SCRIPTS)}, codes: ['k'], config: {json.dumps(config)}}})")
+
+  def test_places_of_each_kind(self):
+    """A job script's line (of job script 2: its card), tasks per run, an output's path, an input file's line, each
+    change to the build by its row (an empty one before it counts), a patch, the configuration's; the placeholder."""
+    vs = {v["name"]: v for v in self.places(config={"B": [{"label": "machine m2: env", "line": "X={B}", "kind": "machines", "id": "m2", "step": "runs"}]})}
+    pick = lambda n: [[x["label"], x.get("spot", {}).get("css") or x.get("spot", {}).get("row"), x.get("spot", {}).get("line") or x.get("spot", {}).get("i"),  # noqa: E731
+                       x.get("spot", {}).get("ph"), x.get("spot", {}).get("job"), x.get("tab") or x.get("href")] for x in vs[n]["places"]]
+    self.assertEqual(pick("A"), [["Build: script t.py", "scripts", 0, "A", None, "build"],
+                                 ["job script 1, line 2", '[data-s="script"]', 2, "A", None, "script"],
+                                 ["tasks per run of job script 2", '[data-s="tasks"]', None, "A", {"n": 2}, "script"],
+                                 ["output file o", "outputs", None, "A", None, "outputs"]])
+    self.assertEqual(pick("B"), [["patch of src/a.c (compile time)", '[data-ptfile="src/a.c"]', None, None, None, "build"],
+                                 ["Build: marker @B@ in b.h.in", "markers", 1, "B", None, "build"], ["Build: script t.py", "scripts", 0, "B", None, "build"],
+                                 ["Build: make arguments", "make_args", 0, "B", None, "build"], ["job script 2, line 1", '[data-s="script"]', 1, "B", {"n": 2}, "script"],
+                                 ["input file in.txt, line 1", "files", 1, "B", None, "files"], ["machine m2: env", None, None, None, None, "#/config/machines/m2"]])
+    self.assertEqual(pick("C"), [["Build: CMake arguments", "cmake_args", 1, "C", None, "build"], ["job script 1, line 2", '[data-s="script"]', 2, "C", None, "script"]])
+    self.assertEqual([vs[n]["used"] for n in "ABCZ"], [True, True, True, False])
+    self.assertEqual(vs["A"]["via"], ["C"])
+    self.assertEqual(vs["B"]["jobs"], [True, True])  # (job script 1 gets it too: its files, its build)
+    self.assertEqual({k: v for k, v in vs["A"]["places"][1]["spot"].items() if k in ("only", "tab", "label")}, {"only": True, "tab": "script", "label": "job script 1, line 2"})
+
+  def test_the_build_of_several_codes(self):
+    """Each code's fields within its own part (in); a scaling's {size} counts for {global_size}."""
+    form = {"code": "a", "codes": ["a", "b"], "scaling": {"kind": "strong", "over": "nodes"}, "build": {"a": {"cmake_args": ["-DN={size}"]}, "b": {"ref": "r/{global_size}"}}}
+    got = run_js("form/places.js", f"m.valuePlaces({json.dumps(form)}, {{codes: ['a', 'b']}}).find(v => v.name === 'global_size').places.map(x => [x.label, x.spot])")
+    self.assertEqual(got, [["Build: CMake arguments (a)", {"row": "cmake_args", "in": '[data-bcode="a"]', "i": 0, "field": "arg", "tab": "build", "label": "Build: CMake arguments (a)", "only": True, "ph": "size"}],
+                           ["Build: the branch (b)", {"css": '[data-bcode="b"] [data-b="ref"]', "tab": "build", "label": "Build: the branch (b)", "only": True, "ph": "global_size"}]])
+
+  def used(self, name, **o):
+    return run_js("form/places.js", f"(vs => m.usedIn(vs.find(v => v.name === {json.dumps(name)}), {{vs, ...{json.dumps(o)}}}))(m.valuePlaces({json.dumps(self.FORM)}, {{scripts: {json.dumps(self.SCRIPTS)}, codes: ['k']}}))")
+
+  def test_used_in(self):
+    """At most max places, the others counted; through which computed values; the badge's where; not used, or not
+    known yet; the job scripts it is not in; in one run."""
+    b = self.used("B", max=3, build={"B": ["patch of src/a.c", "marker @B@ in b.h.in"]})
+    self.assertEqual([b["state"], [x["label"] for x in b["places"]], b["more"], b["via"], b["build"], b["one"]],
+                     ["used", ["patch of src/a.c (compile time)", "Build: marker @B@ in b.h.in", "Build: script t.py"], 3, [], ["patch of src/a.c", "marker @B@ in b.h.in"], False])
+    a = self.used("A", byJob=[{"name": "A", "job": 1, "text": "{A} is not used in job script 2: …"}, {"name": "B", "job": 1, "text": "…"}])
+    self.assertEqual([a["state"], a["via"], a["viaOff"], a["more"], [x["job"] for x in a["notIn"]]], ["used", ["C"], [], 1, [1]])
+    self.assertEqual([self.used("Z")["state"], self.used("Z", asking=True)["state"], self.used("Z", partner="A")["state"], self.used("Z", partner="A")["partner"]],
+                     ["unused", "looking", "partner", "A"])
+    self.assertEqual(self.used("B", build={"B": ["CMake arguments"]}, one=True)["one"], True)
+
+  def test_one_run_names(self):
+    """In one run, or paired with one that is; a computed value worked out of one (through another too)."""
+    form = {"axes": [{"name": "a", "one_run": True, "zip": "A"}, {"name": "b", "zip": "A"}, {"name": "c", "zip": "B"}, {"name": " d ", "one_run": True}],
+            "computed": [{"name": "w", "expr": "v + 1"}, {"name": "v", "expr": "prod(d)"}, {"name": "u", "expr": "c * 2"}]}
+    self.assertEqual(run_js("form/places.js", f"m.oneRunNames({json.dumps(form)})"), ["a", "b", "d", "v", "w"])
 
 
 class DraftTest(unittest.TestCase):

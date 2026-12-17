@@ -2,27 +2,23 @@
 import {app} from '../app.js';
 import {udiffBox} from '../history.js';
 import {buildT, cT, msgT, tT} from '../lib/names.js';
-import {formatRoute} from '../lib/route.js';
 import {mdBlock} from '../lib/md.js';
+import {paint} from '../lib/paint.js';
 import {$, asBtn, esc, fmtH, itemsHtml, shPath, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
-import {buildLines, normBuild} from './build.js';
+import {buildLines} from './build.js';
 import {formCheckOf} from './check.js';
 import {TAB_NAME} from './editor.js';
-import {axisValues, errHtml, formRuns, formUnits, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
+import {axisValues, errHtml, formCodes, formRuns, formUnits, jobErrs, oneJob, scalingBad, splitVals} from './fields.js';
 import {jobMachines, jobProfiles, jobsOf, onScriptWide, profOf} from './jobs.js';
 import {countHtml, jobScripts, programSpots} from './marks.js';
-import {ptAdded} from './patch.js';
-import {buildNames, calcUses, patchUses, phUses, tasksUses, usedVia, viaUses} from './phnames.js';
+import {buildNames, calcUses, patchUses, phUses} from './phnames.js';
+import {akas, buildSpots, oneRunNames, partners, phSpots, ptAdded, studyValues, usedIn, valuePlaces} from './places.js';
 import {runPrevBusy, schedulePreview} from './preview.js';
 import {axisText, changeHtml, formChanges, normForm, profText, readStudyForm, scalingText} from './read.js';
 import {errSpot} from './spots.js';
 // the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
-const has = (us, n) => us.some(u => u.name === n);
-// a name and those it also goes by: {global_size} of a scaling is {size} too
-const akas = (f, n) => (f.scaling || {}).kind && n === 'global_size' ? [n, 'size'] : [n];
-const hasOf = (f, us, n) => akas(f, n).some(m => has(us, m));
 const ofJob = (f, k) => jobsOf(f).length ? ` of job script ${k + 1}` : '';  // (of several)
 // where each input file is named (the job scripts, another input file, profiling): [{name, places}]
 function inputFilePlaces(f) {
@@ -36,74 +32,55 @@ function inputFilePlaces(f) {
     return {name: n, places};
   });
 }
-// the study's own values (the scaling's, those of What varies): [{name, what}]
-export function studyValues(f) {
-  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
-  return [...(sc.kind ? [over, over + '_grid', 'global_size', 'local_size'].map(n => [n, 'scaling']) : []),
-    ...(f.axes || []).map(a => [a.name.trim(), (a.about || '').trim() || 'yours']).filter(([n]) => n)].map(([name, what]) => ({name, what}));
-}
-// the form's texts the server fills in, with the values each line uses (form/phnames.js): [{tab, label, line, uses,
-// job (of one job script: its index; else none)}]; not the computed values' (a value there is used through it: valuePlaces' via)
-function phSpots(f) {
-  const out = [], add = (tab, label, line, uses, job) => { if (uses.length) out.push({tab, label, line: line.trim(), uses, job}); };
-  const lines = (tab, label, text, job) => String(text || '').split('\n').forEach((l, i) => add(tab, `${label}, line ${i + 1}`, l, phUses(l), job));
-  for (const j of jobScripts(f)) lines('script', j.label.replace(/^the /, ''), j.text, j.k || 0);
-  [f, ...jobsOf(f)].forEach((j, k) => add('script', 'tasks per run' + ofJob(f, k), String(j.tasks || ''), tasksUses(j.tasks), k));
-  for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text);
-  for (const o of f.outputs || []) add('outputs', `output file ${o.name || o.path}`, o.path || '', phUses(o.path));
-  jobProfiles(f).forEach((pr, k) => { lines('script', 'profiling command' + ofJob(f, k), pr.command, k); lines('script', 'profiling setup' + ofJob(f, k), pr.setup, k); });
-  return out;
-}
-// the changes to the build with the values each uses (tab Build): [{label, line, uses}] (a script: the values it is given too)
-function buildSpots(f) {
-  const out = [], multi = Object.keys(normBuild(f)).length > 1 || (f.codes || []).length > 1;
-  for (const [c, b] of Object.entries(normBuild(f))) {
-    const who = multi ? ` (${c})` : '', add = (label, line, uses) => { if (uses.length) out.push({label: 'Build: ' + label + who, line, uses}); };
-    add('the branch', b.ref, phUses(b.ref));
-    for (const m of b.markers) add(`marker ${m.marker} in ${m.file}`, m.text, phUses(m.text));
-    for (const s of b.scripts) add(`script ${s.file || 'on the source'}`, s.src === 'repo' ? s.args : `given ${s.values.join(', ')}`, [...s.values.map(name => ({name, part: null})), ...phUses(s.args)]);
-    for (const a of b.cmake_args) add('CMake arguments', a, phUses(a));
-    for (const a of b.make_args) add('make arguments', a, phUses(a));
-  }
-  return out;
-}
-// where a computed value, a column of the results, is used once the runs are there (no tab of the form)
-const afterRuns = (f, n) => [...(f.extract || []).filter(e => has(phUses(e.where), n)).map(e => `value taken ${e.name} (Post-process)`),
-  ...(f.derive || []).filter(d => has([...calcUses(d.expr), ...phUses(d.expr)], n)).map(d => `derived column ${d.name} (Post-process)`),
-  ...(f.plots || []).filter(p => Object.values(p).flat().some(x => x === n || (typeof x === 'string' && has(phUses(x), n))) || n in (p.fixed || {})).map(p => `plot ${p.name || p.title || ''}`.trim())]
-  .map(label => ({tab: '', label, line: ''}));
 // where the run settings of the configuration use the values, as the last preview says ({name: [{label, line, kind, id,
 // step}]}); null: not said yet
 const configUses = () => (app.runPrev && app.runPrev.config_uses) || null;
-// where each of them and each computed value is used: [{name, what, computed, places: [{tab (or href), label, line}],
-// via (the computed values it is in), used (a place, or a via that is used)}]
-function valuePlaces(f) {
-  const spots = phSpots(f), k = n => n.replace(/\W/g, ''), in1 = viaUses(f.computed);
-  const computed = (f.computed || []).filter(c => c.name.trim()).map(c => ({name: c.name.trim(), what: (c.about || '').trim() || 'computed', computed: true}));
-  const vs = [...studyValues(f), ...computed].map(v => {
-    const n = v.name, places = [];
-    if (!v.computed) for (const p of f.patches || []) for (const l of ptAdded(p.diff)) if (hasOf(f, patchUses(l), n) && (!Array.isArray(p.values) || akas(f, n).some(m => p.values.includes(m)))) places.push({tab: 'build', label: `patch of ${p.file} (compile time)`, line: l.trim()});
-    for (const x of buildSpots(f)) if (hasOf(f, x.uses, n)) places.push({tab: 'build', label: x.label, line: x.line});
-    for (const {uses, ...x} of spots) if (hasOf(f, uses, n)) places.push(x);
-    if (akas(f, n).some(m => new RegExp(`["']${k(m)}["']`).test(String(f.hooks || '')))) places.push({tab: 'where', label: 'hooks', line: ''});
-    places.push(...akas(f, n).flatMap(m => (configUses() || {})[m] || []).map(x => ({href: formatRoute({view: 'config', kind: x.kind, name: x.id, tab: 'form', step: x.step}), label: x.label, line: x.line})));
-    if (v.computed) places.push(...afterRuns(f, n));
-    return {...v, places, via: [...new Set(akas(f, n).flatMap(m => Object.hasOwn(in1, m) ? in1[m] : []))].filter(c => c !== n)};
-  });
-  const via = Object.fromEntries(vs.map(v => [v.name, v.via])), usedIn = k => usedVia(via, new Set(vs.filter(v => v.places.some(x => !x.warn && (k === undefined || x.job === undefined || x.job === k))).map(v => v.name)));
-  const used = usedIn(), byJob = [f, ...jobsOf(f)].map((_, k) => usedIn(k));  // (of each job script: its own places and those of all)
-  return vs.map(v => ({...v, used: used.has(v.name), jobs: byJob.map(u => u.has(v.name))}));
-}
+// where each value and each computed value is used (form/places.js valuePlaces, of the form as the page has it)
+const formPlaces = f => valuePlaces(f, {scripts: jobScripts(f), codes: formCodes(f), config: configUses()});
 const asking = f => app.runPrev ? runPrevBusy && !configUses() : !!formRuns(f);  // (whether the configuration uses them: on its way, so none said unused yet)
 function valuePlacesHtml(f, vs, byJob = []) {
-  const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
-  const partner = {[over]: over + '_grid', [over + '_grid']: over, global_size: 'local_size', local_size: 'global_size'};
-  const other = v => sc.kind && partner[v.name] && (vs.find(w => w.name === partner[v.name]) || {}).used ? partner[v.name] : '';
+  const partner = partners(f);
+  const other = v => partner[v.name] && (vs.find(w => w.name === partner[v.name]) || {}).used ? partner[v.name] : '';
   const go = cs => cs.map(c => `<a${asBtn()} data-vrow="${esc(c)}" title="Go to its row"><code>{${esc(c)}}</code></a>`).join(', ');
   const viaHtml = v => (on => (on.length ? `<div>used via ${go(on)}</div>` : '') + (on.length < v.via.length ? (off => `<div class="${v.used || other(v) ? 'meta' : asking(f) ? 'meta pulse' : 'warnt'}">via ${go(off)}${asking(f) ? '' : `, which ${off.length > 1 ? 'are' : 'is'} not used`}</div>`)(v.via.filter(c => !on.includes(c))) : ''))(v.via.filter(c => (vs.find(w => w.name === c) || {}).used));
   const notIn = v => byJob.filter(x => (x.names || [x.name]).includes(v.name)).map(x => (sp => `<div class="warnt">not used in ${sp ? `<a${asBtn()} class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there">${esc(msgT(sp.label))}</a>` : 'one of the job scripts'}: its runs there differ only in their names</div>`)(errSpot(x.text))).join('');
   if (!vs.length) return '<p class="meta">No values yet (What varies).</p>';
-  return `<table class="kv vplaces">${vs.map(v => `<tr data-vname="${esc(v.name)}"><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : v.what === 'computed' ? 'a computed value' : esc(v.what)}</div></th><td>${(v.used ? '' : other(v) ? `<div class="meta">not itself: {${esc(other(v))}} is used (the same, another way)</div>` : v.via.length ? '' : asking(f) ? '<div class="meta pulse">looking…</div>' : '<div class="warnt">not used anywhere</div>') + notIn(v) + viaHtml(v) + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}>${x.tab ? `<a${asBtn()} data-sftab="${x.tab}" title="Go to it">${esc(x.label)}</a>` : x.href ? `<a href="${esc(x.href)}" title="Go to it, in the configuration">${esc(x.label)}</a>` : esc(x.label)}${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
+  return `<table class="kv vplaces">${vs.map(v => `<tr data-vname="${esc(v.name)}"><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : v.what === 'computed' ? 'a computed value' : esc(v.what)}</div></th><td>${(v.used ? '' : other(v) ? `<div class="meta">not itself: {${esc(other(v))}} is used (the same, another way)</div>` : v.via.length ? '' : asking(f) ? '<div class="meta pulse">looking…</div>' : '<div class="warnt">not used anywhere</div>') + notIn(v) + viaHtml(v) + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}>${x.tab ? `<a${asBtn()} data-sftab="${x.tab}"${spotAttr(x)} title="Go to it">${esc(x.label)}</a>` : x.href ? `<a href="${esc(x.href)}" title="Go to it, in the configuration">${esc(x.label)}</a>` : esc(x.label)}${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
+}
+const spotAttr = x => x.spot ? ` data-errgo="${esc(JSON.stringify(x.spot))}"` : '';  // (the field, the line: else the tab)
+// Under each value's row in What varies: where it is used, as links (at most 3: the rest in the Summary), through which
+// computed values, the job scripts it is not in; a build per value (in one run: that it cannot be). A function of the
+// names of a row (the scaling's: two, each said if it is used) to its HTML; the form's places worked out once
+export function usedInOf(f) {
+  let c = null;
+  const ctx = () => c || (c = (vs => ({vs, ask: asking(f), byJob: asking(f) ? [] : unusedByJob(f, vs), build: buildNames(f), one: oneRunNames(f), partner: partners(f)}))(formPlaces(f)));
+  const link = (sp, label, cls = '') => `<a${asBtn()} class="errgo${cls}" data-errgo="${esc(JSON.stringify(sp))}" title="Go there">${esc(label)}</a>`;
+  const place = x => (l => x.spot ? link(x.spot, l) : x.tab ? `<a${asBtn()} data-sftab="${x.tab}" title="Go to it">${esc(l)}</a>` : x.href ? `<a href="${esc(x.href)}" title="Go to it, in the configuration">${esc(l)}</a>` : esc(l))(x.label.replace(/, line /, ' line ').replace(/ \(compile time\)$/, ''));
+  const via = (v, cs) => cs.map(c => link({row: 'computed', name: c, field: 'expr', ph: v, bare: true, only: true, label: `computed value ${c}`}, `{${c}}`)).join(', ');
+  const one = (n, named) => {
+    const {vs, ask, byJob, build, partner} = ctx(), v = vs.find(w => w.name === n);
+    if (!v) return '';
+    const u = usedIn(v, {vs, partner: partner[n], asking: ask, byJob, build, one: ctx().one.includes(n)});
+    if (named && (u.state === 'partner' || (u.state !== 'used' && !named.some(m => m !== n && usedOf(m))))) return '';  // (the same thing another way is used: said of it; none is: said once)
+    const bits = [...(u.places.length || u.more ? [`<span class="meta">used in</span> ${[...u.places.map(place), ...(u.more ? [`<a${asBtn()} data-vrow="${esc(n)}" data-sftab="summary" title="All of them: the Summary">and ${u.more} more</a>`] : [])].join(' · ')}`] : []),
+      ...(u.via.length ? [`<span class="meta">used via</span> ${via(n, u.via)}`] : []),
+      ...(u.state === 'used' ? [] : u.state === 'partner' ? [`<span class="meta">not itself: {${esc(u.partner)}} is used</span>`] : u.state === 'looking' ? ['<span class="meta pulse">looking…</span>'] : ['<span class="warnt">not used</span>']),
+      ...(u.viaOff.length && u.state !== 'used' ? [`<span class="meta">via</span> ${via(n, u.viaOff)}<span class="meta">, not used</span>`] : []),
+      ...u.notIn.map(x => (sp => sp ? link(sp, `not in ${sp.label.replace(/^the /, '')}`, ' warnt') : '<span class="warnt">not in one of the job scripts</span>')(errSpot(x.text)))];
+    const pt = u.build.filter(w => w.startsWith('patch of ')), fields = u.build.filter(w => !w.startsWith('patch of '));
+    const badge = !u.build.length ? '' : !u.one ? ` <span class="badge bper" title="compiled in (${esc(u.build.join(', '))}): a build of each of its values">a build per value</span>`
+      : `${fields.length ? `<div class="warnt">in one run: cannot be compiled in (${esc(fields.join(', '))})</div>` : ''}${pt.length ? `<div class="warnt">in one run: not filled into the ${esc(pt.join(', '))} (its {${esc(n)}} stays as it is there)</div>` : ''}`;
+    return `<div>${named ? `<code>{${esc(n)}}</code> ` : ''}${bits.join(' · ')}${badge}</div>`;
+  };
+  const usedOf = n => !!(ctx().vs.find(w => w.name === n) || {}).used;
+  return names => (ns => ns.length > 1 ? ns.map(n => one(n, ns)).join('') || one(ns[0], null) : ns.length ? one(ns[0], null) : '')(names.filter(Boolean));
+}
+// the rows' places drawn anew (What varies shown; a field typed, the preview in): each row's name as typed
+export function paintUsedIn(f = readStudyForm()) {
+  const es = document.querySelectorAll('#study-form [data-used]');
+  if (!f || !es.length || app.runFormTab !== 'varies') return;
+  const html = usedInOf(f);
+  es.forEach(e => { const r = e.closest('[data-srow]'), n = r && r.querySelector('[data-r="name"]'); paint(e, html(n ? [n.value.trim()] : e.dataset.used.split(' ')), {force: true}); });
 }
 // the values (and computed values) that nothing uses: runs that differ only in name (vs: valuePlaces); and those the
 // server says (Study.unused_values: the configuration's run settings of each machine too)
@@ -133,8 +110,8 @@ function unusedByJob(f, vs) {
 // valuePlaces; a computed value's parts count where it is used)
 function partlyUsedValues(f, vs) {
   const usedC = (f.computed || []).filter(c => vs.some(v => v.computed && v.used && v.name === c.name.trim()));
-  const uses = [...phSpots(f).flatMap(x => x.uses), ...usedC.flatMap(c => calcUses(c.expr)),
-    ...(f.patches || []).flatMap(p => ptAdded(p.diff)).flatMap(patchUses), ...Object.values(configUses() || {}).flat().flatMap(x => phUses(x.line)), ...buildSpots(f).flatMap(x => x.uses)];
+  const uses = [...phSpots(f, jobScripts(f)).flatMap(x => x.uses), ...usedC.flatMap(c => calcUses(c.expr)),
+    ...(f.patches || []).flatMap(p => ptAdded(p.diff)).flatMap(patchUses), ...Object.values(configUses() || {}).flat().flatMap(x => phUses(x.line)), ...buildSpots(f, formCodes(f)).flatMap(x => x.uses)];
   const nparts = n => {  // (the most parts its values have: as typed, else the preview's runs)
     const ax = (f.axes || []).find(a => a.name.trim() === n);
     const vals = ax ? axisValues(ax) : ((app.runPrev && app.runPrev.runs) || []).map(r => r.values && r.values[n]).filter(v => v !== undefined && v !== null).map(valText);
@@ -217,7 +194,7 @@ export function summaryHtml(f = readStudyForm()) {
   const changes = app.runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
     : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${app.runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
-  const vs = valuePlaces(f), unused = asking(f) ? [] : unusedValues(f, vs), byJob = asking(f) ? [] : unusedByJob(f, vs);
+  const vs = formPlaces(f), unused = asking(f) ? [] : unusedValues(f, vs), byJob = asking(f) ? [] : unusedByJob(f, vs);
   const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a${asBtn()} data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>${x.via.length ? ` <span class="meta">(only via ${x.via.map(c => `{${esc(c)}}`).join(', ')})</span>` : ''}`).join(', ')}.
 ${unused.every(x => x.computed) ? '' : `Each value should change something in the runs, else they differ only in their names. Write it in the <a${asBtn()} data-sftab="script">job script</a>, an <a${asBtn()} data-sftab="files">input file</a> or a change to the <a${asBtn()} data-sftab="build">build</a>.`}${unused.some(x => x.computed) ? ' A computed value not used is only a column of the results.' : ''}</div>` : '';
   const warn7 = byJob.length ? `<div class="banner warn">${itemsHtml(byJob.map(x => x.text), errHtml)}

@@ -50,10 +50,12 @@ export function errField(sp) {
   if (unit && unit !== curUnit(app.runForm).key) return {tab: 'script'};  // (another's job script is shown)
   let el = null;
   if (sp.css) el = form.querySelector(card ? `[data-jcard="${card}"] ${sp.css.replace('data-s=', 'data-j=')}` : sp.css);
-  else if (sp.row) {
-    const rows = [...form.querySelectorAll(`[data-srow="${sp.row}"]`)], nameOf = x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim();
+  else if (sp.row) {  // (in: within that part only, e.g. a code's changes to the build; i: the how-manieth row there; no name: the row whose field has the placeholder)
+    const rows = [...(sp.in && form.querySelector(sp.in) || form).querySelectorAll(`[data-srow="${sp.row}"]`)], nameOf = x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim();
     const pathOf = x => ((x.querySelector('[data-r="path"]') || {}).value || '').trim();  // (an output file named by its path)
-    const r = (sp.names || [sp.name]).map(n => rows.find(x => nameOf(x) === n) || rows.find(x => pathOf(x) === n)).find(Boolean);
+    const fieldOf = x => ((x.querySelector(`[data-r="${sp.field}"]`) || {}).value || '');
+    const r = sp.i !== undefined ? rows[sp.i] : sp.name === undefined && !sp.names ? rows.find(x => re && re.test(fieldOf(x))) || rows[0]
+      : (sp.names || [sp.name]).map(n => rows.find(x => nameOf(x) === n) || rows.find(x => pathOf(x) === n)).find(Boolean);
     el = r && (r.querySelector(`[data-r="${sp.field}"]`) || r.querySelector(`[data-r="${sp.key || 'name'}"]`));
   }
   if (!el && sp.or && (!sp.or.over || ((form.querySelector('[data-s="scaling.over"]') || {}).value || '').trim() === sp.or.over)) return errField(sp.or);

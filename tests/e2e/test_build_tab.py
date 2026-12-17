@@ -7,6 +7,7 @@ import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
 from tests.e2e.test_study_form import NoRefusals
+from tests.support import DEMO_JOB
 
 ON = re.compile(r"\bon\b")
 
@@ -40,6 +41,25 @@ class BuildTabTest(PageTest):
       [build]
       cmake_args = ["-DN={n}"]
       """)
+
+    sb.add_study("uses", """\
+      name = "uses"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      n = [1, 2]
+      b = [8, 16]
+      m = [3, 4]
+      z = [1, 2]
+
+      [computed]
+      h = "b // 2"
+
+      [build]
+      cmake_args = ["-DH={h}"]
+      """, DEMO_JOB.replace("{n}", "{n} {m}\necho {m}\necho {m}\necho {m}"))
 
   def toml(self, study):
     return tomllib.loads((self.sb.studies / study / "study.toml").read_text())
@@ -148,6 +168,62 @@ class BuildTabTest(PageTest):
     pg.locator("#study-form > .shead [data-ssave]").click()
     self.sb.wait_for(lambda: "build" in self.toml("duo"), 20, msg="study.toml with [build]")
     self.assertEqual(self.toml("duo")["build"], {"other": {"cmake_args": ["-DN={n}"]}})
+
+  def test_where_each_value_is_used(self):
+    """What varies: under each value where it is used, as links (to the line, to the field of the Build tab, its block
+    opened); through which computed value; a build per value; not used; at most three, the others in the Summary."""
+    pg = self.open("#/runs/uses/settings/varies", wait='#study-form [data-used="n"] a')
+    used = lambda n: pg.locator(f'#study-form [data-sfpanel="varies"] [data-used="{n}"]')  # noqa: E731
+    expect(used("n")).to_have_text("used in job script line 5")
+    expect(used("h")).to_contain_text("used in Build: CMake arguments")
+    expect(used("h").locator(".badge")).to_have_text("a build per value")
+    expect(used("b")).to_have_text("used via {h} a build per value")
+    expect(used("z")).to_have_text("not used", timeout=20000)  # (once the configuration's uses are known)
+    expect(used("m").locator("a")).to_have_text(["job script line 5", "job script line 6", "job script line 7", "and 1 more"])
+    expect(used("n").locator(".badge")).to_have_count(0)
+    used("n").locator("a").click()
+    ta = pg.locator('#study-form textarea[data-s="script"]')
+    expect(ta).to_be_focused()
+    self.assertEqual(pg.evaluate("(t => t.value.slice(t.selectionStart, t.selectionEnd))(document.activeElement)"), "{n}")
+    self.tab(pg, "build")
+    self.code(pg).locator('[data-bblock="demo:cmake_args"] > summary').click()  # (closed: the link opens it)
+    self.tab(pg, "varies")
+    used("h").locator("a.errgo").first.click()
+    expect(self.code(pg).locator('[data-bblock="demo:cmake_args"]')).to_have_attribute("open", "")
+    expect(self.code(pg).locator('[data-srow="cmake_args"] [data-r="arg"]')).to_be_focused()
+    self.tab(pg, "varies")
+    used("m").locator("a", has_text="and 1 more").click()
+    expect(pg.locator('[data-sfpanel="summary"]')).to_be_visible()
+    expect(pg.locator('#sf-summary tr[data-vname="m"]')).to_have_class(re.compile(r"\bflash\b"))
+    page_modules(pg)
+    self.assertFalse(pg.evaluate("shipyard.formDirty()"))
+
+  def test_a_build_per_value_while_typing(self):
+    """The badge comes and goes as the computed value is typed: b in it, compiled in; not, not used."""
+    pg = self.open("#/runs/uses/settings/varies", wait='#study-form [data-used="b"] .badge')
+    b = pg.locator('#study-form [data-used="b"]')
+    expr = pg.locator('#study-form [data-srow="computed"] [data-r="expr"]')
+    expr.fill("8")
+    expect(b.locator(".badge")).to_have_count(0)
+    expect(b).to_contain_text("not used")
+    expr.fill("b * 2")
+    expect(b.locator(".badge")).to_have_text("a build per value")
+    expect(b).to_contain_text("used via {h}")
+
+  def test_a_value_in_one_run_compiled_in(self):
+    """In one run and in a change to the build: the server's error leads to the field; the row says it cannot be, no badge."""
+    pg = self.open("#/runs/uses/settings/varies", wait='#study-form [data-used="b"] .badge')
+    pg.errors = NoRefusals(pg.errors)
+    row = pg.locator('#study-form [data-sfpanel="varies"] [data-srow="axes"]', has=pg.locator('[data-r="name"][value="b"]'))
+    row.locator('[data-r="one_run"]').check()
+    b = pg.locator('#study-form [data-used="b"]')
+    expect(b.locator(".badge")).to_have_count(0)
+    expect(b).to_contain_text("in one run: cannot be compiled in (CMake arguments)")
+    self.tab(pg, "summary")
+    go = pg.locator("#sf-summary a.errgo", has_text="Build: CMake arguments")
+    expect(go).to_be_visible(timeout=20000)
+    go.click()
+    expect(self.code(pg).locator('[data-srow="cmake_args"] [data-r="arg"]')).to_be_focused()
 
 
 if __name__ == "__main__":

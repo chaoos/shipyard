@@ -257,6 +257,15 @@ class ActivatableTest(PageTest):
     expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_be_focused()
     expect(pg.locator('[data-sfpanel="varies"]')).to_be_visible()
 
+  def test_where_a_value_is_used(self):
+    """Under a value's row (What varies) where it is used: a link reached by Tab, Enter lands in the job script's line."""
+    pg = self.open("#/runs/old/settings/varies", wait='#study-form [data-used="n"] a')
+    a = pg.locator('#study-form [data-used="n"] a').first
+    a.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator('#study-form textarea[data-s="script"]')).to_be_focused()
+    expect(pg.locator('[data-sfpanel="script"]')).to_be_visible()
+
   def test_kept_as_answers_come(self):
     """What an answer draws anew (the preview, a check, the builds under way; a run ticked): the focus stays where it is in it."""
     for at, sel, draw in (("runs/old/settings/script", "#sf-ph .phc[data-ph]", ("updatePreviewParts", "updateFormTabs")),

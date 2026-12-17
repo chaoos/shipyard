@@ -20,7 +20,7 @@ import {phBadText} from './phcheck.js';
 import {computedValHtml, outCopiesHtml, outFileSelect, outName, placeholdersHtml, previewHtml, runDirHtml, whenCountHtml, whenNames} from './preview.js';
 import {pointsHtml} from './ptable.js';
 import {FORM_TAB, formChanges, formDirty, matchHtml, readStudyForm} from './read.js';
-import {summaryHtml} from './summary.js';
+import {summaryHtml, usedInOf} from './summary.js';
 // help: its text, or [lead, more, key]: the rest folded after the lead
 export const step = (n, title, help, body, extra = '') => `<section class="step"><h4><span class="num">${n}</span>${title}${extra}</h4>${help ? `<div class="help">${Array.isArray(help) ? helpFold(help[2], help[0], help[1]) : help}</div>` : ''}${body}</section>`;
 // the machines row with none to tick: no code chosen; the codes chosen built on no machine (Configuration: theirs); or
@@ -63,18 +63,19 @@ export function studyEditorHtml(isNew) {
   }
   for (const t of f.targets) if (!tItems.some(x => x[0] === t)) tItems.push([t, `<span class="cellerr">${esc(tT(t))} (not built there)</span>`, true]);
   const sc = f.scaling || {}, over = (sc.over || 'nodes').trim() || 'nodes';
+  const usedIn = usedInOf(f), vused = names => `<div class="vused" data-used="${esc(names.join(' '))}">${usedIn(names)}</div>`;  // (where each value is used: form/summary.js)
   const axisRow = (a, i) => `<div class="vrow" data-srow="axes"><span class="vdesc"><input type="text" data-r="about" value="${esc(a.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(a.name)}" placeholder="SOLVER" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
     <span class="vfield"><input type="text" data-r="values" value="${esc(a.values)}" placeholder="cg, gmres, bicgstab  or  4:16:4" spellcheck="false" class="mono" title="its values, separated by commas; whole numbers also as a range, start:stop:step (stop included: 4:16:4 is 4, 8, 12, 16) or start:stop (step 1: 1:4 is 1, 2, 3, 4), alone or among others (1, 2, 8:32:8); &quot;4:16&quot; in quotes: a text"><div data-rng>${rangeNoteHtml(a.values)}</div></span>
     <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
       [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
     <label class="onerun${a.one_run ? ' on' : ''}" title="${esc(ONE_TIP)}"><input type="checkbox" data-r="one_run" ${a.one_run ? 'checked' : ''}>in one run</label>
-    <button class="small" data-srm="axes" data-i="${i}">Remove</button></span>${hadHtml(f, a.name.trim())}</div>`;
+    <button class="small" data-srm="axes" data-i="${i}">Remove</button></span>${vused([a.name.trim()])}${hadHtml(f, a.name.trim())}</div>`;
   const computedRow = (c, i) => `<div class="vrow" data-srow="computed"><span class="vdesc"><input type="text" data-r="about" value="${esc(c.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(c.name)}" placeholder="ranks_grid" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
     <span class="vfield"><input type="text" data-r="expr" value="${esc(c.expr)}" placeholder="nodes_grid * node_ranks" spellcheck="false" class="mono" title="how it is worked out: values, numbers, grids (2x2x1), + - * / // % **, ( ), x[0], prod, sum, len, mean, min, max, abs, round, sqrt …"></span>
     <span class="vextra"><span data-cval="${esc(c.name.trim())}">${computedValHtml(c.name.trim())}</span>
-    <button class="small" data-srm="computed" data-i="${i}">Remove</button></span></div>`;
+    <button class="small" data-srm="computed" data-i="${i}">Remove</button></span>${vused([c.name.trim()])}</div>`;
   const fileRow = (x, i) => `<div class="srow fcoll${!x.name || sfFileShown.has(sfFileKey(x.name)) ? '' : ' closed'}" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><a${foldBtn(!x.name || sfFileShown.has(sfFileKey(x.name)), x.name)} class="subtog" title="open / close: its text">▸</a><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
     ${codeSelHtml(f, x.code, 'the runs of which code get it (all: every code\'s)', true)}
@@ -110,20 +111,20 @@ export function studyEditorHtml(isNew) {
   const radio = (v, label, help) => `<label class="choice${(sc.kind || '') === v ? ' on' : ''}"><input type="radio" name="sf-kind" data-s="scaling.kind" value="${v}" ${(sc.kind || '') === v ? 'checked' : ''}><b>${label}</b><span>${help}</span></label>`;
   const vhead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>values</span><span></span></div>`;
   const chead = `<div class="vrow vhead meta"><span>description</span><span>name</span><span>worked out as</span><span>this run</span></div>`;
-  const vrow = (desc, name, field, hint, extra = '', had = '') => `<div class="vrow"><span class="vdesc">${desc}</span><span class="vname">${name}</span><span class="vfield">${field}</span><span class="vextra">${extra}</span>${hint ? `<div class="hint vhint">${hint}</div>` : ''}${had ? hadHtml(f, had) : ''}</div>`;
+  const vrow = (desc, name, field, hint, extra = '', had = '', used = null) => `<div class="vrow"><span class="vdesc">${desc}</span><span class="vname">${name}</span><span class="vfield">${field}</span><span class="vextra">${extra}</span>${used ? vused(used) : ''}${hint ? `<div class="hint vhint">${hint}</div>` : ''}${had ? hadHtml(f, had) : ''}</div>`;
   const scaling = `<div class="choices">${radio('', 'No scaling', 'only the values below')}${radio('strong', 'Strong scaling', 'the same problem on more and more resources: the time should drop')}${radio('weak', 'Weak scaling', 'the problem grows with the resources: the time should stay the same')}</div>
     ${sc.kind ? `<div class="vtab">
       ${vhead}
       ${vrow('scaled resource', '<span class="meta">its name: the placeholder below</span>', comboHtml('sf-over', sc.over || 'nodes', [...['nodes', 'ntasks', 'gpus', 'threads'].map(x => [x, 'usual']), ...(f.axes || []).map(a => a.name.trim()).filter(n => n && !['nodes', 'ntasks', 'gpus', 'threads'].includes(n)).map(n => [n, 'values of the study'])], 'nodes', false, {attrs: 'data-s="scaling.over"', width: '160px'}),
         `what grows from run to run: <code>nodes</code>, <code>ntasks</code>, <code>gpus</code>, <code>threads</code> …; use its placeholder in the job script, e.g. <code>#SBATCH --nodes={nodes}</code>`)}
       ${vrow(`how many ${esc(over)}`, `${phChip(over)} ${phChip(over + '_grid')}`, `<input type="text" data-s="scaling.counts" value="${esc(sc.counts || '')}" placeholder="1, 2, 4, 8, 16" spellcheck="false" class="mono${scalingBad(sc.counts, 'counts').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="counts">${scalingBadText(scalingBad(sc.counts, 'counts'), 'counts')}</div>`,
-        `one run each (times the other values). A problem split per direction: grids like <code>1x1x1, 2x1x1, 2x2x1</code>; then <code>{${esc(over)}}</code> is the product and <code>{${esc(over)}_grid}</code> the grid (a count alone: the count)`, '', over)}
+        `one run each (times the other values). A problem split per direction: grids like <code>1x1x1, 2x1x1, 2x2x1</code>; then <code>{${esc(over)}}</code> is the product and <code>{${esc(over)}_grid}</code> the grid (a count alone: the count)`, '', over, [over, over + '_grid'])}
       ${(sz => vrow(sc.kind === 'strong' ? 'problem size (the whole)' : `size per one of ${esc(over)}`,
         `${phChip(sz.given)}<span class="vderived" data-derived="${sz.derived}">${phChip(sz.derived)} <i>derived: ${esc(sz.how)}</i></span>`,
         `<input type="text" data-s="scaling.size" value="${esc(sc.size || '')}" placeholder="${sc.kind === 'strong' ? '1000000  or  256x256x256' : '100000  or  64x64x64'}" spellcheck="false" class="mono${scalingBad(sc.size, 'size').length ? ' invalid' : ''}"><div class="err-inline" style="margin-top:4px" data-scbad="size">${scalingBadText(scalingBad(sc.size, 'size'), 'size')}</div>`,
         sc.kind === 'strong' ? `the same in every run (several: a curve each): <code>{global_size}</code>. Shipyard works out the part of each one of ${esc(over)}: <code>{local_size}</code> = global size / ${esc(over)} (per direction for grids; it must divide)`
           : `the same in every run (several: a curve each): <code>{local_size}</code>. Shipyard works out the whole problem: <code>{global_size}</code> = local size × ${esc(over)} (per direction for grids)`,
-        '', sc.kind === 'strong' ? 'size' : 'local_size'))(sizeNames(sc))}
+        '', sc.kind === 'strong' ? 'size' : 'local_size', [sz.given, sz.derived]))(sizeNames(sc))}
     </div>` : ''}`;
   const sections = [
     ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">
@@ -283,7 +284,7 @@ export function phFlowHtml(key, f) {
   const flows = {
     where: [row('defines', chips(of('where')) + ' <span class="meta">(of the run and its build)</span>'), row('can use', '<span class="meta">no placeholders: it decides what the others have</span>')],
     varies: [row('defines', chips(of('varies')) + (values.length ? '' : ' <span class="meta">and a placeholder for each value you add</span>')),
-             row('can use', '<span class="meta">in the text of a use: <code>{}</code>, its value; a flag or a line of a file also any value of the run; a compile-time use only its own value (a script: the values it sets, chosen in its first field)</span>')],
+             row('can use', '<span class="meta">a computed value: the values above, the other computed ones, <code>nodes</code>, <code>ntasks</code> and the run vars (by name, without braces)</span>')],
     script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, the configuration\'s sbatch options and tasks per run, in those lines too, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
     build: [row('defines', '<span class="meta">no placeholders: what is built</span>'), row('can use', '<span class="meta">the study\'s values, and the computed ones worked out of them only (not the code, the variant, a run\'s own): a build per value</span>')],
     files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],

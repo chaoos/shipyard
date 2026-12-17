@@ -646,6 +646,11 @@ examples:
      third time: as the study has them); numbers as numbers, grids part by part. More than 25 rows:
      pages, of 25, 50, 100 or all (kept in this browser). How you look at it is not the study's:
      nothing to save, kept while you edit the study.
+   - Under each value (the scaling's, yours, each computed value) where it is used, as links: *used in: job script
+     line 7 · Build: CMake arguments (kronos) · patch of solver.cpp*, each to its line or field (a change to the build:
+     its block opened); at most three, *and 4 more* to its row in the Summary; *used via {C}* (a link to C's row);
+     *not in job script 2* (of several); *not used*. One used in a change to the build has the badge *a build per
+     value*; one in one run cannot be compiled in, and says so there instead (in a patch its `{NAME}` stays as it is).
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point. Whole numbers also as a range,
      `start:stop:step` or `start:stop` (step 1), the stop included: `L`: `4:16:4` is 4, 8, 12, 16,
@@ -1016,8 +1021,8 @@ examples:
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
    *Where each value is used* lists, for each of the study's values (its own and
    the scaling's), every place that uses it: the lines of the job
-   script and input files, output paths, profiling and hooks (each a link to
-   its tab), or that it is not used. A value in a computed value is *used via {C}* (a link to C's row;
+   script and input files, output paths, profiling, the changes to the build and hooks (each a link to
+   its line or field), or that it is not used. A value in a computed value is *used via {C}* (a link to C's row;
    A → B → C: A via B, B via C), beside its own places: used if C is. If C is not used, neither is
    it (*via {C}, which is not used*, and in the warning).
    With several job scripts (of some machines, of each code or run group) a value of two or more

@@ -19,7 +19,8 @@ import {buildFactors, buildNames, calcUses, phUses} from './phnames.js';
 import {overviewText} from './points.js';
 import {schedulePreview} from './preview.js';
 import {readStudyForm, updateFormTabs} from './read.js';
-import {addRefValue, studyValues, summaryHtml} from './summary.js';
+import {studyValues} from './places.js';
+import {addRefValue, summaryHtml} from './summary.js';
 // --- the changes to the build ([build] of each code, [[patch]]): each a block, open when it has something, else as
 // opened or closed by hand (kept as the form is drawn anew)
 const bOpen = new Map(), bKey = k => `${app.runSel || ''}\0${k}`;

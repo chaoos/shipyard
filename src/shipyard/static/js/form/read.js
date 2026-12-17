@@ -12,7 +12,7 @@ import {hadOf} from './had.js';
 import {jobsOf} from './jobs.js';
 import {scriptTemplate} from './model.js';
 import {placeholdersHtml} from './preview.js';
-import {summaryHtml} from './summary.js';
+import {paintUsedIn, summaryHtml} from './summary.js';
 export function readStudyForm() {
   if (app.sfPending) {  // (app.runForm has a change the page does not show yet: drawn first; a button held down: after its click)
     if (pressing()) return app.runForm;
@@ -141,6 +141,7 @@ export function updateFormTabs() {  // (the marks of the changed tabs, the head 
   const f = readStudyForm();
   if (app.runFormTab === 'summary') { const e = $('#sf-summary'); if (e) paint(e, summaryHtml(f), {force: true}); }
   const ph = $('#sf-ph'); if (ph) paint(ph, placeholdersHtml(f), {force: true});
+  paintUsedIn(f);
   for (const k of ['varies', 'build']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
   updateFormHead(chs);
 }
