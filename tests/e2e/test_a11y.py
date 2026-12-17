@@ -1039,6 +1039,36 @@ class SortTest(PageTest):
     self.sorted(pg, "ascending", self.old)
 
 
+class PointHeadsTest(PageTest):
+  """The points' table of a study's What varies: its heads are buttons, Enter and space sort by one, the order said on its
+  head (aria-sort), the focus stays; the filter has a name, what it leaves is said (a live status)."""
+
+  def test_heads(self):
+    pg = self.open("#/runs/demo/settings", wait="#study-form .stabs [data-sftab]")
+    pg.locator('#study-form .stabs [data-sftab="varies"]').click()
+    pts = pg.locator("#sf-points")
+    b = pts.get_by_role("button", name="{n}", exact=True)
+    th = pts.locator("th", has=pg.get_by_role("button", name="{n}", exact=True))
+    expect(th).not_to_have_attribute("aria-sort", re.compile("."))
+    b.focus()
+    for key, way, first in (("Enter", "ascending", "1"), (" ", "descending", "2"), ("Enter", None, "1")):
+      pg.keyboard.press(key)
+      if way:
+        expect(th).to_have_attribute("aria-sort", way)
+      else:
+        expect(th).not_to_have_attribute("aria-sort", re.compile("."))
+      expect(pts.locator("table tr:has(td) td").first).to_have_text(first)
+      expect(b).to_be_focused()
+    self.assertEqual(pts.locator("th[aria-sort]").count(), 0)
+    q = pts.get_by_label("filter the points")
+    st = pts.get_by_role("status")
+    expect(st).to_have_attribute("aria-live", "polite")
+    expect(st).to_have_text("2 points")
+    q.fill("n=2")
+    expect(st).to_have_text("1 of 2 points")
+    self.assertEqual(pg.evaluate(UNNAMED), [])
+
+
 class MotionTest(PageTest):
   """Where the system asks for less motion: nothing pulses, slides or scrolls smoothly; what is under way still shown."""
   study = False

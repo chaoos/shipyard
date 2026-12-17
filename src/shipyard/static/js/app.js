@@ -75,6 +75,7 @@ export const app = {
   runLoc: '',
   runRestore: null, runRestoreOf: null,  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)
   runPrev: null, runPrevPick: null, runPrevTab: 'script', runTest: null,
+  ptTable: null,  // (the points' table of What varies as one looks at it, of the study open: {of, q, sort, dir, size, page, bad}; form/ptable.js)
   runLastField: null,  // (where a click on a placeholder writes it)
   sfPending: null,  // (a change's drawing of the form, waiting for where the focus goes: runs/events.js)
   runSrc: {busy: false, out: null, sent: null},

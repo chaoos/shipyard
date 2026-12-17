@@ -2,6 +2,7 @@
 import {TAB_EDITORS} from './keys.js';
 import {lnOptsHtml, logOpt} from './log.js';
 import {findByKey, focusKey} from './paint.js';
+import {sortCmp, textSortVal} from './sorting.js';
 import {$, esc} from './util.js';
 // A field of a form with its label: tied to its one control (by its id, else one it gets: fl-…); with none or several
 // (boxes, a table, words) the label names the group. after: what comes below (a hint), not looked at for controls. The
@@ -234,25 +235,13 @@ export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data
 // stay last, a row with data-under with the one above it; data-nosort on a table: not sorted.
 let tableSorts = {};  // key (the table's headers) → {col: the header, dir: 1 | -1}
 try { tableSorts = JSON.parse(localStorage.getItem('shipyard.sorts') || '{}'); } catch { }
-const sortColl = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
-const SORT_UNIT = {b: 1, kb: 1024, kib: 1024, mb: 1024 ** 2, mib: 1024 ** 2, gb: 1024 ** 3, gib: 1024 ** 3, tb: 1024 ** 4, tib: 1024 ** 4};
 function sortVal(td) {
   if (!td) return null;
   const ds = td.dataset.sort;
   if (ds !== undefined) return ds === '' ? null : isNaN(+ds) ? ds : +ds;
-  const t = td.textContent.replace(/\s+/g, ' ').trim();
-  if (!t || t === '—' || t === '-') { const cb = td.querySelector('input[type=checkbox]'); return cb ? (cb.checked ? 0 : 1) : null; }
-  let m = /^([-+]?(?:\d[\d,']*(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)\s*(%|[kmgt]i?b|b)?$/i.exec(t);
-  if (m) return parseFloat(m[1].replace(/[,']/g, '')) * (m[2] && m[2] !== '%' ? SORT_UNIT[m[2].toLowerCase()] : 1);
-  m = /^(?:(\d+)d ?)?(?:(\d+)h ?)?(?:(\d+)m ?)?(?:(\d+(?:\.\d+)?)s)?(?: ago)?$/.exec(t);
-  if (m && (m[1] || m[2] || m[3] || m[4])) return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
-  return t;
-}
-function sortCmp(a, b, dir) {
-  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;  // (empty last, either way)
-  const na = typeof a === 'number', nb = typeof b === 'number';
-  if (na !== nb) return (na ? -1 : 1) * dir;
-  return (na ? a - b : sortColl.compare(a, b)) * dir;
+  const v = textSortVal(td.textContent);
+  if (v === null) { const cb = td.querySelector('input[type=checkbox]'); return cb ? (cb.checked ? 0 : 1) : null; }
+  return v;
 }
 function thText(th) {  // (a select in it: by its aria-label, not its options)
   if (!th.querySelector('select')) return th.textContent.replace(/\s+/g, ' ').trim();

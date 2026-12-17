@@ -16,7 +16,7 @@ import {markFields} from './marks.js';
 import {PH_GROUPS, PH_HELP, callPreviewHtml, runTry, srcCheckHtml} from './model.js';
 import {loadPatchFiles} from './patch.js';
 import {phRepaint, setKnown} from './phcheck.js';
-import {pointTable} from './points.js';
+import {pointsHtml} from './ptable.js';
 import {readStudyForm} from './read.js';
 import {summaryHtml} from './summary.js';
 export let runPrevBusy = false;
@@ -39,26 +39,6 @@ export async function tryExtract() {
   runTry.busy = false;
   if (b && document.body.contains(b)) { b.disabled = false; b.classList.remove('busy'); }
   const o = $('#sf-tryout'); if (o) o.innerHTML = tryHtml();
-}
-// The points' table (pointTable): what varies, then, set apart, what is derived of it (the scaling's, the computed values);
-// a point whose computed values differ by machine, a row each, with them
-export function pointsHtml() {
-  const p = app.runPrev;
-  if (!p || !p.runs || !p.runs.length) return '';
-  const {cols, rows, where} = pointTable(p.runs, app.runForm || {}), first = cols.findIndex(c => c.derived), nd = first < 0 ? 0 : cols.length - first;
-  const slugs = [...new Set(rows.map(r => r.slug))], shown = new Set(slugs.slice(0, 12));
-  const insts = new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance));
-  const builds = insts.size ? `<div class="meta">→ ${insts.size} build${insts.size > 1 ? 's' : ''} (one per combination of the values used at compile time, per machine and variant)</div>` : '';
-  const given = first < 0 ? cols : cols.slice(0, first), der = first < 0 ? [] : cols.slice(first);
-  const th = (c, i) => `<th class="mono${i === 0 && c.derived ? ' pd' : ''}"${c.tip ? ` title="${esc(c.tip)}"` : ''}>{${esc(c.title)}}</th>`;
-  const td = (x, i) => `<td class="mono${i === first ? ' pd' : ''}">${typeof x === 'object' ? `<span class="meta" title="${esc(x.why)}">${esc(x.why)}</span>` : esc(x)}</td>`;
-  const bad = r => `<span class="bad" title="${esc(msgT(r.problem))}">${errHtml(r.problem)}</span>`;
-  const whereTd = r => where ? `<td>${r.where ? r.where.map(w => esc(tT(w.target)) + (w.unit ? ` <span class="meta">${esc(w.unit)}</span>` : '')).join(', ') : '<span class="meta">each</span>'}</td>` : '';
-  return `${builds}<table class="runs ptable">${nd ? `<tr><th colspan="${given.length + (where ? 1 : 0)}"></th><th colspan="${nd}" class="pd"><i>derived</i></th><th></th></tr>` : ''}
-    <tr>${given.map(th).join('')}${where ? '<th>machine</th>' : ''}${der.map(th).join('')}<th></th></tr>${rows.filter(r => shown.has(r.slug)).map(r =>
-    `<tr>${r.cells.slice(0, given.length).map(td).join('')}${whereTd(r)}${r.problem && nd ? `<td class="pd" colspan="${nd + 1}">${bad(r)}</td>`
-      : `${r.cells.slice(given.length).map((x, i) => td(x, i + given.length)).join('')}<td>${r.problem ? bad(r) : ''}</td>`}</tr>`).join('')}</table>
-    ${slugs.length > shown.size ? `<div class="meta">… and ${slugs.length - shown.size} more points</div>` : ''}`;
 }
 // ({launcher} on each machine of the study: it is the machine's)
 function phEach(name) {

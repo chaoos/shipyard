@@ -16,7 +16,8 @@ import {countHtml} from './marks.js';
 import {PH_HELP, USE_KIND, USE_KINDS, callPreviewHtml, srcCheckHtml, useDefault, useNames} from './model.js';
 import {patchHtml, ptAdded, ptNamesFor, sfFileKey, sfFileShown, sfFileSum} from './patch.js';
 import {phBadText} from './phcheck.js';
-import {computedValHtml, outCopiesHtml, outFileSelect, outName, placeholdersHtml, pointsHtml, previewHtml, runDirHtml} from './preview.js';
+import {computedValHtml, outCopiesHtml, outFileSelect, outName, placeholdersHtml, previewHtml, runDirHtml} from './preview.js';
+import {pointsHtml} from './ptable.js';
 import {FORM_TAB, formChanges, formDirty, matchHtml, readStudyForm} from './read.js';
 import {addRefValue, summaryHtml, usePatchLinesHtml, useWarnHtml} from './summary.js';
 // help: its text, or [lead, more, key]: the rest folded after the lead

@@ -651,7 +651,13 @@ examples:
      is worked out of it (the scaling's other size and `{nodes_grid}`, each computed value: its expression
      in the tip of its head); one not known before the run's job script says why (`{repeat}`, `{run_dir}`).
      Computed values that differ by machine (a run var of each): a row per machine, with it. A point
-     with a problem: its values, and the problem.
+     with a problem: its values, and the problem. Above it a filter: words, each somewhere in a row
+     (`cg 16x16`), and a value by its name, `NAME=a,b` (one of them), `!=`, `<`, `>`, `<=`, `>=`
+     (`n>=2 n<=8`; `size` is `global_size`; grids part by part, against a number by their product);
+     *only with a problem*; how many points it leaves. A head sorts by its column (again: down, a
+     third time: as the study has them); numbers as numbers, grids part by part. More than 25 rows:
+     pages, of 25, 50, 100 or all (kept in this browser). How you look at it is not the study's:
+     nothing to save, kept while you edit the study.
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point. Whole numbers also as a range,
      `start:stop:step` or `start:stop` (step 1), the stop included: `L`: `4:16:4` is 4, 8, 12, 16,

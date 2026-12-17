@@ -155,6 +155,21 @@ class StudyFormTest(PageTest):
       half = "local_size / 2"
       late = "repeat * 2"
       """, DEMO_JOB.replace("--n {n}", "--n {n} --h {half}"))
+    sb.add_study("ptpages", f"""\
+      name = "ptpages"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [scaling]
+      kind = "strong"
+      over = "nodes"
+      counts = ["1x1", "2x1", "3x1"]
+      size = ["12x12", "16x16"]
+
+      [axes]
+      n = {list(range(1, 11))}
+      """, DEMO_JOB.replace("--n {n}", "--n {n} --l {local_size}"))
     for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3", "keys1", "keys2", "keys3"):
       sb.add_study(name, f"""\
         # a comment the TOML tab keeps
@@ -914,6 +929,65 @@ class StudyFormTest(PageTest):
     expect(row).to_have_text(["2", "8", "1", "4", "2", "2", "needs {repeat}: the run's own, known in its job script", ""])
     pg.locator('#study-form [data-srow="computed"] [data-r="expr"]').first.fill("local_size / 4")
     expect(row.nth(5)).to_have_text("1")  # (worked out anew as it is typed)
+
+  def test_the_points_table_in_pages(self):
+    """60 points: 25 on a page, the pages below reach each of them; a head sorts (up, down, as the study has them); the
+    filter says how many it leaves; only those with a problem (16x16 over 3x1); none of it changes the form; an edit of a value
+    keeps the filter."""
+    pg = self.settings("ptpages", "varies")
+    page_modules(pg)
+    pts = pg.locator("#sf-points")
+    rows, count = pts.locator("table tr:has(td)"), pts.locator("[data-ptcount]")
+    expect(count).to_have_text("60 points")
+    expect(rows).to_have_count(25)
+    cells = lambda: rows.evaluate_all("rs => rs.map(r => [...r.cells].slice(0, 3).map(c => c.textContent).join(' '))")
+    seen = cells()
+    for n in (2, 3):
+      pts.get_by_role("button", name=f"page {n}", exact=True).click()
+      expect(pts.get_by_role("button", name=f"page {n}", exact=True)).to_have_attribute("aria-current", "page")
+      seen += cells()
+    self.assertEqual(len(set(seen)), 60)
+    expect(pts.get_by_role("button", name="the next page")).to_be_disabled()
+    pts.get_by_role("button", name="all", exact=True).click()
+    expect(rows).to_have_count(60)
+    self.assertEqual(pg.evaluate("localStorage.getItem('shipyard.points')"), "0")
+    pts.get_by_role("button", name="25", exact=True).click()
+    expect(rows).to_have_count(25)
+    head = pts.locator("th", has=pg.locator('[data-ptsort="n"]'))
+    at = pts.locator("tr:has([data-ptsort])").first.locator("th").evaluate_all("hs => hs.findIndex(h => h.querySelector('[data-ptsort=n]'))")
+    first = rows.first.locator("td").nth(at)
+    pts.locator('[data-ptsort="n"]').click()
+    expect(head).to_have_attribute("aria-sort", "ascending")
+    expect(first).to_have_text("1")
+    pts.locator('[data-ptsort="n"]').click()
+    expect(head).to_have_attribute("aria-sort", "descending")
+    expect(first).to_have_text("10")
+    expect(pts.locator('[data-ptsort="n"]')).to_be_focused()
+    pts.locator('[data-ptsort="n"]').click()
+    expect(head).not_to_have_attribute("aria-sort", re.compile("."))
+    self.assertEqual(cells()[:25], seen[:25])  # (as the study has them)
+    q = pts.locator("#sf-ptq")
+    q.press_sequentially("n>=9 size=16x16")
+    expect(count).to_have_text("6 of 60 points")
+    expect(rows).to_have_count(6)
+    expect(pts.get_by_role("button", name="page 2", exact=True)).to_have_count(0)
+    expect(q).to_be_focused()
+    self.assertEqual(q.evaluate("e => e.selectionStart"), len("n>=9 size=16x16"))
+    q.fill("")
+    pts.get_by_label("only with a problem").check()
+    expect(count).to_have_text("10 of 60 points")  # (16x16 does not split over 3x1: 10 values of n)
+    expect(pts.locator("table .bad")).to_have_count(10)
+    pts.get_by_label("only with a problem").uncheck()
+    q.fill("n=1,2 nodes<3")
+    expect(count).to_have_text("8 of 60 points")
+    q.blur()  # (its change)
+    pg.wait_for_timeout(200)
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
+    self.assertFalse(pg.evaluate("shipyard.formDirty()"))
+    pg.locator('#study-form [data-srow="axes"] [data-r="values"]').first.fill("1, 2, 3")
+    expect(count).to_have_text("8 of 18 points")
+    expect(q).to_have_value("n=1,2 nodes<3")
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("• not saved")
 
   def test_no_marks_before_a_preview(self):
     """A new study: no editor red before a preview has answered (PROGRAM neither); once one has, PROGRAM is."""

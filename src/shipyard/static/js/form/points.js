@@ -1,5 +1,7 @@
-// The points' table of What varies (form/preview.js draws it): its columns and rows, of the preview's runs. Pure (no DOM)
-import {shownNames, sizeNames, valueTitle} from '../lib/names.js';
+// The points' table of What varies (form/ptable.js draws it): its columns and rows, of the preview's runs; sorted, filtered.
+// Pure (no DOM)
+import {msgT, shownNames, sizeNames, tT, valueTitle} from '../lib/names.js';
+import {sortColl, textSortVal} from '../lib/sorting.js';
 import {valText} from '../lib/util.js';
 
 // The values a scaling (f.scaling) works out: the size of the one given ({global_size} by its key, size), {OVER_grid}
@@ -40,4 +42,60 @@ export function pointTable(runs, f = {}) {
     }
   }
   return {cols, rows, where: rows.some(r => r.where)};
+}
+
+// A cell's value to sort and filter by: a grid (2x2x1) its parts, a number a grid of one part, else the text (as every
+// table's sorting reads it: lib/sorting.js); empty, or not known here ({why}): null
+function cellVal(x) {
+  if (x === null || x === undefined || typeof x === 'object') return null;
+  const t = String(x).trim();
+  if (/^\d+(?:\.\d+)?(?:x\d+(?:\.\d+)?)+$/.test(t)) return t.split('x').map(Number);
+  const v = textSortVal(t);
+  return typeof v === 'number' ? [v] : v;
+}
+const prod = g => g.reduce((a, b) => a * b, 1);
+// (numbers before texts; grids part by part, as their product where the number of parts differs: as large, sorted, the one
+// of fewer parts first; filtered (exact false), neither is larger)
+function valCmp(a, b, exact = true) {
+  const ga = Array.isArray(a), gb = Array.isArray(b);
+  if (ga !== gb) return ga ? -1 : 1;
+  if (!ga) return sortColl.compare(a, b);
+  if (a.length !== b.length) return prod(a) - prod(b) || (exact ? a.length - b.length : 0);
+  const i = a.findIndex((x, k) => x !== b[k]);
+  return i < 0 ? 0 : a[i] - b[i];
+}
+const whereText = r => r.where ? r.where.map(w => tT(w.target) + (w.unit ? ' ' + w.unit : '')).join(', ') : null;
+// rows (pointTable's) sorted by a column: col its index in cells, 'where' the machines; dir 1 up, -1 down; empty last
+// either way; the same in the order they came. col null: as they came
+export function sortPoints(rows, col, dir = 1) {
+  if (col === null || col === undefined || col < 0) return rows.slice();
+  const vs = rows.map((r, i) => [col === 'where' ? cellVal(whereText(r)) : cellVal(r.cells[col]), i, r]);
+  return vs.sort(([a, i], [b, j]) => (a === null || b === null ? (a === b ? 0 : a === null ? 1 : -1) : valCmp(a, b) * dir) || i - j).map(x => x[2]);
+}
+const cellText = x => x === null || x === undefined ? '' : typeof x === 'object' ? String(x.why || '') : String(x);
+function sameVal(x, v) {  // (a cell and a value typed: the same number or grid, else the same text in any case)
+  const a = cellVal(x), b = cellVal(v);
+  if (a === null || b === null) return a === b;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((p, k) => p === b[k]);
+  return cellText(x).trim().toLowerCase() === v.trim().toLowerCase();
+}
+const OPS = {'<': c => c < 0, '<=': c => c <= 0, '>': c => c > 0, '>=': c => c >= 0};
+function cmpOk(x, v, op) {  // (a number with a number, a text with a text)
+  const a = cellVal(x), b = cellVal(v);
+  return a !== null && b !== null && Array.isArray(a) === Array.isArray(b) && OPS[op](valCmp(a, b, false));
+}
+const TERM = /^\{?([A-Za-z_]\w*)\}?(<=|>=|!=|==|=|<|>)(.*)$/;
+// The filter typed: words, each to be found in a row (its values, machines, problem; in any case); NAME=v (or ==), !=, <,
+// >, <=, >= on a column, by its name or its title ({size} of a scaling is {global_size}); NAME=a,b one of them; N>=2 N<=8
+// a range. {rows, unknown: the names no column has (they match nothing)}
+export function filterPoints(rows, q, cols) {
+  const unknown = [], tests = String(q || '').trim().split(/\s+/).filter(Boolean).map(t => {
+    const m = TERM.exec(t);
+    if (!m) { const w = t.toLowerCase(); return r => [...r.cells.map(cellText), whereText(r) || '', r.problem ? msgT(r.problem) : ''].some(x => x.toLowerCase().includes(w)); }
+    const i = cols.findIndex(c => c.key === m[1] || c.title === m[1]), op = m[2] === '==' ? '=' : m[2], vs = m[3].split(',');
+    if (i < 0) { unknown.push(m[1]); return () => false; }
+    if (op === '!=') return r => !vs.some(v => sameVal(r.cells[i], v));
+    return r => vs.some(v => op === '=' ? sameVal(r.cells[i], v) : cmpOk(r.cells[i], v, op));
+  });
+  return {rows: rows.filter(r => tests.every(f => f(r))), unknown: [...new Set(unknown)]};
 }

@@ -1169,5 +1169,66 @@ class PointTableTest(unittest.TestCase):
     self.assertEqual(([c["key"] for c in old["cols"]], old["rows"][0]["cells"]), (["n"], ["1"]))
 
 
+class PointsSortFilterTest(unittest.TestCase):
+  """The points' table sorted by a head and filtered (form/points.js sortPoints, filterPoints): numbers as numbers, grids
+  part by part (by their product where the number of parts differs), texts with their numbers; empty last; the order
+  they came where the same. Words anywhere in a row; NAME=, !=, <, >, <=, >= on a column by its name or title."""
+  COLS = [{"key": "n", "title": "n"}, {"key": "size", "title": "global_size"}, {"key": "S", "title": "S"}, {"key": "c", "title": "c"}]
+  ROWS = [{"slug": f"s{i}", "cells": c, "where": None, "problem": p} for i, (c, p) in enumerate([
+    (["2", "2x2x1", "cg", ""], None), (["10", "4x1x1", "gmres", "x"], None), (["1", "2x2", "cg", {"why": "needs {repeat}"}], None),
+    (["", "1x1x1x1", "bicg", ""], "64 / 3 does not divide"), (["3", "2x1x1", "CG", ""], None), (["2", "8", "r10", ""], None)])]
+
+  def setUp(self):
+    need_node(self)
+
+  def sort(self, col, way=1, rows=None):
+    return run_js("form/points.js", f"m.sortPoints({json.dumps(rows or self.ROWS)}, {json.dumps(col)}, {way}).map(r => r.slug)")
+
+  def filter(self, q):
+    return run_js("form/points.js", f"(x => [x.rows.map(r => r.slug), x.unknown])(m.filterPoints({json.dumps(self.ROWS)}, {json.dumps(q)}, {json.dumps(self.COLS)}))")
+
+  def test_numbers_and_empty(self):
+    """10 after 3 (not as text); empty last, down too; s0 and s5 (both 2) as they came, either way."""
+    self.assertEqual(self.sort(0), ["s2", "s0", "s5", "s4", "s1", "s3"])
+    self.assertEqual(self.sort(0, -1), ["s1", "s4", "s0", "s5", "s2", "s3"])
+    self.assertEqual(self.sort(None), [f"s{i}" for i in range(6)])
+
+  def test_grids(self):
+    """Part by part where they have as many (2x1x1 < 2x2x1 < 4x1x1), else by the product (1x1x1x1 first, 8 last; 2x2 before
+    2x2x1: as large, fewer parts)."""
+    self.assertEqual(self.sort(1), ["s3", "s4", "s2", "s0", "s1", "s5"])
+
+  def test_texts(self):
+    """In any case, with their numbers (r10); a value not known here (why) as empty."""
+    self.assertEqual(self.sort(2), ["s3", "s0", "s2", "s4", "s1", "s5"])
+    self.assertEqual(self.sort(3), ["s1", "s0", "s2", "s3", "s4", "s5"])
+
+  def test_by_machine(self):
+    rows = [{"slug": "a", "cells": [], "where": [{"target": "zeta", "unit": None}], "problem": None},
+            {"slug": "b", "cells": [], "where": None, "problem": None}, {"slug": "c", "cells": [], "where": [{"target": "alpha", "unit": None}], "problem": None}]
+    self.assertEqual(self.sort("where", 1, rows), ["c", "a", "b"])
+
+  def test_words(self):
+    """Each word somewhere in the row, in any case: a value, part of one, the problem."""
+    self.assertEqual(self.filter("cg"), [["s0", "s2", "s3", "s4"], []])
+    self.assertEqual(self.filter("CG 2x2"), [["s0", "s2"], []])
+    self.assertEqual(self.filter("divide"), [["s3"], []])
+    self.assertEqual(self.filter("  "), [[f"s{i}" for i in range(6)], []])
+
+  def test_by_name(self):
+    """= (==) one of a list, != none of it; a range by two; a column by its title too ({size}: {global_size}); a name no
+    column has: nothing, and said."""
+    self.assertEqual(self.filter("n>=2 n<=3"), [["s0", "s4", "s5"], []])
+    self.assertEqual(self.filter("n<3"), [["s0", "s2", "s5"], []])
+    self.assertEqual(self.filter("S=cg,gmres"), [["s0", "s1", "s2", "s4"], []])
+    self.assertEqual(self.filter("S==gmres"), [["s1"], []])
+    self.assertEqual(self.filter("S!=cg,CG"), [["s1", "s3", "s5"], []])
+    self.assertEqual(self.filter("global_size=2x2x1"), [["s0"], []])
+    self.assertEqual(self.filter("{size}>=4"), [["s0", "s1", "s2", "s5"], []])  # (a grid against a number: by its product)
+    self.assertEqual(self.filter("{size}>4 size<=2x2x2"), [["s5"], []])
+    self.assertEqual(self.filter("n="), [["s3"], []])
+    self.assertEqual(self.filter("nodes=1 cg"), [[], ["nodes"]])
+
+
 if __name__ == "__main__":
   unittest.main()

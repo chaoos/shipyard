@@ -153,7 +153,7 @@ export function wireRunView() {
       return loadPreview();
     }
     if (t.id === 'sf-tryfile') { runTry.file = t.value; return; }
-    if (t.matches('[data-omrun], [data-shsel]')) return;  // (the Output tab's run looked at, shared directories ticked: not the form)
+    if (t.matches('[data-omrun], [data-shsel], #sf-ptq, [data-ptbad]')) return;  // (the Output tab's run looked at, shared directories ticked, the points' table: not the form)
     if (t.id === 'sf-trysrc') { runTry.src = t.value; runTry.out = null; app.runForm = readStudyForm(); return renderRunInnerKeep(); }
     if (t.closest('#study-form') && !formHere()) return;  // (a field left as its form goes: discarded, or drawn again once loaded)
     if (t.closest('#study-form')) {
