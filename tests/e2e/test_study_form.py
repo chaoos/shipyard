@@ -2096,6 +2096,7 @@ class UnitsTest(PageTest):
     pick.select_option(index=next(i for i, t in enumerate(pick.locator("option").all_inner_texts()) if "run_group=" not in t))
     expect(pg.locator("#sf-ph")).to_contain_text("(the runs of demo)")
     expect(pick).not_to_have_value(re.compile("run_group"))
+    expect(pg.locator("#sf-preview")).to_contain_text(re.compile(r" · in /\S*/runs/\S*\\@\S*\\="))  # (its directory, escaped as in a shell)
     self.tab(pg, "script")
     self.shows(pg, "run group 1", "demo:default.env")
 
