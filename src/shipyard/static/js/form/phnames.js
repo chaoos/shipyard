@@ -18,3 +18,19 @@ export const phUses = t => values([...String(t ?? '').matchAll(PH)].flatMap(m =>
 export const tasksUses = t => [...phUses(t), ...calcUses(String(t ?? '').replace(PH, '1'))];
 // Of a line a patch adds: {a}, {a[0]} only, no arithmetic (patches.py's PATCH_PH)
 export const patchUses = l => [...String(l ?? '').matchAll(new RegExp(`\\{(${PNAME})(?:\\[(\\d+)\\])?\\}`, 'gu'))].map(m => use(m[1], m[2]));
+// Of the computed values ([{name, expr}]): the computed values each name is used in directly ({name: [C, …]}; A → B
+// → C: A in B, B in C), a value not in its own
+export function viaUses(cs) {
+  const out = new Map(), add = (m, n) => out.set(m, [...new Set([...out.get(m) || [], n])]);
+  for (const c of cs || []) {
+    const n = String(c.name || '').trim();
+    if (n) for (const u of calcUses(c.expr)) if (u.name !== n) add(u.name, n);
+  }
+  return Object.fromEntries(out);
+}
+// the names used: those used themselves (own, a Set) and those through a computed value that is (via: viaUses; a
+// cycle, refused by the server, is not)
+export function usedVia(via, own) {
+  const used = n => { const seen = new Set(), go = m => own.has(m) || (!seen.has(m) && !!seen.add(m) && (Object.hasOwn(via, m) ? via[m] : []).some(go)); return go(n); };
+  return new Set([...Object.keys(via), ...own].filter(used));
+}

@@ -239,6 +239,24 @@ class StudyFormTest(PageTest):
       DEMO_JOB.replace("--nodes=1", "--ntasks-per-node={min(gp, 8)}").replace("{n}", "{v} {g[0]} {prod(g)} ${z}"))
     (sb.studies / "sumuse/job.other.sh").write_text(OTHER_JOB.replace("{n}", "{o * 2} input.txt"))
     (sb.studies / "sumuse/input.txt").write_text("a = 1\n")
+    sb.add_study("sumvia", """\
+      name = "sumvia"
+      code = "demo"
+      targets = ["local%default"]
+      script = "job.sh"
+
+      [axes]
+      A = [1, 2]
+      B = [3]
+      D = [1, 2]
+      F = [4]
+
+      [computed]
+      C = "A + B"
+      E = "D * 2"
+      G = "F * 2"
+      H = "G + 1"
+      """, DEMO_JOB.replace("{n}", "{C} {H}"))
 
   # helpers
   def settings(self, study, tab=None):
@@ -970,26 +988,48 @@ class StudyFormTest(PageTest):
     self.assertEqual(f.read_text(), before)
 
   def test_summary_where_each_value_is_used(self):
-    """Summary: a value within arithmetic, in tasks per run, in a computed value, only in another machine's job script is
-    used; 'Not used anywhere': one only ${z} names, and a computed value nothing uses (its own values are used there)."""
+    """Summary: a value within arithmetic, in tasks per run, in a computed value used, only in another machine's job script
+    is used; 'Not used anywhere': one only ${z} names, a computed value nothing uses and the value only in it."""
     pg = self.settings("sumuse", "summary")
     box = pg.locator("#sf-summary")
     warn = box.locator(".banner.warn", has_text="Not used anywhere")
     expect(warn).to_have_count(1)
-    self.assertEqual(warn.locator('a[title]').all_inner_texts(), ["{z}", "{w}"])
+    self.assertEqual(warn.locator('a[title]').all_inner_texts(), ["{d}", "{z}", "{w}"])
+    expect(warn).to_contain_text("{d} (only via {w}), {z}, {w}.")
     expect(warn).to_contain_text("A computed value not used is only a column of the results.")
     table = box.locator("table.vplaces").first
     row = lambda n: table.locator("tr", has=pg.locator("th code", has_text=re.compile(rf"^{{{n}}}$"))).locator("td")  # noqa: E731
     for n, where in (("gp", "job script 1, line 2: #SBATCH --ntasks-per-node={min(gp, 8)}"), ("tt", "tasks per run of job script 1: {tt} * 2"),
-                     ("c", "computed value v: v = c * 2"), ("d", "computed value w: w = d + 1"), ("v", "job script 1, line 5: "),
+                     ("c", "used via {v}, {plotted}"), ("v", "job script 1, line 5: "),
                      ("o", "job script 2, line 6: "), ("p", "tasks per run of job script 2: p * 2"), ("plotted", "plot p1")):
       with self.subTest(value=n):
         expect(row(n)).to_contain_text(where)
         expect(row(n)).not_to_contain_text("not used anywhere")
     for n in ("z", "w"):
       expect(row(n)).to_have_text("not used anywhere")
+    expect(row("d")).to_have_text("via {w}, which is not used")
     expect(box).not_to_contain_text("Only partly used")  # ({prod(g)}: the whole grid, beside {g[0]})
     expect(box).not_to_contain_text("never named")  # (input.txt: in job script 2)
+
+  def test_summary_used_via_a_computed_value(self):
+    """The user's example: A, B only in C = A + B, C in the job script: 'used via {C}' (a link to C's row), C where it is;
+    F → G → H: F via G, G via H; D only in E, which nothing uses: not used, in the warning too."""
+    pg = self.settings("sumvia", "summary")
+    box = pg.locator("#sf-summary")
+    row = lambda n: box.locator("table.vplaces tr", has=pg.locator("th code", has_text=re.compile(rf"^{{{n}}}$"))).locator("td")  # noqa: E731
+    for n, want in (("A", "used via {C}"), ("B", "used via {C}"), ("C", "job script, line 5: {launcher} {prefix}/bin/demo --n {C} {H}"),
+                    ("F", "used via {G}"), ("G", "used via {H}"), ("H", "job script, line 5: "), ("D", "via {E}, which is not used"),
+                    ("E", "not used anywhere")):
+      with self.subTest(value=n):
+        expect(row(n)).to_contain_text(want)
+    for n in "ABCFGH":
+      expect(row(n)).not_to_contain_text("not used")
+    expect(row("D").locator(".warnt")).to_have_text("via {E}, which is not used")
+    warn = box.locator(".banner.warn", has_text="Not used anywhere")
+    expect(warn).to_contain_text("Not used anywhere: {D} (only via {E}), {E}.")
+    row("A").locator('[data-vrow="C"]').click()
+    expect(box.locator('tr[data-vname="C"]')).to_have_class(re.compile(r"\bflash\b"))
+    expect(box.locator('tr[data-vname="C"]')).to_be_in_viewport()
 
   def test_summary_a_value_the_configuration_uses(self):
     """Only in a run var that the job script uses: used there, with a link to it; in one nothing uses: not used. Not said

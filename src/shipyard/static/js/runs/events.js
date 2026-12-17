@@ -243,6 +243,12 @@ export function wireRunView() {
     }
     const eg = t.closest('[data-errgo]');
     if (eg) return errGo(JSON.parse(eg.dataset.errgo));
+    const vr = t.closest('[data-vrow]');
+    if (vr) {  // (Summary, used via {C}: C's row)
+      const row = [...document.querySelectorAll('#sf-summary tr[data-vname]')].find(r => r.dataset.vname === vr.dataset.vrow);
+      if (row) { row.scrollIntoView({block: 'center'}); row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+      return;
+    }
     const sft = t.closest('[data-sftab]');
     if (sft && $('#study-form')) {
       showFormTab(sft.dataset.sftab);

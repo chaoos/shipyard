@@ -982,6 +982,29 @@ class PhNamesTest(unittest.TestCase):
   def test_nothing(self):
     self.assertEqual(run_js("form/phnames.js", "[undefined, null, ''].flatMap(t => [m.phUses(t), m.calcUses(t), m.tasksUses(t), m.patchUses(t)].flat())"), [])
 
+  def via(self, computed, own):
+    """viaUses of the computed values ({name: expr}), and the names usedVia says are used of those used themselves."""
+    return run_js("form/phnames.js", f"(v => [v, [...m.usedVia(v, new Set({json.dumps(own)}))].sort()])"
+                                     f"(m.viaUses(Object.entries({json.dumps(computed)}).map(([name, expr]) => ({{name, expr}}))))")
+
+  def test_used_via_a_computed_value(self):
+    """A, B in C = A + B, C used: both used via C, the user's example."""
+    self.assertEqual(self.via({"C": "A + B"}, ["C"]), [{"A": ["C"], "B": ["C"]}, ["A", "B", "C"]])
+
+  def test_used_via_a_chain(self):
+    """A → B → C: A via B only (the direct ones), used through both."""
+    self.assertEqual(self.via({"B": "A * 2", "C": "B + 1"}, ["C"]), [{"A": ["B"], "B": ["C"]}, ["A", "B", "C"]])
+
+  def test_used_via_an_unused_end(self):
+    """C used nowhere: neither are A and B; a value of its own name (C = C + 1, refused by the server) and a cycle stop."""
+    self.assertEqual(self.via({"B": "A * 2", "C": "B + 1"}, []), [{"A": ["B"], "B": ["C"]}, []])
+    self.assertEqual(self.via({"C": "C + A", "D": "E", "E": "D"}, []), [{"A": ["C"], "E": ["D"], "D": ["E"]}, []])
+
+  def test_used_via_two_ways(self):
+    """A in C (not used) and in D (used): used, both said; a name of Object's own (constructor) is a name too."""
+    self.assertEqual(self.via({"C": "A + 1", "D": "A * constructor"}, ["D"]),
+                     [{"A": ["C", "D"], "constructor": ["D"]}, ["A", "D", "constructor"]])
+
 
 class DraftTest(unittest.TestCase):
   def setUp(self):

@@ -977,7 +977,9 @@ examples:
    counts as not used. *Where each value is used* lists, for each of the study's values (its own and
    the scaling's), every place that uses it: the uses in *What varies*, the lines of the job
    script and input files, output paths, profiling and hooks (each a link to
-   its tab), or that it is not used.
+   its tab), or that it is not used. A value in a computed value is *used via {C}* (a link to C's row;
+   A → B → C: A via B, B via C), beside its own places: used if C is. If C is not used, neither is
+   it (*via {C}, which is not used*, and in the warning).
 
 **Problems and warnings** (in the study's Runs, Builds, Preview, or when it is saved or does not load) end with a
 link to where they are: *→ job script, line 7*, *→ env lines on daint*, *→ output file out*, *→ computed value vol*,
