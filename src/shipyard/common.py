@@ -160,6 +160,16 @@ CREATE TABLE IF NOT EXISTS run_events (
   what TEXT NOT NULL,      -- asked, a state (waiting, pending, running, completed, …), copied back, fetched, accepted, …
   text TEXT);              -- more of it (a state: its error or reason, running: its nodes)
 CREATE INDEX IF NOT EXISTS run_events_run ON run_events (run);
+-- a run's job steps (runs/steps.py): a row each, in their order (n); how many in runs.steps
+CREATE TABLE IF NOT EXISTS run_steps (
+  run INTEGER NOT NULL, n INTEGER NOT NULL,
+  job_step TEXT,           -- Slurm's number of it (12; batch: the script itself), NULL: none (a capture only: mpirun, srun made none)
+  line INTEGER, what TEXT, -- its line of the job script (NULL: not known), its program (and the cd before it)
+  file TEXT,               -- of its shipyard_capture
+  state TEXT, exit TEXT,   -- as Slurm says (FAILED, 134:0), else of its capture; state NULL: it did not end
+  started REAL, finished REAL, nodes INTEGER, tasks INTEGER,
+  failed INTEGER, counts INTEGER,  -- it failed; it is one of the steps counted (not .batch)
+  PRIMARY KEY (run, n));
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
 # Printed on the machine after its environment is loaded: what a build was made with.
@@ -206,7 +216,8 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("runs", "warm", "INTEGER"),  # 1: submitted as a warm-up run; 2: an extra one, asked for; what it is now: run_states
            ("runs", "after", "TEXT"),  # JSON [run ids]: the warm-up runs of its point it waits for, under way when it was submitted
            ("runs", "group_inst", "TEXT"),  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)
-           ("runs", "do_count", "TEXT")]  # it counts though its Try or Run does not: 1 (all its points), or a JSON list of the points (slugs)
+           ("runs", "do_count", "TEXT"),  # it counts though its Try or Run does not: 1 (all its points), or a JSON list of the points (slugs)
+           ("runs", "steps", "TEXT")]  # its job steps, how many (runs/steps.py): {n, failed, from, first …}; no from: not looked at yet
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 
 # A run's history, written by the database: every writer passes there (raw SQL, the CLI, a shipyard of before on the
@@ -253,4 +264,5 @@ TRIGGERS = [
   {_EV} VALUES (NEW.run, coalesce(NEW.at, {_NOW}), {_NOW}, 'accepted', NULL); END""",
   f"""CREATE TRIGGER IF NOT EXISTS run_unaccepted AFTER DELETE ON accepted WHEN EXISTS (SELECT 1 FROM runs WHERE id = OLD.run) BEGIN
   {_EV} VALUES (OLD.run, {_NOW}, {_NOW}, 'not accepted', NULL); END""",
-  "CREATE TRIGGER IF NOT EXISTS run_gone AFTER DELETE ON runs BEGIN DELETE FROM run_events WHERE run = OLD.id; END"]
+  "CREATE TRIGGER IF NOT EXISTS run_gone AFTER DELETE ON runs BEGIN DELETE FROM run_events WHERE run = OLD.id; END",
+  "CREATE TRIGGER IF NOT EXISTS run_steps_gone AFTER DELETE ON runs BEGIN DELETE FROM run_steps WHERE run = OLD.id; END"]

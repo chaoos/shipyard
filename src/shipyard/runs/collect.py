@@ -64,11 +64,15 @@ class Collecting:
         busy = any(r["state"] == "running" or r["launcher"] == "shell" for r in rs)  # (the shell launcher: they start soon)
         due[name] = now + (POLL_RUNNING if busy else POLL_PENDING)
         polls.append(t)
+    self.steps_due(mine, args, copies)  # (Slurm asked again of the steps of runs that ended: it said some were running)
+    before = None if force_study else self.apart(("steps",), self.steps_of_before)  # (runs of before: from their files here)
     if wait:
       for t in polls:
         t.join()
       for t in copies:
         t.join()
+      if before:
+        before.join()
 
   def poll_runs_of(self, name, copies: list):
     """The runs of a machine (copies: the thread that copies back those that ended, added)."""
@@ -215,15 +219,32 @@ class Collecting:
       return True
 
   def copy_runs(self, name, ids):
+    """Their files copied back, a run after the other; Slurm asked first of the steps of all, in one sacct (each run's
+    steps written once its files, its captures, are here)."""
+    slurm, said = [], None
+    try:
+      m = self.machine(name)
+      slurm = self.slurm_runs([i for i in ids if self.q("SELECT 1 FROM runs WHERE id=? AND copying IS NOT NULL", (i,))]) if not m.disconnected else []
+      said = self.ask_steps(m, slurm) if slurm else None
+    except Exception as e:
+      log.warning(f"runs on {name}: their job steps: {e}")
+    asked = {r["id"] for r in slurm}
     for i in ids:
+      copied = False
       try:
         m = self.machine(name)
         if not m.disconnected and self.q("SELECT 1 FROM runs WHERE id=? AND copying IS NOT NULL", (i,)):  # (else deleted, or copied meanwhile)
+          copied = True
           self.copy_ended(m, i)
       except Exception as e:
         log.warning(f"run {i}: copying its files back: {e}")
       finally:
         self._copying.discard(i)
+      try:
+        if copied:
+          self.write_steps(i, None if said is None else said.get(i, []), tries=1) if i in asked else self.write_steps(i)
+      except Exception as e:
+        log.warning(f"run {i}: its job steps: {e}")
 
   def run_finished(self, m, run_id):
     """A run ended: copy_ended, unless it is being."""

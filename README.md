@@ -1166,6 +1166,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   that does not answer holds up its own only (its builds and runs stay as last known; its dot says why).
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
   `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr), `study history` (each state of a run).
+  **Job steps:** once a run ended, one `sacct` per machine for all that ended together asks Slurm of their steps (each `srun`;
+  steps it still says are running are asked again at the next polls, three times at most); with the calls of `shipyard_capture`
+  (`shipyard.capture`: also for `mpirun`, and runs of before, from their files here: no machine asked) each is put to its line
+  of the job script. A run some of whose steps failed says how many, yellow: *completed · 15 of 93 steps failed* (it counts
+  all the same; a failed run too, not for its only step), the first five in its title; `study status` too. A step cancelled in
+  a run that completed is not counted as failed (a monitor in the background ends with the job). `GET /api/run/ID/steps`.
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
   output files; meanwhile the run says so, *completed · copying back*, its files shown as they are on
   the machine; a copy cut short, shipyard stopped, is done again), the values are extracted there, and the results folder (`<study>/results/`, or the

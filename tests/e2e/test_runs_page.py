@@ -101,6 +101,28 @@ RPOUT_JOB = """\
 {env}
 {launcher} {prefix}/bin/demo --n {n} > bench.log
 """
+# rpsteps: a run whose second job step fails, the script goes on (set +e): it completes, and counts
+RPSTEPS = f"""\
+name = "rpsteps"
+code = "demo"
+targets = ["{TARGET}"]
+script = "job.sh"
+[axes]
+n = [1]
+[[extract]]
+name = "time"
+regex = 'time: ([0-9.]+)'
+"""
+RPSTEPS_JOB = """\
+#!/bin/bash
+#SBATCH --nodes=1
+#SBATCH --time=00:05:00
+{env}
+set +e
+{launcher} {prefix}/bin/demo --n {n}
+{launcher} false
+{launcher} {prefix}/bin/demo --n {n}
+"""
 
 
 class StudySwitchTest(PageTest):
@@ -374,20 +396,21 @@ class RunsListTest(PageTest):
 
 class RunsPageTest(Runs, PageTest):
   """The Runs view of rp, its 12 runs completed; of rpold, its 2 runs completed and outdated since; of rpout, its 2
-  runs completed."""
+  runs completed; of rpsteps, its run completed, one of its job steps failed."""
 
   @classmethod
   def prepare(cls, sb):
     sb.add_study("rp", RP)
     sb.add_study("rpold", RPOLD, RPOLD_JOB)
     sb.add_study("rpout", RPOUT, RPOUT_JOB)
+    sb.add_study("rpsteps", RPSTEPS, RPSTEPS_JOB)
 
   @classmethod
   def setUpClass(cls):
     super().setUpClass()
     try:
       cls.build_demo()
-      for name, n in (("rp", 12), ("rpold", 2), ("rpout", 2)):
+      for name, n in (("rp", 12), ("rpold", 2), ("rpout", 2), ("rpsteps", 1)):
         cls.sb.post(f"/api/study/{name}/submit", {"mode": "fill", "on": [TARGET]})
         cls.sb.wait_for(lambda name=name, n=n: (rs := [r for r in cls.sb.get(f"/api/study/{name}")["runs"] if r["run"]]) and len(rs) == n
                         and all(r["run"]["state"] == "completed" and not r["run"]["copying"] for r in rs),
@@ -659,6 +682,25 @@ class RunsPageTest(Runs, PageTest):
     expect(caret).to_be_focused()
     pg.keyboard.press("Enter")
     expect(pg.locator("#run-detail .runtl tr").first).to_be_visible()
+
+  def test_steps_failed(self):
+    """A completed run some of whose job steps failed: a badge says how many (its title the steps, its lines' programs), in
+    its cell and its head; it counts all the same, its values in the results."""
+    x = self.sb.wait_for(lambda: (r := next(r["run"] for r in self.sb.get("/api/study/rpsteps")["runs"] if r["run"]))["steps"] and r, 60)
+    self.assertEqual((x["state"], x["counts"], x["steps"]["failed"], x["steps"]["n"]), ("completed", True, 1, 3))
+    self.assertEqual([(s["job_step"], s["what"], s["state"], s["failed"]) for s in self.sb.get(f"/api/run/{x['id']}/steps")["steps"]],
+                     [("0", "demo", "COMPLETED", 0), ("1", "false", "FAILED", 1), ("2", "demo", "COMPLETED", 0)])
+    pg = self.open("#/runs/rpsteps", wait="#run-view td.rc")
+    b = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"] .stepsb')
+    expect(b).to_have_text("1 of 3 steps failed")
+    self.assertIn("step 2 (false): exit 1", b.get_attribute("title"))
+    expect(pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"] .rcnt')).to_contain_text("1/1")
+    self.open_run(pg, x["id"])
+    expect(pg.locator("#run-detail > .row .stepsb")).to_have_text("1 of 3 steps failed")
+    expect(pg.locator("#run-detail .runvals")).to_contain_text("time = ")
+    rows = (self.sb.studies / "rpsteps" / "results" / "results.csv").read_text().splitlines()
+    self.assertEqual(len(rows), 2, rows)  # (its row in the results)
+    self.assertEqual(pg.errors, [])
 
   ONE_LINE = "e => e.offsetHeight < 1.6 * parseFloat(getComputedStyle(e).lineHeight)"
 

@@ -16,6 +16,7 @@ from ..studies import (column_units, col_of, split_names, env_levels, multi_inst
                        row_env, FAILED, FINAL)
 from .helpers import UNDER_WAY, cells_of, code_of, on_target, view_of
 from .states import fetchable, run_order
+from .steps import loads
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -436,5 +437,5 @@ class Planning:
     return {k: r[k] for k in ("id", "state", "reason", "build", "array", "task", "job", "attempt", "queued", "submitted",
                               "started", "finished", "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "est_start",
                               "error", "run_dir", "settings", "copying", "copied_at", "fetching", "batch", "dir_gone")} | {"metrics": json.loads(r["metrics"] or "{}"),
-                                                     "problems": json.loads(r["problems"] or "[]"),
+                                                     "problems": json.loads(r["problems"] or "[]"), "steps": loads(r.get("steps")),
                                                      **({"points": json.loads(r["points"])} if r["points"] else {})}

@@ -10,7 +10,7 @@ import {ago, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {RUN_FAILED, acceptedOf, batchOf, batchText, buildLinks, buildsByPoint, countsOf, fetching, missingText, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside, shownOf, whyNotShown} from './facts.js';
+import {RUN_FAILED, acceptedOf, batchOf, batchText, buildLinks, buildsByPoint, countsOf, fetching, missingText, neverRan, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, repSay, runStateLabel, setAside, shownOf, stepsText, whyNotShown} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
@@ -114,11 +114,18 @@ export function runWhen(x) {
   return [t[1] ? `${t[0]} ${ago(t[1])}` : '', ['queued', 'submitted', 'started', 'finished'].filter(k => x[k]).map(k => `${k}: ${fmtWhen(x[k])}`).join('\n')];
 }
 const runTip = x => `run ${x.id}${x.attempt > 1 ? `, attempt ${x.attempt}` : ''}${x.job ? `, job ${x.job}` : ''}${(w => w ? `, ${w}` : '')(runWhen(x)[0])}: ${neverRan(x) ? 'it never ran' : 'click for its output'}`;
+// some of a run's job steps failed (one that completed counts all the same): how many, the first five in its title
+export function stepsBadge(x) {
+  const t = stepsText(x), s = x.steps;
+  if (!t) return '';
+  const more = s.failed - (s.first || []).length;
+  return ` <span class="badge s-stale stepsb" title="${esc(`${t}${x.state === 'completed' ? ': it completed, and counts' : ''} (srun, mpirun … of its job script; ${s.from === 'captures' ? 'as its shipyard_capture calls say' : 'as Slurm says'}):\n${[...(s.first || []), more > 0 ? `and ${more} more` : ''].filter(Boolean).join('\n')}`)}">${esc(t)}</span>`;
+}
 // What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed), accepted,
-// files missing (of one outdated, or not in the study, its view says it), or not to count
+// files missing (of one outdated, or not in the study, its view says it), or not to count; job steps that failed
 function nowHtml(r) {
   const x = r.run, n = x.current === 'files missing' ? x.missing.length : 0;
-  return [outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '', acceptedOf(r) ? accBadge(x.id, acceptedOf(r)) : '',
+  return [stepsBadge(x).trim(), outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '', acceptedOf(r) ? accBadge(x.id, acceptedOf(r)) : '',
     n ? `<span class="badge s-stale" title="${esc('What the study copies back, and this run has not here:\n' + missingText(x).join('\n'))}">${n} file${n > 1 ? 's' : ''} missing</span>` : '',
     notCounted(r) ? `<span class="badge gone" title="${esc(noCountWhy(r))}">does not count</span>` : ''].filter(Boolean).join(' ');
 }

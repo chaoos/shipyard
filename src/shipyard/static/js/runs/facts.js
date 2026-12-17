@@ -98,6 +98,13 @@ export const setAside = r => !!r.run && (!!r.run.off || !!asideOf(r)) && !['wait
 export const oldRunCount = (rows, why = outWhy) => new Set(rows.filter(r => why(r).length).map(r => r.id ?? (r.run && r.run.id))).size;
 // what the study copies back and a completed run has not here: each with why (of how many of its points, when not all)
 export const missingText = x => (x.missing || []).map(m => `${m.what}: ${m.why}${m.points ? ` (${m.points[0]} of its ${m.points[1]} points)` : ''}`);
+// how many of a run's job steps failed (x.steps: runs/steps.py): '15 of 93 steps failed'; '' none (one step of a run
+// that failed: it says so already)
+export function stepsText(x) {
+  const s = x && x.steps;
+  if (!s || !s.failed || (s.n === 1 && s.failed === 1 && RUN_FAILED.includes(x.state))) return '';
+  return `${s.failed} of ${s.n} step${s.n !== 1 ? 's' : ''} failed`;
+}
 // (Fetch is at its missing files)
 export const fetching = x => !!(x && x.fetching);
 // the order of a study's counts (the list and its header): under way, ended, then those not run yet, those it no longer has
