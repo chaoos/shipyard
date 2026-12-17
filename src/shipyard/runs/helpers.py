@@ -18,7 +18,7 @@ from ..capture import strip_capture
 from ..outputs import strip_outputs
 from ..params import split_instance
 from ..render import recipe_text
-from ..studies import split_multi, RUN_SCRIPT
+from ..studies import split_multi, PROFILERS, RUN_SCRIPT
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -288,6 +288,24 @@ def own_lines(script: str) -> str:
   """A run's job script as the study has it: without shipyard_capture's function, nor the copy of the output files
   written elsewhere (what is copied back is not what runs)."""
   return strip_outputs(strip_capture(script))
+
+
+def ran_profiled(s: Study, r, blob_get=None) -> bool:
+  """Whether a run (a row of runs) ran with a profiler: as recorded when it was submitted; one of before (its machine has a
+  profiler now): its job script as kept (fp_src; blob_get: its text) has the first word of a profiler's command (the study's,
+  shipyard's tools'; one tried before may be another), else as it was decided then (repeat 1, or runs = "all")."""
+  run_env = json.loads(r["run_env"] or "{}") if r.get("run_env") else {}
+  if "profiled" in run_env:
+    return bool(run_env["profiled"])
+  pr = s.for_target(r["target"]).profile
+  if not pr:
+    return False
+  h = ((run_env.get("fp_src") or {}).get("files") or {}).get(RUN_SCRIPT)
+  text = blob_get(h) if h and blob_get else None
+  if isinstance(text, str):
+    exes = {pr["exe"], *(j.profile["exe"] for j in s.all_jobs() if j.profile), *(x["exe"] for x in PROFILERS.values() if x["exe"])}
+    return any(re.search(rf"(?<![\w./-]){re.escape(x)}(?![\w./-])", text) for x in exes)
+  return pr.get("old_runs") == "all" or str(r["rep"]) == "1"
 
 
 def run_texts(rr: dict, root: str) -> dict:

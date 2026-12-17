@@ -171,6 +171,7 @@ class Arrays:
           aid, i, rr["run_dir"], json.dumps(steps_planned(rr["files"].get(RUN_SCRIPT), rr.get("launch_word"))),
           json.dumps({"env": rr["run_env"], "launch": rr["launch"], "sbatch": rr["sbatch"], "env_file": True, "fp": rr.get("fp"), "fp_src": rr.get("fp_src"),
                       "res": {k: rr["res"][k] for k in ("nodes", "ntasks") if k in (rr.get("res") or {})},  # (what a condition of an output reads: when.py)
+                      "profiled": bool(rr.get("profiled")),  # (its job script had the profiler: results' profiled, the reports it has)
                       **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}),
           json.dumps({k: rr["values"][k] for k in rr["groups"]["computed"]}) if rr["groups"]["computed"] else None, row["id"]))
       self.db.commit()

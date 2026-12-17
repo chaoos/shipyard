@@ -432,7 +432,7 @@ class StudyPoints:
     return {**out, "problem": out["problem"] and self.job_said(out["problem"])}
 
   def fill_script(self, values: dict, lenient=False, late: dict | None = None, subs: list | None = None, tree: list | None = None,
-                  options=(), runvars=(), slurm=True) -> dict:
+                  options=(), runvars=(), slurm=True, profiled=True) -> dict:
     """The job script of a run: {text (filled), sbatch (its options, without those shipyard sets), dropped (those),
     res {nodes, ntasks, time}, values (with {nodes} and {ntasks} of its #SBATCH lines, unless a point gives them,
     and {args}, the values used as flags), runtime (runtime_of), problem (lenient: what does not work out, though all it
@@ -441,7 +441,9 @@ class StudyPoints:
     (values in one run: each # shipyard: for block with its copies). options: the configuration's sbatch options (of the
     machine, its environment, the codes; as written), {sbatch:NAME} of each in the script and in values. runvars: the names in values
     that are run vars, which may use those, {ntasks} … themselves. slurm: the job gets the options (not without Slurm): those
-    the #SBATCH lines do not give count for the nodes, tasks and time (counted: --name=value)."""
+    the #SBATCH lines do not give count for the nodes, tasks and time (counted: --name=value). profiled: no, without the
+    profiler ({profile} empty, its setup left out: a run of before in repeats 2, 3, … ran so), else with it if one is set;
+    in the answer: whether it is."""
     lines = self.script_text.splitlines(keepends=True)
     i = script_header_end(lines)
     head_text = "".join(lines[:i])
@@ -511,7 +513,7 @@ class StudyPoints:
       early[k] = vals[k] = " ".join(x for x in (self.fill(p, early, k, lenient) for p in parts) if x.strip())
     rt = self.runtime_of(early, lenient)
     vals["args"] = rt["args"]
-    on = self.profiled(values.get("repeat", 1))
+    on = profiled and self.profiled()
     vals["profile"] = self.profile["command"] if on else ""
     if on:
       rt["env"] += self.profile["setup"]
@@ -530,7 +532,7 @@ class StudyPoints:
       text = head + self.fill("".join(lines[i:]), {**vals, **self.env_tokens()}, "job script", lenient)  # ({env}: put_env)
     text = drop_skipped(text)  # (the lines of blocks not written into these runs)
     return {"text": text if text.endswith("\n") else text + "\n", "sbatch": opts, "dropped": dropped, "res": res, "counted": count,
-            "values": vals, "runtime": rt, "added": added, "problem": problem,
+            "values": vals, "runtime": rt, "added": added, "problem": problem, "profiled": on,
             "points": [{k: x[k] for k in self.computed if k in x and k in per_point} for x in points] if points is not None else None}
 
   def fill_blocks(self, lines: list[str], at: int, vals: dict, subs: list[dict], lenient=False, tree: list | None = None,

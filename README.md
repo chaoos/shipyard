@@ -845,16 +845,21 @@ examples:
    Profiler (`rocprof-compute`, was Omniperf), or another tool, and
    its *command*, the tool and its options (`perf record -o perf.data --`; choosing one of those fills
    in its usual one, to adjust; `[profile] command`, before `options`: still read). `{profile}` is the
-   command in a profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}`; the form
+   command in every run (empty without a profiler): `{launcher} {profile} {prefix}/bin/app {args}`; the form
    shows it as the job script has it (and the placeholders beside it). A report per MPI rank: `%p` in
    its name, the process's id (the default of `nsys` and `ncu`: `--output=profile.%p`; of `rocprofv3`:
    `-d rocprof/%h.%p`, a directory per host and process; `rocprof-sys` and `rocprof-compute` name theirs per
    rank themselves), with any launcher; `%q{SLURM_PROCID}` (the rank) only with `srun`. Warned of: a command
    that names `SLURM_PROCID` (only `srun` sets it) on a machine without Slurm, and runs of several tasks
    whose report has no part per rank in its name (the ranks would write one report, over each other).
-   By default only repeat 1 is profiled; the results table says
-   which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
-   *Check on the machines* looks for it on a login node of each machine, in the environment a profiled run
+   A profiler set profiles every run, as the job script says: a study that profiles and has repeats, or a plot
+   of times (strong, weak, throughput, speedup, efficiency), has a note in the Summary and the plan's warnings: "every run
+   is profiled: its times include the profiler's overhead" (times to measure: a study of their own, without a
+   profiler). The results' `profiled` column says which runs had one, as each ran (runs of before in repeats 2, 3, …,
+   when only repeat 1 was profiled: no; they stay as they are, and none of them misses the profiler's reports).
+   `[profile] runs` (of before: `first`, `all`) is no longer used: a note, and the form leaves it out when the study
+   is saved. Setup lines make the tool available (`module load nsight-systems`);
+   *Check on the machines* looks for it on a login node of each machine, in the environment a run
    of the study has there before its launch (the build's `env.sh`, the run settings of machine,
    environment, codes and study, the setup lines), inside its uenv (`#SBATCH --uenv`, `--view`) if it
    runs in one. The
@@ -1061,7 +1066,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   environment are loaded, the variables of `requires_run_env` checked, and every program of a line with `{launcher}`
   found and `ldd` run on it: a library *not found* (or a `version … not found`) fails it, of a script its
   interpreter. The programs are those of the job script as its runs get it: of every point (also in a `# shipyard:
-  for` block, with and without the profiler), lines continued with `\` as one; after the launcher's options the program,
+  for` block), lines continued with `\` as one; after the launcher's options the program,
   what it goes through (`env`, `bash -c '…; exec "$@"' --`, `numactl`, `nsys profile …`, a wrapper script; `a : b` of
   `srun` both) and the words that are the path of an executable file there (another, an input, is an argument, no error).
   The script's own variables and functions are followed, each value one may have (`if`, `&&`).

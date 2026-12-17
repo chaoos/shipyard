@@ -205,6 +205,8 @@ class StudyFormTest(PageTest):
     for name in ("jobedit", "jobempty", "jobsave"):
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML)
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB)
+    sb.add_study("profold", 'name = "profold"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\nrepeats = 2\n\n[axes]\nn = [1, 2]\n\n'
+                 '[profile]\ntool = "nsys"\nruns = "first"\n', DEMO_JOB.replace("{launcher}", "{launcher} {profile}"))  # (runs: of before)
     sb.add_study("onetasks", TWO_TARGETS.format(name="onetasks").replace(', "local%other"', "").replace("  [axes]", '  tasks = "{n} / 4"\n\n  [axes]'))
     sb.add_study("inexpr", TWO_TARGETS.format(name="inexpr").replace(', "local%other"', "") + """
       [[files]]
@@ -1244,6 +1246,27 @@ class StudyFormTest(PageTest):
     expect(box).not_to_contain_text("is not used")
     expect(row).not_to_contain_text("not used")
 
+  def test_profiling_every_run(self):
+    """A profiler set profiles every run: no 'which runs'; runs of before a note, the times of repeats one; left out of what
+    the form saves, the form unchanged as it opened."""
+    pg = self.settings("profold", "summary")
+    box = pg.locator("#sf-summary")
+    expect(box).to_contain_text("profile: runs is no longer used: every run is profiled (it is dropped when the study is saved)")
+    expect(box).to_contain_text("every run is profiled: its times include the profiler's overhead")
+    self.tab(pg, "script")
+    expect(pg.locator("#sf-profis")).to_contain_text("in the job script is, in every run:")
+    expect(pg.locator('[data-sfpanel="script"]')).not_to_contain_text("which runs")
+    expect(pg.locator('[data-s="profile.runs"]')).to_have_count(0)
+    self.tab(pg, "repeats")
+    expect(pg.locator('[data-sfpanel="repeats"]')).to_contain_text("Profiling (Job script) profiles every run: their times include the profiler's overhead.")
+    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
+    reps = pg.locator('[data-sfpanel="repeats"] [data-s="repeats"]')
+    reps.fill("3")
+    reps.press("Control+s")
+    self.sb.wait_for(lambda: self.toml("profold").get("repeats") == 3, 20, msg="study.toml with repeats = 3")
+    pr = self.toml("profold")["profile"]
+    self.assertEqual((pr["tool"], "runs" in pr), ("nsys", False))
+
   def test_summary_only_a_computed_value_unused(self):
     """Only a computed value not used: what it is then, not that the runs differ only in their names; a value in one
     use's text that another is chosen in is used (the table as the banner)."""
@@ -2123,7 +2146,7 @@ class StudyFormTest(PageTest):
         codes: [['demo'], ['demo', 'x']], targets: [['local%default'], ['local%other']], variants: [['default'], ['default', 'x']],
         variants_of: [{demo: ['default']}, {demo: ['default', 'x']}], run_groups: ['[]', '[["demo:default","demo:x"]]'],
         scaling: [{kind: ''}, {kind: 'strong', over: 'nodes', counts: '1 2', size: '8'}],
-        profile: [{tool: ''}, {tool: 'perf', command: '', setup: '', runs: 'first'}],
+        profile: [{tool: ''}, {tool: 'perf', command: '', setup: ''}],
         axes: [[{name: 'n', values: '1, 2', zip: '', about: ''}], [{name: 'n', values: '1, 3', zip: '', about: ''}]],
         computed: [[{name: 'a', expr: '1', about: ''}], [{name: 'a', expr: '2', about: ''}, {name: 'b', expr: 'a', about: ''}]],
         uses: [[], [{value: 'n', as: 'flag', text: '--n {}', file: ''}]],
@@ -2133,7 +2156,7 @@ class StudyFormTest(PageTest):
         keep_std: [{stdout: true, stderr: true}, {stdout: false, stderr: false}],
         shared: [{scope: 'point', per_build: true}, {scope: 'study', per_build: false}],
         one_script: [false, true],
-        jobs: [[job('local%default'), job('local%other')], [job('local%default', {machines: ['local%other'], script: '#!/bin/sh', tasks: '4', profile: {tool: 'perf', command: '', setup: '', runs: 'all'}}), job('local%other', {script: 'x'}), job('local%default')]],
+        jobs: [[job('local%default'), job('local%other')], [job('local%default', {machines: ['local%other'], script: '#!/bin/sh', tasks: '4', profile: {tool: 'perf', command: '', setup: 'module load perf'}}), job('local%other', {script: 'x'}), job('local%default')]],
       };
       const rows = Object.keys(FORM_TAB).flatMap(k => (S[k] ? [S[k], [...S[k]].reverse()] : [['', 'x'], ['x', 'y']]).map(([a, b]) => [k, changeHtml([k, a, b])]));
       for (const [a, b] of [[{a: 1}, [{name: 'a', expr: '1'}]], [true, 'x']]) rows.push(['other', changeHtml(['other', a, b])]);

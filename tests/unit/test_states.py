@@ -366,6 +366,72 @@ class ResultsTest(Case):
     self.assertEqual({str(p.relative_to(old.parent)): p.read_text() for p in old.parent.rglob("*") if p.is_file()}, {f"{a}/log.txt": "the only one\n"})
 
 
+class ProfiledTest(Case):
+  """A profiler set profiles every run; runs of before in repeats 2, 3, … ran without it (runs = "first", the default then):
+  current as they are, its reports not missing; the results' profiled as each ran."""
+  JOB = "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\n{launcher} {profile} {prefix}/bin/demo --n {n}\n"
+  PROF = '[profile]\ntool = "nsys"\nsetup = "module load nsight"'
+
+  def before(self, rid, rep):
+    """The run as a shipyard of before submitted it as this repeat: the profiler in repeat 1 only, not recorded."""
+    from shipyard.runs.helpers import run_fp
+    s, m = self.y.study(self.name), self.y.machine(T)
+    r, root = next(x for x in self.y.runs_of(s)[0] if x["point"]["slug"] == "n=1"), self.y.root(m, resolve=False) or m.root_expr
+    rr = self.y.resolve_run(s, {"id": "new", "target": T, "instance": r["instance"], "rep": rep, "res": {}, "point": r["point"], "profiled": rep == 1}, root, None)
+    self.assertEqual(rr["profiled"], rep == 1)
+    self.y.x("UPDATE runs SET rep=?, run_env=? WHERE id=?", (rep, json.dumps({"fp": run_fp(rr, root)}), rid))
+
+  def test_runs_of_before_stay_current(self):
+    self.study("repeats = 3", tail=self.PROF, script=self.JOB)
+    a, b, c = self.run_(), self.run_(queued=2), self.run_(queued=3)
+    for rid, rep in ((a, 1), (b, 2), (c, 3)):
+      self.before(rid, rep)
+    e = self.states()
+    self.assertEqual([(e[x]["current"], e[x]["why"], [m["what"] for m in e[x]["missing"]]) for x in (a, b, c)],
+                     [("files missing", [], ["*.nsys-rep or *.qdrep"]), ("yes", [], []), ("yes", [], [])])  # (the reports: of repeat 1 only)
+    self.study("repeats = 3", tail=self.PROF, script=self.JOB.replace("--n {n}", "--n {n} -v"))  # (changed since: outdated)
+    e = self.states()
+    self.assertEqual([e[x]["current"] for x in (a, b, c)], ["outdated"] * 3)
+
+  def test_a_profiler_set_outdates(self):
+    self.study("repeats = 2", script=self.JOB)
+    a = self.run_()
+    self.assertEqual(self.states()[a]["current"], "yes")
+    self.study("repeats = 2", tail=self.PROF, script=self.JOB)
+    e = self.states()[a]
+    self.assertEqual((e["current"], e["why"]), ("outdated", ["the job script or its files changed", "the run environment changed"]))
+
+  def test_profiled_as_it_ran(self):
+    """The record; one of before: its job script as kept, else repeat 1; none without a profiler."""
+    from shipyard.runs.helpers import ran_profiled
+    self.study("repeats = 2", tail=self.PROF, script=self.JOB)
+    s, put = self.y.study(self.name), self.y.blob_put
+    row = lambda rep, **e: {"target": T, "rep": rep, "run_env": json.dumps(e) if e else None}  # noqa: E731
+    kept = lambda text: {"fp": "x", "fp_src": {"files": {"job.sh": put(text)}}}  # noqa: E731
+    got = [ran_profiled(s, row(1, profiled=False), self.y.blob_get), ran_profiled(s, row(2, profiled=True)),
+           ran_profiled(s, row(2, **kept("srun nsys profile -o p.%p /p/bin/demo\n")), self.y.blob_get),
+           ran_profiled(s, row(1, **kept("srun /p/bin/demo  # nsys-free\n")), self.y.blob_get),
+           ran_profiled(s, row(2, **kept("srun rocprof-sys-sample -o r -- /p/bin/demo\n")), self.y.blob_get),  # (another tool, tried then)
+           ran_profiled(s, row(1)), ran_profiled(s, row(2)), ran_profiled(s, row(2, fp="x"))]
+    self.assertEqual(got, [False, True, True, False, True, True, False, False])
+    self.study("repeats = 2", script=self.JOB)
+    self.assertFalse(ran_profiled(self.y.study(self.name), row(1)))
+
+  def test_the_results_column(self):
+    """profiled: of each run as it ran (one without beside one with); there while one shown had one."""
+    self.study("repeats = 2", tail=self.PROF, script=self.JOB)
+    a, b = self.run_(), self.run_(queued=2)
+    for rid in (a, b):
+      env = json.loads(self.y.one("SELECT run_env FROM runs WHERE id=?", (rid,))["run_env"])
+      self.y.x("UPDATE runs SET run_env=? WHERE id=?", (json.dumps(dict(env, profiled=rid == b)), rid))
+      self.local(rid, stdout="ran\n")
+    s = self.y.study(self.name)
+    self.y.write_results(s, again=True)
+    import csv
+    with open(s.results, newline="") as f:
+      self.assertEqual([(r["repeat"], r["profiled"]) for r in csv.DictReader(f)], [("1", "no"), ("2", "yes")])
+
+
 class OpeningTest(unittest.TestCase):
   """A Yard (the server, the CLI) opens a database: one pool of runs per study first."""
 

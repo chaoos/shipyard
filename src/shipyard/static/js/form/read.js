@@ -88,7 +88,7 @@ export function readStudyForm() {
   return f;
 }
 const normProf = pr => { const t = v => v === undefined || v === null ? '' : String(v); pr = pr || {};
-  return pr.tool ? {tool: t(pr.tool), command: t(pr.command).trim(), setup: t(pr.setup).trim(), runs: t(pr.runs) || 'first'} : {tool: ''}; };
+  return pr.tool ? {tool: t(pr.tool), command: t(pr.command).trim(), setup: t(pr.setup).trim()} : {tool: ''}; };
 // what the form is: the same text for the same study (as loaded, as read back from the page)
 export function normForm(f) {
   const t = v => v === undefined || v === null ? '' : String(v);
@@ -184,7 +184,7 @@ export const LABELS = {had: 'the runs there are had', name: 'id', title: 'name',
 export const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 // (the words of the form's select)
 const sharedText = s => ({point: 'the repeats of a point', target: 'the points of a machine', study: "all the study's runs on a machine"}[s.scope] || s.scope || 'the repeats of a point') + (s.per_build ? ', a new one for each build' : '');
-export const profText = x => !x || !x.tool ? 'none' : `${x.command || x.tool} (${x.runs === 'all' ? 'every run' : 'repeat 1'})${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
+export const profText = x => !x || !x.tool ? 'none' : `${x.command || x.tool}${x.setup ? '; setup: ' + x.setup.replace(/\n/g, '; ') : ''}`;
 const exText = e => `${e.name}: ${{regex: 'pattern ' + e.regex, csv: 'column ' + e.column + (e.where ? ' where ' + e.where : ''), json: 'key ' + e.key, file: 'the whole file'}[e.how || 'regex']} in ${e.file || 'stdout'}${(e.files ?? 'all') !== 'all' ? ` (${/^\d+$/.test(String(e.files)) ? 'file number ' + e.files + ' from 0' : e.files + ' file'})` : ''}${(e.match ?? 'last') !== 'last' && e.how !== 'file' ? ` (${/^\d+$/.test(String(e.match)) ? 'number ' + e.match + ' from 0' : e.match})` : ''}`;
 // Which one of a value found several times: last, first, the n-th (from 0; match = n in study.toml), or all.
 // The form has a select (data-r=match: last, first, nth, all) and the n beside it (data-r=nth), shown for n-th.

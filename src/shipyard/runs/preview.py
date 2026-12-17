@@ -17,7 +17,7 @@ from ..render import build_paths, prepare_body, recipe_text, script_label, templ
 from ..studies import (build_id, split_multi, uenv_run, point_rows, patch_names, source_path, RUN_SCRIPT,
                        check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics,
                        job_script, merge_options, merge_run, task_file, own_options, point_dir_of, study_sources, study_to_form,
-                       study_toml, point_values)
+                       study_toml, point_values, runs_dropped)
 from .helpers import cells_of, one_build_of, unit_label, code_of, udiff
 from .resolve import computed_shown
 
@@ -108,8 +108,8 @@ class Previews:
                         ntasks=a["ntasks"], jobdir=a["jobdir"], env_sh=a["env_sh"], run_dir=rr["run_dir"], study=s.name,
                         task=task_file(rr), files=sorted(k for k in rr["files"] if k != RUN_SCRIPT))
       out["machines"] = self.machines_run(s)
-      out["warnings"] = s.profile_warnings([{"target": r["target"], "rep": r["rep"], "res": r["res"], "problem": r["problem"]}
-                                            for r in rr["all_runs"]], {m["target"]: m["launcher"] for m in out["machines"]}) + s.output_warnings(rr["all_runs"])
+      out["warnings"] = list(dict.fromkeys(runs_dropped(dr["old"]) + s.profile_warnings([{"target": r["target"], "res": r["res"], "problem": r["problem"]}
+                                            for r in rr["all_runs"]], {m["target"]: m["launcher"] for m in out["machines"]}))) + s.output_warnings(rr["all_runs"])
       out["warnings"] += [x["text"] for x in out.get("unused", [])]
       out["expected"] = s.when_counts(rr["all_runs"])  # (the Output tab's: of how many runs each file with a condition is copied back)
       for mr in out["machines"]:  # (the run there: {launcher}, its job script; the point picked, else the first there)
@@ -546,7 +546,7 @@ class Previews:
         t = run["target"]
         if any(x["target"] == t for x in out) or s.job_of(t) != job:
           continue
-        if run["problem"] or not run["instance"] or not js.profiled(run["rep"]):
+        if run["problem"] or not run["instance"]:
           why.setdefault(t, run["problem"])
           continue
         wrap = None
@@ -575,7 +575,7 @@ echo "shipyard-path=$p"
       for t, p in why.items():  # (a machine with no run to look in: why)
         if not any(x["target"] == t for x in out):
           out.append({"target": t, "ok": False, "path": None, "version": "", "uenv": None,
-                      "text": f"no run of it to look in: {p}" if p else "no profiled run on it"})
+                      "text": f"no run of it to look in: {p}" if p else "no run on it"})
     return {"tool": pr["exe"], "results": out}
 
   def test_study_script(self, name, form, location=None, pick=None) -> dict:

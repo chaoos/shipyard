@@ -34,7 +34,7 @@ REF_RE = re.compile(r"[\w][\w./+@-]*")
 USE_KEYS = {"value", "as", "text", "file", "lang", "patches", "code"}
 USE_DEFAULT_TEXT = {"flag": "--{name} {}", "file": "{name} = {}", "env": "{name}", "cmake": "-D{name}={}", "make": "{name}={}",
                     "template": "@{name}@", "branch": "{}", "patch": "{{name}}"}
-# Profilers ([profile]): {profile} in the job script is the tool and its options in the runs profiled (else empty);
+# Profilers ([profile]): {profile} in the job script is the tool and its options in every run (without one: empty);
 # their reports are copied back. %q{VAR} is the tool's (an environment variable in the report's name).
 # A report per rank, whatever the launcher (srun, mpirun, none): %p, the process's id (SLURM_PROCID: only srun sets it);
 # per_rank: the tool names them per rank itself.
@@ -52,7 +52,8 @@ PROFILERS = {
   "rocprof-compute": {"label": "AMD ROCm Compute Profiler (rocprof-compute)", "exe": "rocprof-compute",
                       "options": "profile -n profile --", "collect": ["workloads"], "per_rank": True},
   "custom": {"label": "another tool", "exe": None, "options": "", "collect": []}}
-PROFILE_KEYS = {"tool", "command", "options", "setup", "runs", "collect"}
+PROFILE_KEYS = {"tool", "command", "options", "setup", "runs", "collect"}  # (runs: of before, read and not used)
+PROFILE_RUNS = "profile: runs is no longer used: every run is profiled (it is dropped when the study is saved)"
 PER_RANK = re.compile(r"%q\{|%p|RANK|PROCID")  # (a report's name with a part per rank)
 
 

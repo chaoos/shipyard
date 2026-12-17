@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..common import FieldError
 from ..config import as_lines
-from .keys import STD_FILES, EXTRACT_FILES, COMBINE, profile_command, SCALING_KINDS, SHARED_SCOPES, ANY_PH
+from .keys import STD_FILES, EXTRACT_FILES, COMBINE, profile_command, SCALING_KINDS, SHARED_SCOPES, ANY_PH, PROFILE_RUNS
 from .values import zip_groups, list_text, has_range, axis_values, values_text, parse_list, counts_of, grid_parts, number
 from .exprs import check_calc, computed_order
 from .patches import source_path, patch_file
@@ -572,12 +572,11 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
 def profile_form(d) -> dict:
   """[profile] (of the study, or of a job script's [job.profile]) as the form has it."""
   d = d if isinstance(d, dict) else {}
-  return {"tool": d.get("tool", ""), "command": profile_command(d.get("tool", ""), d), "setup": "\n".join(as_lines(d.get("setup"))),
-          "runs": d.get("runs", "first")}
+  return {"tool": d.get("tool", ""), "command": profile_command(d.get("tool", ""), d), "setup": "\n".join(as_lines(d.get("setup")))}
 
 
 def profile_from_form(pr: dict) -> dict | None:
-  """The form's profiler as [profile] (none: None)."""
+  """The form's profiler as [profile] (none: None); runs (of a page of before) is no longer: every run is profiled."""
   t = lambda k: str(pr.get(k) or "")  # noqa: E731
   if not t("tool"):
     return None
@@ -587,9 +586,13 @@ def profile_from_form(pr: dict) -> dict | None:
   setup = [x for x in t("setup").replace("\r\n", "\n").split("\n") if x.strip()]
   if setup:
     item["setup"] = setup
-  if t("runs") and t("runs") != "first":
-    item["runs"] = t("runs")
   return item
+
+
+def runs_dropped(old: dict) -> list[str]:
+  """The note of a profiler's runs (of before) in study.toml as saved (old), for its form: which never has it."""
+  profiles = [old.get("profile"), *(j.get("profile") for j in old.get("job") or [] if isinstance(j, dict))]
+  return [PROFILE_RUNS] if any(isinstance(p, dict) and "runs" in p for p in profiles) else []
 
 
 def own_machines(f: dict) -> str:

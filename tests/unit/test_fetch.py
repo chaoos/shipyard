@@ -527,12 +527,16 @@ class LookTest(FetchCase):
 
 class ReportsTest(FetchCase):
   def test_a_profilers_reports(self):
-    """One of the names its versions give them will do; those of runs not profiled, and of another machine's profiler: none."""
+    """One of the names its versions give them will do; every run profiled has them, as it ran: of a run not profiled (one of
+    before in repeat 2, when only repeat 1 was), and of another machine's profiler: none."""
     job = "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:05:00\n{env}\n{launcher} {profile} {prefix}/bin/demo --n {n}\n"
     self.study("repeats = 2", script=job, tail='[profile]\ntool = "nsys"\nruns = "first"')
     a = self.ran()
     self.y.x("UPDATE runs SET rep=2 WHERE id=?", (b := self.ran(k=2),))
-    self.assertEqual((self.why(a), self.why(b)), ({"*.nsys-rep or *.qdrep": "not asked for then"}, {}))
+    c, d = (self.ran(k=k, run_env=json.dumps({"profiled": k == 3})) for k in (3, 4))
+    self.y.x("UPDATE runs SET rep=2 WHERE id IN (?, ?)", (c, d))
+    nsys = {"*.nsys-rep or *.qdrep": "not asked for then"}
+    self.assertEqual([self.why(x) for x in (a, b, c, d)], [nsys, {}, nsys, {}])
     (self.local(a) / "p.1.nsys-rep").write_text("")
     self.assertEqual(self.why(a), {})
     self.study("repeats = 2", script=job, tail='[[job]]\nmachines = ["local%default"]\nscript = "job.sh"\nprofile = {tool = "rocprofv3"}')

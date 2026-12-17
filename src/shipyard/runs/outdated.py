@@ -104,28 +104,41 @@ class Outdated:
 
   def would_run(self, s: Study, row, inst, point=None, anew=False) -> tuple:
     """(the fingerprint of a run as it would run now (run_fp; None: it cannot be worked out), that run as resolved, its
-    root: anew only; kept until the configuration or the study changes)."""
+    root: anew only; kept until the configuration or the study changes). A run of before in repeats 2, 3, … (not
+    profiled then, by the profiler's runs = "first"): as it would run without the profiler, where that is as it ran."""
     point = {"slug": row["slug"], "values": point["values"], "subs": point.get("subs") and [
       {"slug": x["slug"], "values": x["values"]} for x in point["subs"]]} if point else \
       {"slug": row["slug"], "values": point_values(row), "subs": row_points(row)}
     cache, cfg = self.__dict__.setdefault("_fp_now", {}), self.config()
-    rr = root = None
+    root = None
     with contextlib.suppress(Exception):
       m = self.machine(row["target"])
       root = self.root(m, resolve=False) or m.root_expr
-    k = (s.name, row["target"], row["rep"], json.dumps(point), inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), root)
-    if k in cache and not anew:
-      return cache[k], None, None
-    try:
-      if root is None:
-        raise ValueError(f"No machine {row['target']!r}")
-      rr = self.resolve_run(s, {"id": row["id"], "target": row["target"], "instance": inst, "rep": row["rep"], "res": {}, "point": point}, root, None)
-      now = run_fp(rr, root)
-    except Exception:
-      now = None
-    if len(cache) > 20000:
-      cache.clear()
-    cache[k] = now
+
+    def of(profiled):
+      k = (s.name, row["target"], row["rep"], json.dumps(point), inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), root, profiled)
+      if k in cache and not anew:
+        return cache[k], None
+      rr = None
+      try:
+        if root is None:
+          raise ValueError(f"No machine {row['target']!r}")
+        rr = self.resolve_run(s, {"id": row["id"], "target": row["target"], "instance": inst, "rep": row["rep"], "res": {}, "point": point,
+                                  "profiled": profiled}, root, None)
+        now = run_fp(rr, root)
+      except Exception:
+        now = None
+      if len(cache) > 20000:
+        cache.clear()
+      cache[k] = now
+      return now, rr
+    now, rr = of(True)
+    run_env = json.loads(row["run_env"] or "{}")
+    if now and run_env.get("fp") and "profiled" not in run_env and str(row["rep"]) != "1" and s.for_target(row["target"]).profile \
+       and self.parts_changed(run_env, now):
+      was, rw = of(False)
+      if was and not self.parts_changed(run_env, was):
+        return was, rw, root
     return now, rr, root
 
   def parts_changed(self, run_env: dict, now: dict) -> list[str]:

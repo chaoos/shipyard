@@ -11,7 +11,7 @@ import {comboHtml, fieldRow} from '../lib/widgets.js';
 import {go, view} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
 import {renderRun, renderRunInnerKeep} from '../runs/view.js';
-import {buildIds, curUnit, errHtml, formCodes, formRuns, sfld, sselect, tasksHint} from './fields.js';
+import {buildIds, curUnit, errHtml, formCodes, formRuns, sfld, tasksHint} from './fields.js';
 import {hadOf, renamedOf} from './had.js';
 import {USE_KIND} from './model.js';
 import {phBadText} from './phcheck.js';
@@ -56,7 +56,7 @@ const PROF_OPEN = {nsys: 'Nsight Systems', ncu: 'Nsight Compute', rocprofv3: 'Pe
 export const profCommand = pr => ((pr && pr.command) || '').trim() || (PROFILERS[(pr || {}).tool] || [])[1] || '';
 export function profIsHtml(pr) {
   const c = profCommand(pr);
-  return c ? `<code>{profile}</code> in the job script is, in ${(pr.runs || 'first') === 'all' ? 'every run' : 'repeat 1 (empty in the other repeats)'}:<pre class="mono profis">${esc(c)}</pre>`
+  return c ? `<code>{profile}</code> in the job script is, in every run:<pre class="mono profis">${esc(c)}</pre>`
     : '<code>{profile}</code>: the command above, once there is one';
 }
 export const profOf = k => app.runProf[k] || (app.runProf[k] = {busy: false, out: null});
@@ -117,16 +117,15 @@ export function profileHtml(f, k = 0) {  // (of job script k: 0 the first, k the
     <div class="fields">${sfld('profiler', '', '', {html: sel})}
     ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: ${tool === 'custom' ? 'a name per process, as the tool has it' : ['rocprof-sys', 'rocprof-compute'].includes(tool) ? 'the tool names them per rank itself' : '<code>%p</code> (the process\'s id) in its name'}`})}
       ${sfld('', '', '', {html: `<div class="notform meta" id="sf-profis${k || ''}">${profIsHtml(pr)}</div>`})}
-      ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before a profiled run, to make the tool available (a module), after the run settings'})}
-      ${sfld('which runs', '', '', {html: sselect('profile.runs', pr.runs || 'first', [['first', 'only repeat 1 (the other repeats give clean times: use 2 or more)'], ['all', 'every run']])})}
+      ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before the run, to make the tool available (a module), after the run settings'})}
       ${sfld('on the machines', '', '', {html: `<div class="notform"><button data-sprof="${k}" class="${P.busy ? 'busy' : ''}" ${P.busy ? 'disabled' : ''}>Check on the machines</button><div id="sf-profcheck${k || ''}" class="profcheck">${profCheckHtml(k)}</div></div>`,
-        hint: 'whether the tool is there: on a login node of each machine, in the environment a profiled run of the study has there before its launch (the build\'s env.sh, the run settings of machine, environment, codes and study, the setup above), in its uenv (<code>#SBATCH --uenv</code>) if it runs in one'})}` : ''}
+        hint: 'whether the tool is there: on a login node of each machine, in the environment a run of the study has there before its launch (the build\'s env.sh, the run settings of machine, environment, codes and study, the setup above), in its uenv (<code>#SBATCH --uenv</code>) if it runs in one'})}` : ''}
     </div>
     ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput="${k}">Put it in</button></div>` : ''}
     ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
-      <li><code>{profile}</code> is the command in a profiled run and empty in the others. Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
+      <li><code>{profile}</code> is the command in every run (empty without a profiler). Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app {args}</code>, so that every MPI rank runs under the profiler.</li>
       ${tool.startsWith('roc') ? '' : `<li>A report per MPI rank: <code>%p</code> in its name, the process's id, which works with any launcher (<code>srun</code>, <code>mpirun</code>, none). <code>%q{SLURM_PROCID}</code> (the rank) only with <code>srun</code>: <code>mpirun</code> does not set it (Open MPI's own: <code>%q{OMPI_COMM_WORLD_RANK}</code>).</li>`}
-      <li>Profiling slows a run down: by default only repeat 1 is profiled, and the results table has a column <code>profiled</code> to leave those runs out of the timings.</li>
+      <li>Profiling slows a run down: every run is profiled, so its times include the profiler's overhead. Times to measure (repeats, scaling): a study of their own, without a profiler. The results table's column <code>profiled</code> says of each run whether it had one.</li>
       ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/ID/</code>: open them with ${PROF_OPEN[tool] || 'the tool'} on your computer.</li>` : '<li>Its reports: add them as <a role="button" tabindex="0" data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
       ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
       ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
@@ -134,7 +133,7 @@ export function profileHtml(f, k = 0) {  // (of job script k: 0 the first, k the
       ${tool === 'rocprof-sys' ? '<li>The command ends in <code>--</code>. With MPI the sampler (<code>rocprof-sys-sample</code>) is the one to use: instrumenting at run time (<code>rocprof-sys-instrument</code>) can conflict with how MPI starts the ranks. Its settings: <code>ROCPROFSYS_*</code> variables in <i>setup</i> (e.g. <code>export ROCPROFSYS_USE_PID=ON</code> for a file per process).</li>' : ''}
       ${tool === 'rocprof-compute' ? '<li>It runs the program once per group of counters (many times): profile a short run, and a few kernels (<code>-k NAME</code>). With MPI each rank its own directory under <code>workloads/profile/</code>.</li>' : ''}
       ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, the older ROCm <code>rocprof --hip-trace -d rocprof</code>. A report per rank: a name per process, as the tool has it.</li>' : ''}
-      <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; ${tool.startsWith('roc') ? 'it comes with ROCm: <code>module load rocm</code>, or the machine\'s own module' : 'on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK'}). <b>Check on the machines</b> looks for it on a login node, in the environment a profiled run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
+      <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; ${tool.startsWith('roc') ? 'it comes with ROCm: <code>module load rocm</code>, or the machine\'s own module' : 'on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK'}). <b>Check on the machines</b> looks for it on a login node, in the environment a run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
   return k ? html.replace(/ data-s="/g, ' data-j="') : html;
 }
 export const profWarnHtml = () => app.runPrev && (app.runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(app.runPrev.warnings, errHtml)}</div>` : '';

@@ -413,9 +413,9 @@ export function wireConfigEditor() {
   document.addEventListener('toggle', ev => { if (ev.target.matches && ev.target.matches('details.jpick')) app.jobPickOpen = ev.target.open ? +ev.target.dataset.job : app.jobPickOpen === +ev.target.dataset.job ? null : app.jobPickOpen; }, true);
   document.addEventListener('input', ev => {  // (the profiler's command: what {profile} is)
     const o = $('#sf-profis');
-    if (o && ev.target.matches('[data-s="profile.command"], [data-s="profile.runs"]')) o.innerHTML = profIsHtml(readStudyForm().profile);
+    if (o && ev.target.matches('[data-s="profile.command"]')) o.innerHTML = profIsHtml(readStudyForm().profile);
     const c = ev.target.closest('[data-jcard]'), k = c && +c.dataset.jcard, oj = c && $(`#sf-profis${k}`);
-    if (oj && ev.target.matches('[data-j="profile.command"], [data-j="profile.runs"]')) oj.innerHTML = profIsHtml((readStudyForm().jobs[k - 1] || {}).profile || {});
+    if (oj && ev.target.matches('[data-j="profile.command"]')) oj.innerHTML = profIsHtml((readStudyForm().jobs[k - 1] || {}).profile || {});
   });
 
   document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true; });

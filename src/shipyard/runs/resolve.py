@@ -434,9 +434,10 @@ class Resolving:
 
   def resolve_run(self, s: Study, run: dict, root: str, snap: dict | None, explain=False, mark=False) -> dict:
     """How a run runs: {run_dir, run_env, launch, sbatch (options of its array), requires_run_env, launcher,
-    files {name: text} (with the job script), script, dropped, values, groups}. snap: the snapshot's paths (None: the
-    build's own, for the plan). mark: also marked, the job script with its marks (launched.py: {launcher}, each word's
-    place in the script as written), and envs, what its {env}, {CODE.env} load: {the line there: {env_sh, run_env, requires}}."""
+    files {name: text} (with the job script), script, dropped, values, groups, profiled}. snap: the snapshot's paths (None: the
+    build's own, for the plan). run's profiled: False, without the profiler (as a run of before in repeats 2, 3, … ran).
+    mark: also marked, the job script with its marks (launched.py: {launcher}, each word's place in the script as
+    written), and envs, what its {env}, {CODE.env} load: {the line there: {env_sh, run_env, requires}}."""
     cfg = self.config()
     s = view_of(s, run)  # (a study of several codes: as the run's code sees it; several builds: as their group does)
     if mark:
@@ -504,7 +505,7 @@ class Resolving:
       subs = [own(x) for x in subs]
     tree = [] if explain else None  # (the page: the job script's blocks with their copies)
     sc = s.script_of(values, late={"launcher": launch}, subs=subs, tree=tree, options=[o for *_, o in g["options"]], runvars=list(rv),
-                     slurm=launcher == "slurm")
+                     slurm=launcher == "slurm", profiled=run.get("profiled", True))
     marked = sc["text"]
     if mark:
       sc.update(text=unmarked(marked), values={k: unmarked(x) if isinstance(x, str) and LAUNCH in x else x for k, x in sc["values"].items()})
@@ -588,7 +589,7 @@ class Resolving:
            "launch_word": posixpath.basename((srun or "").split()[0]) if (srun or "").split() else None,  # (its launches: runs/steps.py)
            "parallel": merged["parallel"] or 1,
            "requires_run_env": req, "files": files, "env_sh": "\n".join(rc["env_sh"] for rc in renders.values()), "script": sc["text"],
-           "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r}
+           "dropped": sc["dropped"], "values": values, "groups": groups, "res": sc["res"], "render": r, "profiled": sc["profiled"]}
     if mark:
       out["marked"] = marked
       out["envs"] = {env_token(sl) if insts else ENV_TOKEN: {"env_sh": rc["env_sh"], "run_env": env_of[sl], "requires": req_of[sl]} for sl, rc in renders.items()}
@@ -794,7 +795,7 @@ class Resolving:
       elif k == "args":
         src, n = "the values used as flags (Values: used as a flag)", pl
       elif k == "profile":
-        src, n = "the profiler's command (Profile), in the repeats it profiles" + ("" if v else ": not this one"), js
+        src, n = "the profiler's command (Profiling): every run" + ("" if v else ": none is set"), js
       elif k in opt_src:
         w = opt_src[k]
         src = f"the sbatch option --{k[7:].replace('_', '-')} of {run_layer_name(cfg, w)} ({w}.sbatch), as the configuration sets it"

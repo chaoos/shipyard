@@ -15,6 +15,7 @@ from ..params import value_text
 from ..studies import (CURRENT, FINAL, clean_selection, col_of, derive_values, extract_metrics, file_pattern, is_spec, listing_cache, parse_selection,
                        ph_names, point_dir_of, point_metrics, point_rows, results_csv, row_env, run_dir_name, run_files, selection_text, summary_csv)
 from ..studies.values import point_values
+from .helpers import ran_profiled
 from .states import run_order
 
 if TYPE_CHECKING:
@@ -221,7 +222,7 @@ class Selecting:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
       b = b or {}
       out.append({"target": r["target"], "slug": ps, "values": values, "rep": rep, "ran_rep": r["rep"],
-                  "warm": now["warm"], "state": r["state"],
+                  "warm": now["warm"], "state": r["state"], "profiled": ran_profiled(s, r, self.blob_get),
                   "build": r["build"], "commit": b.get("sha"),
                   "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
                   "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],

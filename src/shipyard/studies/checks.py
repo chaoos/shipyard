@@ -12,7 +12,7 @@ from ..capture import code_lines
 from ..config import as_lines
 from ..outputs import ends_in_exec
 from ..params import split_instance, value_text
-from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PER_RANK,
+from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PROFILE_RUNS, PER_RANK,
                    profile_command, ENV_NAME, RESERVED_FILES, ANY_PH)
 from .exprs import calc_names
 from .patches import source_path, fill_patch, patch_names
@@ -186,12 +186,13 @@ class StudyChecks:
 
   def check_profile(self, d) -> dict | None:
     """[profile]: tool (nsys, ncu, custom), command (the whole: the tool and its options; empty: the tool's default;
-    before, options: the tool's, custom: the whole), setup (shell lines before a profiled run, e.g. module load
-    nsight-systems), runs (first: only repeat 1; all), collect (more report patterns)."""
+    before, options: the tool's, custom: the whole), setup (shell lines before the run, e.g. module load
+    nsight-systems), collect (more report patterns). Every run is profiled; runs (of before: first, only repeat 1;
+    all) is read and not used: old_runs, what it said (a note: profile_notes)."""
     if not d:
       return None
     if not isinstance(d, dict) or set(d) - PROFILE_KEYS:
-      raise ValueError(f"{self.name}: [profile]: tool, command, setup, runs, collect")
+      raise ValueError(f"{self.name}: [profile]: tool, command, setup, collect")
     tool = d.get("tool")
     if tool not in PROFILERS:
       raise ValueError(f"{self.name}: profile: tool = {', '.join(PROFILERS)}")
@@ -202,9 +203,6 @@ class StudyChecks:
       raise ValueError(f"{self.name}: profile: command: {e}") from None
     if not exe:
       raise ValueError(f"{self.name}: profile: the command of the tool (e.g. perf record -o perf.data --)")
-    runs = d.get("runs", "first")
-    if runs not in ("first", "all"):
-      raise ValueError(f"{self.name}: profile: runs = first (only repeat 1) or all")
     collect = d.get("collect", [])
     if not isinstance(collect, list) or not all(isinstance(x, str) for x in collect):
       raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
@@ -212,7 +210,7 @@ class StudyChecks:
     if without is not None:
       raise ValueError(self.job_said(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
                                      f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)", unit=without))
-    return {"tool": tool, "text": command, "setup": as_lines(d.get("setup")), "runs": runs,
+    return {"tool": tool, "text": command, "setup": as_lines(d.get("setup")), **({"old_runs": d["runs"]} if "runs" in d else {}),
             "collect": list(dict.fromkeys(PROFILERS[tool]["collect"] + collect)), "command": command, "exe": exe}
 
   def run_in(self, target, slug, rep) -> bool:
@@ -232,9 +230,10 @@ class StudyChecks:
     return out
 
   def profile_warnings_of(self, runs: list[dict], launchers: dict) -> list[str]:
-    """What may go wrong with the profiler's reports (runs: of the plan, {target, rep, res, problem}; launchers: of
-    each target): a rank number only Slurm's srun sets, on a machine without it; ranks writing the same report."""
-    pr, out = self.profile, []
+    """What may go wrong with the profiler's reports (runs: of the plan, {target, res, problem}; launchers: of
+    each target): a rank number only Slurm's srun sets, on a machine without it; ranks writing the same report. After
+    the notes (profile_notes)."""
+    pr, out = self.profile, self.profile_notes()
     if not pr:
       return out
     if "SLURM_PROCID" in pr["text"]:
@@ -246,7 +245,7 @@ class StudyChecks:
       many = {}
       for r in runs:
         n = (r.get("res") or {}).get("ntasks") or 1
-        if not r.get("problem") and n > 1 and self.profiled(r["rep"]):
+        if not r.get("problem") and n > 1:
           many[r["target"]] = max(n, many.get(r["target"], 0))
       if many:
         out.append(f"the profiler's report has no part per rank in its name, and runs have several tasks "
@@ -494,10 +493,21 @@ class StudyChecks:
         out.append({"name": n, "names": shown, "unit": key, "job": k, "machines": ts, "text": sv.job_said(x, True)})
     return out
 
-  def profiled(self, rep) -> bool:
-    """Whether the run of this repeat (1, 2, …) is profiled."""
-    pr = self.profile
-    return bool(pr) and (pr["runs"] == "all" or str(rep) == "1")
+  def profile_notes(self) -> list[str]:
+    """Of the profiler (none: nothing): runs of study.toml, no longer used; times of runs profiled, where they are
+    measured (repeats, a plot of times)."""
+    pr, out = self.profile, []
+    if not pr:
+      return out
+    if "old_runs" in pr:
+      out.append(PROFILE_RUNS)
+    if self.repeats > 1 or any(p.get("template") in ("strong", "weak", "throughput") or p.get("as") in ("speedup", "efficiency") for p in self.plots):
+      out.append("every run is profiled: its times include the profiler's overhead")
+    return out
+
+  def profiled(self) -> bool:
+    """Whether its runs are profiled (a profiler set: every run)."""
+    return bool(self.profile)
 
   def check_patches(self, rows) -> list[dict]:
     """[[patch]]: the study's edits of the code's files: file (in the source), diff (a file of the study: its git

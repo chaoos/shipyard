@@ -323,7 +323,7 @@ class Planning:
       if x["pattern"] not in seen:
         seen.add(x["pattern"])
         warnings.append(f"{x['name']} {x['why']}")
-    warnings += s.profile_warnings([dict(r, rep=r["ran_rep"]) for r in out_runs], {m["target"]: m["launcher"] for m in self.machines_run(s)}) + s.output_warnings(plan)
+    warnings += s.profile_warnings(out_runs, {m["target"]: m["launcher"] for m in self.machines_run(s)}) + s.output_warnings(plan)
     old = [x for x in [*runs, *gone_rows] if x["row"] and x["row"]["state"] in UNDER_WAY and not x["run"]["counts"]]
     warnings += s.late_output_warnings([r for r in runs if not r["row"]], [x["row"] for x in old])
     for j in s.all_jobs():

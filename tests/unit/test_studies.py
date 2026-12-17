@@ -19,9 +19,8 @@ from shipyard.config import Config
 from shipyard.hub import NotFound
 from shipyard.runs import program_paths, view_of
 from shipyard.studies import (ONE_BUILD_PH, Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options,
-                              option_values, parse_list, ph_tokens, profile_command, range_values, resources_of,
-                              sbatch_options, shell_runner, split_key, time_hours,
-                              zip_groups)
+                              option_values, parse_list, ph_tokens, profile_command, profile_form, profile_from_form, range_values,
+                              resources_of, runs_dropped, sbatch_options, shell_runner, split_key, time_hours, zip_groups)
 
 HEAD = 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n'
 # a job script with its environment and launch (no problem of its own), {n} the value, {extra} more of it
@@ -401,7 +400,6 @@ class StudyDefinitionTest(unittest.TestCase):
                                      "only its own"),
       "file use into shipyard's": (HEAD + '[axes]\nn = [1]\n[[use]]\nvalue = "n"\nas = "file"\nfile = "stdout"\n', "shipyard's"),
       "profile tool": (HEAD + '[profile]\ntool = "gprof"\n', "tool"),
-      "profile runs": (HEAD + '[profile]\ntool = "nsys"\nruns = "some"\n', "runs"),
       "file of shipyard's": (HEAD + '[[files]]\nname = "stdout"\nsource = "job.sh"\n', "shipyard writes"),
       "file outside the run": (HEAD + '[[files]]\nname = "../x"\nsource = "job.sh"\n', "../x"),
       "one_run of no value": (HEAD + 'one_run = ["m"]\n[axes]\nn = [1, 2]\n', "'m'"),
@@ -619,19 +617,51 @@ class StudyDefinitionTest(unittest.TestCase):
     run()
     self.assertEqual(((top / "ran").read_text(), slots.exists()), ("0\n1\nx\n", False))
 
-  def test_profiler_in_the_first_repeat_or_all(self):
+  def test_profiler_in_every_run(self):
+    """A profiler set: {profile} and its setup in every repeat; without it only where asked (a run of before in repeat 2 …)."""
     script = JOB.replace("{launcher}", "{launcher} {profile}")
     s = self.load(HEAD + 'repeats = 2\n[axes]\nn = [1]\n[profile]\ntool = "nsys"\nsetup = "module load nsight"\n', script)
     self.assertIn("*.nsys-rep", s.collect)  # (its reports: copied back)
-    one = s.script_of({"n": 1, "repeat": 1, "launcher": "srun", "prefix": "/p"})
-    two = s.script_of({"n": 1, "repeat": 2, "launcher": "srun", "prefix": "/p"})
-    self.assertIn("srun nsys profile ", one["text"])
-    self.assertIn("module load nsight", one["runtime"]["env"])
-    self.assertRegex(two["text"], r"\nsrun\s+/p/bin/demo --n 1\n")
-    self.assertNotIn("nsys", two["text"])
-    self.assertNotIn("module load nsight", two["runtime"]["env"])
-    s = self.load(HEAD + 'repeats = 2\n[axes]\nn = [1]\n[profile]\ntool = "nsys"\nruns = "all"\n', script)
-    self.assertTrue(s.profiled(1) and s.profiled(2))
+    self.assertTrue(s.profiled())
+    for rep in (1, 2):
+      sc = s.script_of({"n": 1, "repeat": rep, "launcher": "srun", "prefix": "/p"})
+      self.assertIn("srun nsys profile ", sc["text"])
+      self.assertIn("module load nsight", sc["runtime"]["env"])
+      self.assertTrue(sc["profiled"])
+    off = s.script_of({"n": 1, "repeat": 2, "launcher": "srun", "prefix": "/p"}, profiled=False)
+    self.assertRegex(off["text"], r"\nsrun\s+/p/bin/demo --n 1\n")
+    self.assertNotIn("nsys", off["text"])
+    self.assertNotIn("module load nsight", off["runtime"]["env"])
+    self.assertFalse(off["profiled"])
+    s = self.load(HEAD + 'repeats = 2\n[axes]\nn = [1]\n', JOB)
+    self.assertEqual((s.profiled(), s.script_of({"n": 1, "repeat": 1, "launcher": "srun", "prefix": "/p"})["profiled"]), (False, False))
+
+  def test_profile_runs_of_before(self):
+    """[profile] runs (first, all, anything): no error, every run profiled, a note; the form leaves it out."""
+    script = JOB.replace("{launcher}", "{launcher} {profile}")
+    for runs in ("first", "all", "x"):
+      s = self.load(HEAD + f'[axes]\nn = [1]\n[profile]\ntool = "nsys"\nruns = "{runs}"\n', script)
+      self.assertEqual(s.profile_notes(), ["profile: runs is no longer used: every run is profiled (it is dropped when the study is saved)"])
+      self.assertIn("srun nsys profile ", s.script_of({"n": 1, "repeat": 2, "launcher": "srun", "prefix": "/p"})["text"])
+      self.assertNotIn("runs", profile_form(s.data["profile"]))
+    self.assertEqual(profile_from_form({"tool": "nsys", "command": "", "setup": "", "runs": "all"}), {"tool": "nsys"})  # (a page of before)
+    note = [s.profile_notes()[0]]  # (the form's Summary: of study.toml as saved)
+    self.assertEqual([runs_dropped({"profile": {"tool": "nsys", "runs": "all"}}), runs_dropped({"job": [{"profile": {"tool": "nsys", "runs": "first"}}]}),
+                      runs_dropped({"profile": {"tool": "nsys"}}), runs_dropped({})], [note, note, [], []])
+
+  def test_profile_notes_of_times(self):
+    """Profiling where times are measured: repeats, a plot of times; a note, never without a profiler."""
+    script = JOB.replace("{launcher}", "{launcher} {profile}")
+    note = ["every run is profiled: its times include the profiler's overhead"]
+    plot = '[[plot]]\nname = "p"\nx = "n"\ny = ["elapsed_s"]\n'
+    for more, want in [("", []), ("repeats = 3\n", note), (plot, []), (plot + 'template = "strong"\n', note),
+                       (plot + 'template = "throughput"\n', note), (plot + 'as = "efficiency"\n', note), (plot + 'as = "per_x"\n', [])]:
+      head, tail = (more, "") if more.startswith("repeats") else ("", more)
+      s = self.load(HEAD + head + '[axes]\nn = [1]\n[profile]\ntool = "nsys"\n' + tail, script)
+      self.assertEqual(s.profile_notes(), want, more)
+      self.assertEqual(s.profile_warnings([], {}), want, more)
+    s = self.load(HEAD + 'repeats = 3\n[axes]\nn = [1]\n' + plot + 'template = "strong"\n')
+    self.assertEqual(s.profile_warnings([], {}), [])
 
   # values in one run
   def test_values_in_one_run_make_runs_of_several_points(self):

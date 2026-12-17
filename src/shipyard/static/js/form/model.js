@@ -14,7 +14,7 @@ const onlyCode = () => (cs => cs.length === 1 ? cs[0] : '')(Object.keys(runMeta.
 export const STUDY_DEFAULTS = () => {  // (the code: the only one; of several, none chosen until one is ticked)
   const f = {name: '', title: '', description: '', code: onlyCode(), variants: ['default'], targets: [],
     commit: 'pin', repeats: '1', warmup: '', shared: {scope: 'point', per_build: true}, launcher: '', outputs: [], results: '', array_limit: '', on: [], build_target: '', tasks: '',
-    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', command: '', setup: '', runs: 'first'}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
+    scaling: {kind: '', over: 'nodes', counts: '', size: ''}, axes: [], uses: [], profile: {tool: '', command: '', setup: ''}, script: '', files: [], extract: [], hooks: '', hooks_file: ''};
   f.script = f._tmpl = scriptTemplate(f);
   return f;
 };
@@ -123,7 +123,7 @@ export function exampleFile(f) {
 }
 export const PH_HELP = {launcher: 'the launch command of the machine and code (Configuration → Runs): srun by default, empty without Slurm; {srun} is its old name',
   args: 'the values used as command-line flags (What varies → used as), e.g. --solver cg',
-  profile: 'the profiler\'s command (Job script → Profiling) in the runs profiled (repeat 1, or every run), empty in the others and without a profiler: {launcher} {profile} {prefix}/bin/app',
+  profile: 'the profiler\'s command (Job script → Profiling) in every run, empty without a profiler: {launcher} {profile} {prefix}/bin/app',
   nodes: 'nodes of the run (its #SBATCH lines, else the configuration\'s sbatch options; unless a value of yours is called nodes)', ntasks: 'tasks of the run (tasks per run; else its #SBATCH lines and the configuration\'s sbatch options: --ntasks, or nodes × --ntasks-per-node)',
   global_size: 'the whole problem (a grid, 64x64x32: its parts are {global_size[0]}, {global_size[1]}, …); {size} is the same', size: 'the same as {global_size}',
   local_size: 'the problem per one of the scaled resource (a grid: {local_size[0]}, …)',

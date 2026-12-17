@@ -89,7 +89,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   derived = sorted({k for r in runs for k in r["values"] if k not in axes} - alias_of(study, axes))
   metrics = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in getattr(study, "derive_cols", [])]
                                + [k for r in runs for k in r["metrics"]]))
-  prof = ["profiled"] if any(j.profile for j in study.all_jobs()) else []
+  prof = ["profiled"] if any(r.get("profiled") for r in runs) or any(j.profile for j in study.all_jobs()) else []  # (what each ran with: ran_profiled)
   warm = ["warmup"] if any(r.get("warm") for r in runs) or getattr(study, "warmup", 0) else []  # (a warm-up run: yes)
   head = ["target", *axes, *derived, "repeat", *warm, *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
@@ -100,7 +100,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   for r in runs:
     v, m = r["values"], r["metrics"]
     w.writerow([r["target"], *[value_text(v.get(k, "")) for k in axes + derived], r["rep"],
-                *(["yes" if r.get("warm") else "no"] if warm else []), *(["yes" if study.for_target(r["target"]).profiled(r.get("ran_rep", r["rep"])) else "no"] if prof else []), r["state"], r["build"] or "",
+                *(["yes" if r.get("warm") else "no"] if warm else []), *(["yes" if r.get("profiled", study.for_target(r["target"]).profiled()) else "no"] if prof else []), r["state"], r["build"] or "",
                 r["commit"] or "", r["fingerprint"] or "", r["job"] or "", r["nnodes"] or "",
                 "" if r["elapsed"] is None else round(r["elapsed"]),
                 "" if r["node_hours"] is None else f"{r['node_hours']:.4f}",

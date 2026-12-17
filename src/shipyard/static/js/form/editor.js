@@ -214,7 +214,7 @@ export function studyEditorHtml(isNew) {
         ${isNew ? '' : `<button class="small${runShared.busy ? ' busy' : ''}" data-shlist title="List the study's shared directories on its machines (ssh), with their sizes: to delete old ones">On the machines…</button>`}</div>
         <div id="sf-shared" class="notform">${sharedHtml()}</div>`,
         hint: 'a directory on the machine for what runs pass on to each other, e.g. a tune cache: <code>export KTUNE_CACHE_FILE={shared_dir}/ktune_cache.dat</code> in the job script. The job makes it; shipyard never empties it and does not copy it back. With repeats: warm-up repeats write it first, the others read it. A new one for each build: a rebuild never reads what an old build wrote'}))(f.shared || {})}</div>
-      <div class="meta" id="sf-rcount" style="margin:8px 0 4px">${countHtml(f, ['varies', 'repeats'])}</div>${(f.profile || {}).tool && (f.profile.runs || 'first') === 'first' ? `<p class="meta">Profiling (Job script) profiles repeat 1 only${+f.warmup > 0 ? ': a warm-up repeat' : ''}.</p>` : ''}`],
+      <div class="meta" id="sf-rcount" style="margin:8px 0 4px">${countHtml(f, ['varies', 'repeats'])}</div>${jobProfiles(f).some(pr => pr.tool) && +f.repeats > 1 ? '<p class="meta">Profiling (Job script) profiles every run: their times include the profiler\'s overhead.</p>' : ''}`],
     ['build', 'Build', 'Build', `The builds the runs need, on each machine: ${runBuildsIntro(f)}. Build them now to see that they compile (and what they install) before you submit: building goes on while you edit the other tabs. A study submitted later uses these builds (a build is named by its compile-time values and its commit); one whose values you change is simply no longer used.`,
       `${buildTargetHtml(f)}<div id="sf-builds">${buildsHtml()}</div>`],
     ['files', 'Input', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
@@ -311,7 +311,7 @@ export function phCatalog(f) {
   for (const x of ((p && p.placeholders) || []).filter(x => !x.alias)) add(x.group, x.group === 'point' ? 'varies' : x.group === 'vars' || x.group === 'runvars' || x.name.startsWith('sbatch:') ? 'config' : 'where', [x.name]);  // (vars, …)
   const vals = Object.fromEntries(((p && p.placeholders) || []).map(x => [x.name, x]));
   const exprOf = Object.fromEntries(((f && f.computed) || []).map(c => [c.name.trim(), '= ' + String(c.expr || '').trim()]));  // (as typed: before the preview)
-  const prof = f && f.profile && f.profile.tool ? profCommand(f.profile) : '';  // (of a run profiled: as the form has it)
+  const prof = f && f.profile && f.profile.tool ? profCommand(f.profile) : '';  // (of every run: as the form has it)
   return out.map(x => ({...x, value: x.name === 'profile' ? prof : (vals[x.name] || {}).value, where: x.group === 'computed' ? exprOf[x.name] : (vals[x.name] || {}).where}));
 }
 const phHelp = n => PH_HELP[n] || (m => m ? {env: `the environment of ${m[1]}: its build's env.sh and run settings (a line of its own, before its launch; best in a subshell of its own)`,

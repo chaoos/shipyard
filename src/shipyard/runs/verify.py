@@ -165,37 +165,51 @@ class Verifying:
         builds[f"{c}:{i}"] = b["id"] if b else None
       u = {"target": target, "code": code, "instance": inst, "label": mine[0].get("unit") or code, "slug": mine[0]["point"]["slug"],
            "unit": inst if split_multi(inst) else f"{code}:{inst}", "ntasks": len(mine), "builds": builds, "programs": [], "problem": None,
-           "rr": None, "launch": None, "view": None}
+           "rr": None, "launch": None, "view": None, "runs": mine}
       out.append(u)
-      try:
-        u["view"] = view_of(s, mine[0])
-        self.unit_programs(s, u, mine)
-        if not u["programs"]:
-          u["problem"] = u["view"].job_said("no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)")
-      except ValueError as e:
-        u["problem"] = str(e)
-      self.fingerprints(u)
+      self.unit_checked(s, u)
     return out
 
-  def unit_programs(self, s: Study, u: dict, runs: list[dict]):
+  def unit_checked(self, s: Study, u: dict, was=False):
+    """u's programs (unit_programs; was: as a shipyard of before had them), its problem, its fingerprints."""
+    try:
+      u["view"] = view_of(s, u["runs"][0])
+      self.unit_programs(s, u, u["runs"], was)
+      if not u["programs"]:
+        u["problem"] = u["view"].job_said("no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)")
+    except ValueError as e:
+      u["problem"] = str(e)
+    self.fingerprints(u)
+
+  def unit_programs(self, s: Study, u: dict, runs: list[dict], was=False):
     """The programs of a unit (u: programs, rr, launch), of each of its runs; of those that differ in nothing but the repeat
-    one, and if the profiler is on in the first only, one with it and one without."""
+    one. was: as a shipyard of before looked, whose profiler was in repeat 1 only: also one of repeat 2, without it."""
     cfg, vs, done = self.config(), u["view"], set()
-    both = vs.profile and vs.profile["runs"] != "all"
     every = REPEAT.search(vs.script_text) or REPEAT.search(str((vs.uses, cfg.machines, cfg.codes))) or any("repeat" in str(x) for x in vs.computed.values())
     lines = vs.script_raw.splitlines()
     for run in runs:
-      for rep in [run["rep"]] if every else [1, 2] if both else [1]:
+      for rep in [run["rep"]] if every else [1, 2] if was else [1]:
         key = (run["point"]["key"], rep)
         if key not in done:
           done.add(key)
-          self.run_programs(s, u, dict(run, rep=rep), lines)
+          self.run_programs(s, u, dict(run, rep=rep, profiled=not was or str(rep) == "1"), lines)
+
+  def fingerprints_was(self, s: Study, u: dict) -> tuple:
+    """u's fingerprint and before as a shipyard of before worked them out (a check stored then): where its profiler was in
+    repeat 1 only (runs = "first", the default), the programs of a run with it and of one without; () where they are as now."""
+    if "was" not in u:
+      u["was"], vs = (), u["view"]
+      if vs is not None and vs.profile and vs.profile.get("old_runs", "first") != "all":
+        w = dict(u, programs=[], problem=None, rr=None, launch=None)
+        self.unit_checked(s, w, was=True)
+        u["was"] = tuple(x for x in (w["fingerprint"], w["before"]) if x and x not in (u["fingerprint"], u["before"]))
+    return u["was"]
 
   def run_programs(self, s: Study, u: dict, run: dict, lines: list[str]):
     """unit_programs of one run: those u has not yet. Kept with the study (read anew when its files or the configuration
     changed), its first run whole."""
     kept = s.__dict__.setdefault("verify_kept", {})
-    key = (u["target"], u["unit"], run["point"]["key"], run["rep"], tuple(u["builds"].values()))
+    key = (u["target"], u["unit"], run["point"]["key"], run["rep"], tuple(u["builds"].values()), run.get("profiled", True))
     if key not in kept:
       rr = self.resolve_run(s, dict(run, id="new"), ROOT, None, mark=True)
       dirs = tuple(dict.fromkeys(str(v) for k, v in rr["values"].items() if OF_BUILD.fullmatch(k) and len(str(v)) > 1))
@@ -242,7 +256,7 @@ class Verifying:
     for u in sorted(units, key=lambda u: (rows.get((u["target"], u["instance"])) or {}).get("fingerprint") != u["before"]):  # (the one it says it is of first)
       key, old = (u["target"], u["unit"]), (u["target"], u["instance"])
       r, o = rows.get(key), rows.get(old) if old not in taken and old != key else None
-      same = o and u["before"] and o["fingerprint"] == u["before"]
+      same = o and (u["before"] and o["fingerprint"] == u["before"] or o["fingerprint"] in self.fingerprints_was(s, u))
       if o:
         taken.add(old)
       out[key] = o if o and (not r or same and o["at"] > r["at"]) else r
@@ -260,7 +274,7 @@ class Verifying:
       r = rows[(u["target"], u["unit"])]
       res = json.loads(r["result"]) if r and r["result"] else None
       unbuilt = [k for k, b in u["builds"].items() if b is None]
-      state = ("not verified" if not r else "outdated" if r["fingerprint"] not in (u["fingerprint"], u["before"])
+      state = ("not verified" if not r else "outdated" if r["fingerprint"] not in (u["fingerprint"], u["before"]) and r["fingerprint"] not in self.fingerprints_was(s, u)
                else "verified" if r["ok"] else "failed")
       units.append({"target": u["target"], "code": u["code"], "instance": u["instance"], "label": u["label"], "slug": u["slug"], "state": state,
                     "script": getattr(u["view"], "script_file", None), "at": r["at"] if r else None, "result": res, "problem": u["problem"],

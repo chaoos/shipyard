@@ -11,7 +11,7 @@ from ..params import split_instance, value_text
 from ..studies import (ALWAYS_COLLECT, FINAL, PROFILERS, STD_FILES, build_id, collect_globs, dirs_stamp, file_pattern, glob_re, listing_cache,
                        path_matches, point_dir_of, point_rows, run_files, split_multi)
 from ..studies.values import point_values, row_points
-from .helpers import UNDER_WAY, code_of
+from .helpers import UNDER_WAY, code_of, ran_profiled
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -317,7 +317,7 @@ class States:
         out[path] = it(f, path, code=e.get("code"), when=s.when_of.get(f))
     known = {g for p in out for g in collect_globs(p)} | set(ALWAYS_COLLECT) | {g for *_, gs in s.collect_if for g in gs}
     mine = s.for_target(r["target"])
-    mine = mine.profile if mine.profiled(r["rep"]) else None
+    mine = mine.profile if ran_profiled(s, r) else None
     reports = [p for p in (mine or {}).get("collect", []) if p not in known]
     tool = [p for p in reports if p in PROFILERS[mine["tool"]]["collect"]]  # (as its version names them: one of them)
     known |= {p for j in s.all_jobs() for p in (j.profile or {}).get("collect", [])}  # (another machine's, or of runs not profiled: not missing)

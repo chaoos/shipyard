@@ -206,6 +206,24 @@ class MachineTest(OnMachine):
     ps = self.check("failed", ("{one_gpu}", True), ("{profile}", False), ("{prefix}/bin/prog", False))
     self.assertEqual(ps["{prefix}/bin/prog"]["missing"], MISSING)
 
+  def test_checks_of_before_with_a_profiler(self):
+    """Every run profiled: the programs of runs with the profiler only; a check stored when it was in repeat 1 only (those
+    of a run with it and of one without, runs = "first") is still verified; the job script changed: outdated."""
+    toml = '[profile]\ntool = "custom"\ncommand = "myprof -o x --"\n'
+    self.study("{launcher} {profile} {prefix}/bin/prog{repeat}\n", toml, repeats=2)  # (a program of each repeat: after the profiler an argument)
+    u = self.y.verify_units(self.y.study("t"))[0]
+    self.assertEqual([(p["word"], p["kind"]) for p in u["programs"]], [("{profile}", "program"), ("{prefix}/bin/prog{repeat}", "arg"), ("{prefix}/bin/prog{repeat}", "arg")])
+    was = dict(u, programs=[], problem=None, rr=None, launch=None)
+    self.y.unit_checked(self.y.study("t"), was, was=True)  # (as a shipyard of before looked: repeat 2 without it, its program the program)
+    self.assertEqual([p["kind"] for p in was["programs"]], ["program", "arg", "program"])
+    self.y.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES ('t', ?, ?, ?, 1, 1, '{}')",
+             (u["target"], u["unit"], was["fingerprint"]))
+    states = lambda: [x["state"] for x in self.y.verify_state("t")["units"]]  # noqa: E731
+    self.assertEqual(states(), ["verified"])
+    self.assertIsNone(self.y.verify_notice("t"))
+    self.study("{launcher} {profile} {prefix}/bin/prog{repeat}.x\n", toml, repeats=2)
+    self.assertEqual(states(), ["outdated"])
+
   def two_codes(self):
     self.sb.write("codes/mini.toml", (self.sb.cfg_dir / "codes" / "demo.toml").read_text().replace("codes.demo", "codes.mini"))
     self.study("{launcher} {prefix}/bin/prog\n", head='code = ["demo", "mini"]\ntargets = ["local%default"]\n', builds=(("demo", "default"), ("mini", "default")))
