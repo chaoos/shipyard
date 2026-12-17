@@ -1065,6 +1065,13 @@ class StudyPlanTest(unittest.TestCase):
                      [("n=1_m=3", {"n": 1, "m": 3}, {"k": "3", "j": "6"}), ("n=2_m=3", {"n": 2, "m": 3}, {"k": "6", "j": "6"})])
     self.assertEqual([(r["slug"], r.get("computed"), bool(r["problem"])) for r in bad],
                      [("n=1_L=12", {"loc": "12"}, False), ("n=2_L=12", {"loc": "6"}, False), ("n=5_L=12", None, True)])
+    d = self.sb.add_study("tablebad", (self.sb.studies / "tableone/study.toml").read_text().replace('one_run', 'hooks = "h.py"\none_run').replace("m = [3]", "m = [3, 4]"),
+                          (self.sb.studies / "tableone/job.sh").read_text())
+    (d / "h.py").write_text('def check(p):\n  if p["n"] == 2 and p["m"] == 4:\n    return "no"\n')
+    with self.sb.patched_env():  # (values in one run, one of them with a problem: the run's, each of its points a row)
+      one = self.y.study_preview("tablebad", self.y.study_form("tablebad")["form"])["runs"]
+    self.assertEqual([(r["slug"], bool(r["problem"])) for r in one], [("m=3", False), ("m=4", True)])
+    self.assertEqual([(x["slug"], x["values"], x["computed"]) for x in one[1]["subs"]], [("n=1_m=4", {"n": 1, "m": 4}, None), ("n=2_m=4", {"n": 2, "m": 4}, None)])
     runs_of = type(self.y).runs_of  # (of the runs of repeat 2: none, the answer stays small)
     with self.sb.patched_env(), mock.patch.object(type(self.y), "runs_of", lambda y, s: ([dict(r, rep=2) for r in runs_of(y, s)[0]], [])):
       self.assertFalse(any("computed" in r for r in self.y.study_preview("table", self.y.study_form("table")["form"])["runs"]))

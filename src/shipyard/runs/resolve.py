@@ -152,7 +152,7 @@ class Resolving:
         inst = multi_inst(every_inst) + ("|" if len(every_inst) == 1 else "") if not problem else None  # (one: still a group's run)
         for rep in range(1, base.repeats + 1):
           out.append({"code": None, "variant": multi_inst([(c, v) for c, v in bs]), "target": t, "point": p, "rep": rep, "instance": inst,
-                      "problem": problem, "res": res, "computed": computed if not problem else None, "sub_computed": of_subs if not problem else None, "node_hours": base.node_hours(res) if res else None,
+                      "problem": problem, "res": res, "computed": computed if not problem else None, "sub_computed": of_subs if not problem else self.no_computed(g, p), "node_hours": base.node_hours(res) if res else None,
                       "insts": every_inst if not problem else None, "outside": outside, "builds_of": {build_id(c, v): (c, v) for c, v in bs}})
     return out
 
@@ -201,8 +201,14 @@ class Resolving:
         for rep in range(1, s.repeats + 1):
           out.append({"code": s.code, "variant": v, "target": t, "point": p, "rep": rep, "instance": inst, "problem": problem,
                       "res": res, "node_hours": s.node_hours(res) if res else None,
-                      "computed": computed if not problem else None, "sub_computed": of_subs if not problem else None})
+                      "computed": computed if not problem else None, "sub_computed": of_subs if not problem else self.no_computed(s, p)})
     return out
+
+  @staticmethod
+  def no_computed(s: Study, p: dict) -> list | None:
+    """sub_computed of a run with a problem: with values in one run, none of each of its points (the points' table has a
+    row of each, the problem in it)."""
+    return [None] * len(p["subs"]) if p.get("subs") and getattr(s, "one_run", None) else None
 
   @staticmethod
   def study_refs(s: Study) -> list[str]:
