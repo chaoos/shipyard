@@ -197,7 +197,7 @@ class LightStateTest(PageTest):
     """A build that ends while a study is shown: counted in the tab Builds (the matrix fetched for it), then light
     again; marked as unread on Builds it is counted on the others too; a code renamed: the matrix as it is now."""
     pg, urls = self.open_asking("#/runs/demo")
-    ok = pg.locator("#nav-builds .nact .ok")
+    ok = pg.locator("#nact-builds .ok")
     expect(ok).to_have_count(0)
     bid = self.build()[0]["id"]
     expect(ok).to_have_text("✓ 1")

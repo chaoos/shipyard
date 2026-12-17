@@ -21,11 +21,23 @@ pre.vdiff .dn { display: none; }
 pre.vdiff.lnum > span { grid-template-columns: var(--lnw, 3ch) 1fr; column-gap: 1.5ch; }
 pre.vdiff.lnum .dn { display: block; text-align: right; color: var(--muted); opacity: .75; user-select: none; }  /* (the file's line: the new one's, a removed line the old one's) */
 nav { display: flex; gap: 4px; }
-nav a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
-nav a.active { background: var(--code); font-weight: 600; }
+nav > a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
+nav > a.active { background: var(--code); font-weight: 600; }
 /* a tab's activity: running, queued, and (outlined in the colour of a cell not looked at) finished since it was looked at */
-nav a .nact { display: inline-flex; gap: 4px; margin-left: 7px; font-size: 11.5px; font-weight: 600; vertical-align: 1px; }
-nav a .nact:empty { display: none; }
+/* the number beside a tab: a button of its own (underway.js: what is under way, a list under it) */
+nav { align-items: center; }
+nav .nact { display: inline-flex; gap: 4px; margin-left: -4px; padding: 3px 4px; font-size: 11.5px; font-weight: 600; background: none; border: 0; border-radius: 6px; cursor: pointer; }
+nav .nact:hover, nav .nact[aria-expanded="true"] { background: var(--code); }
+nav .nact:empty { display: none; }
+.under { position: fixed; z-index: 30; min-width: 280px; max-width: min(640px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; padding: 10px 14px;
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.18); font-size: 13px; }
+.under h4 { margin: 0 0 6px; }
+.under ul { list-style: none; margin: 0; padding: 0; }
+.under ul.wait { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.under ul:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.under li { padding: 2px 0; }
+.under .t { white-space: nowrap; }
+.under p { margin: 6px 0 0; }
 .nact > span { padding: 0 6px; border-radius: 999px; line-height: 17px; }
 .nact .run { background: var(--run-bg); color: var(--run); }
 .nact .queued { background: var(--none-bg); color: var(--none); }
@@ -40,7 +52,7 @@ nav a .nact:empty { display: none; }
 .late { animation: appear 1ms .4s backwards; }  /* (a sign seen only once it takes a while: a quick answer does not flash) */
 [data-working][hidden] { display: inline; visibility: hidden; animation: none; }  /* (a study's: its place there always, nothing moves) */
 .chips.counts.old { animation: faint 1ms .4s forwards; } @keyframes faint { to { opacity: .55; } }  /* (the list's: as last known) */
-nav a:hover { text-decoration: none; background: var(--code); }
+nav > a:hover { text-decoration: none; background: var(--code); }
 .cfg-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
 /* the studies and the configuration's list stay in view, scrolled on their own (lib/reveal.js: listReveal) */
 .cfg-grid > .list { position: sticky; top: calc(var(--hdr, 52px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - 24px); overflow-y: auto; overscroll-behavior: contain; }

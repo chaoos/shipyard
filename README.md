@@ -338,7 +338,10 @@ A cell opens its live log, scripts, fingerprint, warnings and history. A cell wh
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).
 The tabs *Builds* and *Runs* show what is running (▶) and queued (◷), and how many finished since you
 last looked (✓ done, ✕ failed): for builds, the cells with a yellow border; for runs, the studies marked in
-the list of studies until you open them. A study with all the data it asks for is marked *✓* in the list,
+the list of studies until you open them. A click on these numbers opens what is under way: each run running with
+its study, point, machine, since when and at which job step, a link to it; those pending, submitting or waiting
+counted by study and machine; the builds under way, each a link to its log; below, what finished since you last
+looked, the runs by study (`GET /api/active`, of the database: no machine is asked). A study with all the data it asks for is marked *✓* in the list,
 *✓ done* in its header: each point on each machine has its repeats (but the warm-up ones) of completed runs
 that count (*Run…* would add none; runs under way do not make it done).
 The page updates when something changes: the server tells it (server-sent events, `/api/events`; a proxy in

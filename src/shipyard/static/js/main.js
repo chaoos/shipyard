@@ -38,11 +38,13 @@ import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {loadRunLog, renderRun, wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
+import {wireUnder} from './underway.js';
 wireHeader();  // (--hdr: the header's height, kept)
 wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();
 wireTheme();
+wireUnder();  // (the numbers beside Builds and Runs: what is under way)
 wireMatrix();
 wireMdPreview();
 wireFilter();

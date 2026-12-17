@@ -23,6 +23,7 @@ import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
+import {renderUnder} from './underway.js';
 export let hashOpen = false;
 // (the page's own headings: the views, the sections of Builds)
 export function wireNavIcons() {
@@ -53,22 +54,28 @@ function syncRunSeen(activity) {
   if (changed) try { localStorage.setItem(RSEEN_KEY, JSON.stringify(rseen)); } catch { }
 }
 export const runsNew = name => { const s = ((state && state.activity || {}).studies || {})[name]; return s ? s.new || {} : {}; };
+// the number beside a tab (a button: it opens what is under way, underway.js; the tab is a link of its own)
 function navAct(id, n, tip) {
-  const el = $('#nav-' + id);
-  let s = el.querySelector('.nact');
-  if (!s) { s = document.createElement('span'); s.className = 'nact'; el.appendChild(s); }
-  s.innerHTML = [['running', 'run', '▶'], ['queued', 'queued', '◷'], ['done', 'ok', '✓'], ['failed', 'err', '✕']]
+  const el = $('#nact-' + id);
+  const html = [['running', 'run', '▶'], ['queued', 'queued', '◷'], ['done', 'ok', '✓'], ['failed', 'err', '✕']]
     .filter(([k]) => n[k]).map(([k, c, sym]) => `<span class="${c}">${sym} ${n[k]}</span>`).join('');
+  if (el.innerHTML !== html) el.innerHTML = html;
   const parts = [n.running && `${n.running} running`, n.queued && `${n.queued} queued`].filter(Boolean);
   const fin = [n.done && `${n.done} done`, n.failed && `${n.failed} failed`].filter(Boolean);
-  el.title = [parts.join(', '), fin.length && `finished since you last looked: ${fin.join(', ')} (${tip})`].filter(Boolean).join('\n');
+  el.title = [parts.join(', '), fin.length && `finished since you last looked: ${fin.join(', ')} (${tip})`, 'Click: what is under way, where'].filter(Boolean).join('\n');
+  el.setAttribute('aria-label', `${parts.join(', ') || 'nothing under way'}${fin.length ? `; finished since you last looked: ${fin.join(', ')}` : ''}: what is under way`);
+  return fin.join(', ');  // (what finished: '1 done, 2 failed')
 }
 let titleRunning = 0, titleFailed = 0;  // (of both tabs: what the title counts)
 // the tabs Builds and Runs: what is running, queued, and finished since it was looked at
 export function renderNav() {
   const n = countTitle(state.activity, endedOf(state.rows || []));
-  navAct('builds', n.builds, 'the cells with a yellow border; click one');
-  navAct('run', n.runs, 'the studies marked in the list; open one');
+  const tip = 'the cells with a yellow border; click one';
+  const builds = navAct('builds', n.builds, tip), runs = navAct('run', n.runs, 'the studies marked in the list; open one');
+  // (the list beside them: what finished, the builds' in words, the runs' by study)
+  const fresh = Object.entries((state.activity || {}).studies || {}).map(([name, s]) => [name, (s.new || {}).completed || 0,
+    Object.entries(s.new || {}).reduce((m, [k, x]) => m + (k === 'completed' ? 0 : x), 0)]).filter(([, ok, bad]) => ok || bad);
+  renderUnder({builds: builds && `${builds} (${tip})`, run: runs ? fresh : []});
 }
 // (the title alone: all a hidden page draws, live.js; what it has open is not looked at then)
 export function countTitle(activity, ended) {

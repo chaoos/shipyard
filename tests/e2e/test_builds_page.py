@@ -326,10 +326,10 @@ class UpdateFromMatrixTest(PageTest):
     expect(c.locator("button[data-build]")).to_be_enabled()
     # finished since it was looked at: a yellow border, counted in the tab Builds, until it is clicked
     expect(c).to_have_class(re.compile(r"\bnew\b"))
-    expect(pg.locator("#nav-builds .nact .ok")).to_have_text("✓ 1")
+    expect(pg.locator("#nact-builds .ok")).to_have_text("✓ 1")
     c.locator(".badge").click()
     expect(cell(pg)).not_to_have_class(re.compile(r"\bnew\b"))
-    expect(pg.locator("#nav-builds .nact .ok")).to_have_count(0)
+    expect(pg.locator("#nact-builds .ok")).to_have_count(0)
     expect(pg.locator(f'#detail .hist [data-b="{bid}"]')).to_have_class(ON)
     expect(pg.locator(f'#recent tr[data-id="{bid}"] .badge')).to_have_text("done")
 
@@ -411,7 +411,7 @@ class FinishedBuildsTest(PageTest):
     expect(row.locator(".badge")).to_have_text("failed")
     expect(row).to_contain_text(self.f1["error"])
     # the tab Builds: nothing running, nothing new (all of it there before the page was first opened)
-    expect(pg.locator("#nav-builds .nact span")).to_have_count(0)
+    expect(pg.locator("#nact-builds span")).to_have_count(0)
 
   def test_build_route_shows_log_by_phase(self):
     bid = self.d1["id"]
@@ -684,11 +684,11 @@ class FinishedBuildsTest(PageTest):
     expect(pg.locator("#detail .detail")).to_have_count(0)
     expect(cell(pg)).to_have_class(re.compile(r"\bnew\b"))
     expect(cell(pg, "broken")).not_to_have_class(re.compile(r"\bnew\b"))
-    expect(pg.locator("#nav-builds .nact .ok")).to_have_text("✓ 1")
-    expect(pg.locator("#nav-builds .nact .err")).to_have_count(0)
+    expect(pg.locator("#nact-builds .ok")).to_have_text("✓ 1")
+    expect(pg.locator("#nact-builds .err")).to_have_count(0)
     cell(pg).locator(".badge").click()
     expect(cell(pg)).not_to_have_class(re.compile(r"\bnew\b"))
-    expect(pg.locator("#nav-builds .nact .ok")).to_have_count(0)
+    expect(pg.locator("#nact-builds .ok")).to_have_count(0)
 
   def test_detail_wording(self):
     """The tab Warnings & errors counts them by sign (⚠ W, ✖ E; nothing without any); History is a heading, with Mark as
@@ -1124,7 +1124,7 @@ class CancelRunningBuildTest(PageTest):
     btn = cell(pg, "slow").locator("button[data-build]")
     expect(btn).to_be_disabled()
     expect(btn).to_have_attribute("title", "a job of it is running")
-    expect(pg.locator("#nav-builds .nact .run")).to_have_text("▶ 1")
+    expect(pg.locator("#nact-builds .run")).to_have_text("▶ 1")
     expect(pane(pg, "build")).to_have_class(ON, timeout=30000)
     expect(pane(pg, "build").locator(".live")).to_have_count(1)
     expect(pg.locator("#detail .queue")).to_contain_text(f"{bid} (running)")
@@ -1140,7 +1140,7 @@ class CancelRunningBuildTest(PageTest):
     expect(pg.locator(f'#detail .hist [data-b="{bid}"] .badge')).to_have_text("cancelled", timeout=30000)
     expect(pg.locator('#detail [data-do="cancel"]')).to_have_count(0)
     expect(btn).to_be_enabled()
-    expect(pg.locator("#nav-builds .nact .run")).to_have_count(0)
+    expect(pg.locator("#nact-builds .run")).to_have_count(0)
     expect(pane(pg, "build").locator(".live")).to_have_count(0)
     expect(row).to_contain_text(sb.get(f"/api/build/{bid}")["log_file"])
     expect(row).not_to_contain_text("on local")

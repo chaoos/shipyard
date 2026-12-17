@@ -208,6 +208,11 @@ class Handler(BaseHandler):
     of each cell of its matrix. From the database alone: no machine and no clone is asked, nothing rendered."""
     self.send_json({"activity": self.activity(arg), "ended": self.hub.ended()})
 
+  def get_active(self, arg):
+    """What is under way, each run with its study, each build (the list the numbers beside Builds and Runs open): from the
+    database alone."""
+    self.send_json(self.hub.under_way())
+
   def get_events(self, arg):
     """Server-sent events: the version whenever it changes (the page then fetches what it shows), at most about
     four times a second; a comment every 15 seconds without one keeps the connection (and a proxy) open. The
@@ -773,6 +778,7 @@ Handler.ROUTES = [
   ("GET", r"/api/state", Handler.get_state),
   ("GET", r"/api/matrix", Handler.get_matrix),
   ("GET", r"/api/counts", Handler.get_counts),
+  ("GET", r"/api/active", Handler.get_active),
   ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/ask/(\w+)", Handler.get_ask),
   ("GET", r"/api/build/(\d+)", Handler.get_build),

@@ -502,7 +502,7 @@ class HiddenTitleTest(PageTest):
     expect(pg).to_have_title(title)
     self.assertIn("/api/state", asked)
     self.assertNotIn("/api/counts", asked)
-    expect(pg.locator("#nav-builds .nact")).to_be_empty()
+    expect(pg.locator("#nact-builds")).to_be_empty()
 
   def test_no_answer(self):
     """No answer, signed out: the title as it is, nothing said; one asked for at a time; its answer dropped once back."""
@@ -531,7 +531,7 @@ class HiddenTitleTest(PageTest):
     self.minute(pg, 3)
     self.assertEqual((len(held), len(gone), len(asked)), (3, 2, 5))  # (one that gets none: dropped before the next)
     pg.evaluate(self.HIDE, False)
-    expect(pg.locator("#nav-builds .nact")).to_have_text("▶ 1")
+    expect(pg.locator("#nact-builds")).to_have_text("▶ 1")
     old = {"activity": {"builds": {"running": 7}, "studies": {}}, "ended": {}}
     held[-1].fulfill(json=old)
     pg.wait_for_timeout(200)

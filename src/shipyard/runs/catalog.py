@@ -18,10 +18,14 @@ from ..hub import Conflict, NotFound
 from ..common import ACTIVE, log
 from ..config import Config
 from ..kept import mtime_of, study_stamp
+from ..status import AllJobs, brief
 from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml
 from .helpers import UNDER_WAY
 from .migrate import ANEW, Busy, migrate
 from .states import run_order
+from .steps import loads
+
+UNDER_WAY_SHOWN = 200  # (the runs and builds under way the list beside the tabs has at most)
 
 
 class Catalog:
@@ -371,6 +375,34 @@ class Catalog:
           studies[name]["new"][r["state"]] = r["n"]
     builds = {r["state"]: r["n"] for r in self.q(f"SELECT state, COUNT(*) AS n FROM builds WHERE state IN ({qs(ACTIVE)}) GROUP BY state", ACTIVE)}
     return {"builds": builds, "studies": dict(studies)}
+
+  def under_way(self, limit=UNDER_WAY_SHOWN) -> dict:
+    """What is under way (the numbers beside Builds and Runs: GET /api/active), from the database, no machine asked: the
+    runs, running first, then pending, submitting, waiting, each the longest under way first, at most limit (more: how
+    many besides), each with its study's title (None: it does not read, or is gone) and since when it is in its state;
+    groups: all the runs not running, counted by study, target and state; the builds, running first; titles: of the studies
+    that read ({name: title})."""
+    qs, rank = ",".join("?" * len(UNDER_WAY)), "CASE state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 WHEN 'submitting' THEN 2 ELSE 3 END"
+    try:
+      listed = self.studies()
+    except Exception:  # (the configuration does not read: the names alone)
+      listed = getattr(self, "_listed", {})
+    titles = {n: s.title for n, s in listed.items() if isinstance(s, Study)}
+    title = titles.get
+    since = ("CASE state WHEN 'running' THEN COALESCE(started, submitted, queued) WHEN 'waiting' THEN queued "
+             "ELSE COALESCE(submitted, queued) END")
+    runs = [{**r, "title": title(r["study"]), "steps": loads(r["steps"])}
+            for r in self.q(f"SELECT id, study, slug, target, state, {since} AS since, steps, batch FROM runs WHERE state IN ({qs}) "
+                            f"ORDER BY {rank}, since IS NULL, since, id LIMIT ?", (*UNDER_WAY, limit))]
+    n = self.one(f"SELECT COUNT(*) AS n FROM runs WHERE state IN ({qs})", UNDER_WAY)["n"]
+    groups = [{**r, "title": title(r["study"])} for r in self.q(
+      f"SELECT study, target, state, COUNT(*) AS n, MIN({since}) AS since FROM runs WHERE state IN ({qs}) AND state != 'running' "
+      f"GROUP BY study, target, state ORDER BY study, target, {rank}", UNDER_WAY)]
+    qa = ",".join("?" * len(ACTIVE))
+    builds = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=self.progress_of(b))
+              for b in self.q(f"SELECT {', '.join(AllJobs.LISTED)} FROM builds WHERE state IN ({qa}) "
+                              "ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'starting' THEN 1 ELSE 2 END, id LIMIT ?", (*ACTIVE, limit))]
+    return {"runs": runs, "more": n - len(runs), "groups": groups, "builds": builds, "titles": titles}
 
   def study_summary(self, s: Study) -> dict:
     """The study's runs in brief (the list of studies): done: whether it has all the data it asks for (every point of
