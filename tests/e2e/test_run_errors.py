@@ -1,7 +1,8 @@
 """A failed run's errors in its view: its failed step with the error of its file, a link to its line (the file's tab,
 loaded around it far from its end, the line marked, its number right; also in stderr), a long one folded (its caret by
 keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only. The red block
-closed when the run is opened: one line. A completed run whose step Slurm says CANCELLED 0:6 (aborted, as 433's): failed."""
+closed when the run is opened: one line. A completed run whose step Slurm says CANCELLED 0:6 (aborted, as 433's): failed.
+A run some of whose steps failed, not all: its state in yellow."""
 import copy
 import re
 import unittest
@@ -253,6 +254,52 @@ class RunErrorsPageTest(Runs, PageTest):
     expect(box.locator(".errstep .errsteph")).to_have_count(1)
     expect(box.locator(".errstep .errsteph")).to_contain_text("step 1 · echo · cancelled")
     expect(box.locator("> summary")).to_have_text(re.compile(r"^completed · 1 of 3 steps failed · \d+ error messages?$"))
+    self.assertEqual(pg.errors, [])
+
+  def test_mixed_state_in_yellow(self):
+    """Some of a run's steps failed, not all: its state's word as it is, in yellow (as the badge of its steps), neither green
+    nor red, its title why: 433's shape (completed, 1 of 3) in its cell and its head; 435's (failed, 6 of 12 and the batch)
+    in its cell, its head and its history's end. A failed run none of whose steps failed: red as before."""
+    def seen(el, c):  # (as it is drawn last: the view is drawn anew once its parts are in)
+      expect(el).to_have_css("color", c[0])
+      expect(el).to_have_css("background-color", c[1])
+    x = self.aborted
+    pg = self.open("#/runs/rabort", wait="#run-view td.rc")
+    cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
+    st, sb = cell.locator(".badge", has_text="completed"), cell.locator(".stepsb")
+    expect(st).to_have_class(re.compile(r"\bs-completed\b.*\bmixed\b"))
+    expect(st).to_have_attribute("title", "completed: 1 of 3 steps failed, 2 did not")
+    yellow = pg.evaluate("""(() => { const e = document.createElement('span'); e.className = 'badge s-stale'; document.body.append(e);
+      const s = getComputedStyle(e), c = [s.color, s.backgroundColor]; e.remove(); return c; })()""")  # (the badge of its steps')
+    seen(sb, yellow)
+    seen(st, yellow)
+    cell.click()
+    head = pg.locator("#run-detail > .row .badge", has_text="completed")
+    expect(head).to_have_class(re.compile(r"\bmixed\b"))
+    seen(head, yellow)
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc")  # (its steps none failed: red)
+    st = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"] .badge', has_text="failed")
+    expect(st).not_to_have_class(re.compile(r"\bmixed\b"))
+    expect(st).to_have_css("color", re.compile(r"^rgb"))
+    expect(st).not_to_have_css("color", yellow[0])
+    def steps(d):
+      next(r for r in d["runs"] if r["run"] and r["run"]["id"] == self.rid)["run"]["steps"] = {
+        "of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 3, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"],
+        "first": ["step 3 (sendrecv_2d in k=strong): exit 255"]}
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", steps))
+    cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
+    st = cell.locator(".badge", has_text="failed").first
+    expect(st).to_have_class(re.compile(r"\bs-failed\b.*\bmixed\b"))
+    expect(st).to_have_attribute("title", "failed: 6 of 12 steps failed + batch, 6 did not")
+    seen(st, yellow)
+    cell.click()
+    head = pg.locator("#run-detail > .row .badge", has_text="failed").first
+    expect(head).to_have_text("failed")
+    seen(head, yellow)
+    pg.locator("#run-detail [data-runhist]").click()
+    end = pg.locator("#run-detail .runtl tr.h-failed")
+    expect(end).to_have_class(re.compile(r"\bmixed\b"))
+    expect(end.locator("td").last).to_have_css("color", yellow[0])
     self.assertEqual(pg.errors, [])
 
   def test_stderr_and_a_long_one_folded(self):

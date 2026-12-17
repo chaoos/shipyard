@@ -68,7 +68,7 @@ function olderHtml(d, target, row, b) {
   return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the one shown first, then the newest first ${fetchBtn(runs)}</div>
     <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>why not shown</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
     ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
-      <td>${runBadge(x.state)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td>${whyCell(r, runs[0])}<td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
+      <td>${runBadge(x.state, x)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td>${whyCell(r, runs[0])}<td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
 }
 // why a run is not the one its point's cell shows (shown: that one, said so), what is behind it in its title
 function whyCell(r, shown) {
@@ -129,7 +129,7 @@ function nowHtml(r) {
     n ? missBadge(x) : '',
     notCounted(r) ? `<span class="badge gone" title="${esc(noCountWhy(r))}">does not count</span>` : ''].filter(Boolean).join(' ');
 }
-const stateHtml = r => `${runBadge(r.run.state)}${warmBadge(r)}${(b => b ? ' ' + b : '')(nowHtml(r))}
+const stateHtml = r => `${runBadge(r.run.state, r.run)}${warmBadge(r)}${(b => b ? ' ' + b : '')(nowHtml(r))}
     ${infoHtml(r)}`;
 const FETCHING = 'fetching its missing files…';
 // how far a run is, how long it took (beside its state); of one that failed nothing but its files being copied back (saysWhy)

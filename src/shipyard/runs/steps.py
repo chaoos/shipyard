@@ -370,6 +370,13 @@ def steps_text(steps, state=None) -> str:
   return f"{steps['failed']} of {steps['n']} step{'s' if steps['n'] != 1 else ''} failed" + (" + batch" if steps.get("batch") else "")
 
 
+def mixed_steps(steps, state) -> bool:
+  """Some of a run that ended failed of its job steps, not all (the batch not counted): its state's word stays (completed,
+  failed: as Slurm says), in yellow, neither green nor red (433: completed, 2 of 28; 435: failed, 6 of 12); not of one
+  cancelled (grey)."""
+  return isinstance(steps, dict) and 0 < (steps.get("failed") or 0) < (steps.get("n") or 0) and state in FINAL and state != "cancelled"
+
+
 def kept_slurm(rows: list[dict]) -> list[dict]:
   """What Slurm said of a run's steps, as sacct_steps, of its rows kept (run_steps: worked out again). Its name where no
   line was found for it (else None: any line fits); an exit without ':' was its capture's, over Slurm's 0:0."""

@@ -570,6 +570,28 @@ class RunFactsTest(unittest.TestCase):
                            "330": ["15 of 93 steps failed", "15 of 93 steps failed: 64, 66 …"],
                            "old": ["1 of 3 steps failed", "1 of 3 steps failed"], "one": ["", ""]})
 
+  def test_mixed_steps_in_yellow(self):
+    """Some of a run's steps failed, not all: its state in yellow (mixedSteps), its title why. The shapes of 435 (failed, 6 of
+    12 and the batch), 334, 433 (completed, 2 of 28), 330 (captures only); not: all failed, none, one step, cancelled, running."""
+    runs = {
+      "435": {"state": "failed", "steps": {"n": 12, "failed": 6, "from": "slurm+captures", "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}},
+      "334": {"state": "failed", "steps": {"n": 93, "failed": 19, "from": "slurm+captures", "batch": "exit 143"}},
+      "433": {"state": "completed", "steps": {"n": 28, "failed": 2, "from": "slurm+captures", "ids": ["3", "25"]}},
+      "330": {"state": "completed", "steps": {"n": 93, "failed": 15, "from": "captures"}},
+      "timeout": {"state": "timeout", "steps": {"n": 5, "failed": 1, "from": "slurm"}},
+      "all": {"state": "failed", "steps": {"n": 3, "failed": 3, "from": "slurm"}},
+      "one": {"state": "failed", "steps": {"n": 1, "failed": 1, "from": "slurm", "batch": "exit 1"}},
+      "none": {"state": "completed", "steps": {"n": 12, "failed": 0, "from": "slurm"}},
+      "cut": {"state": "cancelled", "steps": {"n": 28, "failed": 2, "from": "slurm"}},
+      "running": {"state": "running", "steps": {"n": 4, "of": 12, "about": False}},
+      "old": {"state": "completed"}}
+    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(runs)}).map(([k, x]) => [k, m.mixedSteps(x)]))")
+    self.assertEqual(got, {"435": True, "334": True, "433": True, "330": True, "timeout": True, "all": False, "one": False, "none": False,
+                           "cut": False, "running": False, "old": False})
+    self.assertFalse(run_js("runs/facts.js", "m.mixedSteps(null)"))
+    self.assertEqual(run_js("runs/facts.js", f"[m.mixedTip({json.dumps(runs['435'])}), m.mixedTip({json.dumps(runs['433'])})]"),
+                     ["failed: 6 of 12 steps failed + batch, 6 did not", "completed: 2 of 28 steps failed, 26 did not"])
+
   def test_build_links(self):
     """'build N' in an escaped text: a link to that build in Builds; other words as they were."""
     got = run_js("runs/facts.js", "m.buildLinks('build 242 of demo@x failed')")

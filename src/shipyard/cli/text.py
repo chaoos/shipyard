@@ -10,7 +10,7 @@ from collections import defaultdict
 from ..common import BAD
 from ..logs import tests_text
 from ..names import as_word, on_branch
-from ..runs.steps import step_at_text, steps_text
+from ..runs.steps import mixed_steps, step_at_text, steps_text
 from ..studies.keys import FAILED
 
 
@@ -291,7 +291,8 @@ def explain_text(x: dict, only=None) -> str:
 
 RUN_COLORS = {"completed": "32", "waiting": "36", "submitting": "36", "pending": "36", "running": "35", "new": "90",
               "problem": "31", "failed": "31", "timeout": "31", "oom": "31", "node_fail": "31", "lost": "31",
-              "cancelled": "90", "preempted": "33", "outdated": "33", "files missing": "33", "gone": "90"}
+              "cancelled": "90", "preempted": "33", "outdated": "33", "files missing": "33", "gone": "90",
+              "mixed": "33"}  # (mixed: a run some of whose job steps failed, not all)
 # the order of a study's counts (as the page has them): under way, ended, then those not run yet, those it no longer has
 COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "files missing", "outdated", *FAILED, "problem", "new", "gone")
 COUNT_LABEL = {"new": "to run", "gone": "no longer in the study", "files missing": "with files missing"}
@@ -419,5 +420,5 @@ def print_runs(runs, args, metrics=(), titles=None, note=lambda rs: ""):
           text = f"{rep_text(dict(run, rep=r.get('rep')))} {text}"
         if run and run.get("current") in ("outdated", "not in the study", "files missing", "accepted"):
           text += f" ({run['current']}{', accepted' if run.get('accepted') and run['current'] != 'accepted' else ''})"
-        cells.append(rpaint(text, st))
+        cells.append(rpaint(text, "mixed" if run and mixed_steps(run.get("steps"), st) else st))
       print(f"  {slug:<30} " + "  |  ".join(cells) + note(rs))

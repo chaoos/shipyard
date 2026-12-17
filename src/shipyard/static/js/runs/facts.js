@@ -112,6 +112,12 @@ export function stepsText(x) {
 }
 // which: '6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11' (Slurm's ids of them; without Slurm's steps their places)
 export const stepsWhich = x => (t => t && x.steps.ids && x.steps.ids.length ? `${t}: ${x.steps.ids.join(', ')}${x.steps.ids.length < x.steps.failed ? ' …' : ''}` : t)(stepsText(x));
+// some of a run that ended failed of its job steps, not all (the batch not counted): its state's word stays (completed, failed:
+// as Slurm says), in yellow, neither green nor red (433: completed, 2 of 28; 435: failed, 6 of 12); not of one cancelled (grey)
+export const mixedSteps = x => !!x && !!x.steps && x.steps.failed > 0 && x.steps.failed < x.steps.n && x.state !== 'cancelled'
+  && (x.state === 'completed' || RUN_FAILED.includes(x.state));
+// (the title of its state then)
+export const mixedTip = x => `${runStateLabel(x.state)}: ${stepsText(x)}, ${x.steps.n - x.steps.failed} did not`;
 // the one line of a run's red block (its errors: GET /api/run/ID/errors), what it shows closed: 'failed: aborted (exit 134) ·
 // 6 of 12 steps failed · 42 error messages'; a completed run with failed steps: 'completed · 2 of 28 steps failed · …'
 export const errorsLine = (x, d) => [RUN_FAILED.includes(x.state) ? `${runStateLabel(x.state)}${d.how ? ': ' + d.how : ''}` : 'completed', stepsText(x),

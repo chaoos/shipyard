@@ -3,7 +3,7 @@ kept): 435 (jureca: Slurm's clock some 20 s after the node's, every capture went
 failed, and the batch step), 334 (93 steps, its last terminated: 10 captures had become steps of their own), 433 (28
 steps: 12 of its job script, 16 its program starts itself), 330 (captures only: as before). Their kept runs worked out
 again of what is kept (run_steps, the captures in the run's folder), no machine asked; one whose captures are not here
-now left as it is."""
+now left as it is. A run some of whose steps failed, not all: its state in yellow (the CLI's too)."""
 
 import json
 import unittest
@@ -11,7 +11,10 @@ from unittest import mock
 
 from tests.unit.test_submitting import SubmitCase
 
-from shipyard.runs.steps import launches, steps_counts, steps_of, steps_text
+import io
+
+from shipyard.cli.text import print_runs
+from shipyard.runs.steps import launches, mixed_steps, steps_counts, steps_of, steps_text
 
 HEAD = "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:30:00\nsource /x/env.sh\nset +e\n"
 PROGS = ["dirac", "dirac_schur", "sendrecv", "sendrecv_2d", "dynamic_mf", "static_mf"]
@@ -151,6 +154,39 @@ class RealShapesTest(unittest.TestCase):
     """Its job script not known: the k-th capture to the k-th step."""
     rows = steps_of([], slurm(S435), captures(F435, C435), T0, completed=False)
     self.assertEqual([x["file"] for x in rows if x["counts"]], F435)
+
+
+class MixedTest(unittest.TestCase):
+  """Some of its steps failed, not all: its state's word as Slurm says it, in yellow (neither green nor red); all failed: red."""
+
+  def counts(self, blocks, said, files, caps, completed, **kw):
+    return steps_counts(steps_of(launches(job(blocks))[0], said and slurm(said), captures(files, caps), T0, completed=completed, **kw),
+                        ["slurm", "captures"] if said else ["captures"])
+
+  def test_real_shapes(self):
+    """435 (failed, 6 of 12 and the batch), 334 (failed, 19 of 93), 433 (completed, 2 of 28), 330 (completed, its captures
+    only): mixed; 433's steps of a run the user cancelled (none failed), a run of one step that failed: not."""
+    a435, a334 = self.counts(B435, S435, F435, C435, False), self.counts(B334, s334(), F334, c334(), False)
+    a433, a330 = self.counts(B435, s433(), F435, C433, True), self.counts(B334, None, F334, c334(), True)
+    self.assertEqual([mixed_steps(a435, "failed"), mixed_steps(a334, "failed"), mixed_steps(a433, "completed"), mixed_steps(a330, "completed")], [True] * 4)
+    cut = self.counts(B435, s433(), F435, C433, True, cancelled=True)
+    self.assertEqual([mixed_steps(cut, "cancelled"), mixed_steps(a433, "cancelled"), mixed_steps(a435, "running")], [False, False, False])
+    self.assertEqual([mixed_steps({"n": 1, "failed": 1}, "failed"), mixed_steps({"n": 3, "failed": 3}, "failed"),
+                      mixed_steps({"n": 3, "failed": 0}, "completed"), mixed_steps(None, "completed"), mixed_steps({"of": 12, "n": 4}, "running")],
+                     [False, False, False, False, False])
+
+  def test_the_cli_paints_it_yellow(self):
+    """shipyard study status: 433's cell yellow (33), a completed run without failed steps green, one all of whose failed red."""
+    runs = [{"target": "m", "slug": f"n={i}", "rep": 1, "run": {"id": i, "state": st, "steps": steps, "current": "yes"}}
+            for i, (st, steps) in enumerate([("completed", {"n": 28, "failed": 2, "from": "slurm"}), ("completed", {"n": 3, "failed": 0}),
+                                             ("failed", {"n": 2, "failed": 2, "from": "slurm"}), ("failed", {"n": 12, "failed": 6, "batch": "exit 134"})])]
+    out = io.StringIO()
+    out.isatty = lambda: True
+    with mock.patch("sys.stdout", out):
+      print_runs(runs, None)
+    lines = out.getvalue().splitlines()[1:]
+    self.assertEqual([x.split("\033[")[1].split("m")[0] for x in lines], ["33", "32", "31", "33"])
+    self.assertIn("completed (2 of 28 steps failed)", lines[0])
 
 
 class KeptAgainTest(SubmitCase):

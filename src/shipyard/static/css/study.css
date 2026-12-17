@@ -38,6 +38,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .s-verified { background: var(--ok-bg); color: var(--ok); } .s-outdated, .s-not-verified { background: var(--warn-bg); color: var(--warn); } .s-checking { background: var(--info-bg); color: var(--info); } .s-disconnected { background: var(--err-bg); color: var(--err); }  /* (tab Verify) */
 .badge.hollow { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
+.badge.mixed { background: var(--warn-bg); color: var(--warn); }  /* (a run some of whose job steps failed, not all: neither green nor red) */
 /* a study whose runs are not in yet: a bar where a text comes, a badge; its buttons about as wide as with a number */
 .ph, .phb { display: inline-block; max-width: 70%; background: var(--code); border-radius: 4px; } .ph { height: .8em; vertical-align: -1px; } .phb { width: 4.5em; } .phb::before { content: '\a0'; }
 .buildslot { display: inline-flex; justify-content: center; align-items: center; min-width: 5em; } .buildslot button { flex: 1; } button[data-run=run] { min-width: 5em; }
@@ -344,6 +345,7 @@ details.inh { font-size: 12px; }
 .runtl td { padding: 1px 14px 1px 0; vertical-align: top; overflow-wrap: anywhere; border: 0; }
 .runtl td.when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .runtl .h-failed td:last-child, .runtl .h-lost td:last-child, .runtl .h-timeout td:last-child, .runtl .h-oom td:last-child, .runtl .h-node_fail td:last-child { color: var(--err); }
+.runtl tr.mixed td:last-child { color: var(--warn); }  /* (its end, of a run some of whose steps failed, not all) */
 /* a run's errors (runs/errors.js): its failed steps, each error with a caret where long, a link to its line */
 .banner.runerrs { white-space: normal; padding: 8px 10px; }
 .runerrs > summary { cursor: pointer; list-style: none; flex-wrap: nowrap; gap: 0 8px; }  /* (closed: one line, its caret) */
