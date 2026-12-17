@@ -1,5 +1,6 @@
 """Files missing and Fetch on the page: an output added since runs ran; a run's badge, its view (which, why), Fetch of one
-run, of a Try or Run, of the points chosen, of a point's older runs; while it is at it, what came; deleting says what goes."""
+run, of a Try or Run, of the points chosen, of a point's older runs, each first in its dialog (what is missing, whether it
+is there, what it would copy); while it is at it, what came; deleting says what goes."""
 
 import fcntl
 import json
@@ -44,6 +45,17 @@ class FetchPageTest(PageTest):
   def toast(self, pg):
     return pg.locator("#toasts .tmsg").last
 
+  def go(self, pg, says=None):
+    """Fetch, in its dialog once it has looked (says: its button's text)."""
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("h4")).to_contain_text("Fetch missing files")
+    go = dl.locator("[data-fgo]")
+    expect(go).to_be_enabled()
+    if says:
+      expect(go).to_have_text(says)
+    go.click()
+    expect(dl).to_have_count(0)
+
   def test_a_one_run(self):
     """Its badge, its view: which and why; Fetch there by the keyboard: its value, its history, nothing missing; one not there: why."""
     one, two, _ = self.ran("fa")
@@ -54,6 +66,13 @@ class FetchPageTest(PageTest):
     btn = view.locator("[data-fetch]")
     expect(btn).to_have_text("Fetch")
     btn.press("Enter")
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator('[data-fwhat="o"]')).to_have_text(re.compile(r"^o: not asked for then → there, copied: out\.json 10 B · \S"))
+    expect(dl.locator('[data-fwhat="log"]')).to_contain_text("log: not asked for then → there, copied: log.txt")
+    dl.locator("[data-fgo]").focus()
+    expect(dl.locator("[data-fgo]")).to_have_text("Fetch 2 files (13 B) of 1 run")
+    pg.keyboard.press("Enter")
+    expect(dl).to_have_count(0)
     expect(self.toast(pg)).to_have_text("1 run has all its files now")
     expect(btn).to_have_count(0)
     expect(pg.locator("#run-head")).to_be_focused()
@@ -65,6 +84,8 @@ class FetchPageTest(PageTest):
     expect(view.locator("#br-list")).to_contain_text("stdout")
     expect(view.locator("#br-list")).not_to_contain_text("out.json")
     view.locator("[data-fetch]").click()
+    expect(pg.locator('dialog.ask [data-fwhat="log"]')).to_have_text("log: not asked for then → not there")
+    self.go(pg, "Fetch 1 file (10 B) of 1 run")
     expect(self.toast(pg)).to_have_text("1 run still misses some: log: not there")
     expect(view.locator(".runnow")).to_have_text("1 file missing the study copies back, not here: log: not there")
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "1 file missing"])
@@ -82,16 +103,19 @@ class FetchPageTest(PageTest):
     pg.locator('#run-view input[data-ptsel="n=2"]').check()
     expect(bar).to_have_text("Fetch missing files of the chosen (1 run)")
     bar.click()
+    self.go(pg)
     expect(self.toast(pg)).to_contain_text("1 run still misses some: log: not there")
     expect(bar).to_have_count(0)
     pg.locator('#run-view [data-run="clearpts"]').click()
     pg.locator("#run-batch").select_option(str(self.batches[1]))
     expect(bar).to_have_text("Fetch missing files (1 run)")
     bar.click()
+    self.go(pg)
     expect(self.toast(pg)).to_have_text("1 run has all its files now")
     pg.locator("#run-batch").select_option("")
     pg.locator("#run-view [data-older]").click()
     pg.locator("#run-view tr.older [data-fetch]").click()
+    self.go(pg)
     expect(pg.locator("#run-view tr.older .badge.s-stale")).to_have_count(0)
     self.assertEqual(asked, [[two], [tri], [one]])
 
@@ -103,6 +127,7 @@ class FetchPageTest(PageTest):
     with open(self.sb.state / "fetch/local.lock", "w") as f:
       fcntl.flock(f, fcntl.LOCK_EX)
       pg.locator("#run-detail [data-fetch]").click()
+      self.go(pg)  # (looking takes no lock)
       expect(pg.locator("#run-detail .badge.pulse")).to_have_text("fetching")
       expect(pg.locator("#run-detail [data-fetch]")).to_have_class(re.compile("busy"))
       expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (2 runs)")
@@ -133,6 +158,74 @@ class FetchPageTest(PageTest):
     dl.locator("[data-dthere]").check()
     expect(miss).to_have_text("2 of them still miss files that Fetch could copy back: gone with their directories then")
     dl.locator('button[value="no"]').click()
+
+  def test_f_looks_first(self):
+    """The dialog at once with what is known here while the machine is looked at; then what is there, what Fetch would copy,
+    what is in its directory; Esc: nothing fetched. Every file there and one run: still the dialog."""
+    one, two, tri = self.ran("ff")
+    pg = self.page()
+    held, posts = [], []
+    pg.route("**/fetch/look", lambda r: held.append(r))
+    pg.on("request", lambda r: r.url.endswith("/fetch") and posts.append(r))
+    pg.locator(".batchbar [data-fetch]").click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("h4")).to_have_text("Fetch missing files of 3 runs")
+    expect(dl.locator(".fmachine")).to_contain_text("looking…")
+    expect(dl.locator(f'[data-fkey="r{two}"] [data-fwhat="log"]')).to_have_text("log: not asked for then")
+    expect(dl.locator("[data-fgo]")).to_be_disabled()
+    expect(dl.locator("[data-fsum]")).to_have_text("still looking on local…")
+    self.assertEqual(len(held), 1)
+    self.assertEqual(held[0].request.post_data_json["machine"], "local")
+    self.assertEqual(sorted(held[0].request.post_data_json["runs"]), [one, two, tri])
+    held[0].continue_()
+    expect(dl.locator(f'[data-fkey="r{two}"] [data-fwhat="log"]')).to_have_text("log: not asked for then → not there")
+    expect(dl.locator(f'[data-fkey="r{two}"] [data-fshort]')).to_have_text("1 file (10 B) to copy")
+    expect(dl.locator("[data-fgo]")).to_have_text("Fetch 5 files (36 B) of 3 runs")
+    expect(dl.locator("[data-fsum]")).to_have_text("")
+    lst = dl.locator(f'[data-fkey="l{two}"]')
+    lst.locator("summary").click()
+    expect(lst.locator("tr")).to_have_text([re.compile(r"^out\.json10 B\S")])
+    pg.keyboard.press("Escape")
+    expect(dl).to_have_count(0)
+    expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (3 runs)")
+    self.assertEqual(posts, [])
+    self.sb.post(f"/api/study/{self.name}/fetch", {"runs": [one]})
+    self.sb.wait_for(lambda: not any(r["run"] and r["run"]["fetching"] for r in self.sb.get(f"/api/study/{self.name}")["runs"]), 30, msg="fetched")
+    self.sb.add_study(self.name, STUDY.format(self.name, OUT + '\n[[output]]\nname = "s"\npath = "stdout2"\n'))
+    pg = self.page(f"/run/{one}")
+    dl = pg.locator("dialog.ask")
+    pg.locator("#run-detail [data-fetch]").click()
+    expect(dl.locator('[data-fwhat="s"]')).to_have_text("s: not asked for then → not there")
+    expect(dl.locator("[data-fgo]")).to_be_disabled()
+    expect(dl.locator("[data-fsum]")).to_have_text("Nothing to copy")
+    dl.locator('button[value="no"]').click()
+    expect(pg.locator("#run-detail [data-fetch]")).to_be_focused()
+
+  def test_g_not_connected(self):
+    """A machine not connected: said, with Connect; then it is looked at."""
+    one, *_ = self.ran("fg")
+    pg = self.page(f"/run/{one}")
+    self.connected(False)
+    pg.route("**/api/machine/local/connect", lambda r: (self.connected(True), r.fulfill(json={"output": "connected"})))  # (local: no connection of its own)
+    try:
+      pg.locator("#run-detail [data-fetch]").click()
+      dl = pg.locator("dialog.ask")
+      expect(dl.locator(".banner.warn")).to_contain_text("is not connected (disconnected: connect it first)")
+      expect(dl.locator(f'[data-fkey="r{one}"] [data-fshort]')).to_have_text("not asked")
+      expect(dl.locator("[data-fgo]")).to_be_disabled()
+      dl.locator("[data-fconnect]").click()
+      expect(dl.locator("[data-fgo]")).to_have_text("Fetch 2 files (13 B) of 1 run")
+      self.go(pg)
+      expect(self.toast(pg)).to_have_text("1 run has all its files now")
+    finally:
+      self.connected(True)
+
+  def connected(self, yes):
+    y = self.sb.yard()
+    try:
+      y.set_setting("disconnected:local", "0" if yes else "1")
+    finally:
+      y.db.close()
 
   def test_e_phone_width(self):
     one, *_ = self.ran("fe")

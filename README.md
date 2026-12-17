@@ -1094,7 +1094,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
 - **A file forgotten?** Add it under *Output*: the runs that completed say *files missing* and why (not asked for when it
   ran, not written …), and **Fetch** (a run's, a Try's or Run's, of the points chosen; `shipyard study fetch NAME [--batch N]
   [--run ID] [--point P] [--on M]`) copies it from their directories on the machines and takes their values
-  anew. Nothing runs again and nothing here is replaced: a file of that name made here stays, said. One written elsewhere
+  anew. It first shows what each run misses, then, looked at on each machine (side by side; one not connected is said,
+  with *Connect*), whether it is there, the files it would copy (size, time) and what is in the run's directory there;
+  its button: *Fetch 12 files (34 MB) of 5 runs* (`--look`: the same, nothing copied). Looking changes nothing.
+  Nothing runs again and nothing here is replaced: a file of that name made here stays, said. One written elsewhere
   (`$SCRATCH/…`) is taken only if it was written while that run ran. *directory gone*: it was deleted there. Only by hand:
   shipyard does not fetch by itself.
 - **A value added** (*What varies*) that the runs there are did not have: the form asks below it: *The 4 runs there are had:*

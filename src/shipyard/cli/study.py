@@ -338,8 +338,56 @@ def cmd_study_batches(y: Yard, args):
   return 0
 
 
+def size_text(n) -> str:
+  return f"{n} B" if n < 1024 else f"{n / 1024:.0f} kB" if n < 1048576 else f"{n / 1048576:.1f} MB"
+
+
+LOOK_SAYS = {"here": "one of that name is here, it stays", "directory gone": "its directory is gone"}
+
+
+def look_line(e) -> str:
+  """What looking found of a file a run misses: o (n=2): not asked for then → there: out.json 8 B, 16 Dec 10:02, is copied."""
+  of = f" ({e['point']})" if e.get("point") else ""
+  head = f"{e['what']}{of}: {e['why']} → "
+  if e["state"] is None:
+    return head + "not looked at"
+  if e["state"] == "there":
+    return head + rpaint("there", "completed") + ": " + ", ".join(f"{sh_path(f['there'])} ({size_text(f['size'])}, {day_time(f['mtime'])})" for f in e["files"][:5]) \
+      + (f" and {len(e['files']) - 5} more" if len(e["files"]) > 5 else "") + ": copied by Fetch"
+  return head + rpaint(LOOK_SAYS.get(e["state"], e["state"]), "outdated") + (f" ({e['said']})" if e.get("said") else "") \
+    + (f": {', '.join(e['kept'][:5])}" if e["kept"] else "")
+
+
+def cmd_study_fetch_look(y: Yard, args):
+  """What Fetch would copy (--look): of each run what it misses, whether it is on the machine, what is there; nothing copied."""
+  titles, files, size, runs, bad = y.config().titles(), 0, 0, 0, False
+  got = y.fetch_looks(args.study, args.run or None, args.batch, args.point, ons(y, args.on))
+  rows = {r["id"]: r for r in y.q("SELECT id, target, slug FROM runs WHERE study=?", (y.study(args.study).name,))}
+  for m in got["machines"]:
+    if "runs" not in m:
+      bad = True
+      print(paint(f"{label(titles, 'machines', m['machine'])}: {m.get('offline') or m['error']}", "failed"))
+      continue
+    for x in m["runs"]:
+      r = rows.get(x["id"]) or {"target": m["machine"], "slug": ""}
+      print(f"#{x['id']:<6} {label(titles, 'targets', r['target'])}  {r['slug']}" + ("  (another Fetch is at it)" if x["fetching"] else "")
+            + ("  (its directory is gone)" if x.get("gone") else ""))
+      for e in x["missing"]:
+        print("  " + look_line(e))
+    files, size, runs = files + m["files"], size + m["bytes"], runs + sum(any(e["files"] for e in x["missing"]) for x in m["runs"])
+  if not got["machines"]:
+    print("No files missing.")
+  elif files:
+    print(f"Fetch would copy {files} file{'s' if files > 1 else ''} ({size_text(size)}) of {runs} run{'s' if runs > 1 else ''}: shipyard study fetch without --look")
+  else:
+    print("Nothing to copy.")
+  return 1 if bad else 0
+
+
 def cmd_study_fetch(y: Yard, args):
   """The files completed runs miss (the study copies them back) copied back, now; what came of each."""
+  if args.look:
+    return cmd_study_fetch_look(y, args)
   titles = y.config().titles()
   got = y.fetch_runs(args.study, args.run or None, args.batch, args.point, ons(y, args.on), wait=True)
   rows = [r for r in y.study_runs(args.study) if r["id"] in got["runs"]]
@@ -638,6 +686,8 @@ def add_study_parser(sub):
   q.add_argument("--point", action="append", help="Only of the runs of this point (its name in status; several: repeat).")
   q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (its id or title; several: repeat; "
                  "default: all).")
+  q.add_argument("--look", action="store_true", help="Only look: what each run misses, whether it is on the machine, what Fetch "
+                 "would copy; nothing is copied.")
   q.set_defaults(fn=cmd_study_fetch)
   q = ss.add_parser("accept", help="Accept as current: shows what changed since outdated runs ran, and takes them as current for "
                     "this change (one that does not matter, e.g. a comment). A further change makes them outdated again.")

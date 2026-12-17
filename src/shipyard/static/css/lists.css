@@ -216,3 +216,11 @@ dialog.ask td .ok { color: var(--ok); font-weight: 600; }
 #matrix.compact .ep { display: inline; } #matrix.compact .ep + wbr { display: none; }  /* (a wbr breaks in nowrap too) */
 .sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
 .sub .row b { font-size: 13px; }
+/* Fetch's dialog (runs/fetch.js fetchDialog): by machine, a run each (many: by output), what it misses and what is there */
+dialog.ask .fmachine + .fmachine { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+dialog.ask .fmachine h5 { margin: 0 0 6px; font-size: 13px; }
+dialog.ask .fmachine details { margin: 4px 0; } dialog.ask .fmachine details details { margin-left: 16px; }
+dialog.ask .fmachine summary { cursor: pointer; overflow-wrap: anywhere; }
+dialog.ask .fmiss, dialog.ask .flist { margin: 4px 0; padding-left: 1.4em; overflow-wrap: anywhere; }
+dialog.ask .fmiss .ok { color: var(--ok); } dialog.ask .fmiss .warn { color: var(--warn); }
+dialog.ask .flisting { margin: 4px 0 4px 16px; font-size: 12px; } dialog.ask .flisting td { padding: 1px 8px 1px 0; }

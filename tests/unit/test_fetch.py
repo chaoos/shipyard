@@ -348,6 +348,103 @@ class ElsewhereTest(FetchCase):
     self.assertEqual((self.here(a)["o_1.json"], self.here(b)["o_2.json"]), ("copied then", "there"))
 
 
+class LookTest(FetchCase):
+  """Fetch's dialog first looks (fetch_missing): what each run misses, whether it is there, what it would copy; nothing
+  changes by looking, no file, no row."""
+
+  def setUp(self):
+    self.scratch.mkdir(exist_ok=True)
+    (self.sb.home / ".bash_profile").write_text(f"export SCRATCH={self.scratch}\n")
+
+  def kept(self):
+    """All that looking must not change: the rows of runs, the files here (with their times), Fetch's locks."""
+    here = self.sb.root / "studies" / self.name
+    return (self.y.q("SELECT * FROM runs ORDER BY id"), sorted((str(f), f.stat().st_mtime_ns) for f in here.rglob("*") if "/runs/local/" not in str(f) or f.is_file()),
+            sorted(str(f) for f in self.y.dir.glob("fetch/*")))
+
+  def look(self, *ids, machine="local"):
+    before = self.kept()
+    got = self.y.fetch_missing(self.name, machine, ids)
+    self.assertEqual(self.kept(), before)
+    return got
+
+  def said(self, got):
+    return {x["id"]: {e["what"]: (e["state"], e["said"], [f["path"] for f in e["files"]], e["kept"]) for e in x["missing"]} for x in got["runs"]}
+
+  maxDiff = None
+
+  def test_each_said(self):
+    """there (its files, size, time), here (another of that name: it stays), not there, its directory gone, another
+    run's, changed after it; what is in each directory; the files and bytes Fetch would copy."""
+    self.study("repeats = 3")
+    a = self.ran(files={"out.json": '{"t": 3}', "d/1.txt": "12345", "d/2.txt": "1"})
+    (self.local(a) / "d/1.txt").mkdir(parents=True)  # (made here: no file, but in the way)
+    b = self.ran("n=2", 2)
+    c = self.ran("n=2", 3, files={"out.json": "1"}, dir_gone=1)
+    e = self.ran(k=4, began=NOW - 960, ended=NOW - 940)
+    self.put("w_1.json")  # (while a and e ran)
+    self.put("w_2.json", at=NOW - 10)  # (after b ran)
+    self.study("repeats = 3", tail=OUT.format("out.json") + '\n[[output]]\nname = "d"\npath = "d/*.txt"\n[[output]]\nname = "w"\npath = "$SCRATCH/w_{n}.json"')
+    got = self.look(a, b, c, e, 99999)
+    another = "may be another run's"
+    self.assertEqual(self.said(got), {
+      a: {"o": ("there", None, ["out.json"], []), "d": ("there", None, ["d/2.txt"], ["d/1.txt"]), "w": (another, f"#{e} writes it too, and ran then", [], [])},
+      b: {"o": ("not there", None, [], []), "d": ("not there", None, [], []), "w": ("changed after this run", None, [], [])},
+      c: {"o": ("directory gone", None, [], []), "d": ("directory gone", None, [], []), "w": ("changed after this run", None, [], [])},
+      e: {"o": ("not there", None, [], []), "d": ("not there", None, [], []), "w": (another, f"#{a} writes it too, and ran then", [], [])}})
+    x = got["runs"][0]
+    self.assertEqual((x["id"], x["gone"], got["runs"][2]["gone"], x["missing"][0]["why"]), (a, False, True, "not asked for then"))
+    f = x["missing"][0]["files"][0]
+    self.assertEqual((f["there"], f["size"], int(f["mtime"])), (f"{self.row(a)['run_dir']}/out.json", 8, NOW - 900))
+    self.assertEqual([(y["path"], y["dir"]) for y in x["list"]], [("d", True), ("d/1.txt", False), ("d/2.txt", False), ("job.sh", False), ("out.json", False), ("stdout", False)])
+    self.assertEqual((x["more"], got["runs"][2]["list"]), (False, []))
+    self.assertEqual((got["files"], got["bytes"]), (2, 9))
+    self.assertEqual([r["id"] for r in got["runs"]], [a, b, c, e])  # (one deleted meanwhile: left out)
+    self.fetch(a)
+    self.assertEqual(self.why(a), {"w": "may be another run's (#{} writes it too, and ran then)".format(e)})  # (Fetch took what was said)
+
+  def test_points_of_a_run(self):
+    self.study('one_run = ["n"]', script=ONE_RUN)
+    slug = self.y.runs_of(self.y.study(self.name))[0][0]["point"]["slug"]
+    a = self.ran(slug, files={"n=2/out.json": '{"t": 2}'})
+    self.study('one_run = ["n"]', script=ONE_RUN, tail=OUT.format("{point_dir}/out.json") + VALUE)
+    got = self.look(a)
+    self.assertEqual([(e["point"], e["state"], [f["path"] for f in e["files"]]) for e in got["runs"][0]["missing"]], [("n=1", "not there", []), ("n=2", "there", ["n=2/out.json"])])
+
+  def test_not_asked(self):
+    """A machine disconnected, one not known: said at once; a run another Fetch is at: not looked at; one missing nothing."""
+    self.study()
+    a, b, c = self.ran(files={"out.json": "1"}), self.ran(k=2, fetching=NOW), self.ran(k=3, files={"out.json": "1"})
+    self.study(tail=OUT.format("out.json"))
+    self.local(c, **{"out.json": "1"})
+    m = type(self.y.machine("local"))
+    with mock.patch.object(m, "sh", side_effect=AssertionError("asked")):
+      self.y.set_setting("disconnected:local", "1")
+      self.assertEqual(self.look(a), {"offline": "disconnected: connect it first"})
+      self.y.set_setting("disconnected:local", "0")
+      self.assertIn("offline", self.look(a, machine="nowhere"))
+      got = self.look(b, c)
+    self.assertEqual([(x["id"], x["fetching"], [(e["what"], e["state"]) for e in x["missing"]]) for x in got["runs"]], [(b, True, [("o", None)]), (c, False, [])])
+    self.assertEqual((got["files"], got["bytes"]), (0, 0))
+
+  def test_a_long_listing(self):
+    self.study()
+    a = self.ran(files={f"f{k:03}": "" for k in range(230)})
+    self.study(tail=OUT.format("out.json"))
+    x = self.look(a)["runs"][0]
+    self.assertEqual((len(x["list"]), x["more"], x["list"][0]["path"]), (200, True, "f000"))
+
+  def test_slow(self):
+    """Looking gives a machine 60 s, not Fetch's 600."""
+    self.study()
+    a = self.ran(files={"out.json": "1"})
+    self.study(tail=OUT.format("out.json"))
+    m, sh = type(self.y.machine("local")), type(self.y.machine("local")).sh
+    with mock.patch.object(m, "sh", autospec=True, side_effect=lambda *a, **kw: sh(*a, **kw)) as asked:
+      self.look(a)
+    self.assertEqual(asked.call_args.kwargs["timeout"], 60)
+
+
 class ReportsTest(FetchCase):
   def test_a_profilers_reports(self):
     """One of the names its versions give them will do; those of runs not profiled, and of another machine's profiler: none."""
@@ -379,3 +476,15 @@ class CliTest(FetchCase):
     self.assertEqual(r.returncode, 1)
     self.assertRegex(r.stdout, rf"#{c} .*n=2  1 missing \(o: not there\)\n0 of 1 run with")
     self.assertIn("No files missing.", self.sb.cli("study", "fetch", self.name, "--batch", b).stdout)
+
+  def test_look(self):
+    """--look: what each run misses, whether it is there, what Fetch would copy; nothing copied."""
+    self.study()
+    a, c = self.ran(files={"out.json": "1"}), self.ran("n=2", 2)
+    self.study(tail=OUT.format("out.json"))
+    out = self.sb.cli("study", "fetch", self.name, "--look").stdout
+    self.assertRegex(out, rf"#{a} .*n=1\n  o: not asked for then → there: \S+/out.json \(1 B, .*\): copied by Fetch\n#{c} .*n=2\n  o: not asked for then → not there\n")
+    self.assertIn("Fetch would copy 1 file (1 B) of 1 run", out)
+    self.assertEqual(self.why(a), {"o": "not asked for then"})
+    self.assertNotIn("out.json", self.here(a))
+    self.assertIn("Nothing to copy.", self.sb.cli("study", "fetch", self.name, "--look", "--run", c).stdout)

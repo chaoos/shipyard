@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 
 LATE = 120  # s after a run's end that a file it wrote elsewhere may be of (clocks, a file system that is slow)
 SCRIPT_MAX = 60000  # characters of one script (of this machine: one argument of a command, 128 KB at most)
+LOOK_TIMEOUT, FETCH_TIMEOUT = 60, 600  # s a machine is given to say what is there: to look only, and for a Fetch
+LIST_MOST = 200  # entries of a run's directory said, looking
 UNSET = re.compile(r"\$\{(\w+):\?")  # (a variable of a shell_path)
 LOOK_SH = r"""shopt -s nullglob globstar; shopt -u failglob; IFS=
 printf '%s\0' MARK
@@ -44,6 +46,9 @@ files() {  # WHICH PATTERN: the files it matches, and those in a directory it ma
     if [ -f "$x" ]; then f+=("$x"); elif [ -d "$x" ]; then LC_ALL=C find "$x" -type f -print0 2>/dev/null | at "$1 ${#x}"; fi
   done
   [ ${#f[@]} = 0 ] || printf '%s\0' "${f[@]}" | at "$1 0"
+}
+list() {  # ID: what is in the directory, two levels, the first LIST_MOST+1 by name
+  LC_ALL=C find . -mindepth 1 -maxdepth 2 -printf "L $1\t%y\t%s\t%T@\t%P\0" 2>/dev/null | LC_ALL=C sort -z -t "$(printf '\t')" -k5 | head -z -n LIST_MORE
 }
 """
 # (the variables as a login has them, whatever it prints besides)
@@ -71,18 +76,11 @@ class Fetching:
     """The files that the study's completed runs miss here copied back, from their machines (ids: of these runs; batch, points,
     on: of those of a Try or Run, of points, on machines): {runs: [ids], those it is for, machines: [{machine, error}] not
     asked}. In the background (wait: here, until it is done); what came of it: each run's fetched."""
-    s, ids = self.study(name), None if ids is None else {int(x) for x in ids}
+    s = self.study(name)
     if s.name in self.pool_left:  # (runs/migrate.py: what it copied would be in their place)
       raise ValueError(f"files of {s.name}'s runs of before are still to be put in their place, which failed (shipyard's log says why): "
                        "then start shipyard again, and Fetch")
-    rows = {r["id"]: r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,))}
-    if batch is not None:
-      self.batch_of(s, batch)
-    if ids is not None and (no := sorted(ids - set(rows))):
-      raise ValueError(f"{s.name} has no run {', '.join(map(str, no))}")
-    states = self.run_states(s, rows.values())
-    asked = [r for i, r in rows.items() if (ids is None or i in ids) and batch in (None, r["batch"]) and on_target(r["target"], on)
-             and (not points or {r["slug"], *states[i]["points"], *([states[i]["run"]["point"]["slug"]] if states[i]["run"] else [])} & set(points))]
+    asked, states = self.fetch_asked(s, ids, batch, points, on)
     todo, errors = [], {}
     for r in asked:
       if states[r["id"]]["missing"]:
@@ -106,6 +104,96 @@ class Fetching:
       else:
         self.fetch_thread(lambda mname=mname: self.fetch_machine(s.name, mname, self.fetch_lock(mname)))
     return {"runs": [r["id"] for r in todo], "machines": [{"machine": k, "error": v} for k, v in errors.items()]}
+
+  def fetch_asked(self, s: Study, ids, batch, points, on) -> tuple[list, dict]:
+    """(the study's runs asked for (ids, batch, points, on: as fetch_runs has them), run_states of the study's runs)."""
+    ids = None if ids is None else {int(x) for x in ids}
+    rows = {r["id"]: r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,))}
+    if batch is not None:
+      self.batch_of(s, batch)
+    if ids is not None and (no := sorted(ids - set(rows))):
+      raise ValueError(f"{s.name} has no run {', '.join(map(str, no))}")
+    states = self.run_states(s, rows.values())
+    return [r for i, r in rows.items() if (ids is None or i in ids) and batch in (None, r["batch"]) and on_target(r["target"], on)
+            and (not points or {r["slug"], *states[i]["points"], *([states[i]["run"]["point"]["slug"]] if states[i]["run"] else [])} & set(points))], states
+
+  def fetch_looks(self, name, ids=None, batch=None, points=None, on=None) -> dict:
+    """What Fetch would copy of the runs asked for (as fetch_runs has them), each machine looked at (fetch_missing):
+    {machines: [{machine, what fetch_missing says, or error}]}. Nothing is copied, nothing changed."""
+    s = self.study(name)
+    asked, states = self.fetch_asked(s, ids, batch, points, on)
+    by = {}
+    for r in asked:
+      if states[r["id"]]["missing"]:
+        by.setdefault(base_of(r["target"]), []).append(r["id"])
+    out = []
+    for mname, mine in by.items():
+      try:
+        out.append({"machine": mname, **self.fetch_missing(s.name, mname, mine)})
+      except Exception as e:
+        out.append({"machine": mname, "error": str(e) or type(e).__name__})
+    return {"machines": out}
+
+  def fetch_missing(self, name, mname, ids) -> dict:
+    """What runs (ids) of a machine miss, and what of it is there: only looked at (no lock, nothing marked, copied or kept;
+    LOOK_TIMEOUT). {runs: [{id, missing: [{what, why (as known here), point (of a run of several points), state: there,
+    here (one of that name is, it stays), not there, directory gone, may be another run's, changed after this run; said:
+    more of it, files: [{path (here), there, size, mtime}] it would copy, kept: those of that name here}], gone (its
+    directory), list: [{path, dir, size, mtime}] of its directory (LIST_MOST; more: there are more), fetching: another
+    Fetch is at it}], files, bytes: what Fetch would copy}; or {offline: why} (not asked)."""
+    s, ids = self.study(name), sorted({int(x) for x in ids})
+    try:
+      m = self.machine(mname)
+      if m.disconnected:
+        return {"offline": "disconnected: connect it first"}
+    except ValueError as e:
+      return {"offline": str(e)}
+    rows = self.q(f"SELECT * FROM runs WHERE study=? AND id IN ({','.join('?' * len(ids))})", (s.name, *ids)) if ids else []
+    rows = [r for r in rows if base_of(r["target"]) == mname]  # (deleted meanwhile: left out)
+    states = self.run_states(s)
+    look = [r for r in rows if not r["fetching"] and states.get(r["id"], {}).get("missing")]
+    jobs = self.fetch_jobs(s, look, states)
+    if jobs:
+      self.fetch_look(m, s, jobs, LOOK_TIMEOUT, listing=True)
+    said = {j["r"]["id"]: self.look_said(j, states[j["r"]["id"]]["missing"]) for j in jobs}
+    out = [said.get(r["id"]) or {"id": r["id"], "missing": [{**x, "state": None} for x in (states.get(r["id"]) or {}).get("missing") or []],
+                                 "fetching": bool(r["fetching"])} for r in sorted(rows, key=lambda r: r["id"])]
+    return {"runs": out, "files": sum(len(j["take"]) for j in jobs), "bytes": sum(j["info"][rel][1] for j in jobs for rel in j["take"])}
+
+  def look_said(self, j, known) -> dict:
+    """What fetch_look found of a run's missing files (j: its job), as fetch_missing says it."""
+    why = {x["what"]: x["why"] for x in known}
+    whose, info, mine = j["whose"], j["info"], {}  # (mine: the files of each (what, point))
+    for x, lack, _ in j["lack"]:
+      for rel, k in whose.items():
+        if k[0] != x["what"]:
+          continue
+        if k[1] is None:  # (in its directory: of the point whose pattern it matches; one here of another: not of these)
+          y = next((y for y in lack if any(path_matches(glob_re(p), rel, p) for p in self.paths_of(x, [y]))), None if rel in j["kept"] else lack[0])
+          if y is None:
+            continue
+          k = (x["what"], y.get("point_slug"))
+        mine.setdefault(k, []).append(rel)
+    out = []
+    for x, lack, _ in j["lack"]:
+      for y in lack:
+        k = (x["what"], y.get("point_slug"))
+        files = [{"path": rel, "there": info[rel][0], "size": info[rel][1], "mtime": info[rel][2]} for rel in mine.get(k, ()) if rel in j["take"]]
+        kept = [rel for rel in mine.get(k, ()) if rel in j["kept"]]
+        e = {"what": x["what"], "why": why.get(x["what"], ""), "point": k[1], "said": None, "files": files, "kept": kept}
+        said = j["said"].get(k)
+        if files:
+          e["state"] = "there"
+        elif kept:
+          e["state"] = "here"
+        elif said and not (j["gone"] and said[0] == "not there"):
+          e.update(state=said[0], said=said[1])
+        else:
+          e.update(state="directory gone" if j["gone"] else "not there", said=said and said[1])
+        out.append(e)
+    listing = j["list"] or []
+    return {"id": j["r"]["id"], "missing": out, "gone": j["gone"], "list": listing[:LIST_MOST], "more": len(listing) > LIST_MOST,
+            "fetching": False}
 
   def fetch_thread(self, fn) -> None:
     t = threading.Thread(target=fn, daemon=True)
@@ -146,13 +234,9 @@ class Fetching:
   def fetch_rows(self, name, mname, rows) -> None:
     """Runs (rows) of a machine: looked at once, their missing files in one stream; then each one's values, the results once."""
     s = self.study(name)
-    states, jobs = self.run_states(s), []
     for r in rows:
-      now = self.row_now(r, states.get(r["id"]))
-      local = self.local_run_dir(s, r)
-      self.copy_leftovers(local)
-      jobs.append({"r": r, "now": now, "local": local, "lack": self.lacking(s, now), "take": {}, "kept": {}, "came": [], "unread": {}, "said": {}, "times": {},
-                   "gone": not r["run_dir"] or bool(r["dir_gone"]), "copied": json.loads(r["copied"]) if r["copied"] else None if local.exists() else {}})
+      self.copy_leftovers(self.local_run_dir(s, r))
+    jobs = self.fetch_jobs(s, rows, self.run_states(s))
     error, t0 = None, time.time()
     try:
       m = self.machine(mname)
@@ -169,9 +253,22 @@ class Fetching:
     self.write_results(s)
     log.info(f"study {name}: {sum(len(j['came']) for j in jobs)} files of {len(jobs)} run(s) fetched from {mname} in {time.time() - t0:.0f} s")
 
-  def fetch_look(self, m, s: Study, jobs) -> None:
+  def fetch_jobs(self, s: Study, rows, states) -> list[dict]:
+    """What a Fetch, or a look, has of each run (rows) it is at: its job, as fetch_look fills it in."""
+    jobs = []
+    for r in rows:
+      now = self.row_now(r, states.get(r["id"]))
+      local = self.local_run_dir(s, r)
+      jobs.append({"r": r, "now": now, "local": local, "lack": self.lacking(s, now), "take": {}, "kept": {}, "came": [], "unread": {}, "said": {}, "times": {},
+                   "info": {}, "whose": {}, "list": None,
+                   "gone": not r["run_dir"] or bool(r["dir_gone"]), "copied": json.loads(r["copied"]) if r["copied"] else None if local.exists() else {}})
+    return jobs
+
+  def fetch_look(self, m, s: Study, jobs, timeout=FETCH_TIMEOUT, listing=False) -> None:
     """What of the missing files of runs is there: each one's take {its path here: there} and said {(what, its point):
-    (why not, more)}, kept (of the same name here, another: it stays), gone (its directory)."""
+    (why not, more)}, kept (of the same name here, another: it stays), gone (its directory); info {its path here: (there,
+    size, mtime)} and whose {its path here: (what, point: None of one in its directory)} of those taken or kept; listing:
+    list, what is in its directory (LIST_MOST and one)."""
     wheres, blocks, names, needs = [], [], set(), {}  # (wheres: whose the files are that a line of the script looks for)
     for j in jobs:
       r, lines = j["r"], []
@@ -179,6 +276,9 @@ class Fetching:
         for g in dict.fromkeys(g for p in (ALWAYS_COLLECT if x["what"] == "stdout" else x["paths"]) for g in collect_globs(p)) if not j["gone"] else ():
           lines.append(f"files {len(wheres)} {shlex.quote(g)}")
           wheres.append((j, x, None))
+      if listing and not j["gone"]:
+        lines.append(f"list {r['id']}")
+        j["list"] = []
       if lines:
         blocks.append(f"( cd -- {shlex.quote(r['run_dir'])} 2>/dev/null || {{ printf 'D {r['id']}\\0'; exit; }}\n" + "\n".join(lines) + " )\n")
       for x, lack, _ in (z for z in j["lack"] if z[0]["there"]):
@@ -191,15 +291,20 @@ class Fetching:
             blocks.append(f'( files {len(wheres)} "{p}" ) 2>/dev/null\n')
             wheres.append((j, x, y))
             needs[len(wheres) - 1] = mine
-    head = LOOK_SH.replace("MARK", shlex.quote(MARK))
+    head = LOOK_SH.replace("MARK", shlex.quote(MARK)).replace("LIST_MORE", str(LIST_MOST + 1))
     if names:
       ns = " ".join(sorted(names))
       head += VARS_SH.replace("MARK", MARK).replace("NAMES", ns) + f"for v in {ns}; do printf 'V %s\\t%s\\0' \"$v\" \"${{!v}}\"; done\n"
     found, variables = {}, {}
     for part in parts(blocks, SCRIPT_MAX):
-      out = m.sh(head + "".join(part) + "true\n", timeout=600).decode("utf-8", "surrogateescape")
+      out = m.sh(head + "".join(part) + "true\n", timeout=timeout).decode("utf-8", "surrogateescape")
       for rec in out.partition(MARK + "\0")[2].split("\0"):
-        if rec.startswith("D "):
+        if rec.startswith("L "):
+          rid, kind, size, mtime, path = rec[2:].split("\t", 4)
+          j = next(j for j in jobs if j["r"]["id"] == int(rid))
+          if j["list"] is not None:
+            j["list"].append({"path": path, "dir": kind == "d", "size": int(size), "mtime": float(mtime)})
+        elif rec.startswith("D "):
           next(j for j in jobs if j["r"]["id"] == int(rec[2:]))["gone"] = True
         elif rec.startswith("V "):
           k, _, v = rec[2:].partition("\t")
@@ -213,7 +318,7 @@ class Fetching:
       for path, n, size, mtime in found.get(k, ()):
         if y is None:
           if path not in RESERVED_FILES - set(ALWAYS_COLLECT):
-            self.take(j, f"{j['r']['run_dir']}/{path}", path, size, mtime)
+            self.take(j, f"{j['r']['run_dir']}/{path}", path, size, mtime, (x["what"], None))
         else:
           d = f"{y['point_slug']}/" if y.get("point_slug") else ""
           rel = d + (posixpath.basename(path[:n]) + path[n:] if n else posixpath.basename(path))
@@ -223,14 +328,14 @@ class Fetching:
           if why:
             j["said"].setdefault((x["what"], y.get("point_slug")), why)
           else:
-            self.take(j, path, rel, size, mtime)
+            self.take(j, path, rel, size, mtime, (x["what"], y.get("point_slug")))
       if y is not None and k not in found:
         unset = [v for v in sorted(needs[k]) if not variables.get(v)]
         j["said"].setdefault((x["what"], y.get("point_slug")), ("not there", f"{', '.join(unset)} is not set there" if unset else None))
 
   @staticmethod
-  def take(j, path, rel, size, mtime) -> None:
-    """A file there to copy to rel in the run's files here: not where there is one."""
+  def take(j, path, rel, size, mtime, key=None) -> None:
+    """A file there to copy to rel in the run's files here: not where there is one. key: (what, point) it is of."""
     if ".." in PurePosixPath(rel).parts:
       return
     try:
@@ -243,8 +348,11 @@ class Fetching:
         st = here.stat()
         if (st.st_size, int(st.st_mtime)) != (size, int(mtime)):
           j["kept"][rel] = 1
-    else:
-      j["take"].setdefault(rel, path)
+          j["whose"].setdefault(rel, key)
+    elif rel not in j["take"]:
+      j["take"][rel] = path
+      j["info"][rel] = (path, size, mtime)
+      j["whose"][rel] = key
 
   @staticmethod
   def written_at(local: Path, r, there) -> tuple[str, str | None]:

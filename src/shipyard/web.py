@@ -690,6 +690,11 @@ class Handler(BaseHandler):
   def post_study_fetch(self, arg, name):  # (the files completed runs miss, copied back in the background; runs: ids, null: all)
     self.send_json(self.hub.fetch_runs(name, arg.get("runs"), arg.get("batch")))
 
+  @shows
+  def post_study_fetch_look(self, arg, name):  # (what runs of a machine miss, what of it is there and Fetch would copy: only looked at)
+    m = str(arg.get("machine") or "")
+    self.send_asked(arg, "what is there", base_of(m), lambda: self.hub.fetch_missing(name, base_of(m), arg.get("runs") or []))
+
   def post_study_assume(self, arg, name):  # (what runs had of a value added since: {NAME: value, null: not known}; runs: ids, null: all that lack it)
     self.send_json(self.hub.assume(name, arg.get("values") or {}, arg.get("runs")))
 
@@ -818,6 +823,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/runs", Handler.post_study_runs),
   ("POST", r"/api/study/([\w.-]+)/dont_count", Handler.post_study_dont_count),
   ("POST", r"/api/study/([\w.-]+)/fetch", Handler.post_study_fetch),
+  ("POST", r"/api/study/([\w.-]+)/fetch/look", Handler.post_study_fetch_look),
   ("POST", r"/api/study/([\w.-]+)/assume", Handler.post_study_assume),
   ("POST", r"/api/study/([\w.-]+)/outdated", Handler.post_study_outdated),
   ("POST", r"/api/study/([\w.-]+)/accept", Handler.post_study_accept),
