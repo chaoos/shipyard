@@ -2,6 +2,7 @@
 then (runs/head.js, runs/parts.js): here with the server's answers held back."""
 
 from __future__ import annotations
+import re
 import time
 import unittest
 
@@ -182,6 +183,126 @@ class SpeedPageTest(PageTest):
     expect(pg.locator("#run-view table").first).to_be_visible()
     pg.unroute(PLAN)
     expect(pg.locator(CHIP)).to_be_hidden(timeout=8000)
+
+
+ALL_BUT_STATE = re.compile(r"/api/(?!state|events|counts)")  # (every answer the views wait for)
+
+
+def held_back(pg, glob):
+  """The answers to glob kept back until go(): (asked so far, go); asked after it, let through."""
+  held, gone = [], []
+  pg.route(glob, lambda r: r.continue_() if gone else held.append(r))
+
+  def go():
+    gone.append(1)
+    for r in held:
+      r.continue_()
+  return held, go
+
+
+class FramesTest(PageTest):
+  """Each view in the moment it is opened, every answer but the state held back: its headings, filter and tabs, a sign
+  where each part comes."""
+  # (hash, what must be there, the sign and what it says)
+  VIEWS = [("", ["#v-builds > h2 >> nth=0", "#mq:enabled", "#mchips button:disabled >> nth=6", "#mopts [data-mrows] >> nth=0", "#recent-h"],
+            "#matrix .pulse", "loading the builds…"),
+           ("#demo@local%25default", ["#detail h3", "#detail [data-tab=log]", "#detail [data-do=update]"], "#detail .pulse >> nth=0", "loading the log…"),
+           ("#/runs/demo", ["#run-view h3", "#run-view [data-rtab=settings]"], "#run-view .pulse", "loading the runs…"),
+           ("#/config", ["#cfg-list h4 >> nth=1"], "#cfg-list .pulse", "loading the machines and codes…"),
+           ("#/config/codes/demo", ["#cfg-editor h3", "#cfg-editor [data-ctab=history]"], "#cfg-editor .pulse", "loading the code…"),
+           ("#/config/machines/_new", ["#cfg-editor h3", "#cfg-editor [data-ctab=toml]"], "#cfg-editor .pulse", "loading the machine…")]
+
+  def opened(self, hash_, glob, **kw):
+    """A page at hash_, the answers to glob held back: (it, asked so far, go)."""
+    hs = []
+    pg = self.open(hash_, setup=lambda p: hs.append(held_back(p, glob)), **kw)
+    return pg, *hs[0]
+
+  def test_each_view_held(self):
+    for hash_, there, sign, says in self.VIEWS:
+      with self.subTest(hash_):
+        pg, held, go = self.opened(hash_, ALL_BUT_STATE)
+        for sel in there:
+          expect(pg.locator(sel)).to_be_visible()
+        expect(pg.locator(sign)).to_have_text(says)
+        self.assertTrue(held)
+        go()
+        expect(pg.locator(sign.split(" >> ")[0])).to_have_count(0, timeout=10000)
+
+  def test_a_click_frames_at_once(self):
+    """From another view, everything held: the frame in the moment of the click."""
+    for link, frame in (("#nav-builds", "#matrix .pulse"), ("#nav-config", "#cfg-list .pulse")):
+      with self.subTest(link):
+        pg, _, go = self.opened("#/runs", ALL_BUT_STATE, wait="#run-items .pulse")
+        pg.wait_for_timeout(300)  # (the state is in)
+        took = pg.evaluate("""([link, frame]) => new Promise(done => {
+          const t = performance.now(), seen = () => document.querySelector(frame) && !document.querySelector(frame).closest('[hidden]');
+          new MutationObserver((_, o) => { if (seen()) { o.disconnect(); done(performance.now() - t); } }).observe(document.body, {subtree: true, childList: true, attributes: true});
+          document.querySelector(link).click(); if (seen()) done(performance.now() - t); })""", [link, frame])
+        self.assertLess(took, 500)
+        go()
+
+  def test_nothing_jumps(self):
+    """The matrix and the configuration's list where they were once their answers are in."""
+    for hash_, glob, top, done in (("", "**/api/matrix?*", "#matrix", "#matrix td.cell"), ("#/config", "**/api/config", "#cfg-list h4", "#cfg-list a.item")):
+      with self.subTest(hash_):
+        pg, held, go = self.opened(hash_, glob)
+        expect(pg.locator(top).first).to_be_visible()
+        self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 5, every=0)
+        pg.wait_for_timeout(300)  # (the state is in)
+        was = pg.locator(top).first.bounding_box()["y"]
+        go()
+        expect(pg.locator(done).first).to_be_visible()
+        self.assertEqual(pg.locator(top).first.bounding_box()["y"], was)
+
+  def test_cell_from_the_matrix(self):
+    """A cell clicked, its answer held: its title, state and buttons as the matrix has them, each part's sign; seen before:
+    its builds as they were then."""
+    pg = self.open("", wait="#matrix td.cell")
+    _, go = held_back(pg, "**/api/cell?*")
+    pg.locator("#matrix td.cell .badge").click()
+    d = pg.locator("#detail .detail")
+    expect(d.locator("h3")).to_have_accessible_name("demo@local%default")
+    expect(d.locator(".badge").first).to_have_text("never built")
+    expect(d.locator("[data-do=update]")).to_be_enabled()
+    expect(d.locator(".cols .pulse")).to_have_text(["loading the log…", "loading the builds…"])
+    d.locator("[data-tab=why]").click()
+    expect(d.locator(".cols .pulse").first).to_have_text("loading the commands…")
+    d.locator("[data-tab=log]").click()
+    go()
+    expect(d).to_contain_text("Never built.")
+    pg.unroute("**/api/cell?*")
+    pg.keyboard.press("Escape")
+    held_back(pg, "**/api/cell?*")
+    pg.locator("#matrix td.cell .badge").click()
+    expect(d.locator(".hist")).to_have_text("none")  # (as it was)
+    expect(d.locator(".cols .pulse")).to_have_text(["loading the log…"])
+
+  def test_a_build_looked_up(self):
+    """An old link to a build: 'loading build N' till its cell is known (here: there is none)."""
+    pg, _, go = self.opened("#/build/77", "**/api/build/77")
+    expect(pg.locator("#detail .pulse")).to_have_text("loading build 77…")
+    go()
+    expect(pg.locator("#detail")).to_be_empty()
+    expect(pg.locator(".toast")).to_contain_text("build 77")
+    pg.errors[:] = [e for e in pg.errors if "404" not in e]
+
+  def test_config_as_last_seen(self):
+    """Back to a machine seen: its editor at once from the last answer, what is typed kept when the new one comes."""
+    pg = self.open("#/config/machines/local", wait="#cfg-editor .fields")
+    pg.locator("#cfg-list a.item[href='#/config/codes/demo']").click()
+    expect(pg.locator("#cfg-editor h3")).to_contain_text("demo")
+    held, go = held_back(pg, "**/api/config")
+    pg.locator("#cfg-list a.item[href='#/config/machines/local']").click()
+    expect(pg.locator("#cfg-editor h3")).to_contain_text("local")
+    expect(pg.locator("#cfg-list a.item.on")).to_contain_text("local")
+    t = pg.locator('#cfg-editor input[data-f="title"]')
+    t.fill("typed meanwhile")
+    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 5, every=0)
+    go()
+    pg.wait_for_timeout(600)
+    expect(t).to_have_value("typed meanwhile")
+    expect(pg.locator("#cfg-unsaved")).to_be_visible()
 
 
 if __name__ == "__main__":

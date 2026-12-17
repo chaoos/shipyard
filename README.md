@@ -436,9 +436,20 @@ is kept while the page refreshes, and in the browser.
   study's Settings, Post-process, Plot), Escape closes what is open (in a text editor it leaves it: then Tab goes on).
   What is open is in the address: Back, Forward and a link kept show it again. *◐* in the header: as the system's
   colours, light or dark.
-- **While it loads:** a study opened is there at once: its title, what it is, its tabs; each part says *loading…* until it is
-  in. One seen before shows its runs as they were then, *being worked out…* beside its title (since when: hover it), then the
-  new ones; so does the list, its counts as last known dimmed, *…* where none are known yet.
+- **While it loads:** every view is there at once, its headings, filter and tabs; each part says *loading…* until it is in
+  (the first time, and right after `shipyard serve` started, when nothing is known yet). A study opened: its title, what it
+  is, its tabs. One seen before shows its runs as they were then, *being worked out…* beside its title (since when: hover
+  it), then the new ones; so does the list, its counts as last known dimmed, *…* where none are known yet. Builds: the
+  chips off until the matrix is in; a cell opened shows what the matrix knows of it (its state, why, its buttons), one seen
+  before its builds as they were, each of its parts (log, scripts, remote, builds of studies) with its own *loading…*; a
+  link to a build *loading build 12* until its cell is known. Configuration: the list and the machine or code as last seen,
+  drawn anew when it changed meanwhile (not over what you typed).
+- **What is kept, what is looked at when:** what the page shows is kept by the server while nothing it was made from
+  changed (the database, the files, the clones, the connections), and given again as it is: a page that polls costs next
+  to nothing. One answer is worked out at a time, the last known given meanwhile. Kept in memory only: after a start the
+  first answer of a large study takes a second or two. A commit or an edit in a clone shows within about 5 s; a machine
+  that does not answer is asked again after a minute. A browser has six connections to one server for all its tabs, and
+  each window shown keeps one open for the updates: more than five windows of shipyard side by side wait for each other.
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
 

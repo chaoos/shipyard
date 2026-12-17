@@ -5,6 +5,7 @@ same in place of 'Choose a study' and of + New's form."""
 import unittest
 
 from tests.e2e.base import PageTest, expect
+from tests.e2e.test_speed_page import held_back
 
 
 class EmptyConfigTest(PageTest):
@@ -70,6 +71,21 @@ class EmptyConfigTest(PageTest):
     ed.locator("a[href='#/config/machines/_new']").click()
     expect(pg.locator("#cfg-editor h3")).to_contain_text("New machine")
     self.assertEqual(dialogs, [])
+
+  def test_not_while_loading(self):
+    """What to add first: once the answers say so, not while they are loading."""
+    for hash_, glob, first, sign in (("", "**/api/matrix?*", "#mfirst", "#matrix .pulse"), ("#/config", "**/api/config", "#cfg-editor h3", "#cfg-list .pulse")):
+      with self.subTest(hash_):
+        hs = []
+        pg = self.open(hash_, setup=lambda p: hs.append(held_back(p, glob)))
+        held, go = hs[0]
+        expect(pg.locator(sign)).to_be_visible()
+        self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 5, every=0)
+        pg.wait_for_timeout(300)
+        expect(pg.locator(first)).to_be_hidden()
+        expect(pg.locator("#v-builds.unconfigured, #cfg-banner .banner")).to_have_count(0)
+        go()
+        expect(pg.locator(first)).to_be_visible()
 
   def test_runs_and_config_open(self):
     """The other views with nothing configured: no errors of the page (tearDown)."""

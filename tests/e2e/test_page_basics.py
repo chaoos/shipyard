@@ -180,11 +180,11 @@ class LoadTest(PageTest):
     """The page as served: 'loading…' in the matrix and the lists, Update all stale disabled, until the state is there."""
     held = []
     pg = self.open("", setup=lambda p: p.route("**/api/state*", lambda r: held.append(r)))
-    expect(pg.locator("#matrix")).to_contain_text("loading…")
+    expect(pg.locator("#matrix")).to_contain_text("loading the builds…")
     expect(pg.locator("#build-stale")).to_be_disabled()
     pg.wait_for_timeout(1000)  # (a second on: still)
     self.assertTrue(held)
-    expect(pg.locator("#matrix .pulse")).to_have_text("loading…")
+    expect(pg.locator("#matrix .pulse")).to_have_text("loading the builds…")
     expect(pg.locator("#build-stale")).to_be_disabled()
     for x in ("#run-list", "#cfg-list"):
       self.assertEqual(pg.locator(f"{x} .pulse").text_content(), "loading…")

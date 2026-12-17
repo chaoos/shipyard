@@ -3,6 +3,7 @@ import {app} from '../app.js';
 import {buildBadge} from '../history.js';
 import {filterFrom, instKey, parseQuery, queryOk} from '../lib/filter.js';
 import {tabsHtml} from '../lib/keys.js';
+import {loadingHtml} from '../lib/load.js';
 import {buildMsgT, cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
@@ -244,7 +245,7 @@ function groupCellHtml(cs, expand, na) {
 
 export function renderMatrix({poll = false} = {}) {
   const s = state, again = () => renderMatrix();  // (a poll's: once the user is done there)
-  if (!s || !s.rows) return;  // (before the first matrix: its 'loading…' stays; a filter typed or a cell closed meanwhile: drawn with it)
+  if (!s || !s.rows) return renderFrame();  // (before the first matrix; a filter typed or a cell closed meanwhile: drawn with it)
   renderNav();  // (a cell clicked: looked at)
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
     + ((s.no_envs || []).length ? `<div class="banner">${s.no_envs.map(m => `<a href="#/config/machines/${esc(m)}">${nameHtml('machines', m)}</a>`).join(', ')}: no environment, so nothing is built there. A machine's env lines (modules, compilers …) belong to an environment: add one to it.</div>` : '');
@@ -266,9 +267,7 @@ export function renderMatrix({poll = false} = {}) {
   paint($('#mchips'), `<button type="button" class="chip${!chip ? ' on' : ''}" aria-pressed="${!chip}" data-mst="all">all ${inQuery.length}</button>`
     + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<button type="button" class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" aria-pressed="${mv.st === k}" data-mst="${k}">${l} ${n}</button>`; }).join('')
     + (filtering ? '<button type="button" class="chip" data-mclear title="show everything">✕ clear</button>' : ''), {poll, again});
-  paint($('#mopts'), tabsHtml([['code', 'codes × machines', 'rows: codes and their variants; columns: machines and their environments'],
-      ['machine', 'machines × codes', 'rows: machines and their environments; columns: codes and their variants']], mv.rows === 'machine' ? 'machine' : 'code', 'mrows', {cls: 'seg', label: 'Rows and columns'})
-    + tabsHtml([['0', 'detailed'], ['1', 'compact', 'a square per build, the details in its tooltip']], mv.compact ? '1' : '0', 'mcompact', {cls: 'seg', label: 'Cells'}));
+  paint($('#mopts'), optsHtml());
   $('#mlegend').hidden = !mv.compact;
   paint($('#mlegend'), mv.compact ? legendHtml() : '');
   const [R, C] = mv.rows === 'machine' ? [machs, codes] : [codes, machs];
@@ -384,6 +383,20 @@ export function renderMatrix({poll = false} = {}) {
   rb.title = remotes ? rb.dataset.tip : 'No code builds from a branch or tag of a remote';
   renderFirst(s);
   renderRecent({poll});  // (the filter's changes too)
+}
+// the layout and compact
+const optsHtml = () => tabsHtml([['code', 'codes × machines', 'rows: codes and their variants; columns: machines and their environments'],
+    ['machine', 'machines × codes', 'rows: machines and their environments; columns: codes and their variants']], mv.rows === 'machine' ? 'machine' : 'code', 'mrows', {cls: 'seg', label: 'Rows and columns'})
+  + tabsHtml([['0', 'detailed'], ['1', 'compact', 'a square per build, the details in its tooltip']], mv.compact ? '1' : '0', 'mcompact', {cls: 'seg', label: 'Cells'});
+// Before the first matrix (the page just opened, the server just started): its frame, the chips there but off and without
+// their numbers, 'loading the builds…' in a box of a small matrix's height (index.html has it so from the start); Recent too
+function renderFrame() {
+  const off = (on, html) => `<button type="button" class="chip${on ? ' on' : ''}" disabled>${html}</button>`;
+  paint($('#mfilt'), ['machine', 'code'].map(k => `<span class="chips"><span class="mflabel">${ico(k)}${k}s</span>${off(true, 'all')}</span>`).join('\n    '));
+  paint($('#mchips'), off(mv.st === 'all', 'all') + ST_CHIPS.map(([k, l]) => off(mv.st === k, l)).join(''));
+  paint($('#mopts'), optsHtml());
+  if (!$('#matrix .mload')) paint($('#matrix'), `<tr><td class="mload">${loadingHtml('the builds')}</td></tr>`);
+  if (!$('#recent .mload')) paint($('#recent'), '<tr><td class="mload"><p class="meta pulse">loading the last builds…</p></td></tr>');
 }
 // nothing to build yet (no machine or no code; not a configuration that does not load): the two steps in its place, with
 // the filter, the chips and the table hidden, and Recent too while there are no builds (some: their history stays in reach)

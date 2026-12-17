@@ -4,7 +4,7 @@ import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
 import {onTab, tabBack, tabsHtml} from '../lib/keys.js';
-import {failedHtml, isFailed} from '../lib/load.js';
+import {failedHtml, isFailed, loadingHtml} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
 import {focusKey, refocus} from '../lib/paint.js';
 import {formatRoute, parseRoute} from '../lib/route.js';
@@ -18,7 +18,7 @@ import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {keepOf, keepTyped, typedSince} from './keep.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
-import {KINDS, cfgAsks, cfgData, cleanAct, cleanLoad, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
+import {KINDS, cfgAsks, cfgData, cleanAct, cleanLoad, cleanShow, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
 import {staleNote} from './summary.js';
 import {cfgRootIs, cfgTest} from './test.js';
@@ -26,7 +26,7 @@ export function renderCfgEditor() {
   setTitle();
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
-  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? noneHtml() : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
+  if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? noneHtml() : app.cfgSel ? frameHtml(app.cfgSel) : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; cfgDraftReset(); return; }  // (there again: drawn)
   const key = `${kind}/${name}/${app.cfgTab}`;
@@ -125,6 +125,7 @@ export function renderCfgEditor() {
     <div id="cfg-clean"></div><div id="cfg-test"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   tabBack('ctab', was);
   eheadWatch(ed);
+  if (kind === 'machines' && name) cleanShow(name);
   ed.querySelectorAll('.fields').forEach(syncSource);
   if (carry && carry.renames && app.cfgTab === 'form') {  // (renamed in the form before: still renamed, its builds go along)
     const back = Object.fromEntries(Object.entries(carry.renames).map(([o, n]) => [n, o]));
@@ -147,6 +148,10 @@ export function renderCfgEditor() {
   const p = app.cfgPrefill; app.cfgPrefill = null;
   if (p && isNew && kind === 'machines' && app.cfgTab === 'form') prefill(ed, p);
 }
+// Before the first answer (the page just opened on it): its heading and tabs, what it waits for
+const frameHtml = ({kind, name}) => `<div class="eframe"><div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${name ? KINDS[kind] + ' ' + esc(titleOf(kind, name)) : 'New ' + KINDS[kind].toLowerCase()}</h3>
+    ${name ? `<span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(name)}</span>` : ''}</div></div>
+  ${tabsHtml([['form', 'Form'], ['toml', 'TOML'], ...name ? [['history', 'History']] : []], app.cfgTab, 'ctab', {label: `The ${kind.slice(0, -1)}`})}${loadingHtml(`the ${kind.slice(0, -1)}`)}</div>`;
 // Nothing chosen: the first steps while there is no machine or no code (the banner says what is wrong, if anything)
 const noneHtml = () => cfgData.error ? ''
   : !Object.keys(cfgData.machines).length ? `<div class="editor"><h3>No machines yet.</h3><p class="help">First the machines it builds on, then the codes.</p>

@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
-import {failedHtml, isFailed} from '../lib/load.js';
+import {failedHtml, isFailed, loadingHtml} from '../lib/load.js';
 import {cT, inOrder, mT, nameHtml, setTitles, titleOf} from '../lib/names.js';
 import {isTextEntry, paint} from '../lib/paint.js';
 import {listReveal} from '../lib/reveal.js';
@@ -10,7 +10,7 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, asBtn, closeBtn, esc, fileHtml, fmtMem, ico, mdLine, mdPlain, nfmt, setHome, shortPath} from '../lib/util.js';
 import {connLost, outage} from '../live.js';
 import {go, pickShown, view} from '../nav.js';
-import {renderCfgEditor} from './editor.js';
+import {cfgChanged, renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
 import {nOf} from './summary.js';
 // --- configuration ---------------------------------------------------------------------------------------
@@ -24,6 +24,9 @@ export async function loadConfig(poll = false, got = null) {  // (poll: from a p
   try {
     const d = got || await api('/api/config');
     if (n !== cfgAsks) return;
+    // (the editor drawn at once from the answer before, showConfig: anew when its machine or code changed since, unless typed in)
+    const s = app.cfgSel, e = s && s.name && cfgData && !isFailed(cfgData) && (cfgData[s.kind] || {})[s.name];
+    if (e && app.cfgShown && ((d[s.kind] || {})[s.name] || {}).base !== e.base && !cfgChanged()) app.cfgShown = null;
     cfgData = d; setHome(cfgData.home); setTitles(cfgData.titles);
   } catch (e) {
     if (n !== cfgAsks) return;
@@ -41,9 +44,14 @@ export async function loadConfig(poll = false, got = null) {  // (poll: from a p
   if (p && view === 'config' && !isTextEntry(document.activeElement)) pickShown($('#cfg-editor'), p);
 }
 
+// The view as it is shown (nav.js), at once: the list and the editor as the last answer had them (asked anew meanwhile:
+// loadConfig), their frame before the first
+export function showConfig() { renderCfgList(); renderCfgEditor(); }
 let listKey = null;  // (the one chosen when the list was last brought to it: another chosen, the list is again)
 function renderCfgList(poll) {
   const d = cfgData;
+  if (!d) return paint($('#cfg-list'), `<h4>${ico('machine')}Machines <button class="small" disabled>+ New</button></h4>${loadingHtml('the machines and codes')}
+    <div class="sep"></div><h4>${ico('code')}Codes <button class="small" disabled>+ New</button></h4>`);  // (the banner: once it is known, not 'nothing yet' meanwhile)
   if (isFailed(d)) { $('#cfg-banner').innerHTML = ''; return paint($('#cfg-list'), failedHtml(d.failed, 'config'), {poll, again: () => renderCfgList()}); }
   $('#cfg-banner').innerHTML = (d.error ? `<div class="banner err">${esc(d.error)}\n\nFix it in the file by hand (it is read again when it changes).</div>` : '')
     + (!d.error && !Object.keys(d.machines).length ? `<div class="banner info">Nothing configured yet. Add a machine (this computer, or one over ssh), then a code. An example to copy from: ${fileHtml(d.example)}.</div>` : '')
@@ -108,10 +116,18 @@ const cleanBusy = st => st && (st.state === 'looking' || st.state === 'removing'
 const cleanShown = name => view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name === name;
 export async function cleanLoad(name) {
   clearTimeout(cleanTimer);
-  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/cleanup`); } catch (e) { return; }
+  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/cleanup`); } catch (e) {
+    if (cleanShown(name) && !(name in cleanSt) && $('#cfg-clean')) $('#cfg-clean').innerHTML = '';  // (its sign: not for ever)
+    return;
+  }
   if (!cleanShown(name)) return;
   cleanRender(name);
   if (cleanBusy(cleanSt[name])) cleanTimer = setTimeout(() => cleanShown(name) && cleanLoad(name), 1000);
+}
+// its clean-up in the editor just drawn: as last known, else a sign (seen only when it takes a while) till it is
+export function cleanShow(name) {
+  const el = $('#cfg-clean');
+  if (el && name in cleanSt) cleanRender(name); else if (el) el.innerHTML = '<p class="meta pulse late">loading its clean-up…</p>';
 }
 function cleanRender(name) {
   const el = $('#cfg-clean'), st = cleanSt[name] || {state: 'none'}, b = $('[data-cfg=orphans]');

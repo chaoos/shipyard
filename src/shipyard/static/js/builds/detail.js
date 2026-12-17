@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
 import {lnWidth, logAppend, logChunks, logFollow, logLine, logOptsHtml, logPlace, logPreCls, logTo, scriptView, textView} from '../lib/log.js';
-import {askingHtml, noAnswerHtml} from '../lib/load.js';
+import {askingHtml, loadingHtml, noAnswerHtml} from '../lib/load.js';
 import {ANSI, fmtLog, readPart, wholeLines} from '../lib/logline.js';
 import {toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, asBtn, badge, closeBtn, dur, esc, fmtBytes, fmtLeft, fmtMem, ico, kindOf, pathCopy, q, shaText} from '../lib/util.js';
@@ -52,9 +52,11 @@ function oldText(o) {
     : o.why.split(', ').map(q => ({configure: 'configured', build: 'built', install: 'installed'}[q])).join(' and ') + ' again';
   return `${kindOf(o.job)} ${o.job.id} ${what} after it`;
 }
+// (the cell's answer, or while it is loading the last one there is: what its stages are drawn from)
+const cellShown = () => app.cellData || (app.sel && app.cellKept.get(cellKey(app.sel))) || null;
 function outdated(p, src, upto = app.shownBuild) {
-  if (!STAGE_ORDER[p] || src === null || !app.cellData) return null;
-  for (const j of app.cellData.builds) {  // (newest first)
+  if (!STAGE_ORDER[p] || src === null || !cellShown()) return null;
+  for (const j of cellShown().builds) {  // (newest first)
     if (j.id > upto || j.id <= src || (ACTIVE.includes(j.state) && j.id !== app.shownBuild)) continue;  // (the shown one: as far as it got)
     if (j.kind === 'clean' && j.state === 'done') return {job: j, why: 'cleaned'};
     const before = partsOf(j).filter(q => STAGE_ORDER[q] && STAGE_ORDER[q] < STAGE_ORDER[p]);
@@ -65,7 +67,7 @@ function outdated(p, src, upto = app.shownBuild) {
 // The stage buttons: an icon, and how the stage stands now: ✓ its last run succeeded and nothing ran before
 // it since, ✗ it failed (tests: some failed), ⚠ outdated by a later earlier stage, ● running; none: never ran.
 function stageStatus(p) {
-  const bs = app.cellData ? app.cellData.builds : [];
+  const bs = cellShown() ? cellShown().builds : [];
   const run = bs.find(x => x.state === 'running' && x.progress && x.progress.phase === p);
   if (run) return {mark: 'run', sign: '●', tip: `${kindOf(run)} ${run.id}: running`};
   const src = bs.find(x => !ACTIVE.includes(x.state) && x.sections && x.sections.includes(p));
@@ -199,7 +201,7 @@ export const defaultBuild = d => (d && (d.builds.find(x => x.state === 'running'
 // click: a matrix cell was in sight to be clicked, a Recent row's maybe off to the side)
 export async function openCell(next, id = null, {hash = true, tab = 'log', show = null} = {}) {
   const fresh = !(app.sel && q(app.sel) === q(next)) || !!id;
-  app.sel = next; openedElsehow('detail');  // (a click says from where: actions.js)
+  app.sel = next; app.buildWait = null; openedElsehow('detail');  // (a click says from where: actions.js)
   if (fresh) { app.shownBuild = id; resetLog(); app.cellData = null; app.tab = tab; }
   app.reveal = show || (fresh ? {key: cellKey(next), block: 'nearest', cell: !!id} : null);
   if (hash) syncRoute({push: fresh});
@@ -209,24 +211,34 @@ export async function openCell(next, id = null, {hash = true, tab = 'log', show 
 }
 export async function loadCell({poll = false} = {}) {
   if (!app.sel) return;
-  let next;
-  const asked = q(app.sel);  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
-  // (its study builds: asked for along with it when the matrix knows it has some; else once it says so, e.g. a
-  // study's build, whose cell is not in the matrix)
-  const insts = () => api('/api/instances?' + asked).catch(() => ({instances: []}));
-  const mc = matrixCell(app.sel), inst = mc && mc.instances ? insts() : null;
+  let next, insts = null, got;
+  const asked = q(app.sel), here = () => app.sel && q(app.sel) === asked;  // (another cell chosen meanwhile, e.g. #/build/ID: this answer is not its)
+  // (its study builds: asked for beside it when the matrix knows it has some, else once it says so (a study's build, whose
+  // cell is not in the matrix); drawn when they are in, the cell not waiting for them: the last known meanwhile)
+  const askInsts = () => insts ||= api('/api/instances?' + asked).then(r => r.instances, () => []).then(x => (got = x));
+  const mc = matrixCell(app.sel);
+  if (mc && mc.instances) askInsts();
   try { next = await api('/api/cell?' + asked); } catch (e) {
-    if (!app.sel || q(app.sel) !== asked) return;
+    if (!here()) return;
     app.cellData = {failed: e, builds: [], cell: null};  // (404: no such cell, nothing built in it either)
     renderDetail({poll});
     applyReveal();
     return;
   }
-  if (inst || (next.cell && next.cell.instances)) next.instances = (await (inst || insts())).instances;
-  if (!app.sel || q(app.sel) !== asked) return;
+  if (!here()) return;
+  const before = app.cellData && !app.cellData.failed ? app.cellData : app.cellKept.get(cellKey(app.sel));
+  if (insts || (next.cell && next.cell.instances)) {
+    askInsts();
+    next.instances = got !== undefined ? got : before ? before.instances : undefined;
+    if (got === undefined) insts.then(x => {
+      if (app.cellData !== next || JSON.stringify(x) === JSON.stringify(next.instances)) return;
+      next.instances = x; renderDetail({poll: true});
+    });
+  }
   const same = app.cellData && $('#detail .detail') && JSON.stringify(next) === JSON.stringify({...app.cellData, full: undefined});
   if (app.cellData && app.cellData.full) next.full = app.cellData.full;
   app.cellData = next;
+  keepCell(cellKey(app.sel), next);
   if (settle()) renderMatrix({poll});
   else if (same && app.shownBuild !== null) { if (app.tab === 'log') pollLog(); return; }  // (nothing of this cell changed: no redraw)
   if (app.shownBuild === null || !app.cellData.builds.some(b => b.id === app.shownBuild)) {
@@ -239,6 +251,13 @@ export async function loadCell({poll = false} = {}) {
   if (view === 'builds' && r.view === 'builds' && (r.build !== null ? next.builds.some(x => x.id === r.build) : !!r.cell)) syncRoute();
   renderDetail({poll});
   applyReveal();
+}
+// The last answers of the CELLS_KEPT cells seen last (app.cellKept): shown at once on coming back, till the new one is in
+const CELLS_KEPT = 8;
+function keepCell(key, d) {
+  app.cellKept.delete(key);
+  app.cellKept.set(key, d);
+  for (const k of [...app.cellKept.keys()].slice(0, -CELLS_KEPT)) app.cellKept.delete(k);
 }
 // the cell opened (app.reveal), once the matrix and its detail are drawn, loaded: the cell in the matrix's sight, the
 // detail below the header; once. Another cell chosen meanwhile: dropped
@@ -255,28 +274,30 @@ export function applyReveal() {
 const paneTabs = (items, pane, more = '') => tabsHtml(items, pane, 'pane', {cls: 'segs' + more, label: 'The part'});  // (of the log, of the warnings)
 export function renderDetail({poll = false} = {}) {
   setTitle();
-  if (!app.sel) { paint($('#detail'), ''); return; }
+  if (!app.sel) { paint($('#detail'), app.buildWait !== null ? `<div class="detail">${loadingHtml(`build ${app.buildWait}`)}</div>` : ''); return; }  // (#/build/ID: its cell looked up)
   // loading; failed: could not load it (404: no such cell, and no builds); gone: what it was asked for is not in the
   // configuration (its builds are shown); dead: either, why nothing can be done with it
   const loading = !app.cellData, failed = app.cellData && app.cellData.failed;
   const gone = (app.cellData && app.cellData.gone) || (failed && failed.status === 404 ? failed.message : null);
   const dead = gone || (failed ? 'not loaded: ' + failed.message : null);
-  const d = app.cellData && !failed ? app.cellData : {builds: []}, c = d.cell;
-  const b = d.builds.find(x => x.id === app.shownBuild);
+  // (loading: the last answer of it there is, else what the matrix knows of it; each part says it is loading)
+  const ck = cellKey(app.sel), was = loading ? app.cellKept.get(ck) : null;
+  const d = app.cellData && !failed ? app.cellData : was || {builds: []}, c = d.cell || (loading ? matrixCell(app.sel) : null);
+  const b = d.builds.find(x => x.id === (loading && app.shownBuild === null ? (defaultBuild(d) || {}).id : app.shownBuild));
   // the build whose warnings and errors count: for a test run (nothing compiled) the build it tested
   const wb = b && b.kind === 'test' && b.tests_of
     ? d.builds.find(x => x.id === b.tests_of) || {id: b.tests_of, state: 'done', kind: 'build'} : b;
-  const active = d.builds.filter(x => ACTIVE.includes(x.state));
+  const active = loading ? [] : d.builds.filter(x => ACTIVE.includes(x.state));
   // the job buttons: with jobs of it queued or running, a click queues one more after them (they run in order);
   // a stage that cannot run says why; the one clicked pulses until its job shows
-  const ck = cellKey(app.sel), pb = pend.get('build:' + ck);
+  const pb = pend.get('build:' + ck);
   const bbtn = (name, cls, title, label, why) => `<button class="${cls}${pb && pb.btn === name ? ' busy' : ''}" data-do="${name}"
     title="${esc(why || title)}${active.length && !why ? ' (queued after the jobs before it)' : ''}" ${pb || why ? 'disabled' : ''}>${label}</button>`;
   const why = k => dead || (c && c.stages ? c.stages[k] : 'loading');
   const pane = paneNow();
   const place = $('#logpre') && app.tab === 'log' && shownPane === pane ? logPlace($('#logpre')) : null;
   let body = '';
-  if (loading) body = '<p class="meta pulse">loading…</p>';
+  if (loading) body = loadingHtml(PART_OF[app.tab] || 'the build');
   else if (app.tab === 'log' && b && logLoading) {
     const where = b.state === 'running' ? ` from ${esc(tT(app.sel.machine))}` : '';
     const prog = logLoading.size ? ` · ${fmtBytes(logOffset)} of ${fmtBytes(logLoading.size)}` : '';
@@ -342,7 +363,7 @@ export function renderDetail({poll = false} = {}) {
       <pre>${esc(rec ? rec.fingerprint || '(none recorded)' : '')}</pre>`;
   }
   // (what it was built against, made from: on every tab; again as it starts and ends: where its log is)
-  if (b && (!d.full || d.full.id !== b.id || d.full.asked !== b.state)) loadFull(b.id, b.state);
+  if (!loading && b && (!d.full || d.full.id !== b.id || d.full.asked !== b.state)) loadFull(b.id, b.state);
   const deps = (d.full && b && d.full.id === b.id && Object.keys(d.full.deps || {}).length
     ? `<div class="meta">built against ${Object.entries(d.full.deps).map(([k, v]) => `${nameHtml('codes', k)} (build ${v})`).join(', ')}</div>` : '')
     + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
@@ -360,11 +381,11 @@ export function renderDetail({poll = false} = {}) {
     ${gone ? `<div class="banner err">${esc(buildMsgT(gone))}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
       : c && c.error ? `<div class="banner err">${esc(buildMsgT(c.error))} (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</div>` : ''}
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}
-    ${gone ? '' : remoteDetail(d.remote)}
+    ${gone ? '' : loading && !d.remote ? remoteSign() : remoteDetail(d.remote)}
     ${active.length ? `<div class="queue">jobs: ${active.slice().sort((x, y) => x.id - y.id).map(x => `<span class="kind">${kindOf(x)}</span> ${x.id} (${esc(x.state)})`).join(' → ')}</div>` : ''}
     ${b ? `<div class="meta">${b.kind === 'test' ? `test run ${b.id} (of build ${b.tests_of || '…'})${b.target ? ` of <b class="mono">${esc(b.target)}</b> only` : ''}` : b.target ? `${KIND[b.kind || 'build']} ${b.id} of <b class="mono">${esc(b.target)}</b> only` : `${kindOf(b)} ${b.id}`}: ${badge(b.state)}${b.tests ? ' ' + testChip(b.tests) : ''} <span class="mono">${shaText(b)}</span> — ${esc(b.subject || '')} · ${agoT(b.finished || b.started || b.queued)}${b.started ? ' · took ' + dur(b) : ''}${b.node ? ' · on ' + esc(b.node) : ''}${b.clean ? ' · clean first' : ''}${warnChip(wb, true) ? ' · ' + warnChip(wb, true) + (wb !== b ? ` <span class="meta">(build ${wb.id})</span>` : '') : ''}${b.peak_mem && b.state !== 'running' ? ` · peak memory ${fmtMem(b.peak_mem)}` : ''}${b.configured ? ` · configure ${b.configured === 'ran' ? 'ran' + (b.reconfigure ? ' (asked for)' : '') : 'skipped'}` : ''}${b.error ? ' · ' + esc(buildMsgT(b.error)) : ''}</div>` : ''}
     ${deps}
-    ${instancesHtml(d.instances)}
+    ${d.instances === undefined && c && c.instances ? loadingHtml('the builds of studies') : instancesHtml(d.instances)}
     ${c && c.layers ? `<div class="meta layers" title="the settings of this build, least specific first: the later ones win">settings: ${c.layers.map(n => `<a class="ly${n.startsWith('by ') ? ' by' : ''}" href="#/config/codes/${esc(app.sel.code)}">${esc(n)}</a>`).join('→')}</div>` : ''}
     ${restrictHtml(d.preview)}
     ${btRow(c)}
@@ -377,7 +398,7 @@ export function renderDetail({poll = false} = {}) {
     ${failed ? '' : `<div class="cols"><div>
       ${tabsHtml([['log', 'Log'], ['env', 'env.sh'], ['configure', 'configure.sh'], ['build', 'build.sh'], ['install', 'install.sh'], ['test', 'test.sh'], ...(d.builds.some(x => x.config_log) ? [['conflog', 'config.log']] : []), ['why', 'Commands'], ['warn', 'Warnings & errors' + warnTabCount(b, wb)], ['fp', 'Environment'], ['next', 'Next build']], app.tab, 'tab', {label: 'The build'})}
       ${body}</div>
-      <div><h4 class="histh">History${(mc => mc && lastDone(mc) ? ` <button class="small" data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}</h4><div class="hist">${loading ? '<p class="meta pulse">loading…</p>' : d.builds.map(x => `<a href="${esc(shownHash(x.id))}" data-b="${x.id}" data-k="b${x.id}" class="${x.id === app.shownBuild ? 'on' : ''}">
+      <div><h4 class="histh">History${(mc => mc && lastDone(mc) ? ` <button class="small" data-do="unread" title="Mark it as unread: new again (yellow in the matrix) until you click it; closes it">Mark as unread</button>` : '')(matrixCell(app.sel))}</h4><div class="hist">${loading && !was ? loadingHtml('the builds') : d.builds.map(x => `<a href="${esc(shownHash(x.id))}" data-b="${x.id}" data-k="b${x.id}" class="${b && x.id === b.id ? 'on' : ''}">
         <b>${x.id}</b>${badge(x.state)}<span class="meta">${kindOf(x)}</span>${x.tests ? testChip(x.tests) : ''}<span class="mono">${x.sha ? x.sha.slice(0, 10) : ''}${x.dirty ? '+' : ''}</span><span class="meta">${agoT(x.finished || x.started || x.queued)}</span></a>`).join('') || '<span class="meta">none</span>'}</div></div>
     </div>`}</div>`, {poll, again: () => renderDetail()});  // (a target being typed: kept, its caret too)
   if (wrote) {
@@ -388,8 +409,16 @@ export function renderDetail({poll = false} = {}) {
     shownPane = app.tab === 'log' ? pane : null;
   }
   if (hitShown(pane) && shownPane === pane && $('#logpre')) logGoto($('#logpre'), logHit, wrote && held);
-  if (app.tab === 'log' && b) pollLog();
+  if (app.tab === 'log' && b && !loading) pollLog();
 }
+// what each tab of a cell waits for while it is loading
+const PART_OF = {log: 'the log', env: 'the scripts', configure: 'the scripts', build: 'the scripts', install: 'the scripts', test: 'the scripts',
+  conflog: 'the config.log', why: 'the commands', warn: 'the warnings and errors', fp: 'the environment', next: 'the next build'};
+// (its remote, while loading: a sign where the matrix knows it has one)
+const remoteSign = () => {
+  const r = ((state && state.rows) || []).find(x => x.code === app.sel.code && x.variant === app.sel.variant);
+  return r && r.remote && r.remote.kind !== 'none' ? loadingHtml('the remote') : '';
+};
 
 // The config.log of a build's configure step (autotools: what configure tried, and why it failed), or of the last
 // build before it with one (its configure skipped); fetched once per build. confLogs: {build id: {busy, out, error}}

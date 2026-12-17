@@ -2,6 +2,8 @@
 export const app = {
   // --- builds
   sel: null, tab: 'log', shownBuild: null, cellData: null, popFor: null,
+  cellKept: new Map(),  // (the last answers of the cells seen last, by cellKey: shown at once on coming back, builds/detail.js loadCell)
+  buildWait: null,  // (a build opened by its id alone, #/build/ID, its cell being looked up: nav.js applyBuilds)
   logPane: null,  // logPane: the part chosen (null: the current one)
   ansiState: {},  // The state carries over lines and chunks of the same log (ansiState, reset with the log).
   tsDays: {},  // (and the last day of its timestamps, by part: lib/logline.js fmtLog)

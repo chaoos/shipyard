@@ -164,6 +164,8 @@ th.sort-desc::after { content: ' ▼'; }
 #matrix td.cell .cellerr, #matrix .rowerr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 #matrix .rowerr { font-weight: 400; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
 #matrix tr.gin > td:not(.grp) { border-bottom-style: dashed; }
+/* before the first matrix: 'loading the builds…' in a box of a small one's height (Recent's of a few rows), nothing jumps much */
+#matrix td.mload { height: 8em; vertical-align: top; border: 0; } #recent td.mload { height: 4em; vertical-align: top; border: 0; }
 /* scrolled (in its own box: down and sideways), the header rows stay on top and the code and variant columns on the
    left (each with a background; their borders as shadows, which stay with them) */
 .mwrap { overflow: auto; max-height: calc(100vh - 150px); }

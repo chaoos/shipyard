@@ -110,17 +110,17 @@ class NeverBuiltCellTest(PageTest):
     expect(pg.locator("#recent")).to_contain_text("No builds yet.")  # (no builds: said so, not just the header)
 
   def test_toolbar_disabled_before_state(self):
-    """Before /api/matrix: Update all stale and Check remotes off, the matrix 'loading…'. After it: still off (nothing
+    """Before /api/matrix: Update all stale and Check remotes off, the matrix 'loading the builds…'. After it: still off (nothing
     stale; the demo builds from no remote), Check remotes saying why."""
     held = []
     pg = self.open("", setup=lambda p: p.route("**/api/matrix*", lambda r: held.append(r)))
     self.assertTrue(held)
     expect(pg.locator("#build-stale")).to_be_disabled()
     expect(pg.locator("#check-remotes")).to_be_disabled()
-    expect(pg.locator("#matrix")).to_contain_text("loading…")
+    expect(pg.locator("#matrix")).to_contain_text("loading the builds…")
     pg.keyboard.press("/")  # (the filter typed into meanwhile: no error; drawn with the state)
     pg.keyboard.type("demo")
-    expect(pg.locator("#matrix")).to_contain_text("loading…")
+    expect(pg.locator("#matrix")).to_contain_text("loading the builds…")
     for r in held:
       r.continue_()
     pg.unroute("**/api/matrix*")  # (a request held meanwhile: let through)
@@ -156,15 +156,16 @@ class NeverBuiltCellTest(PageTest):
     self.assertEqual(pg.evaluate("location.hash"), "#demo@local%25default")
 
   def test_click_shows_header_while_loading(self):
-    """A click answers at once: the header, the buttons off and 'loading…' while /api/cell is under way."""
+    """A click answers at once: the header, the buttons as the matrix has them and 'loading the log…' while /api/cell is
+    under way."""
     pg = self.open("")
     held = []
     pg.route("**/api/cell*", lambda r: held.append(r))
     cell(pg).locator(".badge").click()
     d = pg.locator("#detail .detail")
     expect(d.locator("h3")).to_have_accessible_name("demo@local%default")
-    expect(d.locator(".pulse").first).to_contain_text("loading…")
-    expect(d.locator('[data-do="update"]')).to_be_disabled()
+    expect(d.locator(".pulse").first).to_contain_text("loading the log…")
+    expect(d.locator('[data-do="update"]')).to_be_enabled()
     expect(d).not_to_contain_text("Never built.")
     self.assertTrue(held)
     for r in held:

@@ -89,10 +89,10 @@ class KeptMatrixTest(PageTest):
   CELL, SAID = '#matrix td.cell[data-code="demo"]', "#mworking"
 
   def test_none_known_yet(self):
-    """The first time: the page's head and the conversation with the server as ever, the matrix 'loading…', then drawn."""
+    """The first time: the page's head and the conversation with the server as ever, the matrix 'loading the builds…', then drawn."""
     pg = self.open("", setup=lambda p: p.route("**/api/matrix?*", lambda r: r.fulfill(status=202, json={"working": True})))
     expect(pg.locator("#cfg")).to_contain_text(str(self.sb.config))
-    expect(pg.locator("#matrix .pulse")).to_have_text("loading…")
+    expect(pg.locator("#matrix .pulse")).to_have_text("loading the builds…")
     expect(pg.locator(self.SAID)).to_be_hidden()
     pg.locator("#mq").fill("de")  # (nothing to draw it with yet: no error)
     pg.unroute("**/api/matrix?*")

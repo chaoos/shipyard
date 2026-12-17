@@ -4,7 +4,7 @@ import {cellKey} from './builds/actions.js';
 import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
 import {endedOf, mv, readSeen, renderMatrix, setFilter, syncSeen, unseen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
-import {KINDS, cleanLoad, loadConfig} from './config/list.js';
+import {KINDS, cleanLoad, loadConfig, showConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
@@ -152,6 +152,7 @@ export const syncRoute = ({push = false} = {}) => go(currentRoute(), {push, appl
 
 function applyBuilds(r) {
   if (r.q || r.st || r.m || r.c) setFilter(r);
+  app.buildWait = null;
   // (the cell a route names: it and its detail brought into sight once drawn, also when it was open already, e.g. back
   // from another view, where the matrix's box lost its scroll)
   const want = () => { app.reveal = {key: cellKey(app.sel), block: 'start', cell: true}; };
@@ -168,11 +169,17 @@ function applyBuilds(r) {
   if (r.build !== null) {  // (one build, e.g. from a study: its cell, that build shown)
     const id = r.build, d = app.cellData;
     if (app.sel && d && !d.failed && d.builds.some(b => b.id === id)) return shown(id, r.tab);
+    // (its cell not known yet: 'loading build ID' in its place till it is looked up)
+    app.sel = null; app.cellData = null; app.shownBuild = null; resetLog(); app.buildWait = id; renderDetail();
+    if (state) renderMatrix();
     api(`/api/build/${id}`).then(b => {
       if (view !== 'builds' || parseRoute(location.hash).build !== id) return;  // (gone elsewhere meanwhile)
       const next = {code: b.code, machine: b.machine, variant: b.variant};  // (the URL kept: a cell's route would not name it)
       openCell(next, id, {hash: false, tab: r.tab, show: {key: cellKey(next), block: 'start', cell: true}});
-    }).catch(e => toastError(e, `build ${id}: `));
+    }).catch(e => {
+      if (app.buildWait === id) { app.buildWait = null; renderDetail(); }
+      toastError(e, `build ${id}: `);
+    });
   } else if (r.cell) {
     let alts = r.alts;
     // (an older link code@machine:variant: the reading that is a cell, if the matrix is there yet)
@@ -247,6 +254,8 @@ function applyRoute(r, {load = true} = {}) {
   }
   showView();
   if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
+  if (view === 'builds' && !(state && state.rows)) renderMatrix();  // (its frame, 'loading the builds…')
+  if (view === 'config') { if (load) app.cfgShown = null; showConfig(); }  // (from what is known, at once: the list, the editor; asked anew below)
   if (switched) renderRun();  // (with what is known of it)
   // (the same one: its tab, its run at once too, with what is there; the study, seconds for a large one, then anew)
   else if (load && view === 'run' && !app.runNew) renderRunInnerKeep();
@@ -256,7 +265,7 @@ function applyRoute(r, {load = true} = {}) {
   if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
   if (state) renderNav(); else setTitle();
   if (!load) return;
-  if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun('open'); else refresh();
+  if (view === 'config') loadConfig(); else if (view === 'run') loadRun('open'); else refresh();
 }
 export const fromHash = () => applyRoute(parseRoute(location.hash), {load: false});
 
