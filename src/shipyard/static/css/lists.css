@@ -33,7 +33,7 @@ nav .nact:empty { display: none; }
   background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.18); font-size: 13px; }
 .under h4 { margin: 0 0 6px; }
 .under ul { list-style: none; margin: 0; padding: 0; }
-.under ul.wait { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.under ul.later { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 .under ul:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
 .under li { padding: 2px 0; }
 .under .t { white-space: nowrap; }

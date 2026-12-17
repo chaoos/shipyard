@@ -45,7 +45,7 @@ function activeHtml() {
   const running = data.runs.filter(r => r.state === 'running'), all = data.runs.length + (data.more || 0) - data.groups.reduce((n, g) => n + g.n, 0);
   const more = all > running.length ? `<p class="meta">and ${runsN(all - running.length)} more running</p>` : '';
   return running.length || data.groups.length
-    ? `${running.length ? `<ul>${running.map(runLine).join('')}</ul>${more}` : ''}${data.groups.length ? `<ul class="wait">${data.groups.map(groupLine).join('')}</ul>` : ''}`
+    ? `${running.length ? `<ul>${running.map(runLine).join('')}</ul>${more}` : ''}${data.groups.length ? `<ul class="later">${data.groups.map(groupLine).join('')}</ul>` : ''}`
     : '<p class="meta">No run under way.</p>';
 }
 // what finished since it was looked at: the builds in words, the runs by study, each a link

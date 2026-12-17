@@ -604,11 +604,12 @@ class UnderWayTest(PageTest):
     under = self.open_list(pg)
     expect(pg.locator("#nact-run")).to_have_attribute("aria-expanded", "true")
     expect(under.locator("h4")).to_have_text("Runs under way")
-    run, wait = under.locator("ul").first.locator("li"), under.locator("ul.wait li")
+    run, wait = under.locator("ul").first.locator("li"), under.locator("ul.later li")
     expect(run).to_have_count(1)
     expect(run).to_contain_text(re.compile(r"^Alpha study n=1 · local%default running \d+m \d+s · step 2 of 3$"))
     expect(wait).to_have_text([re.compile(r"^beta · local%default: 2 pending · [\dms ]+$")])
     expect(wait.locator("a")).to_have_attribute("href", "#/runs/beta")
+    self.assertLess(under.locator("ul.later").bounding_box()["height"], 3 * wait.bounding_box()["height"])  # (a line, as high as it)
     # a click outside: closed
     pg.locator("#v-builds h2").first.click()
     expect(under).to_be_hidden()
