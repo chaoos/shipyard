@@ -314,7 +314,7 @@ details.inh { font-size: 12px; }
 /* (its heads sort: buttons as plain as the head; the filter above it, the size of a page and the pages below) */
 .ptable th button.ptsort { border: 0; padding: 0; background: none; font: inherit; color: inherit; }
 .ptable th button.ptsort:hover { color: var(--fg); }
-.mbar.ptbar { margin: 8px 0 0; } .mbar.ptbar input { width: 300px; max-width: 100%; } .mbar.ptpages { margin: 6px 0 0; }
+.mbar.ptbar { margin: 8px 0 0; } .mbar.ptbar #sf-ptq { width: 300px; max-width: 100%; } .mbar.ptbar input[type=checkbox] { width: auto; } .mbar.ptpages { margin: 6px 0 0; }
 .mbar .seg button:disabled { opacity: .4; cursor: default; }
 .mbar .seg .meta { padding: 2px 4px; font-size: 12px; border-right: 1px solid var(--line); }
 @media (max-width: 700px) { .srow.axes, .srow.extract, .srow.outfile { grid-template-columns: minmax(0, 1fr); } }

@@ -91,7 +91,7 @@ nav > a:hover { text-decoration: none; background: var(--code); }
 #cfg-rootis code { overflow-wrap: anywhere; }
 .fields .off { opacity: .5; }  /* (a setting that does not count now) */
 details.hint > summary { cursor: pointer; list-style: none; } details.hint > summary::after { content: ' …'; color: var(--accent); }  /* (a long hint folded) */
-input[type=text], textarea, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }
+input[type=text], input[type=search], textarea, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }
 input[type=text]:disabled { opacity: .45; cursor: not-allowed; }
 textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; min-height: 60px; resize: vertical; }
 /* code editors (textarea[data-lang]: highlighted text behind a transparent textarea, line numbers that follow

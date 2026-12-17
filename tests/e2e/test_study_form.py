@@ -977,7 +977,10 @@ class StudyFormTest(PageTest):
     expect(q).to_be_focused()
     self.assertEqual(q.evaluate("e => e.selectionStart"), len("n>=9 size=16x16"))
     q.fill("")
-    pts.get_by_label("only with a problem").check()
+    bad, other = pts.get_by_label("only with a problem"), pg.locator('#study-form [data-srow="axes"] [data-r="values"]').first
+    self.assertLess(bad.bounding_box()["width"], 30)  # (a box, beside its words; the field as the form's others)
+    self.assertEqual(q.evaluate("e => getComputedStyle(e).backgroundColor"), other.evaluate("e => getComputedStyle(e).backgroundColor"))
+    bad.check()
     expect(count).to_have_text("10 of 60 points")  # (16x16 does not split over 3x1: 10 values of n)
     expect(pts.locator("table .bad")).to_have_count(10)
     pts.get_by_label("only with a problem").uncheck()
