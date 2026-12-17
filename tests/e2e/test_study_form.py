@@ -402,6 +402,7 @@ class StudyFormTest(PageTest):
     """The first click counts, however long the mouse is held: what the server answers meanwhile, the checks and the
     form's drawing wait for it; the button stays where it was pressed."""
     def press(b, ms):
+      pg.wait_for_timeout(100)  # (what the press before held back: drawn)
       at = b.bounding_box()
       pg.mouse.move(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
       pg.mouse.down()
@@ -1219,7 +1220,7 @@ class StudyFormTest(PageTest):
     for hash_, click in (("#/runs/+new", False), ("#/runs", True), ("#/runs/demo", True)):
       with self.subTest(hash=hash_, click=click):
         held, hold, dialogs = [], [True], []
-        pg = self.open(hash_, setup=lambda p: p.route(re.compile(r"/api/studies$"), lambda r: held.append(r) if hold[0] else r.continue_()))
+        pg = self.open(hash_, setup=lambda p: p.route(re.compile(r"/api/studies(\?|$)"), lambda r: held.append(r) if hold[0] else r.continue_()))
         pg.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
         if click:
           pg.locator("#run-list [data-rnew]").click()
@@ -1250,7 +1251,7 @@ class StudyFormTest(PageTest):
     focus and the caret stay when the list arrives."""
     held, hold = [], [False]
     pg = self.open("#/builds")
-    pg.route(re.compile(r"/api/studies$"), lambda r: held.append(r) if hold[0] else r.continue_())
+    pg.route(re.compile(r"/api/studies(\?|$)"), lambda r: held.append(r) if hold[0] else r.continue_())
     pg.locator("#nav-run").click()
     expect(pg.locator('#run-list a[href="#/runs/demo"]')).to_be_visible()
     pg.locator("#nav-builds").click()
@@ -1286,7 +1287,7 @@ class StudyFormTest(PageTest):
     name.click()
     name.press("End")
     pg.keyboard.type("_")
-    with pg.expect_response(re.compile(r"/api/studies$"), timeout=20000):  # (a poll's)
+    with pg.expect_response(re.compile(r"/api/studies(\?|$)"), timeout=20000):  # (a poll's)
       pass
     pg.wait_for_timeout(200)
     expect(name).to_be_focused()

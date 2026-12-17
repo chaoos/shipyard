@@ -11,7 +11,7 @@ import json
 import re
 import unittest
 
-from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.e2e.test_submission_states import TARGET, Runs
 
 # rp: 6 points of 2 repeats, out.txt copied back, the time taken from stdout, a plot of it
@@ -223,14 +223,11 @@ class RunsListTest(PageTest):
 
   def test_listed_later_revealed(self):
     """A study not in the list asked for before (made, restored since): brought into sight once a later one lists it."""
-    def without(route):  # (the first list: list-25 not there yet)
-      r = route.fetch()
-      d = r.json()
+    def without(d):  # (the first list: list-25 not there yet)
       d["studies"] = [s for s in d["studies"] if s["name"] != "list-25"]
-      route.fulfill(response=r, body=json.dumps(d))
     self.viewport = {"width": 1400, "height": 600}
-    pg = self.open("#/runs/list-01", wait="#run-list a.item.on", setup=lambda pg: pg.route("**/api/studies", without))
-    pg.unroute("**/api/studies")
+    pg = self.open("#/runs/list-01", wait="#run-list a.item.on", setup=lambda pg: patched(pg, "**/api/studies?*", without))
+    pg.unroute("**/api/studies?*")
     pg.evaluate("location.hash = '#/runs/list-25'")
     pg.wait_for_selector('#run-list a.item.on[href="#/runs/list-25"]')
     self.inside(pg, "#run-list a.item.on", "#run-list")
@@ -356,10 +353,10 @@ class RunsListTest(PageTest):
     """A study removed while its form is open (nothing changed in it): a poll says so; back again: its form."""
     pg = self.open("#/runs/list-24/settings", wait="#study-form")
     pg.route("**/api/study/list-24*", lambda r: r.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Not found: No study 'list-24'"})))
-    pg.route("**/api/studies", lambda r: (lambda a: r.fulfill(response=a, body=json.dumps({**a.json(), "studies": [s for s in a.json()["studies"] if s["name"] != "list-24"]})))(r.fetch()))
+    patched(pg, "**/api/studies?*", lambda d: d.update(studies=[s for s in d["studies"] if s["name"] != "list-24"]))
     expect(pg.locator("#run-view")).to_contain_text("No study list-24 here", timeout=15000)
     pg.unroute("**/api/study/list-24*")
-    pg.unroute("**/api/studies")
+    pg.unroute("**/api/studies?*")
     expect(pg.locator("#study-form")).to_have_count(1, timeout=15000)
     self.assertGreaterEqual(self.not_found(pg), 1)
 
@@ -677,14 +674,12 @@ class RunsPageTest(Runs, PageTest):
     output, values, files or directory, nothing asked for); the link goes to the build without opening the run."""
     rid = self.run_id()
 
-    def plan(route):  # (the study's plan only: its newest run of n=1 as one that never ran)
-      d = route.fetch().json()
+    def plan(d):  # (the study's plan only: its newest run of n=1 as one that never ran)
       for r in d["runs"]:
         if r["run"] and r["run"]["id"] == rid:
           r["run"].update(state="failed", error="build 7 of demo@local%default failed: exit code 1", run_dir=None, job=None,
                           problems=["time: no file stdout"])
-      route.fulfill(json=d)
-    pg = self.open("#/runs/rp", wait="#run-view td.rc", setup=lambda p: p.route(re.compile(r"/api/study/rp(\?|$)"), plan))
+    pg = self.open("#/runs/rp", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp(\?|$)"), plan))
     page_modules(pg)
     logs = []
     pg.on("request", lambda r: f"/api/run/{rid}/log" in r.url and logs.append(r.url))
@@ -834,14 +829,12 @@ class RunsTwoTargetsTest(PageTest):
     """A run whose build failed: why, with the machine by its title as around it, in its cell, its view and the machine's badge."""
     self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})
 
-    def plan(route):
-      d = route.fetch().json()
+    def plan(d):
       for r in d["runs"]:
         if r["run"]:
           r["run"].update(state="failed", error=f"build 7 of demo@{TARGET}:default failed: exit code 1", run_dir=None, job=None)
       d["machines"][TARGET].update(state="failed", text=f"n=1: build 7 of demo@{TARGET}:default failed: exit code 1 (Try #1)")
-      route.fulfill(json=d)
-    pg = self.open("#/runs/rp3", wait="#run-view td.rc", setup=lambda p: p.route(re.compile(r"/api/study/rp3(\?|$)"), plan))
+    pg = self.open("#/runs/rp3", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp3(\?|$)"), plan))
     bad = pg.locator("#run-view td.rc .bad").first
     expect(bad).to_have_text("build 7 of demo@Box%default:default failed: exit code 1")
     expect(pg.locator("#run-view .mstates .badge").first).to_have_attribute("title", "n=1: build 7 of demo@Box%default:default failed: exit code 1 (Try #1)")

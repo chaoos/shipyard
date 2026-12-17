@@ -419,7 +419,8 @@ class Render:
     gen, cm_events, project = None, {}, None
     if build_system == "cmake":  # (the commands generated from the [cmake] tables of its layers: the defaults)
       info, inactive = cfg.layer_info(code, machine, variant)
-      project = scan_cmake(cfg.codes[code]["path"])
+      path = str(cfg.codes[code]["path"])
+      self.saw("scan", path, project := scan_cmake(path))
       pre, kind_of = machine_flags_table("cmake", mflags)
       cm_state, cm_events = merge_cmake([(0, pre)] * bool(pre) + [(i, l["cmake"]) for i, l in enumerate(layers) if l is not mc and l.get("cmake")],
                                         values, lists, lambda n: info[n]["table"], project)
@@ -430,7 +431,7 @@ class Render:
       path = cfg.codes[code]["path"]
       pre, kind_of = machine_flags_table(build_system, mflags)
       st, cm_events, project = merge_system(build_system, [(0, pre)] * bool(pre) + [(i, l[build_system]) for i, l in enumerate(layers) if l is not mc and l.get(build_system)],
-                                            values, lists, lambda n: info[n]["table"], lambda given: scan_project(build_system, path, given))
+                                            values, lists, lambda n: info[n]["table"], lambda given: self.scan_of(build_system, path, given))
       flag_events(cm_events, kind_of, mflags, build_system, info)
       gen = system_commands(build_system, st, build_type or None)
     cmd = {k: None for k in CMD_KEYS}
@@ -562,6 +563,12 @@ class Render:
             "configure_key": recipe_hash(env_body, configure_body
                                          + (f"\0prepare\0{prep}" if prep else ""),
                                          wrapper) if configure_sh else None}
+
+  def scan_of(self, system, path, given) -> dict:
+    """scan_project, what it says of the clone written down (kept.py)."""
+    out = scan_project(system, path, given)
+    self.saw("scan", (system, str(path), json.dumps({k: given.get(k) for k in ("dir", "file")})), out)
+    return out
 
   def recipe_data(self, rid: str) -> list:
     """A study's changes to a build (+HASH of an instance), as the study that asked for it kept them."""

@@ -34,6 +34,9 @@ nav a .nact:empty { display: none; }
 #run-list .item.new { box-shadow: inset 3px 0 0 var(--new); }
 .list a.item.on, #run-list a.item.on { box-shadow: inset 3px 0 0 var(--accent); }  /* (the one chosen; over: not seen yet) */
 .donechip { background: var(--ok-bg); color: var(--ok); }
+/* beside a study's title: what is shown is the last known, a new one is being worked out (only once it takes a while) */
+.working { font-style: italic; animation: appear 1ms .4s backwards; }
+@keyframes appear { from { visibility: hidden; } }
 nav a:hover { text-decoration: none; background: var(--code); }
 .cfg-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
 /* the studies and the configuration's list stay in view, scrolled on their own (lib/reveal.js: listReveal) */

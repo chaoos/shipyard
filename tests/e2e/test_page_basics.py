@@ -137,12 +137,12 @@ class LoadTest(PageTest):
     pg.errors[:] = [e for e in pg.errors if not re.fullmatch(r"console: Failed to load resource: .*\b500\b.*", e)]
 
   def test_studies_failed_then_retry(self):
-    pg = self.open("#/runs", setup=lambda p: p.route("**/api/studies", boom))
+    pg = self.open("#/runs", setup=lambda p: p.route("**/api/studies?*", boom))
     lst = pg.locator("#run-list")
     expect(lst.locator(".banner.err")).to_contain_text("boom")
     expect(lst).not_to_contain_text("No studies yet")
     expect(lst.locator(".pulse")).to_have_count(0)
-    pg.unroute("**/api/studies")
+    pg.unroute("**/api/studies?*")
     lst.locator("button[data-retry]", has_text="Retry").click()
     expect(lst.locator("a.item", has_text="demo")).to_be_visible()
     expect(lst.locator(".banner.err")).to_have_count(0)
@@ -150,10 +150,10 @@ class LoadTest(PageTest):
 
   def test_study_pane_says_why(self):
     """A study opened while the list failed: its pane says why, not 'loading…' for ever."""
-    pg = self.open("#/runs/demo", setup=lambda p: p.route("**/api/studies", boom))
+    pg = self.open("#/runs/demo", setup=lambda p: p.route("**/api/studies?*", boom))
     expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
     expect(pg.locator("#run-view .pulse")).to_have_count(0)
-    pg.unroute("**/api/studies")
+    pg.unroute("**/api/studies?*")
     pg.locator("#run-view button[data-retry]").click()
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     self.forget_500s(pg)
@@ -211,7 +211,7 @@ class ConnTest(PageTest):
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     ban = pg.locator("#conn-banner")
     expect(ban).to_be_hidden()
-    for u in ("**/api/state*", "**/api/studies", "**/api/study/**"):
+    for u in ("**/api/state*", "**/api/studies?*", "**/api/study/**"):
       pg.route(u, lambda r: r.abort())
     expect(ban).to_contain_text("No answer from shipyard serve: trying again…", timeout=6000)
     self.assertEqual(pg.locator("header #conn-banner").count(), 1)
@@ -223,7 +223,7 @@ class ConnTest(PageTest):
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     expect(pg.locator("#run-list a.item", has_text="demo")).to_be_visible()
     expect(pg.locator("#v-run .banner.err")).to_have_count(0)
-    for u in ("**/api/state*", "**/api/studies", "**/api/study/**"):
+    for u in ("**/api/state*", "**/api/studies?*", "**/api/study/**"):
       pg.unroute(u)
     ban.locator("button[data-retry]", has_text="Retry now").click()
     expect(ban).to_be_empty(timeout=5000)

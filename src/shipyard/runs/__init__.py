@@ -5,7 +5,7 @@ from __future__ import annotations
 from .helpers import (UNDER_WAY, RUN_FILES_SHOWN, SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, run_limited,
                       PROGRAM_RE, dir_kb, cells_of, view_of, one_build_of, unit_label, code_of, program_paths,
                       sacct_ids, sacct_time, waiting_arrays, FP_PARTS, run_norm, run_fp, files_fp, own_files,
-                      run_texts, udiff, recipe_lines, mtime_of, on_target, run_layer_name)
+                      run_texts, udiff, recipe_lines, on_target, run_layer_name)
 from .catalog import Catalog
 from .preview import Previews
 from .resolve import Resolving

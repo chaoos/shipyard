@@ -133,6 +133,7 @@ class Polling:
   def progress_of(self, b) -> dict | None:
     if not b or b["state"] != "running":
       return None
+    self.saw("progress", b["id"], lambda: self.progress_now(b["id"]))
     p = self.progress.get(b["id"])
     if p is None:  # (followed by another shipyard process)
       p = json.loads(self.one("SELECT progress FROM builds WHERE id=?", (b["id"],))["progress"] or "null")

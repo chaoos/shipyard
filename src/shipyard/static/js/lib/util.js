@@ -146,6 +146,29 @@ async function ask(path, body, {signal, keepalive} = {}) {
   if (!r.ok) throw new ApiError(j.error || `HTTP ${r.status}`, r.status, j);
   return j;
 }
+// An answer the server keeps (kept.py): {data (null: none known yet), same: it is the one had of it (304: the same object),
+// working: it is being worked out anew, at: as of when}; its ETag sent along. now: after an action of the user's, waited for longer
+const had = new Map(), tags = new WeakMap();  // ({path: the last answer}, the last 12 asked for; its ETag by the answer)
+export async function apiKept(path, {now = false} = {}) {
+  const was = had.get(path);
+  try {
+    let r;
+    try { r = await fetch(`${path}${path.includes('?') ? '&' : '?'}kept=1${now ? '&now=1' : ''}`, was ? {headers: {'If-None-Match': tags.get(was)}} : {}); }
+    catch (e) { throw new ApiError('No answer from shipyard serve', 0, {}); }
+    const of = {working: r.headers.get('X-Shipyard-Working') === '1', at: +r.headers.get('X-Shipyard-At') || null};
+    if (r.status === 304) { keep(path, was); return {data: was, same: true, ...of}; }
+    const j = await r.json().catch(() => ({error: `HTTP ${r.status}`})), tag = r.headers.get('ETag');
+    if (!r.ok) throw new ApiError(j.error || `HTTP ${r.status}`, r.status, j);
+    if (r.status === 202) return {data: null, same: false, working: true, at: null};
+    if (tag) { tags.set(j, tag); keep(path, j); } else had.delete(path);
+    return {data: j, same: false, ...of};
+  } finally { if (pressing()) await new Promise(unpressed); }  // (as api)
+}
+function keep(path, data) {
+  had.delete(path); had.set(path, data);
+  for (const k of [...had.keys()].slice(0, -12)) had.delete(k);
+}
+export const tagOf = x => tags.get(x) || x;  // (what an answer is, to compare: its ETag; of another: itself)
 export const q = o => new URLSearchParams(o).toString();
 export const sumOf = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
 export function wireMdPreview() {

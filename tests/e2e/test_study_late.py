@@ -76,7 +76,7 @@ class LateTest(PageTest):
   def test_verification_ends(self):
     """A verification ends while a title is typed in Settings: typed still; the tab's label says it."""
     pg = self.open("#/runs/one/verify", wait='[data-verify="all"]')
-    held = self.hold(pg, "**/api/study/one/verify")
+    held = self.hold(pg, "**/api/study/one/verify*")
     pg.locator('[data-verify="all"]').click()
     expect(pg.locator("#run-view .badge", has_text="checking")).to_be_visible()
     self.wait(pg, lambda: held, "verifying")
@@ -91,7 +91,7 @@ class LateTest(PageTest):
   def test_slow_verify_tab(self):
     """The tab Verify's slow load answers while a title, then a value's name in Post-process, is typed."""
     pg = self.open("#/runs/one/settings", wait=TITLE)
-    held = self.hold(pg, "**/api/study/one/verify", "GET")
+    held = self.hold(pg, "**/api/study/one/verify*", "GET")
     self.tab(pg, "verify")
     self.wait(pg, lambda: held, "asked")
     self.tab(pg, "settings")
@@ -107,7 +107,7 @@ class LateTest(PageTest):
     pg.locator("[data-pptog]").click()
     name.fill("walltime")
     name.evaluate("e => { e.mark = 1; e.setSelectionRange(4, 4); }")
-    with pg.expect_response("**/api/study/one/verify"):
+    with pg.expect_response("**/api/study/one/verify*"):
       held.pop().continue_()
     pg.wait_for_timeout(200)
     self.assertEqual(name.evaluate("e => [e.value, e.mark, document.activeElement === e, e.selectionStart]"), ["walltime", 1, True, 4])
@@ -133,7 +133,7 @@ class LateTest(PageTest):
     """Another study chosen while one is verified: the toast says whose it was, the other's Verify is its own; back, it is
     as verified, and while it goes on, still being checked."""
     pg = self.open("#/runs/one/verify", wait='[data-verify="all"]')
-    held = self.hold(pg, "**/api/study/one/verify")
+    held = self.hold(pg, "**/api/study/one/verify*")
     pg.locator('[data-verify="all"]').click()
     self.wait(pg, lambda: held, "verifying")
     item = lambda n: pg.locator(f'#run-list a.item[href="#/runs/{n}"]')

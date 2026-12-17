@@ -15,6 +15,7 @@ from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL, VERSION
 from .config import Config
 from .editing import Editing
 from .jobs import Jobs
+from .kept import Kept
 from .machines import Machine
 from .machinetest import MachineTest
 from .names import base_of
@@ -29,7 +30,7 @@ from .studies import study_files
 from .tunnel import Tunnels
 
 
-class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels):
+class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels, Kept):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
@@ -52,6 +53,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self._config, self.config_error = None, None
     self._one = threading.local()  # (one_answer: the configuration and the rows its thread answers from)
+    self.kept_init()
     self._render_all = None  # (the saved configuration, its roots, render_all of it, the scans it read)
     # (a database of before: its runs in one pool per study first; the studies with files still to move: studies())
     self.pool_left = open_pool(state_dir / "shipyard.sqlite", lambda: study_files(Config(config_path)))
@@ -83,6 +85,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
           self._one.changes = self.db.total_changes
         if not self.db.in_transaction:  # (amid a write that may be taken back: not kept)
           kept[key] = rows
+      self.saw_rows(key, rows)
     return [r.copy() for r in rows]  # (the caller may change them)
 
   def x(self, sql, args=()) -> tuple[int, int]:
@@ -91,7 +94,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       cur = self.db.execute(sql, args)
       self.db.commit()
     self.rows_anew()
-    self.changed()
+    self.tell()
     return cur.lastrowid, cur.rowcount
 
   def rows_anew(self):
@@ -107,6 +110,11 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     return rows[0]
 
   def changed(self):
+    """Something the page shows changed."""
+    self.tell()
+
+  def tell(self):
+    """The pages look again: something changed, or an answer they were told is being worked out is there."""
     with self.version_cv:
       self.version += 1
       self.version_cv.notify_all()
@@ -142,6 +150,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
           self.changed()                                              # state, reading it, would ask for its state again)
         if self._config is not None:  # (what changed outside shipyard: kept in the history)
           self.history_scan_config(self._config)
+      self.saw("config", None, self._config.mtime if self._config is not None else self.config_error)
       if self._config is None:
         raise ValueError(self.config_error)
       if getattr(self._one, "on", False):
@@ -149,19 +158,22 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       return self._config
 
   @contextlib.contextmanager
-  def one_answer(self):
+  def one_answer(self, record=False):
     """One look for one answer: config() in it, in this thread, is the one it read first, also when a code or a machine
     is changed or deleted meanwhile (then the next answer's), and q() asks each query once (until something is written).
     One in another: the outer one goes on. For what only reads: not what writes and then waits or asks a machine, nor a
-    Save or a Test (they put another configuration in its place to render with)."""
+    Save or a Test (they put another configuration in its place to render with). record: what it is made from is written
+    down (kept.py)."""
     if getattr(self._one, "on", False):
       yield
       return
     self._one.on, self._one.rows, self._one.changes = True, {}, None
+    self._one.seen, self._one.seen_rows = ({}, {}) if record else (None, None)
     try:
       yield
     finally:
       self._one.on, self._one.cfg, self._one.rows = False, None, None
+      self._one.seen = self._one.seen_rows = None
 
   one_config = one_answer  # (its name before)
 
@@ -230,28 +242,26 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
   def snapshot(self, code, variant="default", fresh=False) -> dict:
     """{sha, base, branch, dirty, subject} of what is built of the code's variant now (from its local clone), or {error}.
     A study build with a pinned commit: that commit, always."""
-    c, source = self.config().codes[code], self.source_of(code, variant)
+    source = self.source_of(code, variant)
     pin = split_instance(variant)[2]
-    if pin:
-      source = ("pin", pin)
-    t, snap = self.snapshots.get((code, source), (0, None))
-    if fresh or time.time() - t > SNAPSHOT_TTL:
-      try:
-        snap = pinned_snapshot(c["path"], pin) if pin else snapshot(c["path"], source[1], source[0])
-      except Exception as e:
-        snap = {"error": str(e)}
-      self.snapshots[(code, source)] = (time.time(), snap)
-    return snap
+    return self.snapshot_of(code, ("pin", pin) if pin else source, fresh)
 
   def ref_snapshot(self, code, ref, fresh=False) -> dict:
     """{sha, branch, subject} of a branch, tag or commit of the code (in its local clone, else origin/REF), or {error}."""
-    t, snap = self.snapshots.get((code, ("ref", ref)), (0, None))
+    return self.snapshot_of(code, ("ref", ref), fresh)
+
+  def snapshot_of(self, code, source, fresh=False) -> dict:
+    """That of a source: source_of's, ("pin", a commit) or ("ref", a branch, tag or commit)."""
+    t, snap = self.snapshots.get((code, source), (0, None))
     if fresh or time.time() - t > SNAPSHOT_TTL:
+      kind = source[0] if isinstance(source[1], str) else None  # (else a branch, and whether with its untracked files)
       try:
-        snap = snapshot(self.config().codes[code]["path"], False, ref)
+        path = self.config().codes[code]["path"]
+        snap = pinned_snapshot(path, source[1]) if kind == "pin" else snapshot(path, False, source[1]) if kind == "ref" else snapshot(path, source[1], source[0])
       except Exception as e:
         snap = {"error": str(e)}
-      self.snapshots[(code, ("ref", ref))] = (time.time(), snap)
+      self.snapshots[(code, source)] = (time.time(), snap)
+    self.saw("clone", (code, source), snap)
     return snap
 
   # connections
@@ -272,6 +282,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
         res[name] = {"host": m.host, "state": state, "error": c.get("error", ""), "ok_at": c.get("ok_at"),
                      "poll_error": self.poll_errors.get(name, ""), "hint": f"{MASTER_HINT} {m.host}"}
       self.conn_cache = (time.time(), res)
+    self.saw("connections", None, lambda: self.said_of(res))
     return res
 
   def connection(self, name, action) -> str:

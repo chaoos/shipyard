@@ -20,14 +20,7 @@ class Remotes:
     cfg = self.config()
     branch, current = self.source_of(code, variant, cfg)
     root = Path(cfg.codes[code]["path"]).expanduser()
-    key = (str(root), branch, current)
-    t, st = self.locals.get(key, (0, None))
-    if st is None or time.time() - t > LOCAL_TTL:
-      try:
-        st = local_state(root, remote_source(root, branch, current)) if (root / ".git").exists() else {"kind": "none", "why": "not a git clone"}
-      except Exception as e:
-        st = {"kind": "none", "why": str(e)}
-      self.locals[key] = (time.time(), st)
+    st = self.local_of(str(root), branch, current)
     out = {k: v for k, v in st.items() if k not in ("changed", "untracked")}
     out.update(changed=len(st.get("changed", [])), untracked=len(st.get("untracked", [])),
                builds_changes="all" if current else "tracked" if not branch else "none")
@@ -60,6 +53,19 @@ class Remotes:
         out["not_pushed"] = commits_between(root, base, tip) if base else commits_between(root, None, tip, n=out["ahead"])
       out["changed_files"], out["untracked_files"] = st.get("changed", [])[:40], st.get("untracked", [])[:40]
     return out
+
+  def local_of(self, path: str, branch, current) -> dict:
+    """local_state of a clone, kept a few seconds."""
+    key, root = (path, branch, current), Path(path)
+    t, st = self.locals.get(key, (0, None))
+    if st is None or time.time() - t > LOCAL_TTL:
+      try:
+        st = local_state(root, remote_source(root, branch, current)) if (root / ".git").exists() else {"kind": "none", "why": "not a git clone"}
+      except Exception as e:
+        st = {"kind": "none", "why": str(e)}
+      self.locals[key] = (time.time(), st)
+    self.saw("local", key, st)
+    return st
 
   def remote_behind(self, code, variant, built) -> bool | None:
     """Whether the remote's branch has commits a build does not (None: not known)."""

@@ -65,6 +65,25 @@ class Handler(BaseHandler):
     kept = version == static_version()
     self.send_body(data, STATIC_TYPES[p.suffix], "max-age=31536000, immutable" if kept else "no-cache", gz=gz)
 
+  def send_kept(self, arg, key, make):
+    """An answer kept while nothing it was made from changed (kept.py), worked out by make. kept=1 (the page): the last
+    known when the new one is not there soon (X-Shipyard-Working; X-Shipyard-At: as of when), none yet: 202 {"working":
+    true}; now=1: after an action of the user's, waited for longer. Without kept: waited for."""
+    a, working = self.hub.answer(key, make, **self.kept_how(arg))
+    if a is None:
+      return self.send_json({"working": True}, 202)
+    if a.error is not None:
+      raise a.error.with_traceback(None)
+    self.send_body(a.data, "application/json", "no-store", etag=a.etag, gz=a.gz, headers=self.kept_headers(a.at, working))
+
+  def kept_how(self, arg) -> dict:
+    kept = arg.get("kept") == "1"
+    return {"now": not kept or arg.get("now") == "1", "wait": self.hub.WAIT if kept else None}
+
+  @staticmethod
+  def kept_headers(at, working) -> dict:
+    return {"X-Shipyard-At": f"{at:.3f}", **({"X-Shipyard-Working": "1"} if working else {})}
+
   def get_state(self, arg):
     """The page's state. light=1 (every view but Builds): without the matrix (its rows are the costly part) and the
     list of builds; the page keeps those it has until builds_stamp or config_mtime says they changed. Both are read
@@ -316,9 +335,9 @@ class Handler(BaseHandler):
   def post_cleanup_close(self, arg, name):
     self.send_json(self.hub.cleanup_close(name))
 
-  @staticmethod
-  def refs_of(path) -> dict:  # (refs: the names, ref_kinds: [name, branch | origin | tag])
+  def refs_of(self, path) -> dict:  # (refs: the names, ref_kinds: [name, branch | origin | tag])
     rk = clone_refs(path, kinds=True)
+    self.hub.saw("refs", path, rk)
     return {"refs": [n for n, _ in rk], "ref_kinds": rk}
 
   def targets_found(self, code, c) -> dict:
@@ -327,20 +346,37 @@ class Handler(BaseHandler):
     listed = []
     for row in self.hub.q("SELECT targets FROM listings WHERE code=? AND targets IS NOT NULL ORDER BY at DESC", (code,)):
       listed += [t for t in json.loads(row["targets"]) if t not in listed]
+    commands = [str(c.get("build_target") or c.get("build") or "")]
     try:
-      src = project_targets(c["path"], [str(c.get("build_target") or c.get("build") or "")])
+      src = project_targets(c["path"], commands)
     except Exception:
       src = {}
+    self.hub.saw("targets", (str(c["path"]), tuple(commands)), src)
     return {"listed": listed[:3000], "make": src.get("make", []), "cmake": src.get("cmake", [])}
 
   # studies
   def get_studies(self, arg):
-    with self.hub.one_answer():
-      out = self.studies_view(self.hub)
-    self.send_json(out)
+    """The studies: what they are, and (a kept answer each: one unknown yet, kept=1: counts and done None) what their runs
+    are like. working: what is as of before."""
+    y, how = self.hub, self.kept_how(arg)
+    a, working = y.answer("studies", lambda: self.studies_view(y), **how)
+    if a is None:
+      return self.send_json({"working": True}, 202)
+    if a.error is not None:
+      raise a.error.with_traceback(None)
+    out, at = {**json.loads(a.data), **({"working": True} if working else {})}, a.at
+    asks = {f"summary:{x['name']}": lambda n=x["name"]: y.study_summary(y.study(n)) for x in out["studies"] if not x["error"]}
+    got = y.answers(asks, how["now"], how["wait"] if how["now"] else y.QUICK)
+    for x in out["studies"]:
+      if x["error"]:
+        continue
+      b, busy = got[f"summary:{x['name']}"]
+      x.update(json.loads(b.data) if b and b.error is None else {"counts": None, "done": None}, **({"working": True} if busy else {}))
+      at, working = min(at, b.at) if b else at, working or busy
+    self.send_json(out, headers=self.kept_headers(at, working))
 
   def studies_view(self, y) -> dict:
-    out = {"studies": y.study_list(), "locations": [], "codes": {}, "deleted": y.history_deleted(("studies",))}
+    out = {"studies": y.study_list(brief=True), "locations": [], "codes": {}, "deleted": y.history_deleted(("studies",))}
     try:
       cfg = y.config()
       out["locations"] = y.study_locations()
@@ -419,12 +455,15 @@ class Handler(BaseHandler):
     self.send_json(self.hub.delete_study(name))
 
   def get_study(self, arg, name):
-    try:
-      with self.hub.one_answer():
-        out = self.hub.study_plan(name)
-    except ValueError as e:
-      out = {"name": name, "error": str(e)}
-    self.send_json(out)
+    y = self.hub
+
+    def plan():
+      try:
+        return y.study_plan(name)
+      except ValueError as e:
+        y.good_for(y.GOOD_ERROR)
+        return {"name": name, "error": str(e)}
+    self.send_kept(arg, f"plan:{name}", plan)
 
   def get_study_download(self, arg, name, file):
     """The study's results.csv or summary.csv, as a file to save (STUDY-results.csv), or both with the files kept whole
@@ -478,9 +517,10 @@ class Handler(BaseHandler):
     self.send_header("Cache-Control", "no-cache")
 
   def get_study_results(self, arg, name):  # (the results of a selection, data: its rows as results.csv has them)
-    with self.hub.one_answer():
+    def results():
       r = self.hub.selection_results(name, arg.get("data"))
-    self.send_json({k: r[k] for k in ("data", "name", "said", "rows", "warm", "downloads")})
+      return {k: r[k] for k in ("data", "name", "said", "rows", "warm", "downloads")}
+    self.send_kept(arg, f"results:{name}:{arg.get('data') or ''}", results)
 
   def get_study_selections(self, arg, name):
     self.send_json({"selections": self.hub.selections(self.hub.study(name))})
@@ -495,10 +535,8 @@ class Handler(BaseHandler):
                                          arg.get("values") or None))
 
   def get_study_verify(self, arg, name):  # (tab Verify: what is verified where; asks the machines nothing)
-    on = arg.get("on")
-    with self.hub.one_answer():
-      out = self.hub.verify_state(name, [x for x in on.split(",") if x] if isinstance(on, str) else on or None)
-    self.send_json(out)
+    on = [x for x in str(arg.get("on") or "").split(",") if x]
+    self.send_kept(arg, f"verify:{name}:{','.join(on)}", lambda: self.hub.verify_state(name, on or None))
 
   def post_study_verify(self, arg, name):  # (verify the job scripts on the machines: env, programs, ldd; units: [[target, instance, code]])
     self.send_json(self.hub.verify_study(name, arg.get("on") or None, [list(x) for x in arg.get("units") or []] or None))
@@ -518,9 +556,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.study_shared(name, arg.get("delete") or None))
 
   def get_study_captured(self, arg, name):
-    with self.hub.one_answer():
-      out = self.hub.captured_files(name)
-    self.send_json(out)
+    self.send_kept(arg, f"captured:{name}", lambda: self.hub.captured_files(name))
 
   def post_study_outputs(self, arg, name):
     self.send_json(self.hub.output_matches(name, arg.get("outputs") or [], bool(arg.get("remote")), arg.get("run")))
@@ -555,9 +591,7 @@ class Handler(BaseHandler):
     self.send_json(self.hub.accept(name, arg.get("runs"), arg.get("batch"), bool(arg.get("undo")), arg.get("changes")))
 
   def get_study_batches(self, arg, name):  # (its Tries and Runs, each with what it was of and how its runs are)
-    with self.hub.one_answer():
-      out = self.hub.study_batches(name)
-    self.send_json({"batches": out})
+    self.send_kept(arg, f"batches:{name}", lambda: {"batches": self.hub.study_batches(name)})
 
   def post_study_batches(self, arg, name):  # (one's note, or whether it counts)
     self.send_json(self.hub.set_batch(name, int(arg.get("id") or 0), arg.get("note"), arg.get("counts")))

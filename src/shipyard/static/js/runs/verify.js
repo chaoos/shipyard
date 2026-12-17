@@ -7,12 +7,12 @@ import {errHtml} from '../form/fields.js';
 import {isFailed, placeholder} from '../lib/load.js';
 import {buildMsgT, buildT, cT, instT, mT, msgT, specWord, tT, targetHtml} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, agoT, api, asBtn, cls, esc} from '../lib/util.js';
+import {$, agoT, api, apiKept, asBtn, cls, esc} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {connLost, outage} from '../live.js';
 import {view} from '../nav.js';
 import {showRunTab} from './events.js';
-import {studyTitle} from './study.js';
+import {studyTitle, worked} from './study.js';
 import {renderRun} from './view.js';
 const VERIFY_TIP = {verified: 'verified: the environment loads, the programs are there, ldd finds every library (click: what ran)',
   failed: 'the last check failed (click: why)', outdated: 'verified, but the job script, the environment or the build changed since: verify again (click: the last check)',
@@ -25,17 +25,18 @@ function verifyOf(name) {  // (the study's, made when another's was there)
   if (!app.runVerify || app.runVerify.name !== name) app.runVerify = {name, data: null, busy: checking[name] = checking[name] || new Set(), seq: 0};
   return app.runVerify;
 }
-export async function loadVerify(render = true) {
+export async function loadVerify(render = true, now = false) {
   const name = app.runSel, v = verifyOf(name), n = ++v.seq;
   const late = () => app.runSel !== name || app.runVerify !== v || v.seq !== n;  // (another study meanwhile, or asked anew, or verified)
-  let data;
-  try { data = await api(`/api/study/${encodeURIComponent(name)}/verify`); }
+  let data, r = {};
+  try { r = await apiKept(`/api/study/${encodeURIComponent(name)}/verify`, {now}); data = r.data || v.data; }  // (none known yet: told when it is)
   catch (e) {
     if (late()) return;
     if (connLost(e)) { outage(e); return; }  // (no answer, signed out: the banner under the header; what was shown stays)
     data = {failed: e};  // (the tab says so, with Retry: lib/load.js)
   }
   if (late()) return;
+  worked('verify', r);
   v.data = data;
   if (render) verifyDraw(name);
 }

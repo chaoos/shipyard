@@ -17,8 +17,9 @@ from pathlib import Path
 from ..hub import Conflict, NotFound
 from ..common import ACTIVE, log
 from ..config import Config
+from ..kept import mtime_of, study_stamp
 from ..studies import Study, study_files, study_from_form, study_sources, study_to_form, study_toml
-from .helpers import UNDER_WAY, mtime_of
+from .helpers import UNDER_WAY
 from .migrate import ANEW, Busy, migrate
 from .states import run_order
 
@@ -31,27 +32,28 @@ class Catalog:
     """{name: Study, or {"error", "path"}} (read again when their files change)."""
     cfg = self.config()
     cache = getattr(self, "_studies", {})
-    out, seen, changed = {}, {}, []
+    out, seen, changed, stamps = {}, {}, [], []
     for f in study_files(cfg):
-      hooks_mtime = max((p.stat().st_mtime for p in f.parent.glob("*.py")), default=0)
-      key = (str(f), f.stat().st_mtime, hooks_mtime, id(cfg))
+      key = (str(f), stamp := study_stamp(f), id(cfg))
       s = cache.get(key)
-      if isinstance(s, Study) and any(mtime_of(x) != t for x, t in s.read_mtimes):  # (its job script or a patch changed)
+      if s is not None and any(mtime_of(x) != t for x, t in study_reads(s)):  # (its job script, a patch or an input file changed)
         s = None
       if s is None:
         try:
           s = Study(f, cfg)
-          s.read_mtimes = [(x, mtime_of(x)) for x in s.read]
+          s.read_mtimes = [(x, mtime_of(x)) for x in dict.fromkeys([*s.read, *named_files(f, s.data)])]
         except (ValueError, OSError) as e:
-          s = {"error": str(e), "path": str(f), "name": f.parent.name}
+          s = {"error": str(e), "path": str(f), "name": f.parent.name, "read_mtimes": [(x, mtime_of(x)) for x in named_files(f)]}
         changed.append(s.name if isinstance(s, Study) else s["name"])
       seen[key] = s
+      stamps.append((str(f), stamp, tuple((str(x), t) for x, t in study_reads(s))))
       name = s.name if isinstance(s, Study) else s["name"]
       if name in out:
         other = out[name].path if isinstance(out[name], Study) else out[name]["path"]
         s = {"error": f"two studies are called {name}: {other} and {f}", "path": str(f), "name": name}
       out[name] = s
     self._studies, self._listed = seen, out
+    self.saw("studies", None, tuple(stamps))
     if self.pool_left:
       self.move_pool(set(out))
     if changed or set(out) != getattr(self, "_study_names", None):  # (what changed outside shipyard: in the history)
@@ -342,6 +344,7 @@ class Catalog:
     with self.history_hold("studies", name):
       shutil.rmtree(f.parent)
       self.history_record("studies", name, {}, "deleted", path=str(f))
+    self.forget(name)
     self.changed()
     return {"removed": str(f.parent)}
 
@@ -379,7 +382,7 @@ class Catalog:
            json.dumps(self.pins(s.name), sort_keys=True) if s.commit == "pin" else None)
     cache = self.__dict__.setdefault("_summary", {})
     hours = sum(r["node_hours"] or 0 for r in rows)
-    if s.name in cache and cache[s.name][0] == sig:
+    if s.name in cache and cache[s.name][0] == sig and not self.recording():  # (one written down: from what it is made of)
       return {**cache[s.name][1], "node_hours": hours}
     try:
       plan, _ = self.runs_of(s)
@@ -400,14 +403,15 @@ class Catalog:
   def study_done(self, s: Study) -> bool:
     return self.study_summary(s)["done"]
 
-  def study_list(self) -> list[dict]:
+  def study_list(self, brief=False) -> list[dict]:
+    """The studies for the list; brief: without what their runs are like (study_summary)."""
     out = []
     for name, s in self.studies().items():
       if not isinstance(s, Study):
         out.append({"name": name, "title": name, "path": s["path"], "error": s["error"], "mtime": study_mtime(s)})
         continue
       out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "codes": s.codes, "error": None, "mtime": study_mtime(s),
-                  **self.study_summary(s), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts})})
+                  **({} if brief else self.study_summary(s)), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts})})
     return out
 
   def study_runs(self, name) -> list[dict]:
@@ -419,6 +423,19 @@ class Catalog:
     return [dict(self.run_shown(r, states[r["id"]]), target=r["target"], slug=r["slug"], rep=states[r["id"]]["rep"], variant=r["variant"],
                  gone=states[r["id"]]["gone"], values=json.loads(r["point"] or "{}"))
             for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r)))]
+
+
+def named_files(f: Path, data: dict | None = None) -> list[Path]:
+  """The files of a study's directory its study.toml (f; data: its content) names; none if it does not read."""
+  try:
+    return [f.parent / x for x in sorted(map(str, study_sources(tomllib.loads(f.read_text()) if data is None else data)))]
+  except (OSError, ValueError, AttributeError, TypeError, KeyError):
+    return []
+
+
+def study_reads(s) -> list[tuple]:
+  """The files a study (or one that is wrong) was read from besides study.toml and its hooks, and when each was last changed then."""
+  return (s.read_mtimes if isinstance(s, Study) else s.get("read_mtimes")) or []
 
 
 def study_mtime(s) -> float:

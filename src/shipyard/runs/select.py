@@ -239,13 +239,16 @@ class Selecting:
            repr(self.q("SELECT COUNT(*), MAX(id), MAX(finished) FROM builds")), json.dumps(self.pins(s.name), sort_keys=True) if s.commit == "pin" else None)
     memo = self.__dict__.setdefault("_selected", {})
     hit = memo.get((s.name, got["data"]))
-    if not hit or hit[0] != sig or time.time() - hit[1] > self.RESULTS_KEPT:
+    self.good_for(self.RESULTS_KEPT)
+    if not hit or hit[0] != sig or time.time() - hit[1] > self.RESULTS_KEPT or self.recording():
       files = {}
 
       def put(src: Path, path):  # (of a run whose directory here is gone: the one in the results folder)
         f = next((f for f in (src, s.results_dir / path) if f.is_file()), None)
         if f:
           files[path] = f
+      for r in rows:
+        self.saw_dirs(self.local_run_dir(s, r))
       out = self.results_of(s, got["sel"], put, anew=True)
       hit = (sig, time.time(), {"rows": out, "warm": sum(bool(r["warm"]) for r in out), "csv": results_csv(s, out),
                                 "summary": summary_csv(s, out, s.combine) if s.combine else None, "files": files,

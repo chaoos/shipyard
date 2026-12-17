@@ -3,8 +3,8 @@
   python3 tests/speed.py -c COPY/cfg/shipyard.toml --state-dir COPY/st [STUDY ...]
 
 On a copy of the configuration, the database and the studies only (a plan may write: results anew, the history): each answer
-is asked of a server in this process, nothing beside it, no poller: first and again (the quickest of three), and how many
-queries of it the database got.
+is asked of a server in this process, nothing beside it, no poller: first, made anew (the answers kept dropped: kept.py;
+the quickest of three), how many queries of it the database got then, and again (nothing changed).
 """
 
 from __future__ import annotations
@@ -37,17 +37,20 @@ def main():
   server.daemon_threads = True
   server.hub, server.public, server.allowed_hosts, server.token, server.cookie = y, False, (), None, "speed"
   threading.Thread(target=server.serve_forever, daemon=True).start()
-  print(f"{'':<44}{'first':>9}{'again':>9}{'queries':>9}{'kB':>8}")
+  print(f"{'':<44}{'first':>9}{'anew':>9}{'queries':>9}{'again':>9}{'kB':>8}")
   names = args.studies or [n for n, s in y.studies().items() if not isinstance(s, dict)]
   for path in ["state?light=1", "state", "studies", "config",
                *(f"study/{n}{x}" for n in names for x in ("", "/results", "/results?data=all", "/captured", "/batches", "/verify"))]:
     took = []
-    for _ in range(4):
-      asked.clear()
+    for k in range(5):
+      if k < 4:
+        asked.clear()
+        y._kept.clear()
       t = time.perf_counter()
       size, error = ask(server.server_port, f"/api/{path}")
       took.append(time.perf_counter() - t)
-    print(f"/api/{path:<39}{took[0]:>8.3f}s{min(took[1:]):>8.3f}s{len(asked):>9}{size // 1000:>8}{error}", flush=True)
+      n = len(asked) if k < 4 else n
+    print(f"/api/{path:<39}{took[0]:>8.3f}s{min(took[1:4]):>8.3f}s{n:>9}{took[4]:>8.3f}s{size // 1000:>8}{error}", flush=True)
 
 
 def ask(port, path) -> tuple[int, str]:

@@ -30,7 +30,7 @@ import {deletable} from './delete.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, buildsOf, fetching, isOutdated, missingText, neverRan, nodeHours, notCounted, ofBatch, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, runsN, setAside, studyMatch, studyRuns} from './facts.js';
 import {fetchBtn1, fetchedText} from './fetch.js';
 import {postHtml} from './post.js';
-import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
+import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runBusy, runGroupsText, runIn, runList, runMeta, runPoints, runToml, warmBadge, workingHtml} from './study.js';
 import {copyingBack, noCountWhy, runWhen, runsTable, submitStep, submitTick, waitsHtml} from './table.js';
 import {verifyHtml, verifyTabLabel} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
@@ -133,7 +133,7 @@ function runItemHtml(st, stop) {
     newText, st.dir || st.path || ''].filter(Boolean).join('\n');
   const ttl = `${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}`;
   return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" tabindex="${stop ? 0 : -1}"${st.name === app.runSel ? ' aria-current="page"' : ''} href="${esc(formatRoute({view: 'runs', study: st.name}))}" title="${esc(tip)}"><span class="ttl">${st.done ? `<span class="tcut">${ttl}</span>${DONE_MARK}` : ttl}</span>
-    <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? `${countChips(st.counts, {small: true, done: st.done})}`
+    <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? `${countChips(st.counts, {small: true, done: st.done})}` : st.working && !st.counts ? '<span title="its runs are being worked out">…</span>'
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
 const sheadWatch = headWatcher();  // (the study's sticky head, as drawn)
@@ -181,7 +181,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   if (!d) {  // (loading: its title from the list, no buttons; the studies could not be: nor the study)
     if (isFailed(runList)) return `<div class="detail">${failedHtml(runList.failed, 'studies')}</div>`;
     const st = (runList || []).find(s => s.name === app.runSel);
-    return `<div class="detail"><h3>${ico('study')}${esc(st ? st.title || st.name : app.runSel)}</h3>${loadingHtml()}</div>`;
+    return `<div class="detail"><h3>${ico('study')}${esc(st ? st.title || st.name : app.runSel)}</h3>${workingHtml()}${loadingHtml()}</div>`;
   }
   if (isFailed(d)) {  // (not there: said so, its versions when it was removed; else the error, with Retry)
     if (d.failed.status !== 404) return `<div class="detail"><h3>${ico('study')}${esc(app.runSel)}</h3>${failedHtml(d.failed, 'studies')}</div>`;
@@ -214,7 +214,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   else if (app.runTab === 'plot') body = plotTabHtml();
   else body = null;
   return `<div class="detail">
-    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${done ? DONE_CHIP : ''}${countChips(d.counts, {done})}
+    <div class="row"><h3>${ico('study')}${esc(d.title)}</h3>${d.title !== d.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(d.name)}</span>` : ''}${done ? DONE_CHIP : ''}${countChips(d.counts, {done})}${workingHtml()}
       <span style="margin-left:auto" class="row">
         ${targetsOf.length > 1 ? `<span class="onscope">${onSelect(targetsOf, scopeInTable(d))}</span>` : ''}
         ${toBuild || runBusy.has('build') ? btn('build', `Build${toBuild ? ` ${toBuild}` : ''}`, chosenB.length ? `Build the ${chosenB.length} chosen in the tab Builds (those not up to date), without running them` : `Build what the runs need${sel} (not up to date), without running them: check the builds (tab Builds), then Run, which uses them; to build only some, tick them in the tab Builds`, false) : buildMark(rel, chosenB.length ? chosenB : buildsOf(d, runIn), building, chosenB.length)}

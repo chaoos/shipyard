@@ -1,6 +1,7 @@
 """Why a run is outdated: what changed since it ran."""
 
 from __future__ import annotations
+import contextlib
 import json
 import re
 import shlex
@@ -106,13 +107,16 @@ class Outdated:
       {"slug": x["slug"], "values": x["values"]} for x in point["subs"]]} if point else \
       {"slug": row["slug"], "values": json.loads(row["point"] or "{}"), "subs": json.loads(row["points"] or "null")}
     cache, cfg = self.__dict__.setdefault("_fp_now", {}), self.config()
-    k = (s.name, row["target"], row["rep"], json.dumps(point), inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])))
-    if k in cache and not anew:
-      return cache[k], None, None
     rr = root = None
-    try:
+    with contextlib.suppress(Exception):
       m = self.machine(row["target"])
       root = self.root(m, resolve=False) or m.root_expr
+    k = (s.name, row["target"], row["rep"], json.dumps(point), inst, id(cfg), cfg.mtime, s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), root)
+    if k in cache and not anew:
+      return cache[k], None, None
+    try:
+      if root is None:
+        raise ValueError(f"No machine {row['target']!r}")
       rr = self.resolve_run(s, {"id": row["id"], "target": row["target"], "instance": inst, "rep": row["rep"], "res": {}, "point": point}, root, None)
       now = run_fp(rr, root)
     except Exception:

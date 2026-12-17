@@ -165,7 +165,9 @@ class States:
     further copy of them, not the same; else they could not be moved}]}."""
     out = defaultdict(list)
     for m in self.q("SELECT run, src, done FROM moves WHERE done!=1 AND run IN (SELECT id FROM runs WHERE study=?) ORDER BY id", (s.name,)):
-      if (at := s.path.parent / m["src"]).is_dir():
+      there = (at := s.path.parent / m["src"]).is_dir()
+      self.saw("is_dir", str(at), there)
+      if there:
         out[m["run"]].append({"at": str(at), "copy": m["done"] == 2})
     return out
 
@@ -192,11 +194,14 @@ class States:
     asked for then, or not known (a run from before that was kept); points: (of a run of several points) of how many of them, when not all}]."""
     memo = self.__dict__.setdefault("_missing", {})
     hit = memo.get(r["id"])
-    stamp = dirs_stamp(self.local_run_dir(s, r), hit and hit[0][-1])
+    local = self.local_run_dir(s, r)
+    stamp = dirs_stamp(local, hit and hit[0][-1])
+    self.saw("dirs", str(local), stamp)
     failed = r["copied"] is None and any(map(copy_failed, json.loads(r["problems"] or "[]")))
     sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["dir_gone"], failed, r["rep"], r["point"], r["computed"], r["points"] and hash(r["points"]), stamp)
     now = time.time()
     if hit and hit[0] == sig and now < hit[1]:
+      self.good_for(hit[1] - now)
       return hit[2]
     asked, fetched, out = json.loads(r["asked"] or "null"), json.loads(r["fetched"] or "{}"), []
     had = json.loads(r["copied"] or "{}")
@@ -214,7 +219,8 @@ class States:
         why = "not written" if any(g in asked for p in x["paths"] for g in collect_globs(p)) else "not asked for then"
       out.append({"what": x["what"], "why": why, **({"points": [len(lack), n]} if len(lack) < n else {})})
     fresh = stamp and max(x[2] for x in stamp) / 1e9 > now - self.SETTLES
-    memo[r["id"]] = (sig, now + (self.SETTLES if fresh else self.MISSING_KEPT), out)
+    memo[r["id"]] = (sig, now + (kept := self.SETTLES if fresh else self.MISSING_KEPT), out)
+    self.good_for(kept)
     return out
 
   def lacking(self, s: Study, r) -> list[tuple]:

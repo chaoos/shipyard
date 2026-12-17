@@ -228,7 +228,7 @@ class RoutesTest(Runs, PageTest):
     close, held = pg.locator('#run-view [data-run="closelog"]'), []
     pg.locator("#run-view td.rc[data-rid]").first.click()
     expect(close).to_be_visible()
-    pg.route("**/api/study/demo", lambda r: held.append(r))
+    pg.route("**/api/study/demo?*", lambda r: held.append(r))
     pg.go_back()
     expect(close).to_have_count(0)
     pg.go_forward()
@@ -238,7 +238,7 @@ class RoutesTest(Runs, PageTest):
     self.assertTrue(held)
     for r in held:
       r.continue_()
-    pg.unroute("**/api/study/demo")
+    pg.unroute("**/api/study/demo?*")
     expect(pg.locator('[data-rtab="results"]').first).to_have_class(ON)
 
   def test_escape_closes_the_run(self):

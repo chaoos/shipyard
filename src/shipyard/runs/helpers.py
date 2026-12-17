@@ -249,13 +249,6 @@ def recipe_lines(rec) -> list[str]:
   return out
 
 
-def mtime_of(p: Path):
-  try:
-    return p.stat().st_mtime_ns
-  except OSError:
-    return None
-
-
 def on_target(target, on) -> bool:
   """Whether a run's target (MACHINE or MACHINE%ENV) is one of on (targets or machines; none: all)."""
   return not on or target in on or base_of(target) in on

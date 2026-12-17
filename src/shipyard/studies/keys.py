@@ -129,9 +129,10 @@ FAILED = tuple(s for s in FINAL if s != "completed")
 
 def study_files(cfg: Config) -> list[Path]:
   """The study files the configuration registers (studies = [globs])."""
-  out = []
+  out, there = [], set()
   for pattern in cfg.study_patterns:
     for f in sorted(glob.glob(str(pattern))):
-      if Path(f).resolve() not in [p.resolve() for p in out]:
+      if (real := os.path.realpath(f)) not in there:
+        there.add(real)
         out.append(Path(os.path.normpath(f)))
   return out

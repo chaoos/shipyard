@@ -102,7 +102,7 @@ onRetry('refresh', () => refresh());  // (the connection's banner: Retry now)
 
 startNav();  // fromHash(); app.lastHash = location.hash; popstate, hashchange; links to routes
 if (view === 'config') loadConfig();
-if (view === 'run') loadRun(true);
+if (view === 'run') loadRun('open');
 
 wireLive();  // visibilitychange
 startLive();  // refreshSoon(); listen(); the 2.5 s poll

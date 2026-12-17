@@ -19,6 +19,7 @@ import secrets
 import selectors
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 from http.cookies import CookieError, SimpleCookie
@@ -423,14 +424,15 @@ class BaseHandler(BaseHTTPRequestHandler):
   def log_message(self, fmt, *args):
     logging.getLogger(self.server_version).debug(fmt % args)
 
-  def send_json(self, obj, code=200):
+  def send_json(self, obj, code=200, headers=None):
     data = json.dumps(obj).encode()
     etag = body_etag(data) if code == 200 and self.command == "GET" else None
-    self.send_body(data, "application/json", "no-store", etag=etag, code=code)
+    self.send_body(data, "application/json", "no-store", etag=etag, code=code, headers=headers)
 
-  def send_body(self, data: bytes, ctype, cache, etag=None, gz=None, code=200, name=None):
+  def send_body(self, data: bytes, ctype, cache, etag=None, gz=None, code=200, name=None, headers=None):
     """An answer in memory: gzipped (gz if given) when its type compresses, it is over 1 KB and the browser takes
-    gzip; with an etag, 304 without a body to a request that has it already (in either encoding). name: its file's."""
+    gzip; with an etag, 304 without a body to a request that has it already (in either encoding). name: its file's.
+    headers: {name: value}, further ones."""
     vary = zippable(ctype)
     zipped = vary and len(data) > 1024 and accepts_gzip(self.headers.get("Accept-Encoding"))
     tag = etag and (etag[:-1] + '-gz"' if zipped else etag)
@@ -451,6 +453,8 @@ class BaseHandler(BaseHTTPRequestHandler):
       self.send_header("Vary", "Accept-Encoding")
     if tag:
       self.send_header("ETag", tag)
+    for k, v in (headers or {}).items():
+      self.send_header(k, v)
     self.end_headers()
     self.wfile.write(data)
 
@@ -599,6 +603,7 @@ def add_server_args(parser, port: int, state_dir: str | None, what: str = ""):
 
 def serve(handler, hub, args, name: str, cookie: str):
   """Run the web server for hub (with hub.dir) until Ctrl-C, with the options of add_server_args."""
+  sys.setswitchinterval(0.0002)  # (a thread that computes lets one that answers in sooner: 5 ms each time it waited for something)
   log = logging.getLogger(handler.server_version)
   server = ThreadingHTTPServer((args.host, args.port), handler)
   server.daemon_threads = True

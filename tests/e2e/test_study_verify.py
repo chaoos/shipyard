@@ -220,15 +220,15 @@ class VerifyPlaceTest(PageTest):
 
   def test_failed_and_retry(self):
     """Not loaded: why, with Retry; a verification that fails: a toast that stays, what was shown too."""
-    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify", lambda r: r.fulfill(**BOOM)))
+    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify*", lambda r: r.fulfill(**BOOM)))
     pg.locator('[data-rtab="verify"]').click()
     retry = pg.locator('#run-view .banner.err [data-retry="verify"]')
     expect(pg.locator("#run-view .banner.err", has_text="boom")).to_be_visible()
     expect(retry).to_be_visible()
-    pg.unroute("**/api/study/vtab/verify")
+    pg.unroute("**/api/study/vtab/verify*")
     retry.click()
     expect(self.row(pg, "Box one%default")).to_be_visible()
-    pg.route("**/api/study/vtab/verify", lambda r: r.fulfill(**BOOM) if r.request.method == "POST" else r.continue_())
+    pg.route("**/api/study/vtab/verify*", lambda r: r.fulfill(**BOOM) if r.request.method == "POST" else r.continue_())
     pg.locator('[data-verify="all"]').click()
     expect(pg.locator("#toasts .toast.err .tmsg")).to_have_text("boom")
     expect(self.row(pg, "Box one%default").locator("[data-verify]")).to_be_enabled()
@@ -238,7 +238,7 @@ class VerifyPlaceTest(PageTest):
     pg = self.open("#/runs/vtab/verify")
     expect(self.row(pg, "Far%default")).to_be_visible()
     page_modules(pg)
-    pg.route("**/api/study/vtab/verify", lambda r: r.abort())
+    pg.route("**/api/study/vtab/verify*", lambda r: r.abort())
     pg.evaluate("shipyard.loadVerify()")
     self.assertIn("No answer from shipyard serve", pg.locator("#conn-banner").inner_text())
     expect(self.row(pg, "Far%default")).to_be_visible()
@@ -248,7 +248,7 @@ class VerifyPlaceTest(PageTest):
     """The answer of a study no longer open: not shown as the one's chosen since, nor one asked for before a
     verification ended."""
     held = []
-    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify", lambda r: held.append(r)))
+    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify*", lambda r: held.append(r)))
     page_modules(pg)
     pg.locator('[data-rtab="verify"]').click()
     expect(pg.locator("#run-view [role=status]")).to_contain_text("loading")
@@ -263,7 +263,7 @@ class VerifyPlaceTest(PageTest):
     expect(self.row(pg, "Far%default")).to_have_count(0)
     # the state asked for, then verified: the older answer (here: of no runs) after it
     late = []
-    pg.route("**/api/study/vone/verify", lambda r: r.continue_() if r.request.method == "POST" else late.append(r))
+    pg.route("**/api/study/vone/verify*", lambda r: r.continue_() if r.request.method == "POST" else late.append(r))
     pg.evaluate("void shipyard.loadVerify()")
     self.sb.wait_for(lambda: pg.wait_for_timeout(50) or late, 15, every=0, msg="vone's asked for")
     pg.locator('[data-verify="all"]').click()

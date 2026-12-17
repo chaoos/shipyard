@@ -232,7 +232,7 @@ class PostProcessing:
     seen = {o["name"]: {} for o in s.outputs}
     n = 0
     for r in rows:
-      local = self.local_run_dir(s, r)
+      self.saw_dirs(local := self.local_run_dir(s, r))
       if not local.is_dir():
         continue
       n += 1

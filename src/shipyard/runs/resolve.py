@@ -202,14 +202,20 @@ class Resolving:
       return None  # (no snapshot: that problem is reported on its own)
     path, bad = Path(self.config().codes[s.code]["path"]).expanduser(), []
     for f in dict.fromkeys(files):
-      try:
-        git("cat-file", "-e", f"{sha}:{f}", cwd=path, timeout=30)
-        ok = True
-      except Exception:
-        ok = False
+      if not (ok := self.commit_has(path, sha, f)):
+        self.saw("commit", (str(path), sha, f), False)  # (the commit may come, e.g. fetched; one that has it has it for good)
         bad.append(f)
       s.source_checks.append({"variant": variant, "file": f, "ok": ok, "sha": sha[:12]})
     return f"{', '.join(bad)}: not in {s.code}'s repository at {sha[:10]} (a script of the code the study runs)" if bad else None
+
+  @staticmethod
+  def commit_has(path, sha, f) -> bool:
+    """Whether a commit of a clone is there and has a file."""
+    try:
+      git("cat-file", "-e", f"{sha}:{f}", cwd=path, timeout=30)
+    except Exception:
+      return False
+    return True
 
   def keep_recipes(self, s: Study):
     """The recipes of the study's instances into the database (by their hash: a build finds its own there)."""

@@ -187,7 +187,7 @@ function applyBuilds(r) {
 }
 function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
-    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    app.runSel = r.study; app.runData = null; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runWorking = {}; app.runPick = null; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;
@@ -255,7 +255,7 @@ function applyRoute(r, {load = true} = {}) {
   if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
   if (state) renderNav(); else setTitle();
   if (!load) return;
-  if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun(true); else refresh();
+  if (view === 'config') { app.cfgShown = null; loadConfig(); } else if (view === 'run') loadRun('open'); else refresh();
 }
 export const fromHash = () => applyRoute(parseRoute(location.hash), {load: false});
 

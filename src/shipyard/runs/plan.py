@@ -5,6 +5,7 @@ import json
 import time
 import re
 from collections import defaultdict
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..common import ACTIVE, BAD, log
@@ -201,8 +202,9 @@ class Planning:
     rows = {r["id"]: r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,))}
     plan, problems = self.runs_of(s)
     for k, r in rows.items():  # (a run that failed before shipyard said why: from what was copied back, once)
-      if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"] and self.local_run_dir(s, r).is_dir():
-        why = failure_reason(self.local_run_dir(s, r), r["exit_code"])
+      if r["state"] in FAILED and r["state"] != "cancelled" and not r["error"]:
+        self.saw_dirs(local := self.local_run_dir(s, r))
+        why = failure_reason(local, r["exit_code"]) if local.is_dir() else None
         if why:
           self.x("UPDATE runs SET error=? WHERE id=?", (why, r["id"]))
           rows[k] = {**r, "error": why}
@@ -341,7 +343,7 @@ class Planning:
             "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of,
             "variants": s.variants, "targets": s.targets, "commit": s.commit, "pins": pins, "repeats": s.repeats,
             "warmup": s.warmup, "show_repeats": s.show_repeats,
-            "downloads": [n for n in ("results.csv", "summary.csv") if (s.results_dir / n).is_file()] + (["results.zip"] if any(s.results_dir.glob("files/*")) else []),
+            "downloads": self.downloads_there(s.results_dir),
             "selections": self.selections(s),
             "axes": s.all_values(), "zip": s.zip_groups, "one_run": sorted(s.one_run | ({"code", "variant"} if s.groups else set())),
             "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups], "results": str(s.results_dir), "launcher": s.launcher,
@@ -351,6 +353,12 @@ class Planning:
             "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])),
             "counts": self.counts(runs, gone_rows),
             "units": column_units([*s.extract, *s.derive_cols]), "split": split_names([*s.extract, *s.derive_cols])}
+
+  def downloads_there(self, d: Path) -> list[str]:
+    """What of the results folder can be downloaded."""
+    out = [n for n in ("results.csv", "summary.csv") if (d / n).is_file()] + (["results.zip"] if any(d.glob("files/*")) else [])
+    self.saw("downloads", str(d), out)
+    return out
 
   @staticmethod
   def try_points(runs) -> list[dict]:

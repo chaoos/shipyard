@@ -42,6 +42,7 @@ export const app = {
   runListReveal: true,  // (the study chosen into the list's sight when it is drawn next: the first time, another chosen)
   runIdWait: null,  // (a run opened by its id alone, #/run/ID: its study asked for meanwhile, nav.js)
   runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
+  runWorking: {},  // (what of the study is being worked out anew, the last known shown meanwhile: {plan, results, verify, list: as of when (0: none known)}; runs/study.js worked)
   runBatch: null,  // (the Try or Run whose runs alone the Runs tab shows, ?batch=; null: all)
   batchNote: null,  // (its note being typed, not saved yet: {study, id, was (its note as it is), text, busy})
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)

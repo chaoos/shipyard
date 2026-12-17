@@ -6,11 +6,10 @@ time ago with the time itself in its title; what is disabled or counts 0 still r
 and what deletes in red; the matrix's environments and variants broken only at '/'; the Builds bar in one size;
 a study's builds as a badge where Build has nothing to do; the marks of the list of studies (an edge of one meaning each)."""
 
-import json
 import shutil
 import unittest
 
-from tests.e2e.base import PageTest, expect
+from tests.e2e.base import PageTest, expect, patched
 from shipyard.common import ACTIVE
 
 
@@ -341,15 +340,6 @@ class EnvHeaderTest(PageTest):
         self.assertEqual(pg.eval_on_selector("#cfg-editor .csteps", "e => getComputedStyle(e).borderBottomWidth"), "1px")
         self.assertEqual(pg.eval_on_selector_all("#cfg-editor [data-cpanel] > .step", "xs => [...new Set(xs.map(x => getComputedStyle(x).borderTopWidth))]"), ["0px"])
 
-def patched(pg, glob, change):
-  """The server's answer to glob as change(data) leaves it."""
-  def handle(route):
-    r = route.fetch()
-    d = r.json()
-    change(d)
-    route.fulfill(response=r, body=json.dumps(d))
-  pg.route(glob, handle)
-
 
 class StudyBuiltTest(PageTest):
   """Build in a study's header: a button while there is something to build, else a badge of how the builds are."""
@@ -403,7 +393,7 @@ class StudyListMarksTest(PageTest):
   def at(self, hash_, done, wait=None, counts=None):
     counts = counts or {"completed": 2, "failed": 1}
     def setup(pg):
-      patched(pg, "**/api/studies", lambda d: [s.update(done=done, counts=counts) for s in d["studies"]])
+      patched(pg, "**/api/studies?*", lambda d: [s.update(done=done, counts=counts) for s in d["studies"]])
       patched(pg, "**/api/study/demo*", lambda d: d.update(counts=counts))
     return self.open(hash_, wait=wait or self.item, setup=setup)
 

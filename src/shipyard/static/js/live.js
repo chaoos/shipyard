@@ -37,7 +37,7 @@ export async function refresh(poll = false, whole = false) {
   if (hashOpen) { fromHash(); syncRoute(); }
   renderNav();
   const settled = settle();
-  if (view === 'run') return loadRun(back);
+  if (view === 'run') return loadRun(back && 'open');
   if (cfgMoved && view === 'config') return cfgLive();  // (changed on disk or in another page)
   if (back && view === 'config' && !app.cfgDirty) return loadConfig(true);
   if (view !== 'builds') return;

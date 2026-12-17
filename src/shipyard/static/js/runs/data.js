@@ -7,14 +7,14 @@ import {tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {isSpec, parseSel, rangesOf, selText} from '../lib/selection.js';
 import {toastError} from '../lib/toast.js';
-import {$, api, closeBtn, esc, itemsHtml} from '../lib/util.js';
+import {$, api, apiKept, closeBtn, esc, itemsHtml} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {plotChosen} from '../plot/data.js';
 import {loadPlotData} from '../plot/tab.js';
 import {batchLabel} from './chips.js';
 import {loadPostPreview} from './post.js';
-import {RUN_ENDED} from './study.js';
+import {RUN_ENDED, worked} from './study.js';
 import {pointsOf, renderRun} from './view.js';
 export const dataNow = () => app.dataOf[app.runSel] || 'current';
 export const isCurrent = () => dataNow() === 'current';
@@ -85,13 +85,15 @@ export async function loadDataTab() {
 }
 // The results of a choice other than the current ones (those: in the study's plan): app.runRes {name, data, out, failed}
 let resSeq = 0;
-export async function loadResults() {
+export async function loadResults(now = false) {
   const name = app.runSel, data = dataNow(), seq = ++resSeq;
-  if (isCurrent()) { app.runRes = null; return; }
+  if (isCurrent()) { app.runRes = null; worked('results'); return; }
   if (!app.runRes || app.runRes.name !== name || app.runRes.data !== data) app.runRes = {name, data, out: null, busy: true};
-  let got;
-  try { got = {out: await api(`/api/study/${encodeURIComponent(name)}/results?data=${encodeURIComponent(data)}`)}; } catch (e) { got = {out: null, failed: e}; }
-  if (seq === resSeq && app.runSel === name) app.runRes = {name, data, ...got};
+  let got, r = {};
+  try { r = await apiKept(`/api/study/${encodeURIComponent(name)}/results?data=${encodeURIComponent(data)}`, {now}); got = {out: r.data, busy: !r.data}; } catch (e) { got = {out: null, failed: e}; }
+  if (seq !== resSeq || app.runSel !== name) return;
+  worked('results', r);
+  app.runRes = {name, data, ...got};
 }
 // the rows of these results as the plan's runs have them (the run's badges; its place among those that count)
 export function resultRows(d, rows) {

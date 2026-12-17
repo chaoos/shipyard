@@ -32,6 +32,17 @@ def page_modules(pg):
   window.shipyard = new Proxy({}, {get: (_, k) => { const m = ms.find(m => k in m); return m && m[k]; }}); }""", FILES)
 
 
+def patched(pg, glob, change):
+  """The server's answer to glob (a URL's) as change(data) leaves it: the whole one, also where the page has it already or
+  takes the last known, and one the page does not ask for by its ETag again."""
+  def handle(route):
+    r = route.request
+    d = route.fetch(url=r.url.replace("kept=1", ""), headers={k: v for k, v in r.headers.items() if k != "if-none-match"}).json()
+    change(d)
+    route.fulfill(json=d)
+  pg.route(glob, handle)
+
+
 class ServerTest(unittest.TestCase):
   """One sandbox and one server for the tests of the class."""
   study = True  # (the sandbox's study demo)
