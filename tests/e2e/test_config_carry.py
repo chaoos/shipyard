@@ -273,6 +273,7 @@ class CarryTest(ConfigHelpers, PageTest):
     expect(pg.locator("#cfg-unsaved")).to_be_visible()
     expect(pg.locator(f'{EDITOR} .csteps [data-cstep="envs"] .chg')).to_be_visible()
     expect(pg.locator(f'{EDITOR} .csteps [data-cstep="machine"] .chg')).to_be_hidden()
+    expect(name).to_have_attribute("data-orig", "e2")  # (once drawn anew with it: the toast may come first)
     self.assertEqual(name.evaluate("e => [e.value, e.mark, document.activeElement === e, e.selectionStart, e.dataset.orig]"),
                      ["e2xy", 1, True, 4, "e2"])
     self.assertEqual(list(tomllib.loads(f.read_text())["machines"]["saving"]["envs"]), ["e2"])
