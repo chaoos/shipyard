@@ -17,7 +17,7 @@ from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
                        FINAL, Study, point_dir_of, RUN_SCRIPT, run_dir_name, split_key, exit_how, run_errors)
 from .helpers import RUN_FILES_SHOWN
-from .steps import last_round
+from .steps import last_round, launches
 
 
 class Browsing:
@@ -411,6 +411,13 @@ class Browsing:
       caps = last_round(parse_captures((local / CAPTURES).read_text(errors="replace")))
     except OSError:
       caps = []
+    if out["not_launched"] and "slurm" not in st.get("from", ""):  # (its captures alone say it where each launch has one)
+      try:
+        ls = launches((local / RUN_SCRIPT).read_text(errors="replace"))[0]
+      except (OSError, ValueError):
+        ls = []
+      if not ls or not all(x["file"] for x in ls):
+        out["not_launched"] = 0
     rows = [x for x in self.run_steps(run_id) if x["counts"]]
     return {**out, **run_errors(local, r["exit_code"], rows, caps)}
 
