@@ -28,7 +28,8 @@ def repin_arg(x):
 
 
 def shows(fn):
-  """A POST that only shows (a form's preview): as a GET it waits for no Submit and no Save under way (yard.py showing)."""
+  """What only shows (each GET, and a POST that is a form's preview): it waits for no Submit and no Save under way (yard.py
+  showing)."""
   @functools.wraps(fn)
   def wrapped(self, *args):
     with self.hub.showing():
@@ -54,10 +55,6 @@ def static_file(p: Path) -> tuple[bytes, bytes]:
 class Handler(BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
-
-  def do_GET(self):
-    with self.hub.showing():
-      super().do_GET()
 
   def page(self, arg):
     """The shell, with the page files' version in their URLs and a modulepreload for each module (all asked for at
@@ -773,3 +770,4 @@ Handler.ROUTES = [
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/renamed-hint", Handler.post_renamed_hint),
 ]
+Handler.ROUTES = [(m, pattern, shows(fn) if m == "GET" else fn) for m, pattern, fn in Handler.ROUTES]
