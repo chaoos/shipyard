@@ -470,7 +470,10 @@ own (the files the form writes, later the outputs and results), under the direct
 is its id (the directory, its runs, its paths on the machines, `shipyard study submit 3`, the
 page's address) and never changes; its *name* is only what is shown (`title = "…"` in study.toml),
 any text, changed whenever you like, runs or not. The study's page and *What runs where* show its
-directory, with *Copy* (to the clipboard). *Settings* is a form, or (*Form* | *TOML* | *History*, as a
+directory, with *Copy* (to the clipboard). Paths, on the page and in what the CLI prints, are escaped as Tab in
+a shell types them (`runs/beverin\@gpu/n\=2/7`; one with a newline `$'…'`), shown and copied: pasted into a shell,
+it is the file's (`shipyard study results` so in its first line; `shipyard study moved` takes one pasted inside quotes
+too, and the filter of a run's *Files* a name pasted so). *Settings* is a form, or (*Form* | *TOML* | *History*, as a
 machine's and a code's) its study.toml as text: comments stay, *Save* checks it as a whole first (nothing is
 written if it is wrong; its id stays) and takes the values anew from the runs' files; a study.toml
 that does not read as TOML opens there, to put it right. Older studies keep their directory's name as their id.

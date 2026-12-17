@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from ..hub import NotFound
-from ..names import base_of
+from ..names import base_of, sh_path
 from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
@@ -46,7 +46,7 @@ class Browsing:
         if a.is_relative_to(b):
           name, top, rel = n, d, a.relative_to(b).as_posix()
     if name is None:
-      raise ValueError(f"{p}: not in the directory of a study")
+      raise ValueError(f"{sh_path(str(p))}: not in the directory of a study")
     if not rel.startswith("trial/") and (m := re.search(r"(?:^|/)files/([^/]+/[^/]+/r[0-9]+(?:/.*)?)$", rel)):
       rel = f"runs/{m[1]}"  # (kept in the results folder: the run's own file)
     out = {}
@@ -161,7 +161,7 @@ class Browsing:
     """A path in the directory browsed (no absolute one, no ..): '' its top."""
     p = str(p or "").strip().strip("/")
     if p.startswith("~") or ".." in Path(p).parts:
-      raise ValueError(f"not a path in the run's directory: {p}")
+      raise ValueError(f"not a path in the run's directory: {sh_path(p)}")
     return "" if p in ("", ".") else p
 
   def browse_wheres(self, r) -> list[str]:
@@ -195,7 +195,7 @@ class Browsing:
     if m is None:
       base = Path(root) / rel
       if not base.is_dir():
-        raise NotFound(f"no directory {rel or '.'} {self.BROWSE_WHERE[where]}")
+        raise NotFound(f"no directory {sh_path(rel) or '.'} {self.BROWSE_WHERE[where]}")
       if deep and q:
         for f in base.rglob("*"):
           if q.lower() in f.name.lower():
@@ -257,7 +257,7 @@ class Browsing:
               "find . -mindepth 2 -maxdepth 2 -printf '%h\\n' 2>/dev/null | head -200000 | sort | uniq -c")
     text = m.sh(f"cd {d} 2>/dev/null || {{ echo NODIR; exit 0; }}\n{body}\ntrue\n", timeout=self.PANE_SSH).decode("utf-8", "replace")
     if text.startswith("NODIR"):
-      raise NotFound(f"no directory {rel or '.'} on the machine (any more)")
+      raise NotFound(f"no directory {sh_path(rel) or '.'} on the machine (any more)")
     listing, _, counts = text.partition(MARK + "\n")
     n = {}
     for ln in counts.splitlines():
@@ -298,7 +298,7 @@ class Browsing:
       if not f.is_file():
         if empty:
           return empty
-        raise NotFound(f"no file {rel} {self.BROWSE_WHERE[where]}")
+        raise NotFound(f"no file {sh_path(rel)} {self.BROWSE_WHERE[where]}")
       size = f.stat().st_size
       with open(f, "rb") as fh:
         head = fh.read(4096)
@@ -321,7 +321,7 @@ class Browsing:
     if first.startswith("NOFILE") and empty:
       return empty
     if first.startswith("NOFILE") or not first.split(" ", 1)[0].isdigit():
-      raise NotFound(f"no file {rel} {self.BROWSE_WHERE[where]}")
+      raise NotFound(f"no file {sh_path(rel)} {self.BROWSE_WHERE[where]}")
     z, kind, rest = (first.split(" ", 2) + ["", ""])[:3]
     if kind == "bin":
       return {**out, "size": int(z), "binary": True, "kind": rest.strip()}
@@ -333,7 +333,7 @@ class Browsing:
     rel = self.browse_rel(rel)
     f = self.local_run_dir(self.study(r["study"]), r) / rel
     if not rel or not f.is_file():
-      raise NotFound(f"no file {rel} copied back")
+      raise NotFound(f"no file {sh_path(rel)} copied back")
     return f
 
   def run_files_log(self, run_id, nbytes=20000, file=None) -> dict:
@@ -363,7 +363,7 @@ class Browsing:
           if file:
             f = local / file
             if not f.is_file():
-              raise NotFound(f"{file} was not copied back (collect names the files copied back)")
+              raise NotFound(f"{sh_path(file)} was not copied back (collect names the files copied back)")
             data, size = read_end(f, nbytes)
             out.update(file=file, text=data.decode("utf-8", "replace"), cut=size > nbytes)
           if (local / RUN_SCRIPT).is_file():  # (copied back with it; runs copied back before: on the machine)

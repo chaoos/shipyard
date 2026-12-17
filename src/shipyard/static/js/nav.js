@@ -14,7 +14,7 @@ import {reveal} from './lib/reveal.js';
 import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
 import {pageTitle, tabCounts} from './lib/title.js';
 import {toast, toastError} from './lib/toast.js';
-import {$, api, esc, ico, q, tildePath} from './lib/util.js';
+import {$, api, esc, ico, q, shTilde} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {plotsDirty} from './plot/data.js';
 import {discardPlots} from './plot/tab.js';
@@ -81,7 +81,7 @@ export function countTitle(activity, ended) {
 // the header in every view: the configuration's file (~ for the home, cut to fit: whole in its title), and a chip
 // when serve runs without a token (as its log says)
 export function renderHead(s) {
-  const cfg = s.config_path ? `config <code>${esc(tildePath(s.config_path))}</code>` : '', c = $('#cfg');
+  const cfg = s.config_path ? `config <code>${esc(shTilde(s.config_path))}</code>` : '', c = $('#cfg');
   if (c.innerHTML !== cfg) c.innerHTML = cfg;
   c.title = s.config_path || '';
   const t = $('#notoken'), html = s.token === false ? `<span class="chip warn" title="${esc('shipyard serve runs without an access token: anyone who can connect may run commands'

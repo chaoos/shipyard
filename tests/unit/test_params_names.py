@@ -13,7 +13,7 @@ from tests.support import Sandbox  # (puts src on sys.path)
 
 from shipyard.config import Config
 from shipyard.machines import Machine
-from shipyard.names import (VARIANT_RE, base_of, dir_name, env_of, on_branch, parse_spec, ref_name, spec_splits,
+from shipyard.names import (VARIANT_RE, base_of, dir_name, env_of, on_branch, parse_spec, ref_name, sh_path, spec_splits,
                             variant_dir)
 from shipyard.params import (base_variant, instance_dir, instance_name, is_instance, recipe_id, split_instance,
                              value_text)
@@ -86,6 +86,34 @@ class TargetNamesTest(unittest.TestCase):
     self.assertEqual(on_branch({"branch": SHA[:10], "sha": SHA}), "")  # (a commit: its branch is the hash)
     self.assertEqual(on_branch({"branch": None, "sha": SHA}), "")
     self.assertEqual(on_branch({}), "")
+
+
+# a path and what Tab in bash types for it (measured: bash 5.2); the page's shPath has the same (test_page_logic.py)
+SH_PATHS = [
+  ("/s/2/runs/beverin@gpu+mi300+prgenv-gnu+25.07-6.3.3=v12/n=1/r3", "/s/2/runs/beverin\\@gpu+mi300+prgenv-gnu+25.07-6.3.3\\=v12/n\\=1/r3"),
+  ("a b\tc", "a\\ b\\\tc"),
+  ("""!"$&'()*:;<=>?@[\\`{|""", """\\!\\"\\$\\&\\'\\(\\)\\*\\:\\;\\<\\=\\>\\?\\@\\[\\\\\\`\\{\\|"""),
+  ("%+,-./]^_}é", "%+,-./]^_}é"),  # (not these: Tab neither)
+  ("~x/~y#z", "\\~x/~y#z"), ("#x", "\\#x"), ("a~#", "a~#"),  # (~ and # first only)
+  ("a\nb'c\\d", "$'a\\nb\\'c\\\\d'"),  # (a newline: a backslash would lose it)
+  ("", ""),
+]
+
+
+class ShPathTest(unittest.TestCase):
+  def test_as_tab_types_it(self):
+    for p, want in SH_PATHS:
+      self.assertEqual(sh_path(p), want, p)
+
+  def test_bash_gives_the_path_back(self):
+    """Each ASCII character but NUL, alone, first, in the middle, last: bash makes of it the path again."""
+    if not shutil.which("bash"):
+      self.skipTest("no bash")
+    paths = [x for c in map(chr, range(1, 128)) for x in (c, f"{c}a", f"a{c}b", f"a/{c}")] + [p for p, _ in SH_PATHS if p]
+    script = "".join(f"printf '%s\\0' {sh_path(p)}\n" for p in paths)
+    out = subprocess.run(["bash", "--norc", "--noprofile", "-c", script], capture_output=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"})
+    self.assertEqual(out.returncode, 0, out.stderr)
+    self.assertEqual(out.stdout.decode("utf-8").split("\0")[:-1], paths)
 
 
 class SpecSplitsTest(unittest.TestCase):

@@ -82,6 +82,19 @@ def parse_spec(spec: str, cfg=None) -> tuple:
   return alts[0]
 
 
+# what Tab in bash puts a backslash before (measured: bash 5.2), ~ and # only as the first character
+SH_RE = re.compile(r"""[ \t!"$&'()*:;<=>?@\[\\`{|]|^[~#]""")
+
+
+def sh_path(p: str) -> str:
+  """A path as Tab in bash types it (to paste into a shell: shown and copied): a backslash before space, tab and
+  ! " $ & ' ( ) * : ; < = > ? @ [ \\ ` { |, before ~ and # if first; one with a newline (a backslash would lose it)
+  $'…' whole. Not before + , - . / % ] ^ _ } (Tab does not either)."""
+  if "\n" in p:
+    return "$'" + re.sub(r"[\\']", r"\\\g<0>", p).replace("\n", "\\n") + "'"
+  return SH_RE.sub(r"\\\g<0>", p)
+
+
 def on_branch(b) -> str:
   """ on BRANCH of a build or snapshot (nothing for one of a commit hash: its branch is the hash)."""
   br = b.get("branch") or ""

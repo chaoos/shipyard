@@ -489,6 +489,32 @@ class TryPageTest(TryMixin, PageTest):
     table.locator('[data-bropen="out.txt"]').click()
     expect(pg.locator(f'pre[data-keep="log:{x["id"]}:@b:local:out.txt"]')).to_have_text(re.compile(r"^\s*1\s*$"))
 
+  def test_b_files_escaped(self):
+    """Names and paths in Files as Tab in a shell types them (the list, its title, the tab opened, the directory copied);
+    the filter finds a name pasted so."""
+    x = self.completed_run()
+    root = self.local_dir(x["id"])
+    name = "a=b @c.txt"
+    with open(os.path.join(root, name), "w") as f:
+      f.write("odd name 77\n")
+    self.addCleanup(lambda: os.path.exists(os.path.join(root, name)) and os.remove(os.path.join(root, name)))
+    pg = self.open_runs()
+    self.cell(pg, x["id"]).click()
+    pg.locator('[data-logtab="@files"]').first.click()
+    row = pg.locator(f'#br-table [data-bropen="{name}"]')
+    expect(row.locator("td.mono")).to_have_text("a\\=b\\ \\@c.txt")
+    self.assertTrue(row.get_attribute("title").startswith("a\\=b\\ \\@c.txt"))
+    self.assertIn("/n=1/", root)  # (its point's directory)
+    expect(pg.locator(".brfull button")).to_have_attribute("data-copy", re.compile(r"/n\\=1/[0-9]+$"))
+    expect(pg.locator(".brfull .mono")).to_contain_text("n\\=1/")
+    pg.locator("#br-q").fill("a\\=b\\ \\@")
+    expect(pg.locator("#br-table tr[data-bropen]")).to_have_count(1)
+    expect(row).to_be_visible()
+    row.click()
+    expect(pg.locator(f'pre[data-keep="log:{x["id"]}:@b:local:{name}"]')).to_contain_text("odd name 77")
+    expect(pg.locator("[data-logtab].on")).to_contain_text("a\\=b\\ \\@c.txt")
+    expect(pg.locator("#run-view div.row.meta > code").filter(has_text="c.txt")).to_have_text("a\\=b\\ \\@c.txt")
+
   def test_c_cancel_pending(self):
     """A pending run shows pending with its reason; Cancel (confirmed) cancels it."""
     pend = self.sb.slurm / "pend"

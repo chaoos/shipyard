@@ -215,7 +215,7 @@ class CollectTest(Case):
     """Nothing to copy is not a directory that is not there (a scratch emptied, not mounted): said, what is here stays."""
     self.r["run_dir"] = str(self.tmp / "not there")
     for local in (True, False):
-      with self.assertRaisesRegex(RuntimeError, "its directory is not there: .*/not there"):
+      with self.assertRaisesRegex(RuntimeError, r"its directory is not there: .*/not\\ there"):  # (escaped as in a shell)
         self.collect(Target(local))
     self.assertFalse((self.tmp / "runs/m").exists())
     self.old()

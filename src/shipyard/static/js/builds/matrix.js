@@ -8,7 +8,7 @@ import {buildMsgT, cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '..
 import {paint} from '../lib/paint.js';
 import {fitHeight} from '../lib/reveal.js';
 import {cellHash, formatRoute} from '../lib/route.js';
-import {$, ROW_TAB, agoT, agoTip, asBtn, badge, closeBtn, cls, dur, esc, fmtMem, foldBtn, ico, kindOf, mdPlain, partsHtml, pulse, shaText, shortPath} from '../lib/util.js';
+import {$, ROW_TAB, agoT, agoTip, asBtn, badge, closeBtn, cls, dur, esc, fmtMem, foldBtn, ico, kindOf, mdPlain, partsHtml, pulse, shPath, shaText, shortPath} from '../lib/util.js';
 import {refreshSoon, state} from '../live.js';
 import {renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
@@ -327,7 +327,7 @@ export function renderMatrix({poll = false} = {}) {
     if (g.kind === 'code') {
       const r = g.vis[0].row;
       body = `<a${asBtn()} class="name focus" data-focus="${esc(specWord('codes', g.key))}@" title="${tipOf(r.description, cT(g.key), idLine('codes', g.key))}">${ico('code')}${esc(cT(g.key))}</a>
-        <div class="meta" title="${esc(r.path)}">${esc(shortPath(r.path))}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
+        <div class="meta" title="${esc(shPath(r.path))}">${esc(shortPath(r.path))}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;
     } else {
       body = `<a${asBtn()} class="name focus" data-focus="@${esc(specWord('machines', g.key))}" title="${tipOf(g.m.description, mT(g.key), idLine('machines', g.key))}">${ico('machine')}${esc(mT(g.key))}</a>
         <div class="meta">${esc(g.m.host || 'this computer')}</div>${n}${both ? leafInfo(g, g.vis[0]) : ''}`;

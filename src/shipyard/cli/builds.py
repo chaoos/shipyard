@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from ..hub import SSH_BASE
 from ..common import ACTIVE, HUB_DIR, JOB_KINDS, KIND_LABEL, POLL_SECONDS
 from ..logs import LOG_PARTS, PhaseFilter, tests_text
-from ..names import env_of, on_branch, parse_spec, spec_splits
+from ..names import env_of, on_branch, parse_spec, sh_path, spec_splits
 from .text import (first_line, paint, gb, ago, remote_text, STATUS_FILTERS, like, t_ok, status_text, explain_text, label, spec_text,
                    target_word)
 
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
 def cmd_status(y: Yard, args):
   mx = y.matrix()
   if not mx["machines"] or not mx["rows"]:
-    print(f"Nothing configured yet ({y.config_path}): add machines and codes on the page (shipyard serve), "
-          f"or start from {HUB_DIR / 'shipyard.example.toml'}")
+    print(f"Nothing configured yet ({sh_path(str(y.config_path))}): add machines and codes on the page (shipyard serve), "
+          f"or start from {sh_path(str(HUB_DIR / 'shipyard.example.toml'))}")
   terms = [a for x in args.specs for t in re.split(r"[\s,]+", x) if t for a in spec_splits(t)]  # (any reading)
   states = [k for k in STATUS_FILTERS if getattr(args, k)]
   titles = mx.get("titles")
@@ -57,7 +57,7 @@ def cmd_status(y: Yard, args):
     head = (f"{local['sha'][:10]}{on_branch(local)}" + (" +changes" if local.get("dirty") else "")) if local.get("sha") \
       else local.get("error", "")
     rt = remote_text(row.get("remote") or {})
-    print(f"{name}" + grey(cdesc(row)) + f"  ({row['path']}: {head})" + (f"  {rt}" if rt else ""))
+    print(f"{name}" + grey(cdesc(row)) + f"  ({sh_path(row['path'])}: {head})" + (f"  {rt}" if rt else ""))
     for m, c in row["cells"].items():
       print(f"  {label(titles, 'targets', m):<12} {paint(c['state'], c['state']):<22} {status_text(c)}" + grey(tdesc.get(m)))
 
@@ -405,7 +405,7 @@ def cmd_build_type(y: Yard, args):
       continue
     r = y.set_build_type(code, machine, variant, None if args.unset else args.value, args.scope)
     where = {"code": f"codes.{code}", "machine": f"codes.{code}.on.{machine}", "variant": f"codes.{code}.variants.{variant}"}
-    print(f"{name}: build type {r['value'] or 'removed'} in {where[r['scope']]} ({r['file']})"
+    print(f"{name}: build type {r['value'] or 'removed'} in {where[r['scope']]} ({sh_path(str(r['file']))})"
           + ("" if r["kept_comments"] else ", written anew") + "; the next build configures with it")
 
 

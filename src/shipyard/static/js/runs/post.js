@@ -8,7 +8,7 @@ import {textView} from '../lib/log.js';
 import {cT, tT} from '../lib/names.js';
 import {paint, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, ROW_TAB, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml, sortedJson} from '../lib/util.js';
+import {$, ROW_TAB, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml, shPath, sortedJson} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
 import {unitOpts} from '../plot/svg.js';
 import {loadPlotData} from '../plot/tab.js';
@@ -192,9 +192,9 @@ export function outMatchHtml(o) {
   if (!ms) return '';
   if (!ms.length) return `<span class="warn">⚠ matches no file ${runOutM.remote ? 'in its directory on the machine' : 'copied back'}${elsewhere(o.path) ? " (copied into the run's directory when its job script ends: not of a run submitted before it was an output)" : runOutM.remote ? '' : ' (a path changed after the run: try “look on the machine”)'}</span>`;
   const big = ms.filter(m => m.size >= out.big), total = ms.reduce((a, m) => a + m.size, 0);
-  const one = m => `<code${m.size >= out.big ? ' class="warn"' : ''} title="${fmtBytes(m.size)}">${esc(m.name)}</code>`;
+  const one = m => `<code${m.size >= out.big ? ' class="warn"' : ''} title="${fmtBytes(m.size)}">${esc(shPath(m.name))}</code>`;
   return `${ms.length} file${ms.length > 1 ? 's' : ''}${ms.length > 1 ? ` (${fmtBytes(total)})` : ''}: ${ms.slice(0, 8).map(one).join(' ')}${ms.length > 8 ? ` … and ${ms.length - 8} more` : ''}
-    ${big.length ? `<div class="warn">⚠ ${big.length > 1 ? `${big.length} files of` : ''} ${big.map(m => `<code>${esc(m.name)}</code> ${fmtBytes(m.size)}`).slice(0, 3).join(', ')}${big.length > 3 ? ' …' : ''}: copied back after every run${o.keep !== false ? ', and into results/ (in results/ unticked: not)' : ''}</div>` : ''}`;
+    ${big.length ? `<div class="warn">⚠ ${big.length > 1 ? `${big.length} files of` : ''} ${big.map(m => `<code>${esc(shPath(m.name))}</code> ${fmtBytes(m.size)}`).slice(0, 3).join(', ')}${big.length > 3 ? ' …' : ''}: copied back after every run${o.keep !== false ? ', and into results/ (in results/ unticked: not)' : ''}</div>` : ''}`;
 }
 export function wirePost() {
   $('#run-view').addEventListener('click', ev => {
@@ -452,13 +452,13 @@ function ppLiveHtml() {
   const pick = `<div class="row" style="margin:6px 0">
     <select id="pp-run" style="width:auto;max-width:70%">${(app.runPost.realRuns || []).map(r => `<option value="${ppRowKey(r)}" ${fs && ppRowKey({id: fs.run, sub: fs.sub}) === ppRowKey(r) ? 'selected' : ''}>run ${r.id}: ${esc(tT(r.target))} · ${esc(r.slug)}${r.rep === 1 ? '' : r.rep ? ' · r' + r.rep : ' · #' + r.id} (${esc(r.state)})</option>`).join('')}</select>
     ${ppFileSelect(app.runPost.file, 'id="pp-file" style="width:auto"', 'the file shown')}
-    ${fs && fs.files && fs.files.length > 1 ? `<select id="pp-rel" class="mono" style="width:auto;max-width:40%" title="${fs.files.length} files match ${esc(fs.pattern)}: the one shown (✓: read by the values of this file)">${fs.files.map(x => `<option value="${esc(x)}" ${x === fs.rel ? 'selected' : ''}>${esc(x)}${(fs.used || []).includes(x) ? ' ✓' : ''}</option>`).join('')}</select><span class="meta">${fs.files.length} files match <code>${esc(fs.pattern)}</code></span>` : ''}</div>`;
+    ${fs && fs.files && fs.files.length > 1 ? `<select id="pp-rel" class="mono" style="width:auto;max-width:40%" title="${fs.files.length} files match ${esc(fs.pattern)}: the one shown (✓: read by the values of this file)">${fs.files.map(x => `<option value="${esc(x)}" ${x === fs.rel ? 'selected' : ''}>${esc(shPath(x))}${(fs.used || []).includes(x) ? ' ✓' : ''}</option>`).join('')}</select><span class="meta">${fs.files.length} files match <code>${esc(fs.pattern)}</code></span>` : ''}</div>`;
   const cur = isCurrent(), sel = r => ppSelected(f, r.name), counted = r => !r.off && !asideOf(r), isIn = r => sel(r) && (cur ? counted(r) : r.in !== false);  // (others chosen, Data: those; the tick stays whether it counts)
   const inRuns = runs.filter(isIn), unticked = runs.filter(r => r.off).length;
   const counts = cols.map(v => [v, inRuns.filter(r => r.metrics[v.k] !== undefined || (r.derived || {})[v.k] !== undefined).length]);
   const legend = fs && fs.text !== undefined ? vals.filter(v => (v.e.file || 'stdout') === (app.runPost.file || 'stdout')).map(v => {
     const n = v.n, e = v.e, sp = fs.spans.filter(s => s.name === n), c = `<code>${vLabel(v)}</code>`, rd = (fs.reads || {})[n];
-    if (rd && !rd.includes(fs.rel)) return `<span class="meta">${c}: not read from this file: ${rd.length ? `it reads ${rd.slice(0, 3).map(x => `<code>${esc(x)}</code>`).join(', ')}${rd.length > 3 ? ` and ${rd.length - 3} more` : ''}` : `<span class="bad">there is no file number ${esc(e.files)}</span> (${fs.files.length} match, from 0)`}</span>`;
+    if (rd && !rd.includes(fs.rel)) return `<span class="meta">${c}: not read from this file: ${rd.length ? `it reads ${rd.slice(0, 3).map(x => `<code>${esc(shPath(x))}</code>`).join(', ')}${rd.length > 3 ? ` and ${rd.length - 3} more` : ''}` : `<span class="bad">there is no file number ${esc(e.files)}</span> (${fs.files.length} match, from 0)`}</span>`;
     if (e.how === 'csv') { const cs = sp.filter(x => !x.head), rows = cs.length, used = cs.filter(x => x.used).length, at = cs.findIndex(x => x.used) + 1;
       const which = used === rows ? 'all used' : used === 1 ? `row ${at} used` : used ? `${used} used` : `<span class="bad">none used</span>${/^\d+$/.test(String(e.match)) ? ` (there is no row ${+e.match + 1})` : ''}`;
       return `<span class="${rows ? 'meta' : 'bad'}">${c}: ${rows ? `column ${esc(e.column)}, ${rows} row${rows > 1 ? 's' : ''}${rows > 1 || !used ? `: ${which}` : ''}` : sp.length ? 'the column is empty' : `no column ${esc(e.column)}`}</span>`; }

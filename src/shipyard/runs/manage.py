@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from ..common import ACTIVE, log
 from ..hub import NotFound
-from ..names import base_of
+from ..names import base_of, sh_path
 from ..params import recipe_id, split_instance
 from ..studies import ENV_FILE, split_multi, uenv_start
 from .helpers import UNDER_WAY, dir_kb, on_target
@@ -35,7 +35,7 @@ class Managing:
         raise ValueError(f"{mname}: not a machine of the study")
       bad = [p for p in paths if not p or p.startswith(("/", "-")) or ".." in Path(p).parts or p in (".", "./")]
       if bad or not paths:
-        raise ValueError(f"not a shared directory of the study: {', '.join(bad) or '(none)'}")
+        raise ValueError(f"not a shared directory of the study: {', '.join(map(sh_path, bad)) or '(none)'}")
       busy = [r for r in self.q(f"SELECT target FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))})",
                                 (s.name, *UNDER_WAY)) if base_of(r["target"]) == mname]
       if busy:
@@ -95,7 +95,7 @@ class Managing:
           top = f"{self.root(m)}/studies/{s.name}/"
           bad = [d for d in dirs if not d.startswith(top) or "/../" in d]
           if bad:
-            raise ValueError(f"{bad[0]}: not in the study's directory there")
+            raise ValueError(f"{sh_path(bad[0])}: not in the study's directory there")
           for i in range(0, len(dirs), 200):  # (and each one's point directory, if empty now)
             part = " ".join(q(d) for d in dirs[i:i + 200])
             m.sh(f"{{ rm -rf -- {part}; for d in {part}; do rmdir -- \"$(dirname -- \"$d\")\" 2>/dev/null; done; true; }}\n", timeout=600)  # (in braces: as study_shared)
@@ -212,7 +212,7 @@ class Managing:
     if not r["run_dir"] or r["dir_gone"] or r["array"] is None and not r["job"] or not rj.get("env_file"):
       return None
     return {"uenv": uenv_start(rj.get("sbatch")), "shared_dir": rj.get("shared_dir"),
-            "lines": [f"source {shlex.quote(r['run_dir'] + '/' + ENV_FILE)}"]}
+            "lines": [f"source {sh_path(r['run_dir'] + '/' + ENV_FILE)}"]}
 
   def reset_run(self, run_id) -> dict:
     """A run back to new, as if never submitted: its directory on the machine, its files copied back, its row in the
@@ -228,11 +228,11 @@ class Managing:
       try:
         m = self.machine(r["target"])
         if not r["run_dir"].startswith(f"{self.root(m)}/studies/{s.name}/"):
-          raise ValueError(f"{r['run_dir']}: not in the study's directory there")
+          raise ValueError(f"{sh_path(r['run_dir'])}: not in the study's directory there")
         d = shlex.quote(r["run_dir"])  # (and its point's directory, if that is empty now)
         m.sh(f"{{ rm -rf -- {d} && rmdir -- \"$(dirname -- {d})\" 2>/dev/null; true; }}\n", timeout=300)
       except Exception as e:  # (not reached: it stays there, said; reset anyway)
-        error = f"its directory on {base_of(r['target'])} stays ({r['run_dir']}): {e}"
+        error = f"its directory on {base_of(r['target'])} stays ({sh_path(r['run_dir'])}): {e}"
     self.remove_local(self.local_run_dir(s, r))
     self.x("DELETE FROM runs WHERE id=? AND state NOT IN (" + ",".join("?" * len(UNDER_WAY)) + ")", (r["id"], *UNDER_WAY))
     self.x("DELETE FROM accepted WHERE run NOT IN (SELECT id FROM runs)")

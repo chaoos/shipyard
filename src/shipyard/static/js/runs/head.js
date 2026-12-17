@@ -4,7 +4,7 @@ import {app} from '../app.js';
 import {errHtml} from '../form/fields.js';
 import {tabsHtml} from '../lib/keys.js';
 import {buildT, cT, mT, tT} from '../lib/names.js';
-import {closeBtn, esc, fmtH, ico, itemsHtml, mdBlock, pathCopy} from '../lib/util.js';
+import {closeBtn, esc, fmtH, ico, itemsHtml, mdBlock, pathCopy, shPath} from '../lib/util.js';
 import {batchShown, machinesHtml} from './batches.js';
 import {DONE_CHIP, buildMark, countChips} from './chips.js';
 import {deletable} from './delete.js';
@@ -33,7 +33,7 @@ export function headHtml(h, d, {done = false, failed = false} = {}) {
       ${x.chosen}</div>`;
 }
 const whatHtml = h => `${(h.codes || [h.code]).length > 1 ? `codes ${esc(h.codes.map(cT).join(', '))} (${(h.run_groups || []).length ? runGroupsText(h) : 'a run of each'}) · targets ${esc([...new Set(Object.values(h.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(h.code))} · targets ${esc(Object.entries(h.targets).map(([v, ts]) => (Object.keys(h.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(h.run_groups || []).length ? ' (' + runGroupsText(h) + ')' : ''}`}`;
-const pathsHtml = h => `${pathCopy(h.dir, 'the study\'s directory', 60)} → ${h.results === h.dir + '/results' ? `<span class="mono" title="the results directory: ${esc(h.results)}">results/</span>` : 'results ' + pathCopy(h.results, 'the results directory', 60)}`;
+const pathsHtml = h => `${pathCopy(h.dir, 'the study\'s directory', 60)} → ${h.results === h.dir + '/results' ? `<span class="mono" title="the results directory: ${esc(shPath(h.results))}">results/</span>` : 'results ' + pathCopy(h.results, 'the results directory', 60)}`;
 // what its head says before its plan is in: its runs' counts (as last known), no actions
 function ofHead(h, failed) {
   const ts = targetsIn(h), off = (act, label, primary, danger) => btn(act, label, 'Once the study\'s runs are loaded', true, primary, danger);

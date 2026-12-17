@@ -4,7 +4,7 @@ import {tabsHtml} from '../lib/keys.js';
 import {placeholder} from '../lib/load.js';
 import {cT, inOrder, mT, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
-import {asBtn, closeBtn, esc, foldBtn, ico, pathCopy} from '../lib/util.js';
+import {asBtn, closeBtn, esc, foldBtn, ico, pathCopy, shPath} from '../lib/util.js';
 import {comboHtml, fieldRow, helpFold, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
 import {conflictBox, restoreBanner, runList, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
@@ -43,7 +43,7 @@ export function studyEditorHtml(isNew) {
   if (isNew && !L.length) return `<div class="editor">${head}
     <p>First, where studies go: a directory with one directory per study.</p>
     <div class="fields">${fieldRow('directory', '<input type="text" id="rglob" value="~/studies/*/study.toml" spellcheck="false">', `
-      <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path || 'shipyard.toml')}).</div>`)}</div>
+      <div class="hint">* is the study's id (a number: 1, 2, …). Kept in the configuration (${esc(runMeta.config_path ? shPath(runMeta.config_path) : 'shipyard.toml')}).</div>`)}</div>
     <p><button class="primary" data-rglob>Use it</button></p></div>`;
   if (isNew && !L.some(l => l.pattern === app.runLoc)) app.runLoc = L[0].pattern;
   const c = codes[f.code] || {variants: {}}, vs = Object.keys(c.variants);
@@ -165,9 +165,9 @@ export function studyEditorHtml(isNew) {
     </div>` : ''}`;
   const sections = [
     ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">
-      ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === app.runLoc ? 'selected' : ''}>${esc(l.dir)}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, numbered): results and copied-back outputs go there too'}) : ''}
+      ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === app.runLoc ? 'selected' : ''}>${esc(shPath(l.dir))}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, numbered): results and copied-back outputs go there too'}) : ''}
       ${sfld('name', 'title', f.title, {ph: 'Solver scaling on daint', hint: 'the name shown: any text, changed any time (nothing moves)'})}
-      ${sfld('directory', '', '', {html: isNew ? `<span class="meta">${esc(((L.find(l => l.pattern === app.runLoc) || {}).dir) || '')}/<i>the next number</i>, given when it is created</span>`
+      ${sfld('directory', '', '', {html: isNew ? `<span class="meta">${esc(shPath(((L.find(l => l.pattern === app.runLoc) || {}).dir) || ''))}/<i>the next number</i>, given when it is created</span>`
         : pathCopy(app.runFormInfo.dir || ''), hint: isNew ? 'its id: the directory, its runs, its paths on the machines, the CLI (it never changes)'
         : `its id <code>${esc(f.name)}</code>: the directory, its runs, its paths on the machines, the CLI (<code>shipyard study submit ${esc(f.name)}</code>); it never changes`})}
       ${sfld('description', 'description', f.description, {md: true, ph: 'How the solver scales on 1 to 16 nodes', hint: 'Markdown: **bold**, *italic*, `code`, - lists, | tables |, [links](https://…)'})}

@@ -16,7 +16,7 @@ import {askingHtml, failedHtml, isFailed, loadingHtml, noAnswerHtml, noAnswerTex
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
 import {DATA_TABS, formatRoute} from '../lib/route.js';
-import {$, ROW_TAB, agoT, api, asBtn, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, pathCopy, sumOf, valText} from '../lib/util.js';
+import {$, ROW_TAB, agoT, api, asBtn, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, ico, pathCopy, shPath, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, setTitle, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
@@ -285,7 +285,7 @@ function resultsTable(d) {
   return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(n)}</th>`).join('')}<th>rep</th>${cur ? '' : '<th>of</th><th>version</th>'}<th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
     ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${nowBadges(r)}${r.run.state !== 'completed' ? ' ' + runBadge(r.run.state) : ''}</td>
       ${cur ? '' : `<td data-sort="${r.run.batch ?? ''}" style="white-space:nowrap">${batchLink(d, batchOf(d, r.run))}</td><td data-sort="${r.version ?? ''}">${r.version ? `v${r.version}${(n => n ? ` <span class="meta">“${esc(n)}”</span>` : '')(((d.versions || {}).names || {})[r.version])}` : ''}</td>`}<td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
-    <p class="meta" style="padding:6px 8px">${cur ? `The results are in ${esc(d.results)}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).` : `Of the runs chosen (Data above): worked out when asked for, nothing is written; <code>results.csv</code> in ${esc(d.results)}/ has the current ones.`}</p>`;
+    <p class="meta" style="padding:6px 8px">${cur ? `The results are in ${esc(shPath(d.results))}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).` : `Of the runs chosen (Data above): worked out when asked for, nothing is written; <code>results.csv</code> in ${esc(shPath(d.results))}/ has the current ones.`}</p>`;
 }
 // what a row of the results is now: not in the study, outdated or accepted; and whether it is not to count
 function nowBadges(r) {
@@ -395,8 +395,10 @@ export function brState() {
 }
 // (asked of the machine, for a while: whom it waits for, x.wait, said where it is shown)
 const waitOn = x => ({onwait: w => { x.wait = w; if (app.runBr && app.runBr.run === app.runPick) renderRunInnerKeep({poll: true}); }});
+// what the filter of Files looks for: as typed, a backslash before a character taken out (a name copied from the page, escaped as in a shell, finds its file)
+const brQ = B => B.q.trim().replace(/\\(.)/g, '$1');
 export async function brList() {
-  const B = brState(), q = B.q.trim();
+  const B = brState(), q = brQ(B);
   B.busy = true;
   try {
     const d = await api(`/api/run/${B.run}/ls?${new URLSearchParams({dir: B.dir, ...(B.where ? {where: B.where} : {}), ...(B.deep && q ? {q, deep: '1'} : {})})}`, undefined, waitOn(B));
@@ -423,7 +425,7 @@ function brPanelHtml(x) {  // (the tab Files)
   const d = B.data;
   if (!d) return `<div class="brpanel">${B.err ? `<div class="banner err" style="margin:0">${esc(B.err)}</div>` : B.wait ? askingHtml(B.wait.on, B.wait.since) : '<p class="meta pulse" style="margin:0">listing…</p>'}</div>`;
   const parts = d.dir ? d.dir.split('/') : [], top = d.root.split('/').filter(Boolean).pop() || d.root;
-  const path = [`<a${asBtn()} data-brdir="" title="${esc(d.root)}">${esc(top)}</a>`, ...parts.map((p, i) => `<a${asBtn()} data-brdir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(p)}</a>`)].join(' / ') + ' /';
+  const path = [`<a${asBtn()} data-brdir="" title="${esc(shPath(d.root))}">${esc(shPath(top))}</a>`, ...parts.map((p, i) => `<a${asBtn()} data-brdir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(shPath(p))}</a>`)].join(' / ') + ' /';
   return `<div class="brpanel"><div class="brbar">${d.wheres.length > 1 ? d.wheres.map(w => `<button class="small${w === d.where ? ' on' : ''}" data-brwhere="${w}" title="${esc(BR_WHY[w])}">${BR_WHERE[w]}</button>`).join('') : `<span class="meta" title="${esc(BR_WHY[d.where])}">${BR_WHERE[d.where]}:</span>`}
       <span class="brpath">${path}</span>${B.busy ? ' <span class="meta pulse">…</span>' : ''}
       <span style="margin-left:auto" class="row"><input type="text" id="br-q" value="${esc(B.q)}" placeholder="filter names" spellcheck="false" style="width:180px" title="the names of this directory that have this in them (below too: of all below it)">
@@ -435,16 +437,16 @@ function brPanelHtml(x) {  // (the tab Files)
 export function brListHtml() {
   const B = app.runBr, d = B && B.data;
   if (!d) return '';
-  const q = B.q.trim(), deep = B.deep && q;
+  const q = brQ(B), deep = B.deep && q;
   if (deep && d.q !== q) return '<p class="meta pulse" style="margin:4px">searching…</p>';
   if (!deep && d.q) return '<p class="meta pulse" style="margin:4px">listing…</p>';
   const es = deep ? d.entries : d.entries.filter(e => !q || e.name.toLowerCase().includes(q.toLowerCase()));
-  if (!es.length) return `<p class="meta" style="margin:4px">${q ? `No name ${deep ? 'below it ' : ''}has “${esc(q)}” in it.` : '(empty)'}</p>`;
+  if (!es.length) return `<p class="meta" style="margin:4px">${q ? `No name ${deep ? 'below it ' : ''}has “${esc(B.q.trim())}” in it.` : '(empty)'}</p>`;
   const open = brOf(app.runLogTab), at = p => (d.dir ? d.dir + '/' : '') + p;
   // (sortable by its headers, as the other tables: by size the files by theirs, the directories together by their entries (a text: after the files, the other way before), when changed by the time)
   return `<table id="br-table"><tr><th>name</th><th class="num">size</th><th>changed</th><th></th></tr>${es.map(e => { const p = at(e.name);
-    return e.dir ? `<tr${ROW_TAB} data-brdir="${esc(p)}" title="${esc(p)}/"><td class="mono" data-sort="${esc(e.name)}">▸ ${esc(e.name)}/</td><td class="num meta" data-sort="${e.n == null ? '' : `${e.n} entries`}">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
-      : `<tr${ROW_TAB} data-bropen="${esc(p)}" class="${open && open.where === d.where && open.path === p ? 'on' : ''}" title="${esc(p)}: open it"><td class="mono" data-sort="${esc(e.name)}">${esc(e.name)}</td><td class="num meta" data-sort="${e.size ?? ''}">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}${e.local === false ? ' <span class="meta" title="not copied back: only in its directory on the machine">machine only</span>' : ''}</td></tr>`; }).join('')}</table>${d.cut ? `<p class="meta" style="margin:4px">${deep ? `the first ${es.length} found` : `the first ${es.length} entries`}: ${deep ? 'more have it in their name' : 'there are more (filter, or search below)'}</p>` : ''}`;
+    return e.dir ? `<tr${ROW_TAB} data-brdir="${esc(p)}" title="${esc(shPath(p))}/"><td class="mono" data-sort="${esc(e.name)}">▸ ${esc(shPath(e.name))}/</td><td class="num meta" data-sort="${e.n == null ? '' : `${e.n} entries`}">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}</td></tr>`
+      : `<tr${ROW_TAB} data-bropen="${esc(p)}" class="${open && open.where === d.where && open.path === p ? 'on' : ''}" title="${esc(shPath(p))}: open it"><td class="mono" data-sort="${esc(e.name)}">${esc(shPath(e.name))}</td><td class="num meta" data-sort="${e.size ?? ''}">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta" data-sort="${e.mtime ?? ''}">${esc(fmtWhen(e.mtime))}</td><td>${brTags(d.where, e)}${e.local === false ? ' <span class="meta" title="not copied back: only in its directory on the machine">machine only</span>' : ''}</td></tr>`; }).join('')}</table>${d.cut ? `<p class="meta" style="margin:4px">${deep ? `the first ${es.length} found` : `the first ${es.length} entries`}: ${deep ? 'more have it in their name' : 'there are more (filter, or search below)'}</p>` : ''}`;
 }
 // its marks, as the tabs have them: shared (a file of the shared directory), output (an output file of the study)
 const brTags = (where, e) => (where === 'shared' ? `<span class="shared" title="${esc(BR_WHY.shared)}">shared</span>` : '')
@@ -457,7 +459,7 @@ function brFileHtml(k) {
   if (err && f.text === undefined && !f.binary) return err;
   const dl = o.where === 'local' ? `<a href="/api/run/${B.run}/download?${new URLSearchParams({path: o.path})}" download><button class="small" tabindex="-1">Download</button></a>` : '';
   const shown = f.text === undefined ? 0 : new Blob([f.text]).size;
-  const head = `${err}<div class="row meta" style="margin-bottom:4px"><code>${esc(o.path)}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
+  const head = `${err}<div class="row meta" style="margin-bottom:4px"><code>${esc(shPath(o.path))}</code> · ${BR_WHERE[o.where]} · ${fmtSize(f.size)}${f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
     ${f.cut ? `<button class="small" data-brfrom="${f.start ? 'end' : 'start'}">${f.start ? 'the end' : 'the start'}</button>${f.bytes < 4000000 ? `<button class="small" data-brmore title="4 times as much">more</button>` : ''}` : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}${dl}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.${o.where === 'local' ? '' : ' Download: only the files copied back.'}</p>`;
   const caps = o.where === 'shared' ? [] : capsOf(app.runLog, o.path), at = `style="max-height:50vh" data-keep="log:${B.run}:${esc(k)}"`;
@@ -483,9 +485,9 @@ function runLogFilesHtml(x, L) {
   return `${tabsHtml([tabA('stdout', 'stdout' + (L.stdout ? '' : ' (empty)'), "the run's standard output"), tabA('stderr', 'stderr' + (L.stderr ? '' : ' (empty)'), "the run's standard error"),
       ...sk ? [tabA(sk, 'job.sh', `the job script it ran (its job.sh${L.script === 'local' ? ', copied back)' : ', on the machine)'}`)] : [],
       ...opened.map(k => { const o = brOf(k);
-        return tabA(k, o.path, `${o.path}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])); }),
+        return tabA(k, shPath(o.path), `${shPath(o.path)}: ${BR_WHY[o.where]}${reasonIn(k) ? ': where the reason it failed is' : ''}`, (o.where === 'machine' ? `<span class="shared" title="${esc(BR_WHY.machine)}">machine</span>` : '') + brTags(o.where, B.files[k])); }),
       tabA(FILES_TAB, `Files${nAll ? ` (${nAll})` : ''}`, `Browse the run's files${own ? ` (${nAll}: ${nAll - own} it wrote, ${own} shipyard's: stdout, stderr, job.sh, shipyard.*)` : ''}: copied back, in its directory on the machine, its shared directory; a file opened is a tab of its own`)], tab, 'logtab',
-      {label: 'The output of the run', extra: k => opened.includes(k) ? closeBtn(`data-brclose="${esc(k)}"`, `Close ${brOf(k).path}`, 'brx', 'Close this tab') : ''})}
+      {label: 'The output of the run', extra: k => opened.includes(k) ? closeBtn(`data-brclose="${esc(k)}"`, `Close ${shPath(brOf(k).path)}`, 'brx', 'Close this tab') : ''})}
     ${!files.length && RUN_FAILED.concat(['completed']).includes(x.state) && !copyingBack(x) ? `<p class="meta">No other files${x.state === 'completed' || RUN_FAILED.includes(x.state) ? ' copied back: the study\'s collect names the files to copy back; the others stay in its directory on the machine' : ''}.</p>` : ''}
     ${tab === FILES_TAB ? brPanelHtml(x) : brOf(tab) ? brFileHtml(tab) : stdView(tab, L) || (text == null ? '<p class="meta pulse">loading…</p>' : text ? (L.cut && L.file === tab ? '<p class="meta">its end only</p>' : '') + logView(text, `style="max-height:50vh" data-keep="log:${x.id}:${esc(tab)}"`) : '<p class="meta">(empty)</p>')}`;
 }

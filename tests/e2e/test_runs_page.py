@@ -14,6 +14,8 @@ import unittest
 from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.e2e.test_submission_states import TARGET, Runs
 
+from shipyard.names import sh_path
+
 # rp: 6 points of 2 repeats, out.txt copied back, the time taken from stdout, a plot of it
 RP = f"""\
   name = "rp"
@@ -627,7 +629,8 @@ class RunsPageTest(Runs, PageTest):
 
   def test_header_path_one_line(self):
     """The study's directory and its results in one line, also in a narrow window: long, shortened in the middle, in full
-    in its title and copied; a run's directory the same."""
+    in its title and copied; a run's directory the same (its @ and =, shown, in the title and copied, escaped as Tab in a
+    shell types them)."""
     self.viewport = {"width": 1024, "height": 800}
     pg = self.open("#/runs/rp", wait="#run-view td.rc")
     d = self.sb.get("/api/study/rp")["dir"]
@@ -635,23 +638,25 @@ class RunsPageTest(Runs, PageTest):
     path = line.locator(".mono").first
     expect(line.locator(".mono").last).to_have_text("results/")
     self.assertRegex(line.text_content(), r"[^/] *→ results/$")  # (once)
-    expect(line.locator(".mono").last).to_have_attribute("title", f"the results directory: {d}/results")
+    expect(line.locator(".mono").last).to_have_attribute("title", f"the results directory: {sh_path(d)}/results")
 
-    def shown(loc, p, n):  # (p, or shortened: its first part, its last ones)
-      expect(loc).to_have_attribute("title", p)
+    def shown(loc, p, n):  # (p, or shortened (of p as it is): its first part, its last ones; escaped)
+      expect(loc).to_have_attribute("title", sh_path(p))
       text = loc.inner_text()
       self.assertEqual("…" in text, len(p) > n, text)
-      self.assertLessEqual(len(text), max(n, len("/" + p.split("/")[1] + "/…/" + p.split("/")[-1])))
-      self.assertTrue(p.endswith(text.split("…")[-1]), text)
+      self.assertLessEqual(len(re.sub(r"\\(.)", r"\1", text)), max(n, len("/" + p.split("/")[1] + "/…/" + p.split("/")[-1])))
+      self.assertTrue(sh_path(p).endswith(text.split("…")[-1]), text)
     shown(path, d, 60)
-    expect(line.locator("button")).to_have_attribute("data-copy", d)
+    expect(line.locator("button")).to_have_attribute("data-copy", sh_path(d))
     self.assertTrue(line.evaluate(self.ONE_LINE))
     rid = self.run_id()
     self.open_run(pg, rid)
     run_dir = next(r["run"]["run_dir"] for r in self.sb.get("/api/study/rp")["runs"] if r["run"] and r["run"]["id"] == rid)
     run = pg.locator("#run-detail .pathline")
+    self.assertRegex(run_dir, r"/n=\d+/", "a point's directory: its =")
     shown(run.locator(".mono").first, run_dir, 70)
-    expect(run.locator("button")).to_have_attribute("data-copy", run_dir)
+    self.assertIn("\\=", run.locator(".mono").first.inner_text())
+    expect(run.locator("button")).to_have_attribute("data-copy", sh_path(run_dir))
     pg.set_viewport_size({"width": 420, "height": 800})  # (a phone's: the path cut, what is after it there)
     for x in (line, run):
       self.assertTrue(x.evaluate(self.ONE_LINE))

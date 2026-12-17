@@ -5,7 +5,7 @@ import {tabOn, tabsHtml} from '../lib/keys.js';
 import {textView} from '../lib/log.js';
 import {cT, msgT, tT} from '../lib/names.js';
 import {paint, unpressed} from '../lib/paint.js';
-import {$, api, asBtn, esc, fmtH, foldBtn, ico, itemsHtml, valText} from '../lib/util.js';
+import {$, api, asBtn, esc, fmtH, foldBtn, ico, itemsHtml, shPath, valText} from '../lib/util.js';
 import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {loadOutMatches} from '../runs/post.js';
@@ -134,7 +134,7 @@ function jobHtml(p) {
     if (text == null) return {caret: '', box: '', wrap: h => h};
     const key = `${slot}#${envN++}`, open = jobEnvOpen.has(key), path = line.replace(/^source\s+/, '').replace(/^'(.*)'$/, '$1');
     return {caret: `<span class="jcaret"${foldBtn(open, 'the env.sh')} data-k="je:${esc(key)}" data-jenv="${esc(key)}" data-d="${open ? '▾' : '▸'}" title="${open ? 'Close' : 'Show'} what it loads: the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)} (as its recipe writes it)"></span>`,
-            box: open ? `<span class="jfile" data-d="${esc(path)}:">${esc(String(text).replace(/\n$/, ''))}</span>` : '',
+            box: open ? `<span class="jfile" data-d="${esc(shPath(path))}:">${esc(String(text).replace(/\n$/, ''))}</span>` : '',
             wrap: h => `<span class="jenvl" data-jenv="${esc(key)}" title="click: ${open ? 'close' : 'show'} what it loads (the env.sh of the build${slot === 'env' ? '' : ' ' + esc(slot)})">${h}</span>`};
   };
   const envLines = pre => { const f = envFile('env', 'source ' + j.env_sh); return [`<span class="jc"># {env}: the build's environment (its env.sh), then the run settings</span>`,
@@ -170,7 +170,7 @@ function jobHtml(p) {
   out += j.own.map(o => line(`<span class="tk fixed" style="--c:var(--muted)" title="${esc(o.why)}">${sb}${esc(o.text)}</span>`, null)).join('');
   out += j.sbatch.map(o => line(`<span class="tk" style="--c:var(${col(o.layer)})" title="${esc(hist(o))}">${sb}${toks(o.tokens)}</span>${o.events.length > 1 ? `<span class="jrep" title="${esc(hist(o))}" data-d="replaces ${esc(o.events.slice(0, -1).map(e => e.text.split('=').slice(1).join('=') || e.text).reverse().join(', '))}"></span>` : ''}`, o.layer)).join('');
   out += `\n<span class="jc"># 1. this run, its own directory (task table: tasks/INDEX.sh, by the array index)</span>\n`;
-  out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => l.name.startsWith('this run')))})">cd ${esc(j.run_dir)}</span>`, L.findIndex(l => l.name.startsWith('this run')));
+  out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => l.name.startsWith('this run')))})">cd ${esc(shPath(j.run_dir))}</span>`, L.findIndex(l => l.name.startsWith('this run')));
   out += `<span class="jc"># 2. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh; its {env} loads the environment${jobFilled ? '' : ' (tick “placeholders filled in” to see it)'}${(j.outputs || []).length ? `; when it ends, shipyard copies ${esc(j.outputs.join(', '))} into its directory (the lines it adds: in its job.sh, below)` : ''}</span>\n<span class="jsep"></span>`;
   // a # shipyard: for block (values in one run, several builds of a code): open, each copy with its own values (as
   // job.sh has them, after a comment naming it); closed, as written; the caret before it switches
@@ -214,9 +214,9 @@ function jobHtml(p) {
     <div class="subhead">#SBATCH options <span class="help">how each came about: an option given again replaces the earlier one</span></div>${opts}
     <div class="subhead">Placeholders <span class="help">their values for this run and where they come from</span></div>${phs}
     <details ${keepOpen('job-files')}><summary class="meta">the files as shipyard writes them on the machine: the array's script, the run's task file, the run's job.sh</summary>
-      <p class="meta">${esc(j.jobdir)}/job.sh <span class="help">(the job array: one for the runs on ${esc(tT(p.pick.target))} with the same build and options; submitted with sbatch)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.array_script || '')}</pre>
-      <p class="meta">${esc(j.jobdir)}/tasks/INDEX.sh <span class="help">(this run's: sourced by its task)</span></p><pre class="log" data-lang="sh">${esc(j.task || '')}</pre>
-      <p class="meta">${esc(j.run_dir)}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`;
+      <p class="meta">${esc(shPath(j.jobdir))}/job.sh <span class="help">(the job array: one for the runs on ${esc(tT(p.pick.target))} with the same build and options; submitted with sbatch)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.array_script || '')}</pre>
+      <p class="meta">${esc(shPath(j.jobdir))}/tasks/INDEX.sh <span class="help">(this run's: sourced by its task)</span></p><pre class="log" data-lang="sh">${esc(j.task || '')}</pre>
+      <p class="meta">${esc(shPath(j.run_dir))}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`;
 }
 export function wireJobView() {
   document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('[data-jfill]')) { jobFilled = ev.target.checked; updatePreviewParts(); } });
@@ -304,7 +304,7 @@ export function outFileSelect(cur, attr, title) {  // stdout, stderr and the out
 }
 export function runDirHtml() {  // (where a run's files are: its directory on the machine)
   const d = app.runPrev && app.runPrev.run_dir;
-  return d ? `for the run of the preview: <code>${esc(d)}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/ID</code> (ID: its number) on the machine';
+  return d ? `for the run of the preview: <code>${esc(shPath(d))}</code>` : '<code>&lt;root&gt;/studies/NAME/runs/MACHINE/POINT/ID</code> (ID: its number) on the machine';
 }
 // a computed value in the run of the preview: its value, or what is wrong with it (red)
 export function computedValHtml(n) {

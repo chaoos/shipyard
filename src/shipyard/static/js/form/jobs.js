@@ -6,7 +6,7 @@ import {shortcut} from '../lib/keys.js';
 import {buildMsgT, buildT, cT, reasonText, tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, CHANGED, agoT, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml} from '../lib/util.js';
+import {$, CHANGED, agoT, api, asBtn, esc, fmtBytes, foldBtn, itemsHtml, shPath} from '../lib/util.js';
 import {comboHtml, fieldRow} from '../lib/widgets.js';
 import {go, view} from '../nav.js';
 import {loadRun, loadStudyForm, runMeta} from '../runs/study.js';
@@ -94,9 +94,9 @@ export function sharedHtml() {
   if (!o) return '';
   if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
   const kb = k => fmtBytes(k * 1024);
-  return o.machines.map(m => `<div style="margin-top:6px"><b>${esc(tT(m.machine))}</b> <span class="meta mono">${esc(m.dir || '')}</span>
+  return o.machines.map(m => `<div style="margin-top:6px"><b>${esc(tT(m.machine))}</b> <span class="meta mono">${esc(shPath(m.dir))}</span>
     ${m.error ? `<div class="bad">${esc(m.error)}</div>` : !m.dirs.length ? '<div class="meta">none yet</div>'
-      : `<div class="mono" style="font-size:12.5px">${m.dirs.map(d => `<label style="display:block;padding-left:${(d.depth - 1) * 18}px"><input type="checkbox" data-shsel="${esc(m.machine)}" value="${esc(d.path)}"> ${esc(d.path.split('/').pop())} <span class="meta">${kb(d.kb)}</span></label>`).join('')}</div>
+      : `<div class="mono" style="font-size:12.5px">${m.dirs.map(d => `<label style="display:block;padding-left:${(d.depth - 1) * 18}px"><input type="checkbox" data-shsel="${esc(m.machine)}" value="${esc(d.path)}"> ${esc(shPath(d.path.split('/').pop()))} <span class="meta">${kb(d.kb)}</span></label>`).join('')}</div>
       <button class="small danger" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(tT(m.machine))} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
 }
 export async function sharedLoad(del) {
@@ -142,7 +142,7 @@ function profCheckHtml(k = 0) {
   const o = profOf(k).out;
   if (!o) return '';
   if (o.error) return `<div class="banner err" style="margin:6px 0 0">${errHtml(o.error)}</div>`;
-  return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(tT(r.target))}</b>: ${r.ok ? `<code>${esc(r.path)}</code> <span class="meta">${esc(r.version)}</span>`
+  return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(tT(r.target))}</b>: ${r.ok ? `<code>${esc(shPath(r.path))}</code> <span class="meta">${esc(r.version)}</span>`
     : `<span class="bad">no ${esc(o.tool)} there</span> <span class="meta">— load it in setup (a module), or ask the machine's admins${r.text ? ': ' + esc(r.text) : ''}</span>`}${r.uenv ? ` <span class="meta" title="it looked inside the uenv the runs have (#SBATCH --uenv, --view)">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>`).join('')}</div>`;
 }
 export async function profCheck(k = 0) {  // (the profiler of job script k, on its machines)
@@ -249,8 +249,8 @@ export function progsHtml() {
   const phOf = ph => !cur || u.group === undefined || !u.builds.includes(cur) ? ph : u.builds.filter(x => x.split(':')[0] === bc).length > 1 ? `${cur}.${ph}` : `${bc}.${ph}`;
   const place = p0 => {
     const p = {...p0, ph: phOf(p0.ph)};
-    if (!p.exists) return `<div class="meta">${esc(p.of)}: <code>{${p.ph}}</code> is not there yet (<code>${esc(p.path)}</code>): not built yet</div>`;
-    if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(p.path)}</code>). ${p0.ph === 'prefix'
+    if (!p.exists) return `<div class="meta">${esc(p.of)}: <code>{${p.ph}}</code> is not there yet (<code>${esc(shPath(p.path))}</code>): not built yet</div>`;
+    if (!p.files) return `<div class="banner warn" style="margin:6px 0 0">${esc(p.of)}: <code>{${p.ph}}</code> is empty (<code>${esc(shPath(p.path))}</code>). ${p0.ph === 'prefix'
       ? 'The install step puts nothing there, so a study has nothing to run: let it copy into <code>{prefix}</code> (<code>mkdir -p {prefix}/bin; cp app {prefix}/bin/</code>), or leave it out (then studies run <code>{build}</code>): Configuration → the code → install.' : ''}</div>`;
     return `<div style="margin-top:4px"><span class="meta">${esc(p.of)}, in <code>{${p.ph}}</code>${p.programs.length ? '' : `: ${p.files} files, none executable`}:</span> ${p.programs.map(r => `<code class="phchip"${asBtn()} data-ins="{${p.ph}}/${esc(r)}" title="write {${p.ph}}/${esc(r)} into the job script">${esc(r)}</code>`).join(' ')}</div>`;
   };

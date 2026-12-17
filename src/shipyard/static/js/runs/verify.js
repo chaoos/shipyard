@@ -7,7 +7,7 @@ import {errHtml} from '../form/fields.js';
 import {isFailed, placeholder} from '../lib/load.js';
 import {buildMsgT, buildT, cT, instT, mT, msgT, specWord, tT, targetHtml} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, agoT, api, apiKept, asBtn, cls, esc} from '../lib/util.js';
+import {$, agoT, api, apiKept, asBtn, cls, esc, shPath} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {connLost, outage} from '../live.js';
 import {view} from '../nav.js';
@@ -85,7 +85,7 @@ function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
     ${r.commands ? `<h5 style="margin:10px 0 2px">What ran</h5>${verifyPre(r.commands)}` : ''}
     ${r.env ? `<h5 style="margin:10px 0 2px">The run environment</h5><div>${env.ok ? '✓ it loads' : `<span class="cellerr">✗ ${env.unset && env.unset.length ? `not set: ${esc(env.unset.join(', '))} (requires_run_env)` : 'it failed'}</span>`}${r.uenv ? ` <span class="meta">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>
       ${env.text ? `<div class="meta">what loading it printed:</div>${verifyPre(env.text)}` : ''}` : ''}
-    ${r.launcher ? `<h5 style="margin:10px 0 2px">The launcher</h5><div>${r.launcher.ok ? `✓ <code>${esc(r.launcher.command)}</code> <span class="meta">${esc(r.launcher.path || '')}</span>`
+    ${r.launcher ? `<h5 style="margin:10px 0 2px">The launcher</h5><div>${r.launcher.ok ? `✓ <code>${esc(r.launcher.command)}</code> <span class="meta">${esc(shPath(r.launcher.path))}</span>`
       : r.launcher.ok === false ? `<span class="cellerr">✗ <code>${esc(r.launcher.command)}</code> is not found in the run environment</span>` : `– <code>${esc(r.launcher.command)}</code> <span class="meta">not checked (the run environment failed)</span>`}</div>` : ''}
     ${r.slurm ? `<h5 style="margin:10px 0 2px">Slurm (sbatch --test-only)</h5><div>${r.slurm.ok ? '✓' : '<span class="cellerr">✗</span>'} ${esc(r.slurm.summary)}</div>${verifyPre(r.slurm.text)}` : ''}
     ${(r.changed || []).length ? `<h5 style="margin:10px 0 2px">⚠ The environment since the build</h5>${r.changed.map(e => `<div style="margin-top:4px"><b class="mono">${esc(buildT(e.build))}</b>
@@ -93,9 +93,9 @@ function verifyResultHtml(r) {  // (the modal: all of a check, what ran first)
       ${(e.missing || []).length ? `<div class="cellerr">not set: ${esc(e.missing.join(', '))} (requires_env)</div>` : ''}${(e.diff || []).length ? verifyPre(e.diff.join('\n')) : ''}</div>`).join('')}` : ''}
     ${(r.programs || []).length ? '<h5 style="margin:10px 0 2px">The programs</h5>' : ''}
     ${(r.programs || []).map(p => `<div style="margin-top:6px">${p.ok ? '✓' : p.ok === null ? '–' : '<span class="cellerr">✗</span>'} ${p.n > 1 ? `${wordHtml(p)} <span class="meta">${p.n} programs (by the values of the points)${p.failed.length ? '' : ', the first:'}</span>`
-      : p.line ? wordHtml(p) : ''} ${lineHtml(p)}${p.path && !(p.n > 1 && p.failed.length) ? ` <span class="mono">${esc(p.path)}</span>` : p.line ? '' : ` ${wordHtml(p)}`}
+      : p.line ? wordHtml(p) : ''} ${lineHtml(p)}${p.path && !(p.n > 1 && p.failed.length) ? ` <span class="mono">${esc(shPath(p.path))}</span>` : p.line ? '' : ` ${wordHtml(p)}`}
       ${p.why && !(p.n > 1) ? `<span class="${p.ok === null ? 'meta' : 'cellerr'}">${esc(p.line ? whyT(p) : msgT(p.why))}</span>` : ''}${p.static ? ' <span class="meta">(static, or not a dynamic executable: no libraries to find)</span>' : ''}${p.script ? ` <span class="meta">(a script: <code>${esc(p.script)}</code>)</span>` : ''}
-      ${p.n > 1 ? p.failed.map(x => `<div><span class="cellerr">✗</span> <span class="mono">${esc(x.path || p.word)}</span> <span class="cellerr">${esc(whyT(x))}</span>${libsHtml(x)}</div>`).join('') : libsHtml(p)}
+      ${p.n > 1 ? p.failed.map(x => `<div><span class="cellerr">✗</span> <span class="mono">${esc(x.path ? shPath(x.path) : p.word)}</span> <span class="cellerr">${esc(whyT(x))}</span>${libsHtml(x)}</div>`).join('') : libsHtml(p)}
       ${(p.node_only || []).length ? `<div class="meta">not found on the login node (often only on compute nodes: the GPU driver, the network): ${p.node_only.map(x => `<code>${esc(x)}</code>`).join(', ')}</div>` : ''}
       ${p.ldd ? verifyPre(p.ldd) : ''}</div>`).join('')}`;
 }

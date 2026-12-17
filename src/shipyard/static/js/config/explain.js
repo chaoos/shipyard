@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {loadCell, renderDetail} from '../builds/detail.js';
 import {buildMsgT, cT, tT} from '../lib/names.js';
 import {toastError} from '../lib/toast.js';
-import {agoT, api, asBtn, esc, pulse} from '../lib/util.js';
+import {agoT, api, asBtn, esc, pulse, shPath} from '../lib/util.js';
 import {BS} from './buildsys.js';
 import {cmdPanelRender} from './commands.js';
 // How a build's commands come about (render(explain=True), /api/cell's preview.explain, /api/config/explain): each
@@ -52,7 +52,7 @@ function xref(x, l, o) {  // a layer's table: in the form, scrolls to its block;
   if (!l.table) return '';
   const r = l.ref || [];
   const href = r[0] === 'machine' ? `#/config/machines/${encodeURIComponent(r[1])}` : `#/config/codes/${encodeURIComponent(o.code)}`;
-  return `<a class="mono xtable" ${o.form && r[0] !== 'machine' ? `data-xref="${esc(JSON.stringify(r))}"` : `href="${href}"`} title="${esc(l.file)}">[${esc(l.table)}]</a>`;
+  return `<a class="mono xtable" ${o.form && r[0] !== 'machine' ? `data-xref="${esc(JSON.stringify(r))}"` : `href="${href}"`} title="${esc(shPath(l.file))}">[${esc(l.table)}]</a>`;
 }
 // A command (or a part of one) with each {placeholder} in the colour of where its value comes from (hover: value and
 // source), as written or filled in; filled in only where that gives exactly the text the build runs (else that text).
@@ -121,11 +121,11 @@ function xprojectHtml(x) {
   const p = x.project;
   if (!p) return '';
   const at = a => a.length ? a.map(f => `<code>${esc(f)}</code>`).join(' ') : '<span class="meta">none</span>';
-  if (p.facts) return `<div class="subhead">The project <span class="help">what its local clone has (<span class="mono">${esc(p.path)}</span>, the working tree): the defaults of the steps come from it</span></div>
+  if (p.facts) return `<div class="subhead">The project <span class="help">what its local clone has (<span class="mono">${esc(shPath(p.path))}</span>, the working tree): the defaults of the steps come from it</span></div>
     ${!p.found ? `<p class="cellerr">Not found there (${esc(x.build_system)}).</p>` : ''}
     ${p.facts.length ? `<table class="xtab">${p.facts.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="xwrap">${esc(v)}</td></tr>`).join('')}</table>` : ''}
     ${p.error ? `<div class="cellerr">${esc(buildMsgT(p.error))}</div>` : ''}`;
-  return `<div class="subhead">The project <span class="help">what its local clone declares (<span class="mono">${esc(p.path)}</span>, the working tree): the defaults of install and tests come from it</span></div>
+  return `<div class="subhead">The project <span class="help">what its local clone declares (<span class="mono">${esc(shPath(p.path))}</span>, the working tree): the defaults of install and tests come from it</span></div>
     ${!p.found ? '<p class="cellerr">No CMakeLists.txt there.</p>' : `<table class="xtab">
       <tr><td>CMake files</td><td>${p.files} (tracked), ${p.options} options declared (offered in the form's CMake fields)</td></tr>
       <tr><td>install() rules</td><td>${at(p.install)}</td></tr><tr><td>tests</td><td>${at(p.tests)}</td></tr>

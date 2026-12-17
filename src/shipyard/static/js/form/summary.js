@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {udiffBox} from '../history.js';
 import {buildT, cT, msgT, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
-import {$, asBtn, esc, fmtH, itemsHtml, mdBlock, valText} from '../lib/util.js';
+import {$, asBtn, esc, fmtH, itemsHtml, mdBlock, shPath, valText} from '../lib/util.js';
 import {runMeta} from '../runs/study.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCheckOf} from './check.js';
@@ -204,9 +204,9 @@ export function summaryHtml(f = readStudyForm()) {
     ${row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${own.length > 1 ? own.map(j => `<div>${esc(j.label.replace('the job script ', ''))}: ${sbOf(j.text)}</div>`).join('') : sbOf(f.script)}<div>${res}</div>`)}
     ${n.profile.tool ? row(jobsOf(n).length ? 'profiling 1' : 'profiling', 'script', `<code>${esc(profText(n.profile))}</code>${profOf(0).out && profOf(0).out.results ? ' · ' + profOf(0).out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(tT(r.target))}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${jobsOf(n).map((j, i) => row(`job script ${i + 2}`, 'script', `for ${(j.machines || []).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ${(j.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => `<code>${esc(l.replace(/^#SBATCH\s+/, ''))}</code>`).join(' ') || '<span class="meta">no #SBATCH lines</span>'}${j.tasks ? ` · tasks <code>${esc(j.tasks)}</code>` : ''}${j.profile.tool ? ` · profiled: <code>${esc(profText(j.profile))}</code>` : ''}`)).join('')}
-    ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(x.name)}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
+    ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(shPath(x.name))}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
     ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${n.outputs.map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>`).join(' ')} <span class="meta">(copied back)</span>`)}
-    ${row('patch', 'patch', (n.patches || []).length ? `${n.patches.length} file${n.patches.length > 1 ? 's' : ''} of the code edited: ${n.patches.map(p => `<code>${esc(p.file)}</code>`).join(', ')}` : '<span class="meta">none: the code as it is</span>')}
+    ${row('patch', 'patch', (n.patches || []).length ? `${n.patches.length} file${n.patches.length > 1 ? 's' : ''} of the code edited: ${n.patches.map(p => `<code>${esc(shPath(p.file))}</code>`).join(', ')}` : '<span class="meta">none: the code as it is</span>')}
     ${row('results', 'outputs', `in <code>${esc(n.results || 'results')}/</code>: <code>results.csv</code>${(kept => kept.length ? ` and <code>files/</code>: ${kept.map(x => `<code>${esc(x)}</code>`).join(', ')}` : '')([...['stdout', 'stderr'].filter(k => n.keep_std[k]), ...n.outputs.filter(o => o.keep).map(o => o.name)])}<br><span class="meta">${n.extract.length ? `values taken: ${n.extract.map(e => esc(e.name)).join(', ')}` : 'no values taken yet'} (the study's Post-process tab)</span>`)}
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
   </table>`;
@@ -241,7 +241,7 @@ export function ckFilesHtml() {
   if (!ck) return d && d.fail && app.formCheckSent && 'form' in app.formCheckSent ? `<p class="meta">not checked: ${esc(d.fail)}</p>` : '<p class="meta pulse">checking…</p>';
   const act = x => x.same ? 'written anew: the same values, without its comments' : {create: 'new', write: 'changed', remove: 'removed'}[x.action] || x.action;
   return !ck.files.length ? '<p class="meta">None: the files are as they are.</p>'
-    : ck.files.map(x => `<details class="ckfile"><summary><code>${esc(x.file)}</code> <span class="meta">${esc(act(x))}</span></summary>${udiffBox(x.diff, false)}</details>`).join('');
+    : ck.files.map(x => `<details class="ckfile"><summary><code>${esc(shPath(x.file))}</code> <span class="meta">${esc(act(x))}</span></summary>${udiffBox(x.diff, false)}</details>`).join('');
 }
 // a branch or tag added to the values of a value (a use "branch of the code")
 export function addRefValue(name, r) {

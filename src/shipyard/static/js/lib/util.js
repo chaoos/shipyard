@@ -217,16 +217,26 @@ export const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'ob
 // a long one (over 28 characters, more than 3 parts) '…/' and its last two parts. Its full text in a title.
 let HOME = '';
 export function setHome(h) { HOME = h || ''; }
-export const tildePath = (p, home = HOME) => home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p;
+const tildePath = (p, home = HOME) => home && (p === home || p.startsWith(home + '/')) ? '~' + p.slice(home.length) : p;
+// a path as Tab in bash types it, to paste into a shell (names.sh_path: the same rule): a backslash before space, tab and
+// ! " $ & ' ( ) * : ; < = > ? @ [ \ ` { |, before ~ and # if first; one with a newline (a backslash would lose it) $'…' whole
+const SH_RE = /[ \t!"$&'()*:;<=>?@[\\`{|]|^[~#]/g;
+export const shPath = p => !p ? '' : p.includes('\n') ? `$'${p.replace(/[\\']/g, '\\$&').replace(/\n/g, '\\n')}'` : p.replace(SH_RE, '\\$&');
+// of a path shown (t: as tildePath made it, maybe shortened; raw: the path): escaped, the ~ shipyard put first kept
+const shShown = (t, raw) => t === raw || !t.startsWith('~') || raw.startsWith('~') ? shPath(t)
+  : t.includes('\n') ? '~/' + shPath(t.slice(2)) : '~' + shPath(t.slice(1));
+export const shTilde = p => p ? shShown(tildePath(p), p) : '';
 // a file or directory whole, in text: ~ for the home, broken after a '/', not inside a name (nor after its '-', but for
-// one that may be longer than the line); its full path in the title
-export const fileHtml = p => `<code title="${esc(p)}">${tildePath(p).split('/').map(x => x.includes('-') && x.length <= 36 ? `<span class="nobr">${esc(x)}/</span>` : esc(x) + '/').join('<wbr>').replace(/\/(<\/span>)?$/, '$1')}</code>`;
+// one that may be longer than the line); its full path in the title; escaped as in a shell (shPath)
+export const fileHtml = p => `<code title="${esc(shPath(p))}">${shTilde(p).split('/').map(x => x.includes('-') && x.length <= 36 ? `<span class="nobr">${esc(x)}/</span>` : esc(x) + '/').join('<wbr>').replace(/\/(<\/span>)?$/, '$1')}</code>`;
 function tailPath(p, n = 2) {
   const parts = p.split('/');
   return p.length > 28 && parts.length > n + 1 ? (p.startsWith('~/') ? '~/…/' : '…/') + parts.slice(-n).join('/') : p;
 }
-export const shortPath = p => p ? tailPath(tildePath(p)) : '';
-// a path too long for its line (over max characters): its first part, '/…/', and as many of its last as fit (at least one)
+// (shortened first, then escaped: a cut never falls after a backslash)
+export const shortPath = p => p ? shShown(tailPath(tildePath(p)), p) : '';
+// a path too long for its line (over max characters, as it is: not escaped): its first part, '/…/', and as many of its
+// last as fit (at least one)
 function midPath(p, max) {
   const parts = p.split('/'), first = p.startsWith('/') ? 2 : 1;  // (of an absolute path the first is '')
   if (p.length <= max || parts.length < first + 2) return p;
@@ -236,8 +246,8 @@ function midPath(p, max) {
   return head + tail;
 }
 // a path with a button that copies it (also where the clipboard API is not allowed: plain http); max: shown in at most
-// so many characters, its full text in a title (and copied)
-export const pathCopy = (p, what = 'the path', max = 0) => p ? `<span class="mono"${max ? ` title="${esc(p)}"` : ''}>${esc(max ? midPath(p, max) : p)}</span> <button class="small" data-copy="${esc(p)}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
+// so many characters, its full text in a title (and copied); shown, in the title and copied escaped as in a shell (shPath)
+export const pathCopy = (p, what = 'the path', max = 0) => p ? `<span class="mono"${max ? ` title="${esc(shPath(p))}"` : ''}>${esc(shPath(max ? midPath(p, max) : p))}</span> <button class="small" data-copy="${esc(shPath(p))}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
 function copyText(text) {
   const ok = () => toast(`Copied: ${text}`);
   const old = () => { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select();

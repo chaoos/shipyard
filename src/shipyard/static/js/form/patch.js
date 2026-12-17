@@ -1,7 +1,7 @@
 // The Patch tab: the study's edits of the code's files, its tree of files, an editor of a file
 import {app} from '../app.js';
 import {cT} from '../lib/names.js';
-import {$, api, asBtn, esc, foldBtn} from '../lib/util.js';
+import {$, api, asBtn, esc, foldBtn, shPath} from '../lib/util.js';
 import {editorTabOut} from '../lib/widgets.js';
 import {formCodes} from './fields.js';
 import {gitDiffHtml} from './preview.js';
@@ -106,7 +106,7 @@ function patchEditsHtml() {
       + (ph.other.length ? (([el, no]) => (el.length ? `<div class="meta">${el.map(x => `<code>${esc(x)}</code>`).join(', ')}: a value used as patch of other edits (<a${asBtn()} data-sftab="varies">What varies</a>), left as ${el.length > 1 ? 'they are' : 'it is'} here</div>` : '')
         + (no.length ? `<div class="meta">${no.map(x => `<code>${esc(x)}</code>`).join(', ')}: no value of the study, left as ${no.length > 1 ? 'they are' : 'it is'}</div>` : ''))(
         [ph.other.filter(x => names.includes(x.replace(/^\{(\w+).*$/, '$1'))), ph.other.filter(x => !names.includes(x.replace(/^\{(\w+).*$/, '$1')))]) : '');
-    return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a${foldBtn(ptShown.has(ptShowKey(p.file)), p.file)} class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(p.file)}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
+    return `<div class="srcstep pcoll${ptShown.has(ptShowKey(p.file)) ? '' : ' closed'}" data-ptfile="${esc(p.file)}"><div class="row"><a${foldBtn(ptShown.has(ptShowKey(p.file)), p.file)} class="subtog" title="open / close: its diff">▸</a><span class="num">${i + 1}</span><code>${esc(shPath(p.file))}</code>${ph.used.length ? ` <span class="meta ptsum" title="a build per value">fills in ${ph.used.map(esc).join(', ')}</span>` : ''}<span class="meta"><span class="good">+${a}</span> <span class="bad">−${r}</span></span>
       <span style="margin-left:auto"></span>${p.code || formCodes(app.runForm).length > 1 ? `<span class="pill${p.code ? '' : ' bad'}" title="the code it edits">${esc(p.code ? cT(p.code) : 'which code?')}</span>` : ''}<button class="small" data-ptopen="${esc(p.file)}" data-ptcode="${esc(p.code || '')}">Edit</button><button class="small" data-ptrm="${i}" title="Remove this edit: the file as it is in the code">Remove</button></div>
       ${phs}<pre class="log sdiff" style="max-height:40vh">${ptMark(gitDiffHtml(p.diff.replace(/\n$/, '')), ptNamesFor(app.runForm, p.file))}</pre></div>`; }).join('');
 }
@@ -157,7 +157,7 @@ function ptEditorHtml() {
   if (!o) return '';
   if (o.busy) return '<p class="meta pulse">opening…</p>';
   if (o.loadErr) return `<div class="banner err">${esc(o.loadErr)}</div>`;
-  return `<div class="pteditor"><div class="row" style="margin:6px 0"><b><code>${esc(o.file)}</code></b><span class="meta">at ${esc(o.sha)}</span>
+  return `<div class="pteditor"><div class="row" style="margin:6px 0"><b><code>${esc(shPath(o.file))}</code></b><span class="meta">at ${esc(o.sha)}</span>
       <span style="margin-left:auto"></span><button class="primary${o.saving ? ' busy' : ''}" data-ptsave ${o.saving ? 'disabled' : ''} title="Save edit (Ctrl+S)">Save edit</button><button data-ptclose>Close</button></div>
     ${o.error ? `<div class="banner warn">${esc(o.error)}</div>` : ''}
     ${(names => names.length ? `<div class="row meta" style="margin:4px 0;gap:6px">a value in a line you add or change is filled in for each point (a build per value): ${names.map(n => `<a${asBtn()} class="phchip" data-ptph="{${esc(n)}}" title="Insert {${esc(n)}} at the cursor (a part of 8x4x2: {${esc(n)}[0]}, {${esc(n)}[1]}, …)"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '')(ptValueNames(app.runForm || {}))}

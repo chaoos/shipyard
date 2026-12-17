@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..common import POLL_SECONDS
-from ..names import base_of
+from ..names import base_of, sh_path
 from ..params import value_text
 from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
@@ -128,7 +129,7 @@ def cmd_study_verify(y: Yard, args):
     lw = res.get("launcher")
     if lw:
       print(f"    {'ok' if lw['ok'] else '?' if lw['ok'] is None else 'FAILED':<7}launcher {lw['command']}"
-            + (f"  {lw['path']}" if lw.get("path") else "  not found in the run environment" if lw["ok"] is False else ""))
+            + (f"  {sh_path(lw['path'])}" if lw.get("path") else "  not found in the run environment" if lw["ok"] is False else ""))
     sl = res.get("slurm")
     if sl:
       print(f"    {'ok' if sl['ok'] else 'FAILED':<7}sbatch --test-only: {sl['summary']}")
@@ -149,10 +150,10 @@ def cmd_study_verify(y: Yard, args):
       many = p.get("n", 1) > 1  # (a word of the job script that is several paths: those that fail)
       at = f" (line {p['line']}: {p['word']})" if p.get("line") else ""
       print(f"    {mark:<7}" + (f"{p['word']} (line {p['line']}): {p['n']} programs" + (f", {len(p['failed'])} fail" if p["failed"] else "") if many
-            else f"{p.get('path') or p['word']}{at}" + (f"  {said(titles, p['why'])}" if p.get("why") else ""))
+            else f"{sh_path(p['path']) if p.get('path') else p['word']}{at}" + (f"  {said(titles, p['why'])}" if p.get("why") else ""))
             + (" (static)" if p.get("static") else f" (a script: {p['script']})" if p.get("script") else ""))
       for x in p["failed"] if many else []:
-        print(paint(f"             {x['path'] or p['word']}: {x['why'] or x['error'] or 'not found: ' + ', '.join(x['missing'])}", "failed"))
+        print(paint(f"             {sh_path(x['path']) if x['path'] else p['word']}: {x['why'] or x['error'] or 'not found: ' + ', '.join(x['missing'])}", "failed"))
       for lib in p.get("missing") or []:
         print(paint(f"             not found: {lib}", "failed"))
       for lib in p.get("node_only") or []:
@@ -223,16 +224,29 @@ def cmd_study_build(y: Yard, args):
 
 def cmd_study_moved(y: Yard, args):
   """Where the files of runs are whose path is one of before (trial/runs/…/r1, e.g. in a note)."""
-  got, before = y.moved_to(args.path), False
+  tries = list(dict.fromkeys([args.path, re.sub(r"\\(.)", r"\1", args.path)]))  # (one pasted inside quotes: its backslashes, as the page shows it, out)
+  got = path = None
+  for p in tries:
+    try:
+      g = y.moved_to(p)
+    except ValueError:
+      if got is None and p == tries[-1]:
+        raise
+      continue
+    if got is None or g or Path(p).expanduser().exists():
+      got, path = g, p
+    if got or Path(p).expanduser().exists():
+      break
+  before = False
   for x in got:
     if x["before"] and not before:
       before = True
       print("There before it (each kept aside when its point was tried again): a note of then means the one of its time")
-    print(f"{x['path']}  (run #{x['run']}" + (f", {day_time(x['at'])}" if x["at"] else "") + (", deleted since" if x["state"] is None else "" if not x["stays"] else ": not moved")
+    print(f"{sh_path(x['path'])}  (run #{x['run']}" + (f", {day_time(x['at'])}" if x["at"] else "") + (", deleted since" if x["state"] is None else "" if not x["stays"] else ": not moved")
           + (": not there" if x["state"] and not x["there"] else "") + ")")
   if not got:
-    there = Path(args.path).expanduser().exists()
-    print(f"{args.path}: " + ("there (no run's files moved from it)" if there else "no run had its files there"))
+    there = Path(path).expanduser().exists()
+    print(f"{sh_path(path)}: " + ("there (no run's files moved from it)" if there else "no run had its files there"))
     return 0 if there else 1
   return 0
 
@@ -410,9 +424,9 @@ def cmd_study_results(y: Yard, args):
     sys.stdout.write(r["summary"] if args.summary else r["csv"])
     return
   if args.summary:
-    raise ValueError(f"--summary: with --data (the study's own: {s.results_dir}/summary.csv)")
+    raise ValueError(f"--summary: with --data (the study's own: {sh_path(str(s.results_dir))}/summary.csv)")
   changed = y.write_results(s, again=True)
-  print(f"{s.results} ({'written' if changed else 'unchanged'})")
+  print(f"{sh_path(str(s.results))} ({'written' if changed else 'unchanged'})")
   if s.results.exists():
     sys.stdout.write(s.results.read_text())
 

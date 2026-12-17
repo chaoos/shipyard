@@ -4,6 +4,7 @@ runs there stay), the results of them, and a database of before opened (runs/mig
 
 import contextlib
 import json
+import re
 import sqlite3
 import unittest
 from unittest import mock
@@ -11,6 +12,7 @@ from unittest import mock
 from tests.support import Sandbox
 from tests.unit.test_migrate import BEFORE, NEWER
 
+from shipyard.names import sh_path
 from shipyard.runs import migrate
 from shipyard.yard import Yard
 
@@ -438,12 +440,13 @@ class OpeningTest(unittest.TestCase):
     with self.assertRaisesRegex(ValueError, "not in the directory of a study"):
       y.moved_to("/nowhere/trial/runs")
     out = self.sb.cli("study", "moved", str(d / "trial" / at)).stdout.splitlines()
-    self.assertRegex(out[0], rf"^{d}/runs/local@default/n=1/2  \(run #2, 1 Jan ")
-    self.assertTrue(out[1].startswith("There before it") and "n=1/3  (run #3, " in out[2], out)
+    self.assertRegex(out[0], rf"^{re.escape(sh_path(str(d)))}/runs/local\\@default/n\\=1/2  \(run #2, 1 Jan ")  # (as Tab in a shell types it)
+    self.assertTrue(out[1].startswith("There before it") and "n\\=1/3  (run #3, " in out[2], out)
+    self.assertEqual(self.sb.cli("study", "moved", sh_path(str(d / "trial" / at))).stdout.splitlines(), out)  # (pasted inside quotes: its backslashes left)
     y.x("DELETE FROM runs WHERE id=2")
     self.assertIn("(run #2, deleted since)", self.sb.cli("study", "moved", str(d / "trial" / at)).stdout)
     r = self.sb.cli("study", "moved", str(d / "runs/nope"), check=False)
-    self.assertEqual((r.returncode, r.stdout), (1, f"{d}/runs/nope: no run had its files there\n"))
+    self.assertEqual((r.returncode, r.stdout), (1, f"{sh_path(str(d))}/runs/nope: no run had its files there\n"))
 
   def test_a_study_listed_later(self):
     """Its rows at once, its files once it is listed."""

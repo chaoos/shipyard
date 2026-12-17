@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from tests import support  # noqa: F401  (src on the path)
 from tests.jsrun import JS, need_node, run_js
+from tests.unit.test_params_names import SH_PATHS
 
 from shipyard.studies import Study, calc_names, is_spec, parse_selection, patch_names, ph_names, selection_text
 
@@ -684,28 +685,46 @@ class PathTest(unittest.TestCase):
   def test_tilde_path(self):
     """~ for the home only (a whole part), nothing cut (the header's config path: cut to fit by its CSS)."""
     got = run_js("lib/util.js", """(m.setHome('/home/u'), ['/home/u/.config/shipyard/shipyard.toml', '/home/u', '/home/ux/y',
-      '/etc/x'].map(p => m.tildePath(p)))""")
+      '/etc/x'].map(p => m.shTilde(p)))""")
     self.assertEqual(got, ["~/.config/shipyard/shipyard.toml", "~", "/home/ux/y", "/etc/x"])
 
   def test_file_html(self):
-    """Whole, ~ for the home, a break after each '/', none after a name's '-' (but for a long one), escaped; its full path in the title."""
+    """Whole, ~ for the home, a break after each '/', none after a name's '-' (but for a long one), escaped as in a shell
+    and as HTML; its full path in the title."""
     got = run_js("lib/util.js", "(m.setHome('/home/u'), ['/a/b', '/home/u/a<b/c', '/a-b/c-d', '/' + '-'.repeat(37)].map(m.fileHtml))")
-    self.assertEqual(got, ['<code title="/a/b">/<wbr>a/<wbr>b</code>', '<code title="/home/u/a&lt;b/c">~/<wbr>a&lt;b/<wbr>c</code>',
+    self.assertEqual(got, ['<code title="/a/b">/<wbr>a/<wbr>b</code>', '<code title="/home/u/a\\&lt;b/c">~/<wbr>a\\&lt;b/<wbr>c</code>',
                            '<code title="/a-b/c-d">/<wbr><span class="nobr">a-b/</span><wbr><span class="nobr">c-d</span></code>',
                            f'<code title="/{"-" * 37}">/<wbr>{"-" * 37}</code>'])
+
+  def test_sh_path(self):
+    """As Tab in bash types it: the same as names.sh_path (test_params_names.py)."""
+    self.assertEqual(run_js("lib/util.js", f"{json.dumps([p for p, _ in SH_PATHS])}.map(m.shPath)"), [w for _, w in SH_PATHS])
+
+  def test_sh_path_with_home(self):
+    """The ~ shipyard put for the home stays (and what follows it is escaped), a name's own ~ first is escaped; shortened
+    first, then escaped."""
+    got = run_js("lib/util.js", r"""(m.setHome('/home/u'), [m.shTilde('/home/u/a=b/~c'), m.shTilde('/home/u'), m.shTilde('/home/u/a\nb'),
+      m.shTilde('~x/y'), m.shTilde('/x/#y'), m.shortPath('/home/u/aaaa/bbbb/cccc/dddd/c@d/e f'), m.shortPath('/aaaa/bbbb/cccc/dddd/eeee/dd=dddd/e:f'), m.shortPath('/home/u/a@b')])""")
+    self.assertEqual(got, ["~/a\\=b/~c", "~", "~/$'a\\nb'", "\\~x/y", "/x/#y", "~/…/c\\@d/e\\ f", "…/dd\\=dddd/e\\:f", "~/a\\@b"])
 
   def test_path_in_the_middle(self):
     """pathCopy's max: one over max characters: its first part, '/…/', as many of its last as fit, at least one; nothing left out: as it is."""
     got = run_js("lib/util.js", """[['/a/b/c', 60], ['/home/u/aaaa/bbbb/cccc/dd', 20], ['/home/u/aaaa/bbbb/cccc/dd', 19],
       ['/home/u/aaaa/bbbb', 5], ['/home/uuuuuuuu', 5], ['a/b/cccccc/dd', 9], ['~/aaaa/bbbb/cc', 12]].map(([p, n]) => />([^<]*)</.exec(m.pathCopy(p, 'it', n))[1])""")
-    self.assertEqual(got, ["/a/b/c", "/home/…/bbbb/cccc/dd", "/home/…/cccc/dd", "/home/…/bbbb", "/home/uuuuuuuu", "a/…/dd", "~/…/bbbb/cc"])
+    self.assertEqual(got, ["/a/b/c", "/home/…/bbbb/cccc/dd", "/home/…/cccc/dd", "/home/…/bbbb", "/home/uuuuuuuu", "a/…/dd", "\\~/…/bbbb/cc"])  # (a name ~: not the home)
 
   def test_path_copy(self):
-    """With max: shown shortened, its full text in the title and copied; without: as it is."""
+    """With max: shown shortened, its full text in the title and copied; without: as it is. Escaped as in a shell: shown,
+    in the title and copied (max: of the path as it is; a cut never after a backslash)."""
     a, b = run_js("lib/util.js", "[m.pathCopy('/tmp/aa/bb', 'it', 8), m.pathCopy('/tmp/aa/bb')]")
     self.assertIn('<span class="mono" title="/tmp/aa/bb">/tmp/…/bb</span>', a)
     self.assertIn('data-copy="/tmp/aa/bb"', a)
     self.assertIn('<span class="mono">/tmp/aa/bb</span>', b)
+    a, b = run_js("lib/util.js", "[m.pathCopy('/s/runs/l@x/n=1/r 2', 'it', 14), m.pathCopy(\"/s/it's\")]")
+    self.assertIn('<span class="mono" title="/s/runs/l\\@x/n\\=1/r\\ 2">/s/…/n\\=1/r\\ 2</span>', a)
+    self.assertIn('data-copy="/s/runs/l\\@x/n\\=1/r\\ 2"', a)
+    self.assertIn('<span class="mono">/s/it\\&#39;s</span>', b)
+    self.assertIn('data-copy="/s/it\\&#39;s"', b)
 
   def test_no_home_yet(self):
     self.assertEqual(run_js("lib/util.js", "m.shortPath('/home/u/projects/kronos')"), "/home/u/projects/kronos")

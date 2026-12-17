@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 from ..hub import NotFound, job_state_sh
 from ..common import MARK, log
-from ..names import base_of
+from ..names import base_of, sh_path
 from ..studies import (point_metrics, ALWAYS_COLLECT, CURRENT, failure_reason, RESERVED_FILES, summary_csv,
                        FAILED, FINAL, extract_metrics, results_csv, run_dir_name, write_if_changed)
 from .helpers import SLURM_STATES, POLL_RUNNING, POLL_PENDING, LOST_AFTER, sacct_ids, sacct_time
@@ -326,7 +326,7 @@ class Collecting:
     pats = " ".join(shlex.quote(p) for p in ALWAYS_COLLECT + s.collect)  # (expanded once, below: a name with spaces stays one)
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
     # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
-    no_dir = shlex.quote(f"its directory is not there: {r['run_dir']}")
+    no_dir = shlex.quote(f"its directory is not there: {sh_path(r['run_dir'])}")
     script = (f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || {{ echo {no_dir} >&2; exit 1; }}\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n"
               f"for x in {skip}; do seen[$x]=1; done\n"
               f"IFS=\nadd() {{ [ -z \"${{seen[$1]}}\" ] && seen[$1]=1 && f+=(\"$1\"); }}\n"
