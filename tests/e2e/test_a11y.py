@@ -925,6 +925,27 @@ class LabelsTest(PageTest):
     self.assertNotEqual(f.get_attribute("id"), was)
     self.assertEqual(f.evaluate("e => e.selectionStart"), 4)
 
+  def test_markdown_tabs(self):
+    """A description's tabs text and preview: a strip named by its field, one stop of the Tab key, the arrows between
+    them; the label still the textarea's."""
+    for at, root in (("#/config/codes/demo", "#cfg-editor"), ("#/runs/demo/settings", "#study-form")):
+      pg = self.open(at, wait=f"{root} .fields")
+      strip = pg.locator(f'{root} .mdf [role="tablist"]').first
+      expect(strip).to_have_attribute("aria-label", "description: Markdown")
+      expect(strip.locator('[role="tab"]')).to_have_count(2)
+      self.assertEqual(strip.locator('[role="tab"][tabindex="0"]').count(), 1)
+      f = pg.locator(root).get_by_label("description", exact=True)
+      self.assertEqual(f.evaluate("e => e.tagName"), "TEXTAREA")
+      strip.locator('[data-mdtab="text"]').focus()
+      pg.keyboard.press("ArrowRight")
+      t = strip.locator('[data-mdtab="preview"]')
+      expect(t).to_be_focused()
+      expect(t).to_have_attribute("aria-selected", "true")
+      expect(t).to_have_attribute("tabindex", "0")
+      expect(f).to_be_hidden()
+      pg.keyboard.press("Home")
+      expect(f).to_be_visible()
+
   def test_boxes_of_runs(self):
     """Each box of a point, a run or a build by what it is of."""
     y = self.sb.yard()

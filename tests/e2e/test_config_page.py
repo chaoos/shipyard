@@ -26,7 +26,7 @@ class ConfigPageTest(ConfigHelpers, PageTest):
   @classmethod
   def prepare(cls, sb):
     # machines and codes of their own for the tests that change or remove them (local and demo stay as they are)
-    for name in ("spare", "spare2", "outside", "oldname", "stale", "live"):
+    for name in ("spare", "spare2", "outside", "oldname", "stale", "live", "mdbox"):
       sb.write(f"machines/{name}.toml", f"""\
         [machines.{name}]
         root = "{sb.tmp / (name + '-root')}"
@@ -59,6 +59,12 @@ class ConfigPageTest(ConfigHelpers, PageTest):
       """)
     sb.write("codes/boxcode.toml", f"""\
       [codes.boxcode]
+      path = "{sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+      """)
+    sb.write("codes/mdcode.toml", f"""\
+      [codes.mdcode]
       path = "{sb.code}"
       machines = ["local"]
       build_system = "cmake"
@@ -1192,17 +1198,46 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     expect(item("metabox")).to_have_attribute("title", "id metabox\nmetabox.invalid\n2 envs\nA100 box\n\nbelow the desk")
     expect(self.field(pg, "machine", "host")).to_have_attribute("placeholder", "empty: this computer")
 
-  def test_description_previewed_with_marks_only(self):
-    pg = self.edit("#/config/machines/spare")
-    desc, prev = self.field(pg, "machine", "description"), pg.locator(f'{EDITOR} [data-cpanel="machine"] .mdprev')
-    desc.fill("Mi300")
-    expect(prev).to_have_text("Mi300")
-    expect(prev).to_be_hidden()
-    desc.fill("**x**")
-    expect(prev).to_be_visible()
-    expect(prev.locator("b")).to_have_text("x")
-    desc.fill("Mi300")
-    expect(prev).to_be_hidden()
+  def test_description_text_and_preview(self):
+    """A machine's and a code's description: tabs text and preview over it, the preview in its place and as high; back
+    on text, the text and its caret are there; the tab is no change; Save under preview saves what is typed (the form
+    drawn anew keeps the tab); another one opened: text; by keys: the arrows."""
+    for kind, name, step in (("machines", "mdbox", "machine"), ("codes", "mdcode", "code")):
+      pg = self.edit(f"#/config/{kind}/{name}")
+      box = pg.locator(f'{EDITOR} [data-cpanel="{step}"] .mdf').first
+      desc, prev = self.field(pg, step, "description"), box.locator(".mdprev")
+      text, pv = box.locator('[data-mdtab="text"]'), box.locator('[data-mdtab="preview"]')
+      expect(text).to_have_attribute("aria-selected", "true")
+      expect(prev).to_be_hidden()
+      pv.click()
+      text.click()
+      expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+      desc.fill("**A100** box\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+      desc.evaluate("e => e.setSelectionRange(2, 6)")
+      h = desc.bounding_box()["height"]
+      pv.click()
+      expect(desc).to_be_hidden()
+      expect(prev.locator("b")).to_have_text("A100")
+      expect(prev.locator("td")).to_have_count(2)
+      self.assertGreaterEqual(prev.bounding_box()["height"], h - 1)
+      text.click()
+      expect(desc).to_be_focused()
+      self.assertEqual(desc.evaluate("e => [e.selectionStart, e.selectionEnd]"), [2, 6])
+      text.focus()
+      pg.keyboard.press("ArrowRight")
+      expect(pv).to_be_focused()
+      expect(prev).to_be_visible()
+      self.save(pg)
+      self.assertEqual(self.sb.get("/api/config")[kind][name]["form"]["description"], "**A100** box\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+      expect(pg.locator("#cfg-unsaved")).to_be_hidden()
+      expect(box.locator('[data-mdtab="preview"]')).to_have_attribute("aria-selected", "true")
+      expect(box.locator(".mdprev b")).to_have_text("A100")
+    pg.locator('#cfg-list a.item[href="#/config/codes/boxcode"]').click()
+    expect(pg.locator(f'{EDITOR} [data-cpanel="code"] .mdf [data-mdtab="text"]')).to_have_attribute("aria-selected", "true")
+    expect(self.field(pg, "code", "description")).to_be_visible()
+    pg.locator('#cfg-list a.item[href="#/config/codes/mdcode"]').click()
+    expect(self.field(pg, "code", "description")).to_have_value(re.compile("A100"))
+    expect(pg.locator(f'{EDITOR} [data-cpanel="code"] .mdf [data-mdtab="text"]')).to_have_attribute("aria-selected", "true")
 
   def test_code_list_shows_the_path_tail(self):
     pg = self.open("#/config", wait="#cfg-list a.item")

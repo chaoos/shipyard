@@ -1,6 +1,7 @@
-// Widgets of every view: the combo box, code editors and views (highlighted), sortable tables
-import {TAB_EDITORS} from './keys.js';
+// Widgets of every view: the combo box, Markdown fields, code editors and views (highlighted), sortable tables
+import {TAB_EDITORS, tabOn, tabsHtml} from './keys.js';
 import {lnOptsHtml, logOpt} from './log.js';
+import {mdHtml} from './md.js';
 import {findByKey, focusKey} from './paint.js';
 import {sortCmp, textSortVal} from './sorting.js';
 import {$, esc} from './util.js';
@@ -126,6 +127,37 @@ export function wireCombo() {
   // (the page re-renders its parts often: an open list follows its field into the new part)
   new MutationObserver(() => { if (combo && !(combo.pop && combo.pop.isConnected)) comboRender(); }).observe(document.body, {childList: true, subtree: true});
 }
+// A Markdown field (ta: its textarea's HTML): tabs text | preview over it. Under preview the textarea stays, hidden (read,
+// drafts and its errors as before; an error taken to it shows text again: mdText), the preview in its place, as high at
+// least. keep: 'FORM:FIELD'; the tab chosen is no change and not kept, a redraw of the same form keeps it
+const mdShown = new Map();  // (keep → the field's height as preview was chosen: of one form)
+let mdForm = null;
+export function mdField(ta, value, keep, label = 'description') {
+  const form = keep.slice(0, keep.lastIndexOf(':'));
+  if (form !== mdForm) { mdShown.clear(); mdForm = form; }  // (another form: text)
+  const h = mdShown.get(keep), on = h !== undefined;
+  return `<div class="mdf" data-keep="${esc(keep)}">${tabsHtml([['text', 'text'], ['preview', 'preview']], on ? 'preview' : 'text', 'mdtab', {label: `${label}: Markdown`, cls: 'tabs mdtabs'})}${on ? ta.replace(/^<textarea\b/, '$& hidden') : ta}<div class="mdprev md"${on ? (h ? ` style="min-height:${h}px"` : '') : ' hidden'}>${on ? mdPv(value) : ''}</div></div>`;
+}
+const mdPv = t => String(t || '').trim() ? mdHtml(t) : '<p class="meta">nothing yet</p>';
+function mdTab(f, to, mouse = false) {
+  const ta = f.querySelector(':scope > textarea'), pv = f.querySelector(':scope > .mdprev'), keep = f.dataset.keep;
+  if (to === 'preview') {
+    if (!ta.hidden) { const h = ta.offsetHeight; pv.style.minHeight = h ? h + 'px' : ''; mdShown.set(keep, h); }
+    pv.innerHTML = mdPv(ta.value);
+  } else mdShown.delete(keep);
+  ta.hidden = to === 'preview'; pv.hidden = !ta.hidden;
+  tabOn(f.querySelector(':scope > .mdtabs'), 'mdtab', to);
+  if (to === 'text' && mouse) ta.focus();  // (its caret where it was; by keys: on the tab)
+}
+// a field an error is taken to: its text shown (were it a Markdown field under preview)
+export function mdText(el) { const f = el && el.hidden && el.parentElement; if (f && f.matches('.mdf')) mdTab(f, 'text'); }
+export function wireMdFields() {
+  document.addEventListener('click', ev => {
+    const t = ev.target.closest && ev.target.closest('.mdf > .mdtabs [data-mdtab]');
+    if (t) mdTab(t.closest('.mdf'), t.dataset.mdtab, ev.detail > 0);
+  });
+}
+
 // --- Syntax highlighting: shell, Python, TOML and text with placeholders; editors and views with line numbers ---
 const HL_KW = {
   sh: new Set('if then else elif fi for while until do done case esac in function return exit export source local set unset shift break continue select time readonly declare trap eval exec'.split(' ')),

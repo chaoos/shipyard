@@ -777,24 +777,6 @@ class PathTest(unittest.TestCase):
     self.assertEqual(run_js("lib/util.js", "m.shortPath('/home/u/projects/kronos')"), "/home/u/projects/kronos")
 
 
-class PlainLineTest(unittest.TestCase):
-  """A description that Markdown shows as it is: no preview below its field."""
-
-  def setUp(self):
-    need_node(self)
-
-  def test_plain_line(self):
-    plain = ["Mi300", "", None, "A100 box - 4 of them, e.g. 1.5 TB (shared)\n", "v1.2"]
-    marks = ["**x**", "a\nb", "`x`", "# x", "[x](#y)", "| x |", "- x", "+ x", "1. x", "see https://x.org", "my_name_", "~~x~~", "> x", "a \\* b", "www.x.org", "---"]
-    for xs, want in ((plain, True), (marks, False)):
-      got = run_js("lib/md.js", f"{json.dumps(xs)}.map(t => m.mdPrev(t).startsWith('<div class=\"mdprev md plain\">'))")
-      self.assertEqual(got, [want] * len(xs))
-
-  def test_preview(self):
-    got = run_js("lib/md.js", "['Mi300', '**x**'].map(m.mdPrev)")
-    self.assertEqual(got, ['<div class="mdprev md plain"><p>Mi300</p></div>', '<div class="mdprev md"><p><b>x</b></p></div>'])
-
-
 A = '<a href="{0}" target="_blank" rel="noopener">{1}</a>'
 # input → its HTML (mdBlock: in <div class="md">)
 MARKDOWN = [

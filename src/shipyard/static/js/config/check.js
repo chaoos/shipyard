@@ -4,6 +4,7 @@
 // pre configure no configure step runs (buildsys.js: .verr.conf)
 import {app} from '../app.js';
 import {$} from '../lib/util.js';
+import {mdText} from '../lib/widgets.js';
 import {subToggle} from './commands.js';
 import {cfgData} from './list.js';
 import {countProblem, envNameProblem, fieldMessage, titleProblem, varsProblems} from './rules.js';
@@ -72,6 +73,7 @@ export function markCfgErrors(err, draft = false) {
   const el = ed && Array.isArray(path) && path.length ? fieldAt(ed, path) : null;
   if (!el) return null;
   for (let s = el.closest('.sub.coll.closed'); s; s = s.parentElement.closest('.sub.coll.closed')) subToggle(s, true);
+  mdText(el);
   if (!marksOf(el).some(m => m.classList.contains('cli'))) setMark(el, 'srv', fieldMessage(err.message), {draft});  // (the page's own said it)
   return el;
 }

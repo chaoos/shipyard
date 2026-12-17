@@ -87,7 +87,7 @@ class StudyFormTest(PageTest):
       n = [1]
       """ + OTHER_JOB_TOML.replace("local%other", "local%big"))
     (sb.studies / "joboption/job.other.sh").write_text(OTHER_JOB.replace("{n}", "{sbatch:cpus_per_task}"))
-    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live"):
+    for name in ("edit", "revert", "ranges", "bad", "tasks", "leave", "back", "gone", "focus1", "focus2", "focus3", "focus4", "sumch", "head", "undo", "stale", "live", "mdtabs"):
       sb.add_study(name)
     for name in ("ckfiles", "ckfast", "ckleave", "mark1", "mark2", "mark3", "mark4", "mark5", "count1", "count2"):
       sb.add_study(name)
@@ -379,6 +379,54 @@ class StudyFormTest(PageTest):
     self.tab(pg, "script")
     script = pg.locator('[data-sfpanel="script"] textarea[data-s="script"]').input_value()
     self.assertEqual(script, (self.sb.studies / "demo" / "job.sh").read_text())
+
+  def test_description_text_and_preview(self):
+    """The description: tabs text and preview over it. The preview in the field's place, as high; back on text, the
+    text and its caret are there; the tab is no change (nor a redraw's: it stays); Save under preview saves what is
+    typed; the arrows go from tab to tab."""
+    pg = self.settings("mdtabs")
+    page_modules(pg)
+    box = pg.locator("#study-form .mdf").first
+    desc, prev = box.locator('textarea[data-s="description"]'), box.locator(".mdprev")
+    text, pv = box.locator('[data-mdtab="text"]'), box.locator('[data-mdtab="preview"]')
+    expect(text).to_have_attribute("aria-selected", "true")
+    expect(prev).to_be_hidden()
+    expect(box.locator('[role="tablist"]')).to_have_attribute("aria-label", "description: Markdown")
+    pv.click()  # (empty: said so; no change)
+    expect(prev).to_have_text("nothing yet")
+    text.click()
+    self.assertEqual(self.changes(pg), [])
+    expect(pg.locator("#study-form [data-ssave]").first).not_to_have_class(PRIMARY)
+    desc.fill("**Fast** solver\n\n- one\n- two")
+    desc.evaluate("e => e.setSelectionRange(4, 6)")
+    h = desc.bounding_box()["height"]
+    pv.click()
+    expect(pv).to_have_attribute("aria-selected", "true")
+    expect(desc).to_be_hidden()
+    expect(prev.locator("b")).to_have_text("Fast")
+    expect(prev.locator("li")).to_have_count(2)
+    self.assertGreaterEqual(prev.bounding_box()["height"], h - 1)
+    self.assertEqual(self.changes(pg), ["description"])
+    pg.evaluate("() => { shipyard.app.runForm = shipyard.readStudyForm(); shipyard.renderRunInnerKeep(); }")  # (drawn anew: as it was)
+    expect(pv).to_have_attribute("aria-selected", "true")
+    expect(prev.locator("b")).to_have_text("Fast")
+    text.click()
+    expect(desc).to_be_visible()
+    expect(desc).to_be_focused()
+    expect(desc).to_have_value("**Fast** solver\n\n- one\n- two")
+    self.assertEqual(desc.evaluate("e => [e.selectionStart, e.selectionEnd]"), [4, 6])
+    # (by keys: the arrows, the focus on the tab)
+    text.focus()
+    pg.keyboard.press("ArrowRight")
+    expect(pv).to_be_focused()
+    expect(prev).to_be_visible()
+    pg.keyboard.press("ArrowLeft")
+    expect(text).to_be_focused()
+    expect(desc).to_be_visible()
+    pg.keyboard.press("End")
+    expect(prev).to_be_visible()
+    self.save(pg)
+    self.sb.wait_for(lambda: self.toml("mdtabs").get("description", "").rstrip() == "**Fast** solver\n\n- one\n- two", 20, msg="the description saved")
 
   # changed by another page or on disk since the form was loaded
   def test_save_of_what_changed_meanwhile_asks(self):

@@ -68,8 +68,11 @@ table.xtab td.mono { word-break: break-all; min-width: 120px; }
 .md th { background: var(--code); font-weight: 600; }
 .md pre { background: var(--code); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; }
 textarea.mdta { font-family: inherit; font-size: 14px; line-height: 1.45; resize: vertical; }
-.mdprev { margin-top: 6px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 13.5px; }
-.mdprev:empty, .mdprev.plain { display: none; }  /* (plain: one line without marks) */
+.mdf > .mdtabs { margin: 0 0 4px; gap: 2px; font-size: 12.5px; }
+.mdf > .mdtabs button { padding: 1px 8px; }
+.mdprev { padding: 5px 8px; border: 1px dashed var(--line); border-radius: 6px; font-size: 14px; line-height: 1.45; min-height: 60px; overflow-wrap: anywhere; }  /* (in the field's place: at least its height) */
+.mdprev > :last-child { margin-bottom: 0; }
+.mdprev[hidden] { display: none; }
 .xcbad { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .xcbad.xst { color: var(--c); font-weight: 600; font-size: 12px; }
 .xcbad:hover, .xcbad:focus-visible { text-decoration-style: solid; }

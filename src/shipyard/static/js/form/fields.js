@@ -2,9 +2,8 @@
 import {app} from '../app.js';
 import {buildT, cT, msgT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
-import {mdPrev} from '../lib/md.js';
 import {$, asBtn, esc, same} from '../lib/util.js';
-import {fieldRow} from '../lib/widgets.js';
+import {fieldRow, mdField, mdText} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {leavePost} from '../plot/tab.js';
 import {showScriptUnit} from '../runs/events.js';
@@ -18,7 +17,7 @@ import {formDirty} from './read.js';
 import {errSpot} from './spots.js';
 export function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
-  const input = o.html !== undefined ? o.html : o.md ? `<textarea data-s="${key}" class="mdta" data-md rows="${Math.max(3, Math.min(16, String(value || '').split('\n').length + 1))}" spellcheck="true"${ph}>${esc(value)}</textarea>${mdPrev(value)}`
+  const input = o.html !== undefined ? o.html : o.md ? mdField(`<textarea data-s="${key}" class="mdta" rows="${Math.max(3, Math.min(16, String(value || '').split('\n').length + 1))}" spellcheck="true"${ph}>${esc(value)}</textarea>`, value, `study/${app.runNew ? '' : app.runSel}:${key}`, label)
     : o.area ? `<textarea data-s="${key}"${o.lang ? ` data-lang="${o.lang}"` : ''} class="${o.mono ? 'mono' : ''}" rows="${o.rows || Math.min(16, String(value || '').split('\n').length + 1)}" spellcheck="false"${ph}>${esc(value)}</textarea>`
     : `<input type="text" data-s="${key}" class="${o.mono ? 'mono' : ''}" value="${esc(value)}" spellcheck="false"${ph}${o.list ? ` list="${o.list}"` : ''}>`;
   return fieldRow(label, input, o.hint ? `<div class="hint">${o.hint}</div>` : '');
@@ -99,6 +98,7 @@ export async function errGo(sp) {  // (Settings, the form, the field: the line o
   const row = at.el.closest('.srow.fcoll.closed');
   if (row) { const tg = row.querySelector('.subtog'); if (tg) tg.click(); }
   const jb = at.el.closest('.jbody[hidden]'); if (jb) jobToggle(+jb.dataset.jbody, true);
+  mdText(at.el);
   const box = at.el.closest('.ced') || at.el;
   at.el.focus({preventScroll: true});
   if (at.b > at.a) at.el.setSelectionRange(at.a, at.b);

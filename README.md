@@ -375,9 +375,9 @@ is kept while the page refreshes, and in the browser.
   machines' environments can be collapsed; *compact* shows a square per build. `description`s are
   tooltips on the names. The description of a machine, a code and a study is Markdown, GitHub
   flavored (a line break stays one; `**bold**`, `~~struck~~`, `` `code` ``, nested lists, `- [ ]` tasks, `>` quotes,
-  tables, fenced code, rules, links; no HTML of its own, an image a link to it, no formulas), written in the form with a preview below
-  it, shown so in the Summary and on the study's page (as plain text in tooltips, its first line in
-  lists and the CLI).
+  tables, fenced code, rules, links; no HTML of its own, an image a link to it, no formulas), written in the form under the tab
+  *text*, seen under *preview* in its place (the tab is no change of the form), shown so in the
+  Summary and on the study's page (as plain text in tooltips, its first line in lists and the CLI).
 - **Configuration:** add, change and delete machines and codes, as a form or as TOML (which
   keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
   *Build settings* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the

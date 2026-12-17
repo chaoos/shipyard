@@ -150,7 +150,7 @@ function blocks(L, tight = false, depth = 0) {
   return out.join('');
 }
 
-function mdHtml(text) {
+export function mdHtml(text) {
   return blocks(String(text || '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '\ufffd').split('\n').map(l => l.replace(/^[ \t]+/, w => w.replace(/\t/g, '    ')).trimEnd()));
 }
 // (as plain text: a tooltip, a line in a list; an escaped mark kept aside meanwhile)
@@ -160,14 +160,4 @@ export const mdPlain = t => String(t || '').replace(/\\([!-/:-@[-`{-~])/g, (m, c
   .replace(/~~([^~]+)~~/g, '$1').replace(/`([^`]+)`/g, '$1')
   .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (m, x) => x.split('|').map(c => c.trim()).join(' · ')).replace(/\n{3,}/g, '\n\n').replace(/[\ue000-\ue07f]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xe000)).trim();
 export const mdLine = t => mdPlain(t).split('\n').map(x => x.replace(/^[ ·]+|[ ·]+$/g, '')).find(Boolean) || '';  // (the first with text, without its list's dot)
-// one line that Markdown shows as it is (no marks, no link, no list): nothing to preview
-const isPlainLine = t => (s => /^[^\n*_`[\]|#<>~\\]*$/.test(s) && !/^([-+]|\d+[.)])\s|^[-=]+$|https?:\/\/|www\./.test(s))(String(t ?? '').trim());
-// a description's field: its Markdown as it will look, below it (not of a plain line)
-export const mdPrev = t => `<div class="mdprev md${isPlainLine(t) ? ' plain' : ''}">${mdHtml(t)}</div>`;
 export const mdBlock = t => String(t || '').trim() ? `<div class="md">${mdHtml(t)}</div>` : '';
-export function wireMdPreview() {
-  document.addEventListener('input', ev => {  // (as mdPrev drew it)
-    if (!ev.target.matches || !ev.target.matches('textarea[data-md]')) return;
-    const pv = ev.target.nextElementSibling; if (pv && pv.classList.contains('mdprev')) { pv.innerHTML = mdHtml(ev.target.value); pv.classList.toggle('plain', isPlainLine(ev.target.value)); }
-  });
-}
