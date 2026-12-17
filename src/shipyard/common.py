@@ -153,6 +153,13 @@ CREATE TABLE IF NOT EXISTS blobs (hash TEXT PRIMARY KEY, text TEXT);
 -- fingerprint: of what the check depended on (programs, env.sh, run environment, uenv, builds); result: JSON
 CREATE TABLE IF NOT EXISTS verifications (
   study TEXT, target TEXT, unit TEXT, fingerprint TEXT, ok INTEGER, at REAL, result TEXT, PRIMARY KEY (study, target, unit));
+-- a run's history (runs/history.py): each state it went through and what was done with it, as the triggers (TRIGGERS) saw it
+CREATE TABLE IF NOT EXISTS run_events (
+  id INTEGER PRIMARY KEY, run INTEGER NOT NULL, at REAL NOT NULL,  -- when it was so (as Slurm says, where it does)
+  seen REAL NOT NULL,      -- when shipyard saw it
+  what TEXT NOT NULL,      -- asked, a state (waiting, pending, running, completed, …), copied back, fetched, accepted, …
+  text TEXT);              -- more of it (a state: its error or reason, running: its nodes)
+CREATE INDEX IF NOT EXISTS run_events_run ON run_events (run);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
 # Printed on the machine after its environment is loaded: what a build was made with.
@@ -201,3 +208,49 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("runs", "group_inst", "TEXT"),  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)
            ("runs", "do_count", "TEXT")]  # it counts though its Try or Run does not: 1 (all its points), or a JSON list of the points (slugs)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
+
+# A run's history, written by the database: every writer passes there (raw SQL, the CLI, a shipyard of before on the
+# same database), and code to come cannot forget it. Made after COLUMNS (they name do_count, dir_gone, …). A trigger
+# changed later needs a new name, and a DROP of the old one. They change no rowcount nor lastrowid of what fires them.
+_NOW = "((julianday('now') - 2440587.5) * 86400.0)"
+_ENDED = "NEW.state NOT IN ('waiting', 'submitting', 'pending', 'running')"
+_EV = "INSERT INTO run_events (run, at, seen, what, text)"
+TRIGGERS = [
+  f"""CREATE TRIGGER IF NOT EXISTS run_made AFTER INSERT ON runs BEGIN
+  {_EV} VALUES (NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, 'asked', NULL);
+  {_EV} VALUES (NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, NEW.state, NEW.reason); END""",
+  # (one that began and ended between two looks: running first, when it started)
+  f"""CREATE TRIGGER IF NOT EXISTS run_state AFTER UPDATE OF state ON runs WHEN NEW.state IS NOT OLD.state BEGIN
+  {_EV} SELECT NEW.id, NEW.started, {_NOW}, 'running', NEW.nodelist
+    WHERE {_ENDED} AND OLD.state IS NOT 'running' AND NEW.started IS NOT NULL AND (NEW.elapsed IS NULL OR NEW.elapsed > 0);
+  {_EV} VALUES (NEW.id,
+    CASE WHEN NEW.state = 'running' THEN coalesce(NEW.started, {_NOW}) WHEN {_ENDED} THEN coalesce(NEW.finished, {_NOW}) ELSE {_NOW} END,
+    {_NOW}, NEW.state,
+    CASE WHEN NEW.state = 'running' THEN NEW.nodelist
+         WHEN NEW.state = 'pending' THEN coalesce('job ' || NEW.job || coalesce(' · ' || NEW.reason, ''), NEW.reason)
+         WHEN {_ENDED} THEN coalesce(NEW.error, CASE WHEN NEW.exit_code IS NULL OR NEW.exit_code IN ('', '0', '0:0') THEN NULL
+           WHEN NEW.exit_code LIKE '%:0' THEN 'exit ' || substr(NEW.exit_code, 1, length(NEW.exit_code) - 2) ELSE 'exit ' || NEW.exit_code END)
+         ELSE NEW.reason END); END""",
+  # (text: how many files; copied is json.dumps of {path: [size, mtime]}: '], "' only between two of them, a quote in a
+  # path is escaped. No JSON function: a SQLite without them would refuse the UPDATE)
+  f"""CREATE TRIGGER IF NOT EXISTS run_copied AFTER UPDATE OF copied_at ON runs
+  WHEN NEW.copied_at IS NOT OLD.copied_at AND NEW.copied_at IS NOT NULL BEGIN
+  {_EV} VALUES (NEW.id, NEW.copied_at, {_NOW}, 'copied back', CASE WHEN NEW.copied IS NULL THEN NULL WHEN NEW.copied = '{{}}' THEN 0
+    ELSE (length(NEW.copied) - length(replace(NEW.copied, '], "', ''))) / 4 + 1 END); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS run_fetched AFTER UPDATE OF fetched ON runs
+  WHEN NEW.fetched IS NOT OLD.fetched AND NEW.fetched IS NOT NULL BEGIN
+  {_EV} VALUES (NEW.id, {_NOW}, {_NOW}, 'fetched', NEW.fetched); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS run_counts AFTER UPDATE OF dont_count, do_count ON runs
+  WHEN NEW.dont_count IS NOT OLD.dont_count OR NEW.do_count IS NOT OLD.do_count BEGIN
+  {_EV} VALUES (NEW.id, {_NOW}, {_NOW}, CASE WHEN NEW.do_count IS NOT NULL THEN 'to count' WHEN NEW.dont_count IS NOT NULL
+    THEN 'not to count' ELSE 'as its batch' END, coalesce(NEW.do_count, NEW.dont_count)); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS run_assumed AFTER UPDATE OF assumed ON runs WHEN NEW.assumed IS NOT OLD.assumed BEGIN
+  {_EV} VALUES (NEW.id, {_NOW}, {_NOW}, 'assumed', NEW.assumed); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS run_dir_gone AFTER UPDATE OF dir_gone ON runs
+  WHEN NEW.dir_gone IS NOT OLD.dir_gone AND NEW.dir_gone IS NOT NULL BEGIN
+  {_EV} VALUES (NEW.id, {_NOW}, {_NOW}, 'dir gone', NULL); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS run_accepted AFTER INSERT ON accepted BEGIN
+  {_EV} VALUES (NEW.run, coalesce(NEW.at, {_NOW}), {_NOW}, 'accepted', NULL); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS run_unaccepted AFTER DELETE ON accepted WHEN EXISTS (SELECT 1 FROM runs WHERE id = OLD.run) BEGIN
+  {_EV} VALUES (OLD.run, {_NOW}, {_NOW}, 'not accepted', NULL); END""",
+  "CREATE TRIGGER IF NOT EXISTS run_gone AFTER DELETE ON runs BEGIN DELETE FROM run_events WHERE run = OLD.id; END"]

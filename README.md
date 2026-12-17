@@ -1121,7 +1121,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   Saved ones are in shipyard's database, not in study.toml (`shipyard study select NAME [--save NAME SPEC] [--delete NAME]`);
   a plot that names one not there draws the current runs and says so.
 - **A run's view** (click it; under the Runs tab, there again on going back to it): its Try or Run, the
-  version of the study it ran with, whether it counts and why not, what it misses, when it was queued, submitted … copied back;
+  version of the study it ran with, whether it counts and why not, what it misses, when it was queued, submitted … copied back
+  (its caret opens its **history**, for every run you open until closed: each state it went through, with its time, the first on top: asked for by you
+  (its Try or Run), waiting for its build, the build done, submitting, pending (its job), running (its nodes), how it ended (and why),
+  copied back, fetched, accepted, to count or not …; as shipyard saw it, in that order: the time Slurm says, and when shipyard saw it
+  where that was over a minute later. The database writes it, whoever changes the run (also the CLI, and a shipyard of before on
+  the same database); of a run of before only its times kept are known, and said so. `shipyard study history NAME POINT|ID`);
   *Cancel*, *Try again* (*Run again*), *Fetch*, *Accept as current…*, *Don't count*, *Delete…*. It has tabs for
   stdout, stderr, the files opened (a failed run whose reason is in a file of
   it: that file, opened at first) and **Files** (a tab as the others): a browser of the run's files, one directory at a time (its directories
@@ -1160,7 +1165,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   Each machine is followed by itself, its runs' files copied back beside that, a run after the other: one
   that does not answer holds up its own only (its builds and runs stay as last known; its dot says why).
   `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
-  `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
+  `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr), `study history` (each state of a run).
 - **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
   output files; meanwhile the run says so, *completed · copying back*, its files shown as they are on
   the machine; a copy cut short, shipyard stopped, is done again), the values are extracted there, and the results folder (`<study>/results/`, or the

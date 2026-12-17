@@ -182,6 +182,7 @@ class Managing:
                     "AND state IN ('waiting', 'submitting')", (time.time(), r["id"]))[1]
       else:
         by_machine[base_of(r["target"])].append(r)
+    self.run_event([r["id"] for rs in by_machine.values() for r in rs], "cancel asked")  # (its state once the machine says it)
     q = shlex.quote
     for mname, rs in by_machine.items():
       m = self.machine(mname)

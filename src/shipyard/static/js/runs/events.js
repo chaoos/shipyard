@@ -390,6 +390,7 @@ export function wireRunView() {
       catch (e) { toastError(e); }
       return;
     }
+    if (t.closest('[data-runhist]')) { app.runHist = !app.runHist; if (app.runHistOf && app.runHistOf.err) app.runHistOf = null; return renderRun(); }  // (a run's history, open or closed: for all runs; one that failed asked again)
     const rc = t.closest('[data-rid]'), ln = t.closest('a[href]:not(.rclink)');
     if (rc && ln && rc.contains(ln)) return;  // (a link in a run's cell, to its build: it goes there, the run not opened)
     const ol = t.closest('[data-older]');

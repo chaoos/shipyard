@@ -625,6 +625,41 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-detail .runvals")).to_contain_text("time = 0.5")
     self.assertIn("time = 0.5", pg.locator(f'#run-view td.rc[data-rid="{rid}"] .why.mono').get_attribute("title"))
 
+  def test_history(self):
+    """A run's history: closed, the line of when with a caret; open (a click, or Enter on the caret), each state it went
+    through with its time, the first on top, what was done with it; open for the next run too; Enter closes it."""
+    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    rid, other = self.run_id(), self.run_id("n=2")
+    self.open_run(pg, rid)
+    caret = pg.locator("#run-detail [data-runhist]")
+    expect(caret).to_have_attribute("aria-expanded", "false")
+    expect(pg.locator("#run-detail .runtl")).to_have_count(0)
+    expect(pg.locator("#run-detail .runhist")).to_have_text(re.compile("^queued .* · copied back .*"))
+    caret.click()
+    rows = pg.locator("#run-detail .runtl tr")
+    b = self.sb.get("/api/study/rp")["runs"]
+    batch = next(r["run"]["batch"] for r in b if r["run"] and r["run"]["id"] == rid)
+    expect(rows.first).to_have_text(re.compile(rf"^\S.*\d:\d\d:\d\d.*asked for by you: Run #{batch}$"))
+    said = [x.split("\t")[-1] for x in rows.evaluate_all("rs => rs.map(r => [...r.cells].map(c => c.textContent).join('\\t'))")]
+    whats = [re.sub(r"[:(].*", "", x).strip() for x in said if not x.startswith("build ")]
+    self.assertEqual(whats[:4], ["asked for by you", "waiting for its build", "submitting", "pending"], said)
+    self.assertIn("completed", whats)
+    self.assertRegex(said[-1], r"^copied back: \d+ files?")
+    expect(caret).to_have_attribute("aria-expanded", "true")
+    self.assertEqual(pg.errors, [])
+    pg.locator(f'#run-view td.rc[data-rid="{other}"]').click()  # (open for the next one: its own)
+    expect(pg.locator("#run-head")).to_contain_text("n=2")
+    expect(pg.locator("#run-detail .runtl tr").first).to_contain_text("asked for by you")
+    self.assertEqual(self.sb.get(f"/api/run/{other}/history")["id"], other)
+    caret = pg.locator("#run-detail [data-runhist]")
+    caret.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#run-detail .runtl")).to_have_count(0)
+    expect(caret).to_have_attribute("aria-expanded", "false")
+    expect(caret).to_be_focused()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#run-detail .runtl tr").first).to_be_visible()
+
   ONE_LINE = "e => e.offsetHeight < 1.6 * parseFloat(getComputedStyle(e).lineHeight)"
 
   def test_header_path_one_line(self):

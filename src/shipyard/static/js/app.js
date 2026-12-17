@@ -39,6 +39,7 @@ export const app = {
   runHead: null,  // (what is known of it without its plan: /api/study/ID/head, then the last plan; runs/parts.js headNow)
   runKept: new Map(),  // (the last plans of the studies seen last, by study: runs/parts.js keepPlan)
   runTab: 'runs', runPick: null, runLog: null, runLogTab: null,
+  runHist: false, runHistOf: null,  // (a run's history shown, for all runs; the last loaded: {id, key, events, err, busy}, runs/timeline.js)
   runBr: null,  // (the picked run's files, browsed: brState)
   runLogWait: null, runLogErr: null,  // (its output asked of its machine, waited for: {pick, on, since}; what that said, the output as last seen kept: {pick, e})
   runNew: false,

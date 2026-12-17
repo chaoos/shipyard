@@ -24,7 +24,8 @@ from .post import PostProcessing
 from .manage import Managing
 from .browse import Browsing
 from .verify import Verifying
+from .history import RunHistory
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory):
   """Yard: studies."""

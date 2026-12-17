@@ -694,6 +694,16 @@ class CliStudyTest(unittest.TestCase):
     by_target = self.sb.cli("study", "log", "demo", "n=1", "--target", "local").stdout
     self.assertEqual(by_target, r.stdout)
 
+  def test_history_of_a_run(self):
+    out = self.sb.cli("study", "history", "demo", "n=1").stdout.splitlines()
+    self.assertRegex(out[0], r"^demo: local%default n=1 (r1|#\d+) \(run \d+\)$")
+    said = [re.sub(r"^ ?\d+ \S+ \d\d:\d\d:\d\d  ", "", x) for x in out[1:]]
+    self.assertRegex(said[0], r"^asked for by you: Try #\d+")
+    self.assertTrue(any(re.match(r"^build \d+ done \(", x) for x in said), out)  # (the one it waited for)
+    self.assertEqual([x.split(" (")[0] for x in said[1:] if not x.startswith("build ")][:2], ["waiting for its build", "submitting"], out)
+    self.assertTrue(any(x.startswith("completed") for x in said), out)
+    self.assertTrue(all(re.match(r"^ ?\d+ \S+ \d\d:\d\d:\d\d  \S", x) for x in out[1:]), out)
+
   def test_reset_refused_under_way_then_cancel_and_reset(self):
     (self.sb.slurm / "hold").touch()
     try:

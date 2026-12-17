@@ -715,6 +715,9 @@ class Handler(BaseHandler):
   def get_run(self, arg, rid):
     self.send_json(self.hub.run_info(int(rid)))
 
+  def get_run_history(self, arg, rid):  # (each state it went through, what was done with it: runs/history.py)
+    self.send_json({"id": int(rid), "events": self.hub.run_history(int(rid))})
+
   def send_run(self, arg, rid, what, where, fn, file=None):
     """What of a run is asked of its machine (asked in the background), or is here (answered now)."""
     on = self.hub.asks_machine(int(rid), where, file)
@@ -826,6 +829,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/poll", Handler.post_study_poll),
   ("GET", r"/api/run/(\d+)", Handler.get_run),
   ("GET", r"/api/run/(\d+)/log", Handler.get_run_log),
+  ("GET", r"/api/run/(\d+)/history", Handler.get_run_history),
   ("GET", r"/api/run/(\d+)/ls", Handler.get_run_ls),
   ("GET", r"/api/run/(\d+)/outdated", Handler.get_run_outdated),
   ("GET", r"/api/run/(\d+)/file", Handler.get_run_file),

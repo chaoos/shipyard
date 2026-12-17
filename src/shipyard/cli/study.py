@@ -500,6 +500,19 @@ def cmd_study_log(y: Yard, args):
   print(paint(f"--- {label(y.config().titles(), 'targets', r['target'])} {r['slug']} {rep_text(r)}: {run_text(y.run_brief(y.one('SELECT * FROM runs WHERE id=?', (r['id'],))))}", "done"))
 
 
+def cmd_study_history(y: Yard, args):
+  r = find_run(y, args.study, args.point, args.target, args.rep)
+  print(f"{args.study}: {label(y.config().titles(), 'targets', r['target'])} {r['slug']} {rep_text(r)} (run {r['id']})")
+  when = lambda t: f"{time.localtime(t).tm_mday:2d} {time.strftime('%b %H:%M:%S', time.localtime(t))}"  # noqa: E731
+  kept = False
+  for e in y.run_history(r["id"]):
+    if not e["known"] and not kept:
+      kept = True
+      print("  (of before shipyard kept each state: its times only)")
+    late = f"  (seen {when(e['seen'])})" if e["seen"] and e["at"] and e["seen"] - e["at"] > 60 else ""
+    print(f"{when(e['at'])}  {rpaint(e['say'], e['what'])}{late}")
+
+
 def cmd_study_reset(y: Yard, args):
   r = find_run(y, args.study, args.point, args.target, args.rep)
   out = y.reset_run(r["id"])
@@ -643,6 +656,13 @@ def add_study_parser(sub):
   q.add_argument("--bytes", type=int, default=20000, help="How much of the end (default 20000).")
   q.add_argument("--trial", action=NoTrial)
   q.set_defaults(fn=cmd_study_log)
+  q = ss.add_parser("history", help="A run's history: each state it went through with its time (as shipyard saw it), and "
+                    "what was done with it (copied back, fetched, accepted, …); the first on top.")
+  q.add_argument("study")
+  q.add_argument("point", help="Its point as status names it (or the run's id).")
+  q.add_argument("--target", help="The machine or MACHINE%%ENV, its id or title (if it runs on several).")
+  q.add_argument("--rep", type=int, help="Which of its runs that count: 1, 2 … (if there are several).")
+  q.set_defaults(fn=cmd_study_history)
   q = ss.add_parser("reset", help="Delete a run: its directory on the machine, its files copied back, its row in the "
                     "results and its state removed (not while it is under way); the other runs of its point stay "
                     "(submit runs the point anew if it is then short of its repeats).")

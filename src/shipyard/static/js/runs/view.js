@@ -27,12 +27,13 @@ import {batchBarHtml, batchLink} from './batches.js';
 import {DONE_MARK, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, missingText, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, studyMatch} from './facts.js';
-import {fetchBtn1, fetchedText} from './fetch.js';
+import {fetchBtn1} from './fetch.js';
 import {headHtml} from './head.js';
 import {headNow, planOld} from './parts.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
 import {copyingBack, runWhen, runsTable, submitStep, submitTick, waitsHtml} from './table.js';
+import {historyHtml} from './timeline.js';
 import {verifyHtml} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
 export const FILES_TAB = '@files';  // (the tab Files: the browser of the run's files)
@@ -329,9 +330,6 @@ function placesLine(r) {
   const of = p => p.rep != null ? `r${p.rep}${p.warm ? ' (warm-up)' : ''}` : 'not counted', ps = r.run.points || [];
   return new Set(ps.map(of)).size > 1 ? `<div class="meta">which of its point's runs it is: ${ps.map(p => `<span class="mono">${esc(p.slug)}</span> ${of(p)}`).join(', ')}</div>` : '';
 }
-// when what happened to it, in one line
-const historyLine = x => (h => h.length ? `<div class="meta runhist">${h.join(' · ')}</div>` : '')(
-  [...[['queued', x.queued], ['submitted', x.submitted], ['started', x.started], ['ended', x.finished], ['copied back', x.copied_at]].filter(([, t]) => t).map(([k, t]) => `${k} ${fmtWhen(t)}`), esc(fetchedText(x)), x.accepted ? `accepted as current ${fmtWhen(x.accepted.at)}` : ''].filter(Boolean));
 // Don't count, or Count again: the run by itself (one of a Try or Run that does not count: it alone, its Try or Run stays so)
 function countBtn(r, b) {
   const off = countOff(r), old = isOutdated(r) ? ' It is outdated: it counts once accepted as current.' : '';
@@ -350,7 +348,7 @@ function runLogHtml(d) {
         ${fetchBtn1(x)}${acceptBtn1(r)}${countBtn(r, b)}
         <button class="small danger" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its files copied back, its row in the results and its state go, and its directory on the machine if ticked (asks first); the other runs of its point stay'}">Delete…</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
         ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
-    ${historyLine(x)}${givenLine(r)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}
+    ${historyHtml(x)}${givenLine(r)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${agoT(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files) until Delete; it cannot be run again as it is${x.lacks ? ', unless it is given what it had (above)' : ''}.</div>` : ''}
     ${x.state === 'waiting' ? `<div class="banner warn waits" style="margin:6px 0">${waitsHtml(x.waits, true, x.after)}${x.reason && !x.reason.startsWith('for the warm-up run') ? ` <span class="meta">(${esc(x.reason)})</span>` : ''}</div>` : ''}

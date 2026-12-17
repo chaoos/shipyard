@@ -527,6 +527,44 @@ class CutOffTest(SubmitCase):
         self.ran_once(a)
         self.tearDown()
 
+  def test_history_submitted_twice(self):
+    """Its shipyard killed before sbatch: waiting again, submitted anew by the next one (array_out); its history has both."""
+    a = self.one()
+    self.break_("before", error=lambda: SystemExit("killed"))
+    hook, threading.excepthook = threading.excepthook, lambda x: None
+    try:
+      self.go()
+    finally:
+      threading.excepthook = hook
+    self.y.sending.clear()
+    self.y.submitting_ids.clear()
+    self.y.x("UPDATE arrays SET submitted=1")
+    self.y.x("UPDATE runs SET submitted=1 WHERE state='submitting'")
+    self.go()
+    self.assertEqual(self.state(a), ["waiting"])
+    self.go()
+    self.ran_once(a)
+    w = [e["what"] for e in self.y.run_history(a) if e["what"] != "build"]
+    self.assertEqual(w[:5], ["asked", "waiting", "submitting", "waiting", "submitting"], w)
+
+  def test_history_found_again(self):
+    """Its shipyard killed after sbatch: one started later finds its job (recover_submitting); its history has it once."""
+    a = self.one()
+    self.break_("after", error=lambda: SystemExit("killed"))
+    hook, threading.excepthook = threading.excepthook, lambda x: None
+    try:
+      self.go()
+    finally:
+      threading.excepthook = hook
+    self.y.sending.clear()
+    self.y.submitting_ids.clear()
+    self.y.x("UPDATE arrays SET submitted=1")
+    self.y.x("UPDATE runs SET submitted=1 WHERE state='submitting'")
+    self.go()
+    self.ran_once(a)
+    w = [e["what"] for e in self.y.run_history(a) if e["what"] != "build"]
+    self.assertEqual(w[:4], ["asked", "waiting", "submitting", "pending"], w)
+
   def test_only_runs_without_a_job(self):
     """An array without its job in the database, but runs that have one (or none any more): nobody's submission, its runs
     left as they are."""
