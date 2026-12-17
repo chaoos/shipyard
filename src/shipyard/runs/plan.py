@@ -332,6 +332,7 @@ class Planning:
         if isinstance(u, int):  # (two environments in one shell)
           warnings += [sv.job_said(f"{s.group_name(u)}: {x}" if len(s.units) > 1 and not sv.own_scripts else x, True)
                        for x in env_levels(sv.script_text, sv.several)]
+    warnings += [x["text"] for x in self.unused_values(s)]  # (values that change nothing in the runs of a job script)
     fine = {(r["target"], r["key"]) for r in out_runs if r["instance"] and not r["problem"]}
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in plan if (r["target"], r["point"]["key"]) in fine}  # (warm-up repeats: an array per repeat)

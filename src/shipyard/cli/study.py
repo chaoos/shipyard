@@ -69,6 +69,8 @@ def cmd_study_plan(y: Yard, args):
   print(f"arrays: {p['arrays']}; node-hours: " + (", ".join(f"{label(titles, 'machines', m)} {h:.1f}" for m, h in p["node_hours"].items())
                                                    or "(no time limits)"))
   print_runs(p["runs"], args, titles=titles)
+  for x in p["warnings"]:
+    print(paint(f"warning: {said(titles, x)}", "stale"))
   for x in p["problems"]:
     print(paint(f"problem: {said(titles, x)}", "failed"))
   return 1 if p["problems"] and not p["runs"] else 0

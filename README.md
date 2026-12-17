@@ -991,6 +991,12 @@ examples:
    its tab), or that it is not used. A value in a computed value is *used via {C}* (a link to C's row;
    A → B → C: A via B, B via C), beside its own places: used if C is. If C is not used, neither is
    it (*via {C}, which is not used*, and in the warning).
+   With several job scripts (of some machines, of each code or run group) a value of two or more
+   values that one of them does not use, nor anything else its runs get (a use, an input file, an
+   output written elsewhere, a patch, the hooks, the run settings of its machines), is said of that
+   one: *{P} is not used in the job script for daint: its runs with P = 1, 2, 4 are all the same*, a
+   link to it, here, in its row and in the tab *Job script*. One used in none: once, as above.
+   `shipyard study plan` and the study's Runs say it too.
 
 **Problems and warnings** (in the study's Runs, Builds, Preview, or when it is saved or does not load) end with a
 link to where they are: *→ job script, line 7*, *→ env lines on daint*, *→ output file out*, *→ computed value vol*,

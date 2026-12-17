@@ -15,7 +15,7 @@ from ..params import value_text
 from .keys import (RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, PROFILERS, PROFILE_KEYS, PER_RANK,
                    profile_command, ENV_NAME, RESERVED_FILES, ANY_PH)
 from .exprs import calc_names
-from .patches import source_path, fill_patch
+from .patches import source_path, fill_patch, patch_names
 from .script import script_blocks, block_names, ph_names, script_header_end
 from .envs import build_id, unit_script
 from .extract import VAR_RE, where_text
@@ -312,6 +312,97 @@ class StudyChecks:
         out.append(f"output file {path}: run {r['id']} on {r['target']} ({r['slug']}{f', and {len(by) - 1} more' if len(by) > 1 else ''}) is still under way and "
                    f"does not count: it may write the same file as the new run of {slug}: one may take the other's. "
                    "Let it end, or cancel it, before Run…")
+    return out
+
+  # the values that change nothing in the runs of a job script: they differ only in their names
+  def varying_values(self) -> list[tuple[str, list[str], list[str]]]:
+    """The values the points go through with two or more: [(name, the names it goes by (one of them used is enough: a
+    grid and its count, the scaling's sizes), its values as written)]; not the code and variant."""
+    sc, out = self.scaling, []
+    if sc:
+      out += [(sc["over"], [sc["over"], f"{sc['over']}_grid"], sc["counts"]),
+              ("global_size" if sc["kind"] == "strong" else "local_size", ["global_size", "size", "local_size"], sc["size"])]
+    out += [(n, [n], vs) for n, vs in {**self.axes, **self.zip}.items()]
+    return [(n, ns, vals) for n, ns, vs in out if len(vals := list(dict.fromkeys(value_text(v) for v in vs))) > 1]
+
+  @staticmethod
+  def use_refs(u: dict, patches: list[dict]) -> set[str]:
+    """The values a [[use]] puts into the runs (form/summary.js useRefs): env, template: its value; a patch: those in the
+    lines the edits chosen add; a script written here: $NAME (the first: $VALUE too); else {NAME}, {NAME[i]} ({}: the
+    first) in its text, at run time any other value there too."""
+    vals, t = u.get("values") or [u["value"]], u.get("text") or ""
+    if u["as"] in ("env", "template"):
+      return set(vals)
+    if u["as"] == "patch":
+      return set(vals) & {n for p in patches if p["file"] in u.get("patches", []) for n in patch_names(p["diff"])}
+    if u["as"] == "script" and not u.get("file"):
+      return {n for k, n in enumerate(vals) if re.search(rf"\$\{{?{n}\b|[\"']{n}[\"']", t) or (not k and re.search(r"\$\{?VALUE\b|[\"']VALUE[\"']", t))}
+    names = ph_names(t)
+    return {n for k, n in enumerate(vals) if n in names or (not k and "{}" in t)} | (set(names) if u["as"] in RUNTIME_USES else set())
+
+  def unused_values(self, config=None) -> list[dict]:
+    """The values of two or more (varying_values) that change nothing in the runs of a job script (of a code or run group,
+    on its machines): [{name, names, unit (a code, a run group's index; None: of all), job (its index in all_jobs; None:
+    of all), machines, text (what is said)}]; one used nowhere: once. Used for all its job scripts: a [[use]] (a flag:
+    where {args} is), a patch, an input file filled in, an output file written elsewhere, the hooks (named as text), the
+    configuration's run settings on its machines (config(view, target, builds): the names they use; None: not known,
+    all of them); for its own: its text (# shipyard: for NAME too), tasks per run, the profiler. Through computed values."""
+    vary = self.varying_values()
+    if not vary:
+      return []
+    units = {}  # (a code's builds that run alone have one view: once)
+    for u in self.units:
+      units.setdefault(u if isinstance(u, int) else u[0], []).extend(self.groups[u]["builds"] if isinstance(u, int) else [u])
+    try:
+      hooks = Path(self.hooks.__file__).read_text() if self.hooks and getattr(self.hooks, "__file__", None) else ""
+    except OSError:
+      hooks = ""
+    pairs, everything = [], {n for _, ns, _ in vary for n in ns}
+    for key, bs in units.items():
+      g = self.unit_view(key if isinstance(key, int) else (key,))
+      common = {n for _, ns, _ in vary for n in ns if re.search(rf"[\"']{n}[\"']", hooks)}
+      common |= {n for p in g.patches for n in patch_names(p["diff"])}
+      common |= {n for o in g.outputs if o.get("there") for n in ph_names(o["there"])}
+      for x in g.files:
+        try:
+          common |= ph_names((g.dir / x["source"]).read_text()) if x["fill"] else set()
+        except OSError:  # (said where the run is worked out)
+          common |= everything
+      targets = list(dict.fromkeys(t for c, v in bs for t in self.targets_of[c][v]))
+      for j in self.all_jobs():
+        ts = [t for t in targets if self.job_of(t) == j.job]
+        if not ts:
+          continue
+        sv = j.unit_view(key if isinstance(key, int) else (key,))
+        text = sv.script_text if isinstance(sv.script_text, str) else ""
+        try:
+          own = set(ph_names(text)) | block_names(script_blocks(text.splitlines()))
+        except ValueError:  # (said where the job script is checked)
+          own = set(everything)
+        own |= sv.tasks_names() | {n for x in [*(sv.profile or {}).get("setup", []), (sv.profile or {}).get("command", "")] for n in ph_names(x)}
+        own |= {n for u in sv.uses if u["as"] != "flag" or "{args}" in text for n in self.use_refs(u, sv.patches)}
+        for t in ts if config else []:
+          got = config(g, t, bs)
+          own |= everything if got is None else got
+        used, todo = set(), common | own
+        while todo:  # (through computed values)
+          used |= todo
+          todo = {n for k in todo if k in self.computed for n in {*calc_names(self.computed[k]), *ph_names(self.computed[k])}} - used
+        pairs.append((key, j.job, sv, ts, [x for x in vary if not used & set(x[1])]))
+    out, said = [], lambda ns: f"{{{ns[0]}}} is not used" if len(ns) == 1 else f"{' and '.join('{' + x + '}' for x in ns)} are not used"
+    runs = lambda n, vals: f"its runs with {n} = {', '.join(vals[:6])}{' …' if len(vals) > 6 else ''} are all the same"  # noqa: E731
+    for n, ns, vals in vary:
+      shown = [x for x in ns if x != "size"]
+      where = [(key, k, sv, ts) for key, k, sv, ts, miss in pairs if any(x[0] == n for x in miss)]
+      if where and len(where) == len(pairs):
+        out.append({"name": n, "names": shown, "unit": None, "job": None, "machines": list(dict.fromkeys(t for *_, ts in where for t in ts)),
+                    "text": f"{said(shown)} anywhere: {runs(n, vals)}"})
+        continue
+      for key, k, sv, ts in where:
+        x = f"{said(shown)} in the job script: {runs(n, vals)} (nothing else they get uses {'it' if len(shown) == 1 else 'them'} either)"
+        if len(self.units) > 1 and not sv.own_scripts:  # (one job script of all: whose runs)
+          x = f"{self.group_name(key) if isinstance(key, int) else key}: {x}"
+        out.append({"name": n, "names": shown, "unit": key, "job": k, "machines": ts, "text": sv.job_said(x, True)})
     return out
 
   def profiled(self, rep) -> bool:

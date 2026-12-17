@@ -748,6 +748,52 @@ class StudyDefinitionTest(unittest.TestCase):
     both = one + '[[job]]\nmachines = ["local%default", "local%other"]\nscript = "job2.sh"\n'  # (none left for the study's own)
     self.assertTrue(said(both, JOB.replace("{env}\n", "")).startswith("the job script for no machine loads no environment"))
 
+  # values that change nothing in the runs of a job script (Study.unused_values; the configuration's: StudyPlanTest)
+  def test_a_value_not_used_in_one_of_the_job_scripts_is_said_of_each(self):
+    two = ('code = "demo"\ntargets = ["local%default", "local%other"]\nscript = "job.sh"\n[axes]\nn = [1, 2]\nP = [1, 2, 4]\n'
+           '[[job]]\nmachines = ["local%other"]\nscript = "job2.sh"\n')
+    withP = JOB.replace("--n {n}", "--n {n} -P {P}")
+    def unused(toml, script=JOB, other=JOB, **files):
+      return [(x["name"], x["job"], x["machines"], x["text"]) for x in self.load(toml, script, {"job2.sh": other, **files}).unused_values()]
+    second = ("P", 1, ["local%other"], "{P} is not used in the job script for local%other: its runs with P = 1, 2, 4 are all the same (nothing else they get uses it either)")
+    self.assertEqual(unused(two, withP), [second])  # (missing in the second)
+    self.assertEqual(unused(two, JOB, withP), [("P", 0, ["local%default"], second[3].replace("local%other", "local%default"))])  # (in the first)
+    self.assertEqual(unused(two), [("P", None, ["local%default", "local%other"], "{P} is not used anywhere: its runs with P = 1, 2, 4 are all the same")])  # (in both: once)
+    self.assertEqual(unused(two, withP, withP), [])
+    prof = two + '[job.profile]\ntool = "custom"\ncommand = "perf record -F {P} --"\n'
+    self.assertEqual(unused(prof, withP, JOB.replace("{launcher}", "{launcher} {profile}")), [])  # (only in its profiler)
+    self.assertEqual(unused(two + 'tasks = "{P}"\n', withP), [])  # (its tasks per run)
+    calc = two.replace("[[job]]", '[computed]\nQ = "P * 2"\n[[job]]')
+    self.assertEqual(unused(calc, withP, JOB.replace("--n {n}", "--n {n} -Q {Q}")), [])  # (through a computed value)
+    self.assertEqual([x[0] for x in unused(calc, withP)], ["P"])  # (Q is not a value of its own)
+    files = two + '[[files]]\nname = "in.txt"\nsource = "in.txt"\n'
+    self.assertEqual(unused(files, **{"in.txt": "P = {P}\n"}), [])  # (in an input file: every job script's)
+    self.assertEqual([x[1] for x in unused(files.replace('source = "in.txt"', 'source = "in.txt"\nfill = false'), **{"in.txt": "P = {P}\n"})], [None])
+    self.assertEqual(unused(two + '[[use]]\nvalue = "P"\nas = "env"\n'), [])  # (a use: every job script's)
+    self.assertEqual(unused(two.replace("P = [1, 2, 4]", "P = [3]")), [])  # (one value: nothing to tell apart)
+    self.assertEqual(unused(two.replace("P = [1, 2, 4]", "P = [3, 3]")), [])
+    sc = ('code = "demo"\ntargets = ["local%default", "local%other"]\nscript = "job.sh"\n[scaling]\nkind = "strong"\nover = "nodes"\n'
+          'counts = [1, 2]\nsize = [8, 16]\n[[job]]\nmachines = ["local%other"]\nscript = "job2.sh"\n')
+    nodes = JOB.replace("--nodes=1", "--nodes={nodes}").replace(" --n {n}", "")
+    self.assertEqual([x[3] for x in unused(sc, nodes.replace("{prefix}", "{size} {prefix}"), JOB.replace("--nodes=1", "--nodes={nodes_grid}").replace(" --n {n}", " {local_size}"))], [])
+    self.assertEqual([x[3] for x in unused(sc, nodes, nodes.replace("{prefix}", "{global_size} {prefix}"))],
+                     ["{global_size} and {local_size} are not used in the job script for local%default: its runs with global_size = 8, 16 are all the same (nothing else they get uses them either)"])
+
+  def test_a_value_not_used_in_a_job_script_of_a_code_or_run_group(self):
+    """Two codes: a value compiled into one only; a run group's job script that goes through a value in one run."""
+    two = 'code = ["demo", "mini"]\ntargets = ["local%default"]\nscript = "job.sh"\n[axes]\nn = [1, 2]\nP = [1, 2]\n'
+    use = '[[use]]\nvalue = "P"\nas = "cmake"\ncode = "mini"\n'
+    s = self.load(two + use)
+    self.assertEqual([(x["name"], x["unit"], x["text"]) for x in s.unused_values()],
+                     [("P", "demo", "demo: {P} is not used in the job script: its runs with P = 1, 2 are all the same (nothing else they get uses it either)")])
+    s = self.load(two.replace('script = "job.sh"', 'script = { demo = "job.sh", mini = "job2.sh" }') + use, files={"job2.sh": JOB})
+    self.assertEqual([x["text"] for x in s.unused_values()], ["{P} is not used in the job script of demo: its runs with P = 1, 2 are all the same (nothing else they get uses it either)"])
+    group = ('code = "demo"\nvariant = ["default", "dbg"]\ntargets = ["local%default"]\nscript = "job.sh"\none_run = ["P"]\n'
+             'run_groups = [["demo:default", "demo:dbg"]]\n[axes]\nn = [1, 2]\nP = [1, 2]\n')
+    body = "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=10\n# shipyard: for demo\n{demo.env}\n{launcher} {demo.prefix}/bin/demo --n {n}\n# shipyard: end\n"
+    self.assertEqual(self.load(group, body.replace("# shipyard: for demo\n", "# shipyard: for P\n# shipyard: for demo\n").replace("end\n", "end\n# shipyard: end\n")).unused_values(), [])
+    self.assertEqual(self.load(group, body.replace("--n {n}", "--n {n} {P}")).unused_values(), [])
+
   def test_a_problem_names_the_code_or_run_group_of_its_job_script(self):
     """One per code and run group (here demo:dbg alone, demo:default + mini:default): whose it is, once; one for all: as ever."""
     head = ('code = ["demo", "mini"]\nvariant = { demo = ["default", "dbg"], mini = "default" }\ntargets = ["local%%default", "local%%other"]\n'
@@ -840,12 +886,16 @@ class StudyPlanTest(unittest.TestCase):
       f.write('[machines.local.envs.big]\nrun = { sbatch = ["--ntasks-per-node=4", "-c 8", "--mem={ntasks * 2}G", "--exclusive"], '
               'launch = "srun -c {sbatch:cpus_per_task}" }\n')
       f.write('[machines.local.envs.r2]\nrun = { vars = { node_ranks = "2" } }\n[machines.local.envs.r4]\nrun = { vars = { node_ranks = "4" } }\n')
+      f.write('[machines.local.envs.pe]\nrun = { env = ["export OMP_NUM_THREADS={P}"] }\n')
     sb.add_study("options", 'code = "demo"\ntargets = ["local%big"]\nscript = "job.sh"\ntasks = 8\n[axes]\nn = [1]\n',
                  JOB.replace("--nodes=1", "--ntasks-per-node={min(ntasks, sbatch:ntasks_per_node)}").replace("--n {n}", "--mem {sbatch:mem}"))
     sb.add_study("optgroup", 'code = "demo"\nvariant = ["default", "dbg"]\ntargets = ["local%big"]\nscript = "job.sh"\n'
                              'run_groups = [["demo:default", "demo:dbg"]]\n[axes]\nn = [1, 2]\n',
                  "#!/bin/bash\n#SBATCH --nodes={sbatch:ntasks_per_node // 2}\n#SBATCH --time=10\n# shipyard: for demo\n{demo.env}\n"
                  "{launcher} {demo.prefix}/bin/demo --n {n * sbatch:cpus_per_task}\n# shipyard: end\n")
+    sb.add_study("unused", 'code = "demo"\ntargets = ["local%default", "local%pe"]\nscript = "job.sh"\n[axes]\nn = [1, 2]\nP = [1, 2]\n'
+                           '[[job]]\nmachines = ["local%pe"]\nscript = "job2.sh"\n', JOB)
+    (sb.studies / "unused" / "job2.sh").write_text(JOB)
     sb.add_study("notasks", HEAD + "[axes]\nn = [1, 2]\n",
                  "#!/bin/bash\n#SBATCH --gpus=4\n{env}\nmpirun -n {ntasks} {prefix}/bin/demo --n {n}\n")
     sb.add_study("notasks2", 'code = "demo"\ntargets = ["local%default", "local%other"]\nscript = "job.sh"\n[axes]\nn = [1]\n'
@@ -1116,6 +1166,13 @@ class StudyPlanTest(unittest.TestCase):
       p = self.y.study_plan("late")
     self.assertEqual([r["slug"] for r in p["runs"]], ["m=7"])
     self.assertEqual(p["problems"], [])
+
+  def test_a_value_not_used_in_a_job_script_is_a_warning_of_the_plan(self):
+    """The configuration's run settings of its machines count: {P} in the run env of local%pe, not of local%default."""
+    said = "the job script for local%default: its runs with P = 1, 2 are all the same (nothing else they get uses it either)"
+    self.assertEqual(self.plan("unused")["warnings"], ["{P} is not used in " + said])
+    r = self.sb.cli("study", "plan", "unused")
+    self.assertIn("warning: {P} is not used in " + said, r.stdout)
 
   def test_cli_study_plan(self):
     r = self.sb.cli("study", "plan", "demo")

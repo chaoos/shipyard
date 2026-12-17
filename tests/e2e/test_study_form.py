@@ -199,6 +199,9 @@ class StudyFormTest(PageTest):
     for name, bad in (("jobline", "--nodes={max(1, nosuch)}"), ("jobtasks", "--nodes=1")):  # (a problem of its own)
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML + ('  tasks = "{n} / 4"\n' if name == "jobtasks" else ""))
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB.replace("--nodes=1", bad))
+    sb.add_study("jobunused", TWO_TARGETS.format(name="jobunused").replace("n = [1, 2]", "n = [1, 2]\n  P = [1, 2]") + OTHER_JOB_TOML,
+                 DEMO_JOB.replace("{n}", "{n} -P {P}"))  # (P in the first job script only)
+    (sb.studies / "jobunused" / "job.other.sh").write_text(OTHER_JOB)
     for name in ("jobedit", "jobempty", "jobsave"):
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML)
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB)
@@ -1159,6 +1162,30 @@ class StudyFormTest(PageTest):
     expect(row("r")).to_have_text("not used anywhere")
     row("q").locator("a").click()
     expect(pg.locator('#cfg-editor [data-cpanel="runenvs"]')).to_be_visible()
+
+  def test_summary_a_value_not_used_in_one_of_the_job_scripts(self):
+    """{P} in job script 1, not in job script 2: said of that one (Summary, its row, the tab Job script), a link to its card;
+    not 'not used anywhere'. Written there too: said no more."""
+    pg = self.settings("jobunused", "summary")
+    box = pg.locator("#sf-summary")
+    said = "{P} is not used in the job script for local%other: its runs with P = 1, 2 are all the same (nothing else they get uses it either)"
+    warn = box.locator(".banner.warn", has_text="is not used in the job script")
+    expect(warn).to_contain_text(said)
+    expect(warn.locator("a.errgo")).to_have_text("→ job script for local%other")
+    expect(box).not_to_contain_text("ot used anywhere")
+    expect(box.locator(".banner.warn", has_text=said)).to_have_count(1)  # (not among the other warnings too)
+    row = box.locator("table.vplaces tr", has=pg.locator("th code", has_text=re.compile(r"^\{P\}$"))).locator("td")
+    expect(row.locator(".warnt")).to_have_text("not used in job script for local%other: its runs there differ only in their names")
+    expect(row).to_contain_text("job script 1, line 5: ")
+    warn.locator("a.errgo").click()
+    two = pg.locator('[data-jcard="1"] textarea[data-j="script"]')
+    expect(two).to_be_focused()
+    expect(pg.locator("#sf-profwarn")).to_contain_text(said)
+    two.evaluate("e => { e.value = e.value.replace('--n {n}', '--n {n} -P {P}'); e.dispatchEvent(new Event('input', {bubbles: true})); }")
+    expect(pg.locator("#sf-profwarn")).not_to_contain_text("is not used", timeout=5000)
+    self.tab(pg, "summary")
+    expect(box).not_to_contain_text("is not used")
+    expect(row).not_to_contain_text("not used")
 
   def test_summary_only_a_computed_value_unused(self):
     """Only a computed value not used: what it is then, not that the runs differ only in their names; a value in one

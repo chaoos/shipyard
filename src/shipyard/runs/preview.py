@@ -77,6 +77,10 @@ class Previews:
       except ValueError:  # (said below)
         pass
       try:
+        out["unused"] = self.unused_values(s)  # (the Summary's: values that change nothing in the runs of a job script)
+      except ValueError:
+        pass
+      try:
         run, rr, a, out["runs"], out["problems"] = self.preview_run(s, pick)
       except ValueError as e:
         out["error"] = str(e)
@@ -106,6 +110,7 @@ class Previews:
       out["machines"] = self.machines_run(s)
       out["warnings"] = s.profile_warnings([{"target": r["target"], "rep": r["rep"], "res": r["res"], "problem": r["problem"]}
                                             for r in rr["all_runs"]], {m["target"]: m["launcher"] for m in out["machines"]}) + s.output_warnings(rr["all_runs"])
+      out["warnings"] += [x["text"] for x in out.get("unused", [])]
       for mr in out["machines"]:  # (the run there: {launcher}, its job script; the point picked, else the first there)
         there = [r for r in rr["all_runs"] if r["target"] == mr["target"] and r["unit"] == mr.get("code", r["unit"])
                  and not r["problem"] and r["instance"]]

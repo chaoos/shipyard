@@ -353,6 +353,15 @@ class Resolving:
             out[name].append(x)
     return out
 
+  def unused_values(self, s: Study) -> list[dict]:
+    """Study.unused_values, with what the run settings of the configuration use on each machine (layer_uses)."""
+    def config(g, t, bs):
+      try:
+        return {n for n, _ in self.layer_uses(g.for_target(t), self.run_settings(g, t, bs), g.group is not None)}
+      except (ValueError, KeyError):  # (said where the run is worked out)
+        return None
+    return s.unused_values(config)
+
   @staticmethod
   def layer_uses(s: Study, settings: dict, group: bool) -> list[tuple[str, dict]]:
     """config_uses of the runs of one build or run group (s: its view of the study) on a target (settings: run_settings)."""
