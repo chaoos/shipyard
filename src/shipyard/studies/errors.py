@@ -102,14 +102,15 @@ def lines_of(data: bytes, start: int, numbered: bool, std: str | None, captured:
 def messages(lines: list[tuple]) -> list[dict]:
   """The error messages of a file's lines: an error line, then those that go on with it (of the same stream; to a blank
   line, the next error line or warning, srun's own lines; MSG_LINES at most; a Traceback: to its last line; an indented
-  line always goes on; a blank line or one across ends it)."""
+  line always goes on; a blank line or one across ends it). An indented line begins one only on stderr (on stdout it
+  is likelier a table's: 'relative error  1e-12')."""
   out, i = [], 0
   while i < len(lines):
     n, at, st, t = lines[i]
-    if not t or t[:1] in " \t" or not is_error(t):
+    if not t or t[:1] in " \t" and st != "err" or not is_error(t):  # (indented: of what came before; on stderr, by itself)
       i += 1
       continue
-    msg, j, tb = [t], i + 1, t.startswith("Traceback (most recent call last)")
+    msg, j, tb = [t.lstrip()], i + 1, t.startswith("Traceback (most recent call last)")
     while j < len(lines) and (tb or len(msg) < MSG_LINES):
       _, _, st2, t2 = lines[j]
       if not t2 or RULE.match(t2) or (st and st2 and st2 != st):

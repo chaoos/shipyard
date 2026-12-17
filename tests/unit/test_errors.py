@@ -182,6 +182,14 @@ class ErrorsTest(Case):
     self.assertEqual(x["errors"][-1]["text"], "error: a")
     self.assertEqual(x["errors"][-1]["stream"], "err")
 
+  def test_indented(self):
+    """An indented line by itself: an error on stderr (a program's ' error: oops'), not on stdout (a table's 'relative
+    error'); after an error line it goes on with it."""
+    self.put("x.log", "0.3 out|   relative error   1e-12\n0.5 err|  error: oops\n0.6 out| solve done\n")
+    self.put("stderr", "Error: odd\n  error in L\n")
+    x = run_errors(self.d, "3", [], self.caps(cap(1, "x.log", 0, 1, 3)))
+    self.assertEqual([(e["file"], e["text"], e["line"]) for e in x["errors"]], [("stderr", "Error: odd\n  error in L", 1), ("x.log", "error: oops", 2)])
+
   def test_carriage_returns_end_lines(self):
     self.put("stdout", "progress 10%\rprogress 20%\rerror: disk full\n\nnext\n")
     x = run_errors(self.d, "1", [], [])
