@@ -284,15 +284,16 @@ class History:
         self.db.execute("INSERT OR IGNORE INTO blobs (hash, text) VALUES (?, ?)", (hashes[k], t))
       n = (last["n"] if last else 0) + 1
       try:
-        self.db.execute("INSERT INTO versions (kind, name, n, at, origin, note, as_name, files, path, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        vid = self.db.execute("INSERT INTO versions (kind, name, n, at, origin, note, as_name, files, path, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (kind, name, n, time.time(), origin, note, name.split("~")[0], json.dumps(hashes),
-                         path or (last or {}).get("path") if origin == "deleted" else path or self.history_where(kind, name), source))
+                         path or (last or {}).get("path") if origin == "deleted" else path or self.history_where(kind, name), source)).lastrowid
         self.db.commit()
       except sqlite3.IntegrityError:  # (another shipyard, e.g. the CLI, kept it just now)
         self.db.rollback()
         return None
       if kind == "machines" and origin != "deleted":
         self.forget_roots(name, n)
+      self.version_event(kind, name, vid, n, origin, note, last, files)  # (never raises)
     return n
 
   def forget_roots(self, name, n):
@@ -325,6 +326,7 @@ class History:
     last = self.history_last(kind, name)
     if last:
       self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (f"{name}~{last['id']}", kind, name))
+      self.events_rename(kind, name, f"{name}~{last['id']}")
 
   def history_rename(self, kind, old, new):
     """A renamed machine or code takes its history along (so does one restored from a removed one's: old its key)."""
@@ -333,6 +335,7 @@ class History:
     with self.lock:
       self.history_aside(kind, new)
       self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (new, kind, old))
+      self.events_rename(kind, old, new)
 
   def history_check_restore_of(self, kind, key):
     """A removed one's history (its key) that a new one is restored from."""

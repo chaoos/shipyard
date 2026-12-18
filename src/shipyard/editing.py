@@ -479,15 +479,23 @@ class Editing(Impact):
     n = self.rename_history(kind, old, new, code=code)
     if kind in ("machines", "codes") and "%" not in old + new:
       with self.lock:
+        scans = []  # (the scan's versions: their events go with them)
         last = self.history_last(kind, old)
         if last and last["origin"] == "deleted" and last["note"] == "outside shipyard":  # (the scan's: it was renamed)
           self.x("DELETE FROM versions WHERE id=?", (last["id"],))
+          scans.append(last["id"])
         last = self.history_last(kind, new)
         if last and last["origin"] == "found":  # (the scan's: the file is old's)
           self.x("DELETE FROM versions WHERE id=?", (last["id"],))
+          scans.append(last["id"])
+        self.events_unversioned(scans)
         self.history_aside(kind, new)  # (a removed one's of that name: kept apart)
         self.x("UPDATE versions SET name=? WHERE kind=? AND name=?", (new, kind, old))
-      self.history_sync(kind, new)
+        self.events_rename(kind, old, new)
+      with self.event_as("rename") as said:  # (the file as it is now: the rename's event)
+        self.history_sync(kind, new)
+      if not said:
+        self.event("rename", kind[:-1], new, f"renamed {old} → {new}", loud=True)
     return n
 
   def rename_history(self, kind, old, new, code=None) -> int:

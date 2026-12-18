@@ -16,6 +16,7 @@ from .clones import clone_root, snapshot_look
 from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL, TRIGGERS, VERSION
 from .config import Config
 from .editing import Editing
+from .events import Events
 from .jobs import Jobs
 from .kept import Kept
 from .looks import Looks
@@ -33,7 +34,7 @@ from .studies import study_files
 from .tunnel import Tunnels
 
 
-class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Tunnels, Kept, Looks, Asks):
+class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Events, Tunnels, Kept, Looks, Asks):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"
@@ -82,6 +83,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.db.commit()
     self.history_init()
     self.refused_init()
+    self.events_init()  # (after what puts runs of before right: the log's past tells of them as they are)
 
   # database
   def q(self, sql, args=()) -> list[dict]:

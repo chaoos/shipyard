@@ -172,6 +172,20 @@ CREATE TABLE IF NOT EXISTS run_steps (
   PRIMARY KEY (run, n));
 -- a machine's last Test of its saved settings (machinetest.py): its status; fingerprint: of the settings tested; result: JSON
 CREATE TABLE IF NOT EXISTS machine_tests (machine TEXT PRIMARY KEY, at REAL, ok INTEGER, fingerprint TEXT, result TEXT);
+-- the event log (events.py): what happened, an action of the user's, an outcome, a change noticed from outside (never
+-- deleted by shipyard); refs: JSON {batch, builds, runs, version}; once: an outcome two shipyards may both see, written once
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, kind TEXT, subject TEXT,
+  summary TEXT NOT NULL, detail TEXT, refs TEXT, attention INTEGER DEFAULT 0,
+  once TEXT UNIQUE);
+CREATE INDEX IF NOT EXISTS events_at ON events (at);
+CREATE INDEX IF NOT EXISTS events_subject ON events (kind, subject);
+-- the studies, machines and codes an event is about (kind: study, machine, code; a rename: one UPDATE here)
+CREATE TABLE IF NOT EXISTS event_of (kind TEXT, name TEXT, event INTEGER, PRIMARY KEY (kind, name, event)) WITHOUT ROWID;
+-- looked at: batch:ID, build:ID; study:S, machine:M, code:C: its events up to this one
+CREATE TABLE IF NOT EXISTS event_seen (key TEXT PRIMARY KEY, at REAL, event INTEGER);
+-- an item of Needs attention dismissed while its sig is the same
+CREATE TABLE IF NOT EXISTS dismissed (item TEXT PRIMARY KEY, sig TEXT, at REAL);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
 # Printed on the machine after its environment is loaded: what a build was made with.
@@ -220,7 +234,9 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("runs", "after", "TEXT"),  # JSON [run ids]: the warm-up runs of its point it waits for, under way when it was submitted
            ("runs", "group_inst", "TEXT"),  # a run of some of a run group's builds (some of its points): the group's instance ({shared_dir}: the group's)
            ("runs", "do_count", "TEXT"),  # it counts though its Try or Run does not: 1 (all its points), or a JSON list of the points (slugs)
-           ("runs", "steps", "TEXT")]  # its job steps, how many (runs/steps.py): {n, failed, from, first …}; no from: not looked at yet
+           ("runs", "steps", "TEXT"),  # its job steps, how many (runs/steps.py): {n, failed, from, first …}; no from: not looked at yet
+           ("batches", "ended", "REAL"),  # when it was noticed that its last run had ended (its event written: events.py)
+           ("builds", "noted", "REAL")]  # when its end was noticed (it is in the log)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 
 # A run's history, written by the database: every writer passes there (raw SQL, the CLI, a shipyard of before on the

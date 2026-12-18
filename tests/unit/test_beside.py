@@ -203,7 +203,7 @@ class PageTest(BesideCase):
     demo = to_form("codes", y.config().codes["demo"])
     sform = y.study_form(name)["form"]
     asks = [(p, None) for p in (
-      "state?light=1", "state", "matrix", "counts", "studies", "config", f"study/{name}", f"study/{name}/results", f"study/{name}/captured", f"study/{name}/batches",
+      "state?light=1", "state", "matrix", "counts", "activity", "studies", "config", f"study/{name}", f"study/{name}/results", f"study/{name}/captured", f"study/{name}/batches",
       f"study/{name}/verify", f"study/{name}/form", f"study/{name}/selections", f"run/{rid}", "machine/local/cleanup", f"cell?code=demo&machine={T.replace('%', '%25')}",
       "history/codes/demo", "history/machines/local", f"history/studies/{name}", "project-names?code=demo", f"instances?code=demo&machine={T.replace('%', '%25')}")]
     asks += [("studies/preview", {"name": name, "form": sform}), ("studies/check", {"name": name, "form": sform}), ("studies/builds", {"name": name, "form": sform}),

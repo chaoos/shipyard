@@ -189,6 +189,12 @@ class Handler(StudyRoutes, BaseHandler):
     database alone."""
     self.send_json(self.hub.under_way())
 
+  def get_activity(self, arg):
+    """The event log (events.py), newest first: since, before (an id or a time), kind and subject, who, group (change,
+    action, outcome; several: by commas), limit."""
+    keys = ("since", "before", "kind", "subject", "who", "group", "limit")
+    self.send_json(self.hub.events_of(**{k: arg[k] for k in keys if arg.get(k) not in (None, "")}))
+
   def get_events(self, arg):
     """Server-sent events: the version whenever it changes (the page then fetches what it shows), at most about
     four times a second; a comment every 15 seconds without one keeps the connection (and a proxy) open. The
@@ -453,6 +459,7 @@ Handler.ROUTES = [
   ("GET", r"/api/counts", Handler.get_counts),
   ("GET", r"/api/active", Handler.get_active),
   ("GET", r"/api/events", Handler.get_events),
+  ("GET", r"/api/activity", Handler.get_activity),
   ("GET", r"/api/ask/(\w+)", Handler.get_ask),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),
