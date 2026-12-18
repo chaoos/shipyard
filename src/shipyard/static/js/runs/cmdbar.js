@@ -15,7 +15,7 @@ import {againKind, bulkOf, leftText, noneText} from './bulk.js';
 import {chosenSum, resolveChosen} from './chosen.js';
 import {deletable, deleteRuns, keptNow} from './delete.js';
 import {MIXED, acceptedOf, asideOf, batchText, buildsOf, countsOf, fetching, isShort, mixedSteps, ofBatch, repSay, runStateLabel, runsN, toRun} from './facts.js';
-import {askNever} from './never.js';
+import {askNever, askNevers} from './never.js';
 import {openRuns, whereShort} from './runtabs.js';
 import {UNDER_WAY, loadRun, needsBuild, resultsAnew, runBusy, runIn, studyTitle} from './study.js';
 import {verifyGate} from './verify.js';
@@ -38,18 +38,18 @@ function chosenBtns(d, ch, B) {
   const N = B.n, of = B.of, ids = cmd => of[cmd].ids.join(',');
   const title = (cmd, does) => { const o = of[cmd], l = leftText(o, N); return o.n ? `${does(o.n)}${l ? `; left out: ${l}` : ''}` : noneText(cmd, o, N); };
   const one = (cmd, attrs, label, does, busy = '') => cbtn(`data-cmd="${cmd}" ${attrs}` + leftAttr(leftText(of[cmd], N)), label, of[cmd].n, title(cmd, does), !of[cmd].n, busy);
-  const nv = of.never.n, rules = of.rules.n, k = of.delete.n;
+  const rules = of.rules.n, k = of.delete.n;
   return {
-    bar: [one('run', 'data-run="run"', 'Run…', n => `Run the ${n} chosen cell${s(n)} to run: the Run dialog, their points and machines ticked`, 'run'),
-      one('try', 'data-run="try"', 'Try…', n => `One run of each of the ${n} chosen point${s(n)} there: the Try dialog, their points and machines ticked`, 'try'),
+    bar: [one('run', 'data-run="run"', 'Run…', n => `Run the ${n} chosen cell${s(n)} to run: the Run dialog, exactly ${n > 1 ? 'those' : 'that one'} ticked`, 'run'),
+      one('try', 'data-run="try"', 'Try…', n => `One run of each of the ${n} chosen cell${s(n)} (a point on a machine): the Try dialog, exactly ${n > 1 ? 'those' : 'that one'}`, 'try'),
       one('again', 'data-run="again"', `${againKind(d, of.again.its)} again`, n => `One new run of each of the ${n}, with the study as it is now (${n > 1 ? 'they stay as they ran; asks first' : 'it stays as it ran'})`, 'again'),
       one('cancel', 'data-run="cancel"', 'Cancel', n => `Cancel the ${n} under way (scancel; the shell launcher: skips them): asks first`, 'cancel'),
       one('count', 'data-run="count"', 'Count', n => `Count the ${n} again: repeats of their points when current, in the results${n > 1 ? ' (asks first)' : ''}`, 'count'),
       one('nocount', 'data-run="nocount"', 'Don\'t count', n => `The ${n} stay, but are no repeats of their points and not in the results: Run… then runs what is missing${n > 1 ? ' (asks first)' : ''}`, 'nocount'),
       one('accept', `data-accept="${ids('accept')}"`, 'Accept…', n => `What changed since the ${n} ran, and to accept what does not matter (a comment, an echo): they count then as the study is now`),
       one('fetch', `data-fetch="${ids('fetch')}"`, 'Fetch…', n => `Of the ${n} with files missing: copy them from the machines, and take the values anew (looked at first)`),
-      nv > 1 ? cbtn('data-cmd="never" data-run="never"', 'Never run…', nv, `One at a time: choose a single cell, its rule shown first to widen there (e.g. nodes >= 32 catches the others too); ${nv} of the ${N} chosen could be`, true)
-        : one('never', 'data-run="never"', 'Never run…', () => 'A rule of the study that catches this point on its machine, shown first, to widen there (e.g. nodes >= 32): Try and Run leave it out'),
+      one('never', 'data-run="never"', 'Never run…', n => n > 1 ? `Rules of the study that catch these ${n} points on their machines, one per machine, drafted first to change or widen there (e.g. nodes >= 32): Try and Run leave them out, their runs stay`
+        : 'A rule of the study that catches this point on its machine, shown first, to widen there (e.g. nodes >= 32): Try and Run leave it out'),
       `<button type="button" class="small danger" data-run="delruns" data-cmd="delete"${leftAttr(leftText(of.delete, N))} ${k && !runBusy.has('delruns') ? '' : 'disabled'} title="${esc(title('delete', n => `Delete runs (${N} chosen): the Delete dialog, their ${runsN(n)} ticked; asks first`))}">Delete…${k ? `<span class="n">${k}</span>` : ''}</button>`],
     more: [one('give', `data-assume="ids:${ids('give')}"`, 'Give a value…', n => `What the ${n} had of a value the study varies since: they are then runs of its points with it`),
       buildBtn(d, ch),
@@ -99,12 +99,12 @@ export function runsBarHtml(d) {
       <details class="cmore" id="cmore"><summary class="small" title="${esc(moreTip)}" aria-label="more commands">⋯</summary><div class="cmenu" role="group" aria-label="more commands">${more.join('')}</div></details></span></div>`;
 }
 // --- what each does, asked first where it says so --------------------------------------------------------------------------
-// The chosen's points and machines, for Try…'s boxes: {points, on}; nothing chosen: null
-export function tryPre(d) {
-  const ch = barChosen(d);
+// Of the chosen, the cells Try… (cmd try) or Run… (run) does, ticked in its dialog: {cells: [[target, point]], points, on (theirs)};
+// nothing chosen: null (the study's: the dialog as it was)
+export function cellsPre(d, cmd) {
   if (!app.runChosen.size) return null;
-  const cells = bulkOf(ch.items).of.try.cells;
-  return {points: [...new Set(cells.map(c => c[1]))], on: [...new Set(cells.map(c => c[0]))]};
+  const cells = bulkOf(barChosen(d).items).of[cmd].cells;
+  return {cells, points: [...new Set(cells.map(c => c[1]))], on: [...new Set(cells.map(c => c[0]))]};
 }
 // of runs (plan entries), by machine: each with how many of each state, the first of them named
 function byMachine(d, rs) {
@@ -170,9 +170,9 @@ export async function bulkRun(act) {
       const n = (await api(`/api/study/${study()}/dont_count`, {runs: o.ids.map(id => [id, null]), off})).changed;
       toast(`${runsN(n)} ${off ? 'not to count any more' : 'to count'}${n < o.n ? `; ${o.n - n} ${off ? 'did not count' : 'counted'} already` : ''}`); resultsAnew();
     });
-  } else if (act === 'never') {
-    const it = o.its[0];
-    if (o.n === 1 && await askNever(d, it.r ? {run: it.r.run.id} : {target: it.t, point: it.p})) await loadRun(true);
+  } else if (act === 'never') {  // (one: its rule, as from its run; many: a rule per machine, saved together)
+    const it = o.its[0], busy = o.its.filter(x => x.r && UNDER_WAY.includes(x.r.run.state)).length;
+    if (o.n === 1 ? await askNever(d, it.r ? {run: it.r.run.id} : {target: it.t, point: it.p}) : await askNevers(d, o.cells, o.its.filter(x => x.r).map(x => x.r.run.id), {busy, left})) await loadRun(true);
   } else if (act === 'opentabs') {
     if (o.n > 10 && !confirm(`Open ${o.n} tabs?`)) return;
     const k = openRuns(o.ids);

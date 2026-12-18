@@ -43,6 +43,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .badge.mixed[role=button] { cursor: pointer; } .badge.mixed[role=button]:hover > i { text-decoration: underline; }
 .s-never-run { background: var(--none-bg); color: var(--none); }  /* (a point the machine will not take: never run, [[never]]) */
 .nvform { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 8px 0; }  /* (the dialog Never run…) */
+.nvrule { border: 1px solid var(--line); border-radius: 8px; padding: 2px 12px 6px; margin: 8px 0; min-width: 0; } .nvrule legend { padding: 0 4px; } .nvrule legend button { margin-left: 6px; padding: 0 6px; }  /* (of many: a rule per machine) */
+table.runs .rcell { display: flex; gap: 6px; align-items: baseline; cursor: pointer; }  /* (Run… of the chosen: a box in each cell) */
 /* a study whose runs are not in yet: a bar where a text comes, a badge; its buttons about as wide as with a number */
 .ph, .phb { display: inline-block; max-width: 70%; background: var(--code); border-radius: 4px; } .ph { height: .8em; vertical-align: -1px; } .phb { width: 4.5em; } .phb::before { content: '\a0'; }
 button[data-run=run] { min-width: 5em; }

@@ -45,5 +45,5 @@ from .form import (STUDY_ORDER, SCRIPT_FILE, study_to_form, outputs_from_form, e
                    derive_from_form, profile_form, profile_from_form, runs_dropped, jobs_from_form, study_toml, when_field, never_field)
 from .build import empty_build
 from .old import RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, convert
-from .never import NEVER_KEYS, NEVER_WHY, never_rows, never_when
+from .never import NEVER_KEYS, NEVER_WHY, never_rows, never_when, never_when_of
 from .model import Study

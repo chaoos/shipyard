@@ -27,6 +27,20 @@ def never_when(values: dict, names) -> str:
   return " and ".join(f"{n} == {never_text(values[n])}" for n in names if n in values and values[n] is not None)
 
 
+def never_when_of(points) -> str:
+  """The condition that catches these points only ([(values, names)], of one machine, in the plan's order): of one, its
+  values; of points that differ in one value only, the others' == and that one in [its values] (nodes in [32, 64]); else
+  each point's, or'ed."""
+  if len(points) == 1:
+    return never_when(*points[0])
+  names = list(dict.fromkeys(n for _, ns in points for n in ns))
+  col = {n: [never_text(v[n]) if v.get(n) is not None else None for v, _ in points] for n in names}
+  differ = [n for n in names if len(set(col[n])) > 1]
+  if len(differ) == 1 and not any(None in c for c in col.values()):
+    return " and ".join(f"{n} in [{', '.join(dict.fromkeys(col[n]))}]" if n in differ else f"{n} == {col[n][0]}" for n in names)
+  return " or ".join(f"({w})" if " and " in w else w for w in dict.fromkeys(never_when(*p) for p in points))
+
+
 class StudyNever:
   """Study: its rules of points never run."""
 

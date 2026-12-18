@@ -1,11 +1,13 @@
 """Points never run (the study's [[never]], studies/never.py): those of the plan a rule catches, a rule made from a run's
-point (its machine and its values: that point only, to widen before it is saved), added to study.toml as it is."""
+point (its machine and its values: that point only, to widen before it is saved), or of many (chosen on the page: a rule per
+machine), added to study.toml as it is."""
 
 from __future__ import annotations
+import tomllib
 from typing import TYPE_CHECKING
 
 from ..forms import toml_value
-from ..studies import never_when
+from ..studies import never_when, never_when_of
 from .helpers import refused, refused_why
 
 if TYPE_CHECKING:
@@ -60,27 +62,79 @@ class Never:
     p = r["point"]
     return {"machine": target, "when": never_when(p["values"], p.get("axes") or {}), "why": why}
 
+  def never_drafts(self, name, cells, runs=()) -> list[dict]:
+    """The rules that catch these points only (cells: [[target, slug of the plan]]), one per machine in the plan's order:
+    {machine, when (never_when_of its points), why (of a run of these sbatch refused, runs: [ids], what it said)}."""
+    s = self.study(name)
+    try:
+      want = {(str(t), str(p)) for t, p in cells}
+    except (TypeError, ValueError):
+      raise ValueError("cells: [[target, point]]") from None
+    by, seen = {}, set()
+    for r in self.runs_of(s)[0]:
+      k = (r["target"], r["point"]["slug"])
+      if k in want and k not in seen:
+        seen.add(k)
+        by.setdefault(r["target"], []).append((r["point"]["values"], r["point"].get("axes") or {}))
+    if not want or want - seen:
+      t, p = min(want - seen) if want else ("", "")
+      raise ValueError(f"{s.name}: no point {p} on {t}" if want else f"{s.name}: choose the points on their machines")
+    why = {}
+    ids = [int(x) for x in runs or ()]
+    for row in self.q(f"SELECT target, error FROM runs WHERE study=? AND id IN ({','.join('?' * len(ids))}) ORDER BY id", (s.name, *ids)) if ids else []:
+      if row["target"] in by and refused(row["error"]):
+        why.setdefault(row["target"], refused_why(row["error"]))
+    return [{"machine": t, "when": never_when_of(ps), "why": why.get(t, "")} for t, ps in by.items()]
+
   def add_never(self, name, rule: dict, dry=False, base=None, force=False) -> dict:
     """A rule of points never run added to the study's study.toml as it is (its comments stay), a version of its own; dry:
     nothing written. {catches: how many of its points on their machines it catches (of a run of several points: all of
     them), points: the first of them ("TARGET SLUG"), some: runs some of whose points only, of: of how many, error (dry:
     what is wrong with it), base (saved: the study's now)}."""
-    item = {k: " ".join(str(rule.get(k) or "").split("\n")).strip() for k in ("machine", "when", "why")}
+    out = self.add_nevers(name, [rule], dry, base, force)
+    return {k: v for k, v in out.items() if k not in ("each", "at")}
+
+  def add_nevers(self, name, rules: list, dry=False, base=None, force=False, cells=None) -> dict:
+    """Rules of points never run added to study.toml as it is, in one version (add_never's, of them together); each: [what
+    each alone catches]; at: of an error, which of them; chosen (cells: [[target, slug]]): how many of those they catch."""
+    items = [{k: " ".join(str((x if isinstance(x, dict) else {}).get(k) or "").split("\n")).strip() for k in ("machine", "when", "why")} for x in rules or []]
+    if not items:
+      raise ValueError(f"{name}: no rule")
     f, _ = self.study_entry(name)
-    raw = f.read_text()
-    raw = (raw if raw.endswith("\n") or not raw else raw + "\n") + "\n[[never]]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in item.items() if v)
+    raw0 = raw = f.read_text()
+    for item in items:
+      raw = (raw if raw.endswith("\n") or not raw else raw + "\n") + "\n[[never]]\n" + "".join(f"{k} = {toml_value(v)}\n" for k, v in item.items() if v)
+    try:
+      had = len(tomllib.loads(raw0).get("never") or [])
+    except tomllib.TOMLDecodeError:
+      had = 0
+    slugs = {}
     try:
       with self.raw_study(name, raw) as s:
         runs = self.runs_of(s)[0]
-        s.never = s.never[-1:]  # (what it catches alone)
+        ours = s.never[-len(items):]
+        each = []
+        for x in ours:  # (what each catches alone)
+          s.never = [x]
+          each.append(self.never_slots(runs, self.never_of(s, runs)))
+        s.never = ours
         full, some = self.never_slots(runs, self.never_of(s, runs))
     except ValueError as e:
       if not dry:
         raise
       msg, pre = str(e), f"{name}: never run "
-      return {"error": msg[len(pre):].split(": ", 1)[-1] if msg.startswith(pre) else msg}
-    out = {"catches": len(full), "points": [f"{t} {next(r['point']['slug'] for r in runs if (r['target'], r['point']['key']) == (t, k))}" for t, k in list(full)[:10]],
-           "some": len(some), "of": len({(r["target"], r["point"]["key"]) for r in runs})}
+      if not msg.startswith(pre):
+        return {"error": msg}
+      n, _, why = msg[len(pre):].partition(": ")
+      return {"error": why or msg, **({"at": int(n) - had - 1} if n.isdigit() and 0 <= int(n) - had - 1 < len(items) else {})}
+    for r in runs:
+      slugs.setdefault((r["target"], r["point"]["key"]), r["point"]["slug"])
+    named = lambda xs: [f"{t} {slugs[(t, k)]}" for t, k in list(xs)[:10]]
+    out = {"catches": len(full), "points": named(full), "some": len(some), "of": len(slugs),
+           "each": [{"catches": len(a), "points": named(a), "some": len(b)} for a, b in each]}
+    if cells is not None:
+      want = {(str(c[0]), str(c[1])) for c in cells}
+      out["chosen"] = sum((t, slugs[(t, k)]) in want for t, k in full)
     if not dry:
       out["base"] = self.save_study_raw(name, raw, base=base, force=force, origin="never run")["base"]
     return out

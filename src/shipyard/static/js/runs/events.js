@@ -21,7 +21,7 @@ import {go, plainClick, syncRoute, view} from '../nav.js';
 import {leavePost, loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {batchShown} from './batches.js';
 import {chooseShown, resolveChosen} from './chosen.js';
-import {BAR_ACTS, bulkRun, tryPre} from './cmdbar.js';
+import {BAR_ACTS, bulkRun, cellsPre} from './cmdbar.js';
 import {loadDataTab} from './data.js';
 import {deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
@@ -438,13 +438,13 @@ export function wireRunView() {
     if (BAR_ACTS.includes(act)) return bulkRun(act);  // (the bar's commands: of the chosen, else the study's)
     const one = ['again1', 'reset1', 'cancel1', 'count1'].includes(act) && (runById(app.runData, app.runPick) || null);
     const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';
-    if (act === 'run') {  // (Run…: what goes in, the shared data)
-      const d = app.runData, news = d.runs.filter(toRun);
-      const c = await askRun(d, news.length ? 'fill' : 'more', buildsOf(d, r => !r.problem).filter(needsBuild).length);
+    if (act === 'run') {  // (Run…: what goes in, the shared data; of the chosen: exactly their cells)
+      const d = app.runData, pre = cellsPre(d, 'run'), news = pre ? pre.cells : d.runs.filter(toRun);
+      const c = await askRun(d, news.length ? 'fill' : 'more', buildsOf(d, r => !r.problem).filter(needsBuild).length, pre);
       if (!c || !(await verifyGate(c.on))) return;
       runBusy.add(act); renderRun();
       try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: c.mode, repin: c.repin, points: c.points, on: c.on, batch: c.batch});
+        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: c.mode, repin: c.repin, batch: c.batch, ...(c.cells ? {cells: c.cells} : {points: c.points, on: c.on})});
         queued(r);
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }
@@ -475,11 +475,11 @@ export function wireRunView() {
       return;
     }
     if (act === 'try') {
-      const x = await askTry(app.runData, tryPre(app.runData));
+      const x = await askTry(app.runData, cellsPre(app.runData, 'try'));
       if (!x || !(await verifyGate(x.on))) return;
       runBusy.add(act); renderRun();
       try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', values: x.values, points: x.points, on: x.on});
+        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', values: x.values, ...(x.cells ? {cells: x.cells} : {points: x.points, on: x.on})});
         queued(r);
       } catch (e) { toastError(e); }
       finally { runBusy.delete(act); await loadRun(true); }

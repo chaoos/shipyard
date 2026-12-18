@@ -81,19 +81,27 @@ class Submitting:
                  of=[*{("machine", base_of(k[1])): 1 for k in todo}, *{("code", k[0]): 1 for k in todo}])
     return {"builds": ids, "total": len(want), "problems": problems}
 
-  def submit_study(self, name, mode="fill", repin=False, only=None, runs_=None, on=None, batch=None, values=None) -> dict:
+  def submit_study(self, name, mode="fill", repin=False, only=None, runs_=None, on=None, batch=None, values=None, cells=None) -> dict:
     """Submit runs: new ones (those there are stay as they ran), each call a batch: fill (Run): each point up to the
     study's repeats of runs that count; again: N more of each (batch: {runs, warmup}: after so many warm-up runs); try:
     one of each of the points and machines named (values: {name: [values]}, of a run of several points those only); runs_:
     [run ids]: each of these again, one run (a batch of the kind theirs is). new_runs says which. Their builds are
     requested (the study builds, with the codes they need) and each group goes in once its build is done. only: [slugs]
-    (default: all points); on: [targets or machines] (default: all). {runs: how many, batch: its id (None: nothing to
+    (default: all points); on: [targets or machines] (default: all); cells: [[target, slug]]: of these points on these
+    machines only (those chosen on the page, not a points × machines rectangle). {runs: how many, batch: its id (None: nothing to
     submit), skipped: those with a problem, never: points on a machine left out, never run ([[never]]), builds: [ids], problems}."""
     if mode not in ("fill", "again", "try"):
       raise ValueError(f"mode {mode!r}: fill, again or try")
     s = self.study(name)
-    if mode == "try" and runs_ is None and not (only and on):
+    if mode == "try" and runs_ is None and not (only and on) and cells is None:
       raise ValueError("Try: choose the points and the machines")
+    if cells is not None:
+      try:
+        cells = {(str(t), str(p)) for t, p in cells}
+      except (TypeError, ValueError):
+        raise ValueError("cells: [[target, point]]") from None
+      if not cells:
+        raise ValueError(f"{name}: choose the cells (points on their machines)")
     values = s.check_try_values(values)
     if s.script_problem or s.when_gone:
       raise ValueError(s.script_problem or s.when_problems()[0])
@@ -109,6 +117,10 @@ class Submitting:
         bad = [x for x in on or [] if not any(on_target(t, [x]) for t in ts)]
         if bad:
           raise ValueError(f"{s.name}: not on {', '.join(bad)} (its machines: {', '.join(ts)})")
+      if cells is not None and runs_ is None:
+        bad = sorted(cells - {(r["target"], r["point"]["slug"]) for r in runs})
+        if bad:
+          raise ValueError(f"{s.name}: no point {bad[0][1]} on {bad[0][0]}{f' (and {len(bad) - 1} more)' if len(bad) > 1 else ''}")
       rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
       ids, kind = None, "try" if mode == "try" else "run"
       if runs_ is not None:
@@ -119,7 +131,7 @@ class Submitting:
         kinds = {b["kind"] for b in self.q(f"SELECT kind FROM batches WHERE id IN ({','.join('?' * len(mine))})", [r["batch"] for r in mine])}
         kind = "try" if kinds == {"try"} else "run"
       left = []  # (of points never run: not submitted)
-      new = self.new_runs(s, runs, rows, self.run_states(s, rows, runs), mode, ids, batch, only, on, values, left=left)
+      new = self.new_runs(s, runs, rows, self.run_states(s, rows, runs), mode, ids, batch, only, on, values, left=left, cells=cells)
       chosen, want, now, bid = [r for r in new if not r["problem"]], set(), time.time(), None
       warm = defaultdict(list)  # ((target, point): the warm-up runs of this batch)
       own = own_point if s.size_alias else lambda v: v

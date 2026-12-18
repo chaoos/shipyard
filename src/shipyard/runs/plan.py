@@ -90,7 +90,7 @@ class Planning:
     return cold
 
   def new_runs(self, s: Study, runs: list, rows: list, states: dict, mode="fill", ids=None, batch=None, only=None, on=None,
-               values=None, cold=None, never=None, left=None) -> list[dict]:
+               values=None, cold=None, never=None, left=None, cells=None) -> list[dict]:
     """The runs that would go in, of the points only and the targets on (default: all), each a run of the plan (runs_of)
     with warm (2: an extra warm-up run; 1: the point's warm-up, for one of its points at least; 0), rep: the place it will
     have among those of its point that count (of several points: the last of theirs), keys: of its points, warm_of: those
@@ -100,7 +100,8 @@ class Planning:
     several points those with the values ({name: [values]}; None: all); None: none. ids: these runs again, one each, of
     the points the study has (nothing else). Repeats that get a new shared directory (cold_shared): an extra warm-up run
     first (of try and ids, one run each: that run is it). cold: cold_shared of rows, if there is one. Points never run
-    (never: never_of runs, if there is one) none: left (a list) gets (target, slug) of each run so left out."""
+    (never: never_of runs, if there is one) none: left (a list) gets (target, slug) of each run so left out. cells: {(target,
+    slug)}: of these points on these machines only (chosen on the page: not the points × machines of only and on)."""
     never = self.never_of(s, runs) if never is None else never
     left = [] if left is None else left
     have, out, slots, cold, warming, heated = self.counting(states, rows), [], {}, cold or self.cold_shared(s, rows, states), defaultdict(list), set()
@@ -149,7 +150,7 @@ class Planning:
 
     more, want = int((batch or {}).get("runs") or s.repeats - s.warmup), int((batch or {}).get("warmup") or 0)
     for (t, key), run in slots.items():
-      if only and run["point"]["slug"] not in only or not on_target(t, on) or mode is None:
+      if only and run["point"]["slug"] not in only or not on_target(t, on) or mode is None or cells is not None and (t, run["point"]["slug"]) not in cells:
         continue
       planned = run["point"].get("subs")
       if mode == "try":

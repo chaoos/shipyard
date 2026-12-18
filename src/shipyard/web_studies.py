@@ -239,10 +239,15 @@ class StudyRoutes:
   def post_study_submit(self, arg, name):
     self.send_json(self.hub.submit_study(name, arg.get("mode", "fill"), repin_arg(arg.get("repin")), arg.get("points") or None,
                                          arg.get("runs") or None, arg.get("on") or None, arg.get("batch") or None,
-                                         arg.get("values") or None))
+                                         arg.get("values") or None, arg.get("cells")))  # (cells: those chosen; [] none)
 
-  def post_study_never(self, arg, name):  # (a rule of points never run: made from a run or a point ({run} or {target, point}), or {rule} checked (dry) or added)
-    y = self.hub
+  def post_study_never(self, arg, name):  # (a rule of points never run: made from a run or a point ({run} or {target, point}), or {rule} checked (dry) or added;
+    y = self.hub                            # of many: drafted from {cells, runs}, a rule per machine, {rules, cells} checked or added in one version)
+    if isinstance(arg.get("rules"), list):
+      return self.send_json(y.add_nevers(name, arg["rules"], bool(arg.get("dry")), arg.get("base") or None, bool(arg.get("force")), arg.get("cells")))
+    if isinstance(arg.get("cells"), list):
+      rules = y.never_drafts(name, arg["cells"], arg.get("runs") or [])
+      return self.send_json({"rules": rules, **y.add_nevers(name, rules, dry=True, cells=arg["cells"])})
     if isinstance(arg.get("rule"), dict):
       return self.send_json(y.add_never(name, arg["rule"], bool(arg.get("dry")), arg.get("base") or None, bool(arg.get("force"))))
     rule = y.never_draft(name, arg.get("run"), arg.get("target"), arg.get("point"))

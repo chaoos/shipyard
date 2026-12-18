@@ -74,7 +74,8 @@ class CmdBarPageTest(PageTest):
     expect(self.btn(pg, "count")).to_have_attribute("title", re.compile(r"^None of the 4 chosen is set not to count \(1 counts already · 1 failed or cancelled"))
     expect(self.btn(pg, "nocount")).to_have_attribute("title", re.compile(r"; left out: 3 of the 4 chosen: 1 failed or cancelled: does not count anyway · 1 to run: nothing ran \(Run…\) · 1 never run: nothing ran$"))
     expect(self.btn(pg, "try")).to_have_attribute("title", re.compile(r"left out: 1 of the 4 chosen: 1 never run there$"))
-    expect(self.btn(pg, "never")).to_be_disabled()  # (one at a time)
+    expect(self.btn(pg, "never")).to_be_enabled()  # (a rule per machine)
+    expect(self.btn(pg, "never")).to_have_attribute("title", re.compile(r"^Rules of the study that catch these 3 points on their machines, one per machine"))
     for c in ("accept", "fetch", "cancel", "count"):
       expect(self.btn(pg, c)).to_be_disabled()
     pg.locator('#run-view [data-run="clearsel"]').click()
