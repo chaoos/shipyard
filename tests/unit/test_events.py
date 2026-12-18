@@ -2,7 +2,8 @@
 histories kept apart take theirs along, the past is written once (also with two shipyards opening at once), the log never
 stands in the way of a save, a database of before opens; GET /api/activity. Every action is one event (ActionsTest): Run,
 Try, Cancel, Delete, Count, Accept, Fetch, Verify, Build, Connect, Clean up, Test, …; a refused one or one that changed
-nothing: none."""
+nothing: none. What came of it (OutcomesTest): batches and builds that ended, Fetch, Verify, the connection, outdated runs,
+runs pending long: each once, also with two shipyards."""
 
 import http.client
 import json
@@ -15,6 +16,7 @@ from unittest import mock
 
 from tests.support import Sandbox
 from tests.unit.test_history import EXTRA, bump
+from tests.unit.test_fetch import OUT, FetchCase
 from tests.unit.test_states import Case, T
 
 from shipyard import events as E
@@ -71,6 +73,15 @@ class PureTest(unittest.TestCase):
     self.assertEqual(E.batch_said(82, ["completed"] * 10 + ["failed", "timeout", "submission failed", "cancelled"]),
                      "#82 done: 10 ✓, 2 failed, 1 submission failed, 1 cancelled")
     self.assertEqual(E.batch_said(3, ["failed"]), "#3 done: 1 failed")
+
+  def test_failed_why(self):
+    self.assertEqual([E.failed_why(*x) for x in (("timeout", None, None), ("failed", "15:0", None), ("failed", "0:9", None),
+                                                 ("failed", None, "build 245 of demo@m%e:default failed: exit code 1"),
+                                                 ("failed", "", "submit: m: sbatch: command not found"), ("failed", "0", "exit 127: srun: x not found"),
+                                                 ("failed", None, None))],
+                     ["timeout", "exit 15", "exit 0:9", "build 245 failed", "not submitted", "exit 127", None])
+    self.assertEqual(E.batch_said(3, ["failed", "failed", "completed"], ["build 2 failed", "build 2 failed"], 30, 0.04), "#3 done: 1 ✓, 2 failed (build 2 failed), 30 s")
+    self.assertEqual(E.took_said(3 * 86400 + 7200), "3 d 2 h")
 
   def test_who_and_group(self):
     self.assertEqual(E.version_who("outside", None), ("outside", "changed_outside"))
@@ -522,6 +533,207 @@ class ActionsTest(Case):
     finally:
       self.y.x("ALTER TABLE events_x RENAME TO events")
     self.y.cancel_study(self.name)
+
+
+class OutcomesTest(Case):
+  """What came of it (events_sweep, and where Fetch and Verify end): each once, of all shipyards; nothing when nothing
+  happened."""
+
+  def setUp(self):
+    self.y.x("UPDATE builds SET state='cancelled', finished=1 WHERE state IN ('queued', 'starting', 'running')")
+    self.y.events_sweep()  # (what the tests before left)
+    self.since = self.y.events_of(limit=1)["newest"]
+
+  def outs(self, y=None):
+    """The outcomes since the test began, oldest first: [(what, subject, summary)]."""
+    return [(e["what"], e["subject"], e["summary"]) for e in (y or self.y).events_of(since=self.since, group="outcome")["events"]][::-1]
+
+  def last(self):
+    return self.y.events_of(since=self.since, group="outcome", limit=1)["events"][0]
+
+  def another(self):
+    """A second shipyard on the same database (the CLI beside the server)."""
+    y = self.sb.yard()
+    self.addCleanup(y.db.close)
+    return y
+
+  def test_batch_done_once_with_two_shipyards(self):
+    self.study()
+    now = time.time()
+    b = self.batch()
+    a = self.run_(batch=b, submitted=now - 3 * 3600 - 12 * 60 - 30, finished=now - 40, node_hours=30.4)
+    c = self.run_("n=2", state="running", batch=b, submitted=now - 3600, node_hours=10.2)
+    self.y.events_sweep()
+    self.assertEqual(self.outs(), [])  # (a run left)
+    self.y.x("UPDATE runs SET state='failed', exit_code='15:0', finished=? WHERE id=?", (now - 30, c))
+    y2 = self.another()
+    for y in (self.y, y2, self.y, y2):
+      y.events_sweep()
+    self.assertEqual(self.outs(), [("batch_done", self.name, f"#{b} done: 1 ✓, 1 failed (exit 15), 3 h 12 min, 41 node-hours")])
+    e = self.last()
+    self.assertEqual((e["who"], e["refs"], e["attention"], e["of"]), ("shipyard", {"batch": b}, True,
+                                                                     {"code": ["demo"], "machine": ["local"], "study": [self.name]}))
+    self.assertEqual((e["detail"]["ok"], e["detail"]["failed"]), (1, 1))
+    self.assertIsNotNone(self.y.one("SELECT ended FROM batches WHERE id=?", (b,))["ended"])
+    ok = self.batch()
+    self.run_(batch=ok, submitted=now - 100, finished=now - 10)
+    off = self.batch()  # (all cancelled: Cancel said it)
+    self.run_(batch=off, state="cancelled")
+    self.y.events_sweep()
+    self.assertEqual(self.outs()[1:], [("batch_done", self.name, f"#{ok} done: 1 ✓, 1 min")])
+    self.assertFalse(self.last()["attention"])
+    self.assertIsNotNone(self.y.one("SELECT ended FROM batches WHERE id=?", (off,))["ended"])
+
+  def test_what_ended_while_shipyard_was_off_at_its_start(self):
+    self.study()
+    b = self.batch()
+    end = time.time() - 7200
+    self.run_(batch=b, state="timeout", submitted=end - 50, finished=end)
+    bid = self.y.x("INSERT INTO builds (code, machine, variant, state, started, finished, error) VALUES ('demo', ?, 'default', 'failed', ?, ?, 'exit code 2')",
+                   (T, end - 60, end))[0]
+    y = self.another()  # (started again: its first look)
+    y.events_sweep()
+    self.assertEqual(self.outs(y), [("batch_done", self.name, f"#{b} done: 1 failed (timeout), 50 s (ended {E.clock_said(end)})"),
+                                    ("build_failed", "demo", f"update {bid} on local%default failed: exit code 2")])
+
+  def test_builds_in_each_of_their_ways(self):
+    now, ids = time.time(), {}
+    tests = {"exit": 8, "total": 120, "passed": 117, "failed": 3, "failed_tests": [], "ctest": True}
+    for k, state, kind, error, t in (("done", "done", None, None, None), ("failed", "failed", "configure", "configure step failed: exit code 2", None),
+                                     ("lost", "lost", None, "No heartbeat for a while", None),
+                                     ("skipped", "skipped", None, "build 1 (that it needs) did not succeed", None),
+                                     ("cancelled", "cancelled", None, "cancelled", None), ("test", "failed", "test", "3 of 120 tests failed", tests),
+                                     ("running", "running", None, None, None)):
+      ids[k] = self.y.x("INSERT INTO builds (code, machine, variant, state, kind, error, tests, started, finished) VALUES ('demo', ?, 'dbg', ?, ?, ?, ?, ?, ?)",
+                        (T, state, kind, error, json.dumps(t) if t else None, now - 750, now if state != "running" else None))[0]
+    self.another().events_sweep()
+    self.y.events_sweep()
+    on = "on local%default"
+    self.assertEqual(self.outs(), [("build_done", "demo", f"update {ids['done']} of dbg {on} done in 12 min"),
+                                   ("build_failed", "demo", f"configure {ids['failed']} of dbg {on} failed: configure step failed: exit code 2"),
+                                   ("build_failed", "demo", f"update {ids['lost']} of dbg {on} lost: No heartbeat for a while"),
+                                   ("build_skipped", "demo", f"update {ids['skipped']} of dbg {on} skipped: build 1 (that it needs) did not succeed"),
+                                   ("build_failed", "demo", f"test run {ids['test']} of dbg {on}: tests: 3 of 120 failed")])
+    got = self.y.events_of(since=self.since, group="outcome")["events"]
+    self.assertEqual([e["attention"] for e in got][::-1], [False, True, True, False, True])
+    self.assertEqual((got[-1]["refs"], got[-1]["of"]), ({"builds": [ids["done"]]}, {"code": ["demo"], "machine": ["local"]}))
+    self.assertEqual({r["id"]: bool(r["noted"]) for r in self.y.q("SELECT id, noted FROM builds WHERE id >= ?", (ids["done"],))},
+                     {i: k != "running" for k, i in ids.items()})
+    self.y.x("UPDATE builds SET state='done', finished=? WHERE id=?", (now, ids["running"]))
+    self.y.events_sweep()
+    self.assertEqual(len(self.outs()), 6)
+
+  def test_outdated_after_a_rebuild_not_after_a_save(self):
+    from tests.unit.test_accept import ONE
+    self.study()
+    built = lambda fp: self.y.x("INSERT INTO builds (code, machine, variant, state, sha, fingerprint, finished) VALUES ('demo', ?, 'default', 'done', ?, ?, ?)",  # noqa: E731
+                                (T, "a" * 40, fp, time.time()))[0]
+    b1 = built("host\ta\n")
+    a, c = self.run_(build=b1), self.run_("n=2", build=b1)
+    key = f"summary:{self.name}"
+    summary = lambda: self.y.answer(key, lambda: self.y.study_summary(self.y.study(self.name)))  # noqa: E731  (as the page asks it)
+    summary()
+    self.y.events_sweep()
+    self.assertEqual([x for x in self.outs() if x[0] == "outdated"], [])  # (the first: nothing to compare with)
+    b2 = built("host\ta\nX\tb\n")
+    self.y.events_sweep()  # (the build noted; the summary asked for, not waited for)
+    summary()
+    self.y.events_sweep()
+    self.y.events_sweep()
+    out = [x for x in self.outs() if x[0] == "outdated"]
+    self.assertEqual(out, [("outdated", self.name, "demo rebuilt on local%default: 2 runs outdated")])
+    e = self.last()
+    self.assertEqual((e["refs"], e["who"]), ({"runs": [a, c], "builds": [b2]}, "shipyard"))
+    d = self.run_(build=b2, queued=5)
+    summary()
+    self.study(script=ONE)  # (a save outdates it, a build ended meanwhile: the save says so, no outcome)
+    built("host\ta\nX\tc\n")
+    self.y.events_sweep()
+    summary()
+    self.y.events_sweep()
+    self.assertEqual(self.y.run_states(self.y.study(self.name))[d]["current"], "outdated")
+    self.assertEqual(len([x for x in self.outs() if x[0] == "outdated"]), 1)
+
+  def test_connection_with_and_without_runs_under_way(self):
+    self.sb.write("machines/far.toml", '[machines.far]\nhost = "far.invalid"\nroot = "/x"\n[machines.far.envs.a]\n')
+    self.y._config = None
+    y2 = self.another()
+    try:
+      with mock.patch.object(type(self.y), "hosts_anew", lambda y, *h: None):
+        for y in (self.y, y2):
+          y.contact_failed("far", "ssh: connect to host far.invalid port 22: Connection timed out")
+          y.contact_failed("far", "ssh: connect to host far.invalid port 22: Connection timed out")  # (since the first)
+        self.y.events_sweep()
+        self.assertEqual(self.outs(), [])  # (not a minute yet)
+        for y in (self.y, y2):
+          y.contact["far"]["error_since"] -= 61
+        self.y.events_sweep()
+        self.assertEqual(self.outs(), [])  # (nothing under way there)
+        rid = self.y.x("INSERT INTO runs (study, target, pkey, rep, state) VALUES ('x', 'far%a', 'k', 1, 'pending')")[0]
+        for y in (self.y, y2, self.y):
+          y.events_sweep()
+        self.assertEqual(self.outs(), [("disconnected", "far", "connection lost: ssh: connect to host far.invalid port 22: Connection timed out")])
+        self.assertTrue(self.last()["attention"])
+        self.y.contact_ok("far")
+        y2.contact_ok("far")
+        for y in (self.y, y2, self.y):
+          y.events_sweep()
+        self.assertEqual([x[0] for x in self.outs()], ["disconnected", "reconnected"])
+        self.assertRegex(self.outs()[-1][2], r"^connection back after \d+ s$")
+        self.y.set_setting("disconnected:far", "1")  # (the user's own Disconnect: an action, no outcome)
+        self.y.contact_failed("far", "no answer")
+        self.y.contact["far"]["error_since"] -= 61
+        self.y.events_sweep()
+        self.assertEqual(len(self.outs()), 2)
+    finally:
+      self.y.x("DELETE FROM runs WHERE target='far%a'")
+      self.y.contact.pop("far", None)
+      (self.sb.cfg_dir / "machines" / "far.toml").unlink()
+      self.y._config = None
+
+  def test_stuck_once(self):
+    self.study()
+    b = self.batch()
+    day = time.time() - 90000
+    ids = [self.run_(slug, state="pending", batch=b, submitted=day, est_start="2026-12-20T03:00:00") for slug in ("n=1", "n=2")]
+    self.run_(batch=self.batch(), state="pending", submitted=time.time() - 3600)  # (an hour: not yet)
+    for y in (self.y, self.another(), self.y):
+      y.events_sweep()
+    self.assertEqual(self.outs(), [("stuck", self.name, f"#{b}: 2 runs pending for 1 d 1 h (Slurm's estimated start: 2026-12-20 03:00:00)")])
+    self.assertEqual(self.last()["refs"], {"batch": b, "runs": ids})
+    self.y.x("UPDATE runs SET state='cancelled' WHERE study=?", (self.name,))
+
+  def test_verify_failed(self):
+    self.study()
+    self.run_()
+    self.y.verify_study(self.name)
+    self.assertEqual([x[0] for x in self.outs()], ["verify_failed"])
+    self.assertRegex(self.outs()[0][2], r"^Verify failed on local%default: .+")
+    e = self.last()
+    self.assertEqual((e["attention"], e["of"]), (True, {"code": ["demo"], "machine": ["local"], "study": [self.name]}))
+    self.assertEqual(e["detail"]["failed"][0]["target"], T)
+
+  def test_a_failing_part_does_not_stop_the_others(self):
+    self.study()
+    b = self.batch()
+    self.run_(batch=b, finished=time.time())
+    with mock.patch.object(type(self.y), "sweep_builds", side_effect=RuntimeError("broken")), self.assertLogs("shipyard", "WARNING"):
+      self.y.events_sweep()
+    self.assertEqual([x[0] for x in self.outs()], ["batch_done"])
+
+
+class FetchOutcomeTest(FetchCase):
+  def test_fetch_done_one_per_machine(self):
+    self.study()
+    a = self.ran(files={"out.json": "1"})
+    b = self.ran("n=2", 2, files={"out.json": "2"})
+    self.study(tail=OUT.format("out.json") + '\n[[output]]\nname = "b"\npath = "b.txt"')
+    since = self.y.events_of(limit=1)["newest"]
+    self.fetch()
+    got = [(e["what"], e["summary"]) for e in self.y.events_of(since=since, group="action,outcome")["events"]][::-1]
+    self.assertEqual(got, [("fetch", "Fetch: 2 runs from local"), ("fetch_done", "Fetch from local: 2 files copied, 2 not there")])
+    e = self.y.events_of(since=since, limit=1)["events"][0]
+    self.assertEqual((e["who"], e["refs"], e["of"]), ("shipyard", {"runs": [a, b]}, {"code": ["demo"], "machine": ["local"], "study": [self.name]}))
 
 
 class RouteTest(Base):

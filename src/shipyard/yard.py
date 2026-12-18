@@ -286,9 +286,12 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       self.changed()
     c["ok_at"] = time.time()
     c.pop("error", None)
+    c.pop("error_since", None)
 
   def contact_failed(self, name, error):
-    self.contact.setdefault(name, {}).update(error=error, error_at=time.time())
+    """(error_since: when it began to fail, for the log's disconnected: events.py)"""
+    c = self.contact.setdefault(name, {})
+    c.update(error=error, error_at=time.time(), error_since=c.get("error_since") or time.time())
     self.hosts_anew()
     self.changed()
 
@@ -375,6 +378,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     """A machine connected (the page, shipyard connect): no longer disconnected, in the log."""
     self.set_setting(f"disconnected:{name}", "0")
     self.contact.get(name, {}).pop("error", None)
+    self.contact.get(name, {}).pop("error_since", None)
     self.event("connect", "machine", name, "connected")
 
   def connection(self, name, action) -> str:

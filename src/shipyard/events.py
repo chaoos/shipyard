@@ -7,7 +7,9 @@ machines and codes an event is about, a row each: a rename is one UPDATE there."
 
 from __future__ import annotations
 import contextlib
+import hashlib
 import json
+import re
 import threading
 import time
 
@@ -50,15 +52,58 @@ def group_of(what, who) -> str:
   return "change" if what in CHANGES else "action" if who == "you" else "outcome"
 
 
-def batch_said(n, states: list[str]) -> str:
-  """'#82 done: 10 ✓, 2 failed' of a batch's runs' states (submission failed and cancelled apart)."""
+def took_said(s) -> str:
+  """40 s, 12 min, 3 h 12 min, 2 d 3 h."""
+  s = max(0, int(s or 0))
+  if s < 60:
+    return f"{s} s"
+  if s < 3600:
+    return f"{s // 60} min"
+  if s < 86400:
+    return f"{s // 3600} h" + (f" {s % 3600 // 60} min" if s % 3600 // 60 else "")
+  return f"{s // 86400} d" + (f" {s % 86400 // 3600} h" if s % 86400 // 3600 else "")
+
+
+def exit_said(code) -> str | None:
+  """A run's exit code as its history says it: 'exit 15', 'exit 0:9'; None: none, or 0."""
+  code = str(code or "").strip()
+  if code in ("", "0", "0:0"):
+    return None
+  return f"exit {code[:-2] if code.endswith(':0') else code}"
+
+
+def failed_why(state, code, error) -> str | None:
+  """What a run that failed says of it, short: its state (timeout, oom, …), its exit, 'build 245 failed', or its error's head."""
+  if state != "failed":
+    return state
+  if said := exit_said(code):
+    return said
+  error = str(error or "").strip()
+  if m := re.match(r"build (\d+) of .* failed", error):
+    return f"build {m[1]} failed"
+  return "not submitted" if error.startswith("submit: ") else error.split(": ")[0][:60] or None
+
+
+def batch_said(n, states: list[str], why=(), took=None, hours=None, ended=None) -> str:
+  """'#82 done: 10 ✓, 2 failed (exit 15), 3 h 12 min, 41 node-hours' of a batch's runs' states (submission failed and
+  cancelled apart); why: what the failed ones say, took: s from its first submit to its last end, hours: its node-hours,
+  ended: when that was, said if long before it was noticed ('03:12')."""
   ok = sum(s == "completed" for s in states)
   refused = sum(s == "submission failed" for s in states)
   cancelled = sum(s == "cancelled" for s in states)
   failed = len(states) - ok - refused - cancelled
   parts = [f"{ok} ✓"] if ok or not states else []
-  parts += [f"{k} {w}" for k, w in ((failed, "failed"), (refused, "submission failed"), (cancelled, "cancelled")) if k]
-  return f"#{n} done: " + ", ".join(parts)
+  parts += [f"{k} {w}" + (f" ({listed(why)})" if w == "failed" and why else "")
+            for k, w in ((failed, "failed"), (refused, "submission failed"), (cancelled, "cancelled")) if k]
+  parts += [took_said(took)] if took else []
+  parts += [f"{hours:.0f} node-hours" if hours >= 9.5 else f"{hours:.1f} node-hours"] if hours and hours >= 0.05 else []
+  return f"#{n} done: " + ", ".join(parts) + (f" (ended {ended})" if ended else "")
+
+
+def clock_said(t, now=None) -> str:
+  """'03:12' of today, else '2026-12-16 03:12'."""
+  lt, ln = time.localtime(t), time.localtime(time.time() if now is None else now)
+  return time.strftime("%H:%M" if lt[:3] == ln[:3] else "%Y-%m-%d %H:%M", lt)
 
 
 def version_said(origin, note, n, changes: list[str]) -> str:
@@ -88,6 +133,18 @@ def version_who(origin, note) -> tuple[str, str]:
   return "you", "save"
 
 
+def rows_about(rows, code=None) -> list[tuple]:
+  """The machines and codes runs (rows: target, variant, point) are on: [(kind, id)] (runs_about)."""
+  from .runs.helpers import code_of  # (runs/ says its actions here: not at the top)
+  out = {}
+  for r in rows:
+    out[("machine", base_of(r["target"]))] = 1
+    for c in [c for c, _ in split_multi(r["variant"]) or []] or [code_of(r) or code]:
+      if c:
+        out[("code", c)] = 1
+  return list(out)
+
+
 class Events:
   """Yard: the event log."""
 
@@ -96,6 +153,7 @@ class Events:
     per version and one per batch that ended, in one transaction with events_began (cut short: again at the next start;
     two at once: one of them)."""
     self.db.execute("CREATE INDEX IF NOT EXISTS builds_unnoted ON builds (id) WHERE noted IS NULL")
+    self.db.execute("CREATE INDEX IF NOT EXISTS runs_batch ON runs (batch)")  # (the sweep: the runs of the batches not ended)
     self.db.commit()
     if self.setting("events_began") is not None:
       return
@@ -212,15 +270,8 @@ class Events:
   def runs_about(self, ids, code=None) -> list[tuple]:
     """The machines and codes runs (ids) are on, as event's of: [(kind, id)]; code: of those whose point names none (a
     study of one code). Never raises (none then)."""
-    from .runs.helpers import code_of
     try:
-      out = {}
-      for r in self.q("SELECT target, variant, point FROM runs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),)):
-        out[("machine", base_of(r["target"]))] = 1
-        for c in [c for c, _ in split_multi(r["variant"]) or []] or [code_of(r) or code]:
-          if c:
-            out[("code", c)] = 1
-      return list(out)
+      return rows_about(self.q("SELECT target, variant, point FROM runs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),)), code)
     except Exception as e:
       log.warning(f"events: {e}")
       return []
@@ -366,3 +417,226 @@ class Events:
     self.events_gone(events)
     newest = self.q("SELECT MAX(id) AS n FROM events")[0]["n"] or 0
     return {"events": events, "more": more, "newest": newest, "left_off": int(self.setting("events_seen") or 0)}
+
+  # what came of it (outcomes): one look in the poller (events_sweep), not where states change: no way to end is forgotten,
+  # and of all shipyards (the server, the CLI) one writes each
+  OFF_AFTER = 60  # s an ssh error stands before a machine with something under way is said to be disconnected
+  STUCK_AFTER = 86400  # s pending
+  CONN = ("connect", "disconnect", "disconnected", "reconnected")
+
+  def events_sweep(self):
+    """(poller, each POLL_SECONDS) Batches and builds that ended, a connection lost or back, runs pending long, the
+    outdated runs a summary found: each an event, once. Never raises; a part that fails does not stop the others."""
+    for part in ("sweep_batches", "sweep_builds", "sweep_news", "sweep_connections", "sweep_stuck"):
+      try:
+        getattr(self, part)()
+      except Exception as e:
+        log.warning(f"events: {part}: {e}")
+
+  def event_noted(self, mark, args, *event) -> int | None:
+    """An outcome noted once of all shipyards: the UPDATE mark (args) that notes it, and only if it changed a row the event
+    (event_row's arguments but at; none: noted only), in one transaction. Its id."""
+    eid = None
+    with self.lock:
+      try:
+        if self.db.execute(mark, args).rowcount == 1 and event:
+          eid = self.event_row(time.time(), *event)
+        self.db.commit()
+      except BaseException:
+        self.db.rollback()
+        raise
+    self.rows_anew()
+    if eid is not None:
+      self.changed()
+    return eid
+
+  def title_of(self, kind, id) -> str:
+    """A machine's (also a target's) or code's title; the configuration does not read: the id."""
+    try:
+      cfg = self.config()
+      return cfg.target_title(id) if kind == "targets" else cfg.title(kind, id)
+    except Exception:
+      return id
+
+  def sweep_batches(self):
+    """batch_done: a batch whose runs all ended ('#82 done: 10 ✓, 2 failed (exit 15), 3 h 12 min, 41 node-hours'),
+    noted when that was seen (one that ended while shipyard was off: at its start, with when); all its runs cancelled:
+    noted, no event (Cancel says it). Its files may still be copied back: not waited for."""
+    from .runs.helpers import UNDER_WAY
+    open_ = [r["id"] for r in self.q("SELECT id FROM batches WHERE ended IS NULL")]
+    if not open_:
+      return
+    q = ",".join("?" * len(UNDER_WAY))
+    going = {r["batch"] for r in self.q(f"SELECT DISTINCT batch FROM runs WHERE state IN ({q})", UNDER_WAY)}
+    ended = [b for b in open_ if b not in going]
+    if not ended:
+      return
+    runs: dict = {}
+    for r in self.q(f"SELECT id, study, batch, state, exit_code, error, target, variant, point, submitted, queued, finished, node_hours FROM runs "
+                    f"WHERE batch IN ({','.join('?' * len(ended))}) ORDER BY id", ended):
+      runs.setdefault(r["batch"], []).append(r)
+    now = time.time()
+    for bid, rows in runs.items():  # (one without runs: none)
+      states = [r["state"] for r in rows]
+      mark = ("UPDATE batches SET ended=? WHERE id=? AND ended IS NULL", (now, bid))
+      if all(x == "cancelled" for x in states):
+        self.event_noted(*mark)
+        continue
+      bad = [r for r in rows if r["state"] not in ("completed", "submission failed", "cancelled")]
+      why = [failed_why(r["state"], r["exit_code"], r["error"]) for r in bad]
+      start = min((r["submitted"] or r["queued"] for r in rows if r["submitted"] or r["queued"]), default=None)
+      end = max((r["finished"] for r in rows if r["finished"]), default=None)
+      hours = sum(r["node_hours"] or 0 for r in rows)
+      study = rows[0]["study"]
+      text = batch_said(bid, states, [w for w in why if w], end - start if start and end and end > start else None, hours,
+                        clock_said(end, now) if end and now - end > 900 else None)
+      detail = {"runs": len(rows), "ok": states.count("completed"), "failed": len(bad), "refused": states.count("submission failed"),
+                "cancelled": states.count("cancelled"), "node_hours": round(hours, 2)}
+      self.event_noted(*mark, "shipyard", "batch_done", "study", study, text, {"batch": bid}, detail,
+                       bool(bad) or "submission failed" in states, rows_about(rows, self.code_of_study(study)), None)
+
+  def sweep_builds(self):
+    """build_done, build_failed (also lost), build_skipped (what it needs did not succeed: no attention) of builds that
+    ended, noted; one cancelled: noted only (Cancel says it). A build done: the studies' summaries asked for, not waited for
+    (the runs it outdated: summary_news)."""
+    from .common import KIND_LABEL
+    from .logs import tests_text
+    q = ",".join("?" * len(BUILD_ENDED))
+    rows = self.q(f"SELECT id, code, machine, variant, state, kind, error, started, finished, tests FROM builds "
+                  f"WHERE noted IS NULL AND state IN ({q}) ORDER BY id", BUILD_ENDED)
+    built, now = False, time.time()
+    for b in rows:
+      mark = ("UPDATE builds SET noted=? WHERE id=? AND noted IS NULL", (now, b["id"]))
+      if b["state"] == "cancelled":
+        self.event_noted(*mark)
+        continue
+      label = KIND_LABEL.get(b["kind"] or "build", "build")
+      head = f"{label} {b['id']}{'' if b['variant'] == 'default' else ' of ' + b['variant']} on {self.title_of('targets', b['machine'])}"
+      tests = json.loads(b["tests"] or "null")
+      took = took_said(b["finished"] - b["started"]) if b["started"] and b["finished"] and b["finished"] > b["started"] else None
+      if b["kind"] == "test" and tests and b["state"] in ("done", "failed"):
+        text = f"{head}: tests: " + (f"{tests['failed']} of {tests['total']} failed" if tests.get("total") is not None and tests.get("failed")
+                                      else tests_text(tests))
+      elif b["state"] == "done":
+        text = f"{head} done" + (f" in {took}" if took else "")
+      else:
+        text = f"{head} {b['state']}" + (f": {b['error']}" if b["error"] else "")
+      what = {"done": "build_done", "skipped": "build_skipped"}.get(b["state"], "build_failed")
+      self.event_noted(*mark, "shipyard", what, "code", b["code"], text[:500], {"builds": [b["id"]]},
+                       {"state": b["state"], "kind": b["kind"] or "build", **({"error": b["error"]} if b["error"] else {})},
+                       what == "build_failed", [("machine", b["machine"])], None)
+      built = built or b["state"] == "done"
+    if built:
+      self.summaries_asked()
+
+  def summaries_asked(self):
+    """The studies' kept summaries made anew (summary:N), not waited for: what a build outdated is found there. Only those
+    kept (one never asked for has no before to find new ones against; the command line keeps none)."""
+    try:
+      with self._kept_cv:
+        names = [k[8:] for k in self._kept if k.startswith("summary:")]
+      if names:
+        self.answers({f"summary:{n}": (lambda n=n: self.study_summary(self.study(n))) for n in names}, wait=0)
+    except Exception as e:  # (one that failed before: asked again by the page)
+      log.debug(f"events: summaries not asked: {e}")
+
+  def outdated_seen(self, s, rows, states, stamp):
+    """(study_summary, as a kept summary is made anew) The study's runs outdated by a build that ended since it was made
+    last: an event, written by the sweep. None by a change of the study, its pins or the configuration (stamp: a save says
+    its own), none the first time (just started)."""
+    if not self.recording():
+      return
+    from .runs.helpers import UNDER_WAY
+    try:
+      ids = frozenset(r["id"] for r in rows if r["state"] in (*UNDER_WAY, "completed") and (states.get(r["id"]) or {}).get("current") == "outdated")
+      done = {b["id"]: b for b in self.rows_now("SELECT id, code, machine, variant FROM builds WHERE state='done' "
+                                                "AND coalesce(kind, 'build') NOT IN ('test', 'clean')")}
+      kept = self.__dict__.setdefault("_outdated_was", {})
+      was, kept[s.name] = kept.get(s.name), (ids, stamp, frozenset(done))
+      if not was or was[1] != stamp or not (new := ids - was[0]):
+        return
+      built = [b for i, b in sorted(done.items()) if i not in was[2]]  # (those that ended since)
+      if not built:
+        return
+      from .runs.helpers import code_of
+      mine = [r for r in rows if r["id"] in new]
+      about = rows_about(mine, s.code)
+      cells = {(c, r["target"], i) for r in mine for c, i in split_multi(r["variant"]) or [(code_of(r) or s.code, r["variant"])]}
+      built = [b for b in built if (b["code"], b["machine"], b["variant"]) in cells] or built  # (those of its runs' builds)
+      text = (f"{listed(self.title_of('codes', b['code']) for b in built)} rebuilt on {listed(self.title_of('targets', b['machine']) for b in built)}: "
+              f"{runs_said(len(new))} outdated")
+      once = f"outdated:{s.name}:" + hashlib.sha1(",".join(map(str, sorted(new))).encode()).hexdigest()[:12]
+      self.__dict__.setdefault("_news", []).append(
+        dict(what="outdated", kind="study", subject=s.name, summary=text, refs={"runs": sorted(new), "builds": [b["id"] for b in built]},
+             detail={"outdated": len(new)}, who="shipyard", of=about, once=once))
+    except Exception as e:
+      log.warning(f"events: outdated runs of {s.name}: {e}")
+
+  def sweep_news(self):
+    """The events found where no write is made (outdated_seen: the summaries' thread only reads)."""
+    news = self.__dict__.get("_news")
+    while news:
+      self.event(**news.pop(0), loud=True)
+
+  def under_way_on(self) -> set:
+    """The machines with runs or builds under way."""
+    from .common import ACTIVE
+    from .runs.helpers import UNDER_WAY
+    out = {base_of(r["target"]) for r in self.q(f"SELECT DISTINCT target FROM runs WHERE state IN ({','.join('?' * len(UNDER_WAY))})", UNDER_WAY)}
+    return out | {base_of(r["machine"]) for r in self.q(f"SELECT DISTINCT machine FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))})", ACTIVE)}
+
+  def conn_last(self, name) -> dict | None:
+    """The machine's last event of its connection (connect, disconnect, disconnected, reconnected)."""
+    got = self.q(f"SELECT id, what, at FROM events WHERE kind='machine' AND subject=? AND what IN ({','.join('?' * len(self.CONN))}) "
+                 "ORDER BY id DESC LIMIT 1", (name, *self.CONN))
+    return got[0] if got else None
+
+  def sweep_connections(self):
+    """disconnected: a machine with runs or builds under way whose ssh error stands OFF_AFTER s, not said yet (its last
+    event of the connection is another); reconnected: it answers again after that (the user's own Connect: an action, no
+    outcome). Once of all shipyards: by the event before it (once)."""
+    now, off = time.time(), self.__dict__.setdefault("_said_off", None)
+    if off is None:  # (once: those said disconnected last)
+      off = self._said_off = {r["subject"] for r in self.q(
+        f"SELECT subject, what FROM events WHERE id IN (SELECT MAX(id) FROM events WHERE kind='machine' AND what IN ({','.join('?' * len(self.CONN))}) "
+        "GROUP BY subject)", self.CONN) if r["what"] == "disconnected"}
+    contact = dict(self.contact)
+    long_ = [n for n, c in contact.items() if c.get("error") and now - (c.get("error_since") or now) >= self.OFF_AFTER and n not in off]
+    going = self.under_way_on() if long_ else set()
+    for name in long_:
+      if name not in going or self.setting(f"disconnected:{name}") == "1":
+        continue
+      last = self.conn_last(name)
+      if last and last["what"] == "disconnected":
+        off.add(name)
+        continue
+      err = str(contact[name]["error"]).strip().splitlines()
+      if self.event("disconnected", "machine", name, "connection lost" + (f": {err[-1][:300]}" if err else ""), who="shipyard", attention=True,
+                    once=f"disconnected:{name}:{last['id'] if last else 0}", loud=True) is not None or (self.conn_last(name) or {}).get("what") == "disconnected":
+        off.add(name)
+    for name in [n for n in off if (c := contact.get(n)) and not c.get("error") and c.get("ok_at")]:
+      last = self.conn_last(name)
+      if not last or last["what"] != "disconnected":
+        off.discard(name)
+      elif contact[name]["ok_at"] > last["at"]:
+        self.event("reconnected", "machine", name, f"connection back after {took_said(contact[name]['ok_at'] - last['at'])}", who="shipyard",
+                   once=f"reconnected:{name}:{last['id']}", loud=True)
+        off.discard(name)
+
+  def sweep_stuck(self):
+    """stuck: a batch with runs pending for over a day, once."""
+    rows = self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est FROM runs "
+                  "WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,))
+    said = self.__dict__.setdefault("_stuck_said", set())
+    rows = [r for r in rows if r["batch"] not in said]
+    if not rows:
+      return
+    there = {r["once"] for r in self.q(f"SELECT once FROM events WHERE once IN ({','.join('?' * len(rows))})", [f"stuck:{r['batch']}" for r in rows])}
+    for r in rows:
+      if f"stuck:{r['batch']}" not in there:
+        ids = [x["id"] for x in self.q("SELECT id FROM runs WHERE batch=? AND state='pending' ORDER BY id", (r["batch"],))]
+        est = r["est"] if r["est"] and r["est"] not in ("N/A", "Unknown") else None
+        self.event("stuck", "study", r["study"], f"#{r['batch']}: {runs_said(r['n'])} pending for {took_said(time.time() - r['since'])}"
+                   + (f" (Slurm's estimated start: {est.replace('T', ' ')})" if est else ""), {"batch": r["batch"], "runs": ids},
+                   who="shipyard", attention=True, of=self.runs_about(ids, self.code_of_study(r["study"])), once=f"stuck:{r['batch']}", loud=True)
+      said.add(r["batch"])

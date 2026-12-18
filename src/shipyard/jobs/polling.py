@@ -35,6 +35,7 @@ class Polling:
         self.poll_runs(wait=False)
       except Exception:
         log.exception("poller")
+      self.events_sweep()  # (what came of it, in the log: never raises)
       time.sleep(POLL_SECONDS)
 
   @staticmethod

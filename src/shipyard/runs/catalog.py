@@ -440,6 +440,7 @@ class Catalog:
     try:
       plan, _ = self.runs_of(s)
       states = self.run_states(s, rows, plan)
+      self.outdated_seen(s, rows, states, (sig[0], sig[1], sig[3], sig[-1]))  # (the study, its files, the configuration, its pins)
       have = self.counting(states, rows, ended=True)
       never = self.never_of(s, plan)
       keys = {(r["target"], x["key"]) for r in plan for x in r["point"].get("subs") or [r["point"]]} - set(never)

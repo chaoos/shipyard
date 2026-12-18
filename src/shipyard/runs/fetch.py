@@ -226,18 +226,39 @@ class Fetching:
         log.warning(f"study {name}: Fetch from {mname}: {e}")
 
   def fetch_machine(self, name, mname, lock) -> None:
-    """The study's runs marked (fetching) on a machine fetched, until there is none; its lock let go."""
+    """The study's runs marked (fetching) on a machine fetched, until there is none; what came of it in the log (fetch_said);
+    its lock let go."""
     with lock:
+      got = {"runs": [], "came": 0, "said": {}, "error": None}
       while rows := [r for r in self.q("SELECT * FROM runs WHERE study=? AND fetching IS NOT NULL ORDER BY id", (name,)) if base_of(r["target"]) == mname]:
         try:
-          self.fetch_rows(name, mname, rows)
+          self.fetch_rows(name, mname, rows, got)
         except Exception as e:
           log.warning(f"study {name}: Fetch from {mname}: {e}")
+          got["error"] = got["error"] or str(e) or type(e).__name__
+        got["runs"] += [r["id"] for r in rows]
         self.x(f"UPDATE runs SET fetching=NULL WHERE id IN ({','.join('?' * len(rows))})", tuple(r["id"] for r in rows))  # (stopped: they stay marked, it goes on)
         self.changed()
+      if got["runs"]:
+        self.fetch_said(name, mname, got)
 
-  def fetch_rows(self, name, mname, rows) -> None:
-    """Runs (rows) of a machine: looked at once, their missing files in one stream; then each one's values, the results once."""
+  def fetch_said(self, name, mname, got) -> None:
+    """fetch_done: what a Fetch from a machine came to, one event: 'Fetch from beverin: 3 files copied, 1 not there'."""
+    try:
+      parts = [f"{got['came']} file{'s' if got['came'] != 1 else ''} copied"] if got["came"] or not got["said"] else []
+      parts += [f"{n} {what}" + (f" ({got['error'][:200]})" if what == "not copied" and got["error"] else "") for what, n in got["said"].items()]
+      if got["error"] and "not copied" not in got["said"]:
+        parts.append(f"stopped: {got['error'][:200]}")
+      ids = sorted(set(got["runs"]))
+      self.event("fetch_done", "study", name, f"Fetch from {self.title_of('machines', mname)}: " + ", ".join(parts), {"runs": ids},
+                 {"copied": got["came"], "not": got["said"], **({"error": got["error"]} if got["error"] else {})}, who="shipyard",
+                 of=[("machine", mname), *(x for x in self.runs_about(ids, self.code_of_study(name)) if x[0] == "code")], loud=True)
+    except Exception as e:  # (the log never stands in the way)
+      log.warning(f"study {name}: Fetch from {mname}: not in the log: {e}")
+
+  def fetch_rows(self, name, mname, rows, got=None) -> None:
+    """Runs (rows) of a machine: looked at once, their missing files in one stream; then each one's values, the results once.
+    got: what came of it added up (fetch_machine)."""
     s = self.study(name)
     for r in rows:
       self.copy_leftovers(self.local_run_dir(s, r))
@@ -252,9 +273,16 @@ class Fetching:
       log.warning(f"study {name}: Fetch from {mname}: {error}")
     for j in jobs:
       try:
-        self.fetched_run(s, j, error)
+        said = self.fetched_run(s, j, error)
       except Exception as e:
         log.warning(f"study {name}: run {j['r']['id']}: Fetch: {e}")
+        said = []
+      if got is not None:
+        got["came"] += len(j["came"])
+        got["error"] = got["error"] or error
+        for w in said:
+          if w != "copied":
+            got["said"][w] = got["said"].get(w, 0) + 1
     self.write_results(s)
     log.info(f"study {name}: {sum(len(j['came']) for j in jobs)} files of {len(jobs)} run(s) fetched from {mname} in {time.time() - t0:.0f} s")
 
@@ -476,15 +504,15 @@ class Fetching:
       job["copied"][rel] = [st.st_size, int(st.st_mtime)]
     return True
 
-  def fetched_run(self, s: Study, j, error) -> None:
+  def fetched_run(self, s: Study, j, error) -> list[str]:
     """What came of a run's Fetch kept with it: fetched {what: {what: copied, or why not, more, kept (files of the same name
-    here, others: they stayed), of, at}}; its values anew."""
+    here, others: they stayed), of, at}}; its values anew. What it says of each output missing (copied, not there, …)."""
     rid, local = j["r"]["id"], j["local"]
     r = self.q("SELECT * FROM runs WHERE id=?", (rid,))
     if not r:
       if j["came"]:
         self.remove_local(local)
-      return
+      return []
     r, fetched, at = r[0], json.loads(r[0]["fetched"] or "{}"), time.time()
     still = {x["what"]: lack for x, lack, _ in self.lacking(s, j["now"])}
     for x, _, _ in j["lack"]:
@@ -508,6 +536,7 @@ class Fetching:
       self.x("UPDATE runs SET times=? WHERE id=?", (json.dumps({**json.loads(r["times"] or "{}"), **j["times"]}), rid))
     if j["came"]:
       self.values_anew(s, r, j["now"])
+    return [fetched[x["what"]]["what"] for x, _, _ in j["lack"]]
 
   @staticmethod
   def fetched_said(r) -> dict | None:

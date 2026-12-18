@@ -18,7 +18,8 @@ class HistoryPageTest(PageTest):
     try:
       y.studies()
       v1 = y.history_last("studies", "demo")["id"]
-      y.x("INSERT INTO batches (id, study, kind, created) VALUES (5, 'demo', 'try', ?), (6, 'demo', 'run', ?)", (time.time(), time.time()))
+      t = time.time()  # (ended: their outcomes are those written here, the server's sweep writes none)
+      y.x("INSERT INTO batches (id, study, kind, created, ended) VALUES (5, 'demo', 'try', ?, ?), (6, 'demo', 'run', ?, ?)", (t, t, t, t))
       ids = [sb.add_run(y, "demo", s, batch=5, settings=v1) for s in ("n=1", "n=2")]
       on = [("machine", "local%default"), ("code", "demo")]
       cls.ev = {"try": y.event("try", "study", "demo", "Try… → #5: 2 runs on local (with v1)", {"batch": 5, "runs": ids}, of=on)}

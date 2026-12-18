@@ -11,6 +11,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
+from ..events import listed
 from ..hub import EOF
 from ..names import as_word, base_of, sh_path, variant_dir
 from ..studies import uenv_run, uenv_start, job_script, split_multi, run_dir_name, option_key
@@ -321,19 +322,26 @@ class Verifying:
         errors[(u["target"], u["code"], u["instance"])] = p["offline"]
         continue
       res = p["result"] if "result" in p else self.verify_result(ran[(p["target"], p["script"])], p, [envs[k] for k in p["cells"]])
-      checked.append((u, res["ok"]))
+      checked.append((u, res))
       self.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES (?, ?, ?, ?, ?, ?, ?) "
              "ON CONFLICT(study, target, unit) DO UPDATE SET fingerprint=excluded.fingerprint, ok=excluded.ok, at=excluded.at, "
              "result=excluded.result", (s.name, u["target"], u["unit"], u["fingerprint"], int(res["ok"]), time.time(), json.dumps(res)))
     self.hosts_anew(*(m.host for m in map(self.machine, conn) if not m.local))  # (connections as they are now)
     if checked:
-      ok = sum(bool(x) for _, x in checked)
+      ok = sum(bool(x["ok"]) for _, x in checked)
       parts = [f"{ok} ✓"] if ok else []
       parts += [f"{len(checked) - ok} ✗"] if ok < len(checked) else []
       parts += [f"{len(errors)} not connected"] if errors else []
-      self.event("verify", "study", s.name, "Verify: " + ", ".join(parts), detail={"ok": ok, "failed": len(checked) - ok, "offline": len(errors)},
-                 of=[*{("machine", base_of(u["target"])): 1 for u, _ in checked}, *{("code", c): 1 for u, _ in checked for c in
-                                                                               [c for c, _ in split_multi(u["instance"]) or []] or [u["code"]] if c}])
+      of = [*{("machine", base_of(u["target"])): 1 for u, _ in checked}, *{("code", c): 1 for u, _ in checked for c in
+                                                                         [c for c, _ in split_multi(u["instance"]) or []] or [u["code"]] if c}]
+      self.event("verify", "study", s.name, "Verify: " + ", ".join(parts), detail={"ok": ok, "failed": len(checked) - ok, "offline": len(errors)}, of=of)
+      if bad := [(u, res) for u, res in checked if not res["ok"]]:  # (an outcome too: with Actions off what failed is seen)
+        cfg, several = self.config(), len({(u["code"], u["instance"]) for u, _ in checked}) > 1
+        where = [cfg.target_title(u["target"]) + (f" ({' + '.join(cfg.title('codes', c) + ':' + i for c, i in split_multi(u['instance']) or [(u['code'], u['instance'])])})"
+                                                  if several else "") for u, _ in bad]
+        self.event("verify_failed", "study", s.name, f"Verify failed on {listed(where)}: {first_problem(bad[0][1])}",
+                   detail={"failed": [{"target": u["target"], "instance": u["instance"], "problem": first_problem(res)} for u, res in bad]},
+                   who="shipyard", attention=True, of=[x for x in of if x[0] == "code"] + [("machine", base_of(u["target"])) for u, _ in bad], loud=True)
     st = self.verify_state(s.name, on)
     for x in st["units"]:
       x["error"] = errors.get((x["target"], x["code"], x["instance"]))
@@ -566,6 +574,25 @@ v={shlex.quote(vdir)}
     out["ok"] = (out["env"]["ok"] and bool(per) and all(p["ok"] for p in out["programs"] if p["ok"] is not None)
                  and (out["launcher"] or {}).get("ok") is not False and (out["slurm"] or {}).get("ok") is not False)
     return out
+
+
+def first_problem(res: dict) -> str:
+  """The first thing a check (verify_result) found wrong, in a line."""
+  env, lw, sl = res.get("env") or {}, res.get("launcher") or {}, res.get("slurm") or {}
+  if res.get("error"):
+    return res["error"]
+  if env and not env.get("ok"):
+    return f"not set: {', '.join(env['unset'])}" if env.get("unset") else "the run environment failed"
+  if lw.get("ok") is False:
+    return f"the launcher {lw.get('command')} is not found"
+  if sl.get("ok") is False:
+    last = (sl.get("text") or "").strip().splitlines()
+    return "Slurm rejects it" + (f": {last[-1][:200]}" if last else "")
+  for p in res.get("programs") or []:
+    if p.get("ok") is False:
+      why = p.get("why") or (f"not found: {', '.join(p['missing'][:3])}" if p.get("missing") else p.get("error")) or "it fails"
+      return f"{p.get('path') or p['word']}: {why}"
+  return "it failed"
 
 
 def by_word(programs) -> dict[str, list[dict]]:

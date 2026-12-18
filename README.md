@@ -425,9 +425,14 @@ is kept while the page refreshes, and in the browser.
   can be given a name (*added Q*, in its History), shown wherever its runs say which they ran with.
   The History tab is the log of that study, machine or code: between its versions what was done (*Actions*: *Try… → #5:
   2 runs on local (with v14 added Q)*, Cancel, Delete, Build, Test, Connect, Clean up, …) and what came of it (*Outcomes*:
-  *#5 done: 10 ✓, 2 failed*), newest first, each Run under the version it ran with; a study's version says what ran
-  with it (*2 batches · 64 runs*). The toggles *Changes · Actions · Outcomes* on top choose what is shown (all on,
-  kept in the browser; only *Changes*: the versions alone). A machine's or code's History has the actions of the
+  *#5 done: 10 ✓, 2 failed (exit 15), 3 h 12 min, 41 node-hours*, once its last run ended, its files copied back or not;
+  *update 521 on beverin%mi200 failed: configure step failed: exit code 2*, done, skipped, a test run's tests; *Fetch from
+  beverin: 3 files copied, 1 not there*; *Verify failed on jureca: not set: QUDA_HOME*; a machine's connection lost for a
+  minute and back, while runs or builds are under way there; *grid rebuilt on beverin%mi200: 31 runs outdated* (not after a
+  save: the save says it); runs pending for over a day. Noted by the server every few seconds, also what ended while it was
+  stopped, at its start (*(ended 03:12)*); with the command line beside it each is written once), newest first, each Run
+  under the version it ran with; a study's version says what ran with it (*2 batches · 64 runs*). The toggles *Changes ·
+  Actions · Outcomes* on top choose what is shown (all on, kept in the browser; only *Changes*: the versions alone). A machine's or code's History has the actions of the
   studies on it too, said whose (*study 2: Run… → #82*). A click on one shows its detail (counts, what was deleted,
   its runs and builds); its link goes to its batch (the study's Runs of that Try or Run), build, run or version, to
   the study once that is deleted; *older actions and outcomes…* the ones before. The arrows go over all of them.
