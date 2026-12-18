@@ -204,6 +204,18 @@ class KeptTest(NeverCase):
     self.kronos(tail=QOS_RULE)
     self.assertEqual(self.counts(), {"completed": 1, "new": 6, "never run": 1})
 
+  def test_done(self):
+    """Every point that runs has its runs: the study is done (✓ in the list), the points never run are not missing."""
+    self.kronos()
+    P2 = P1.replace("1x1x1x1", "1x1x1x2")
+    for slug in (P1, P2, P32, P64):
+      self.run_(slug, target=CPU)
+    for slug in (P1, P2):
+      self.run_(slug, target=A100)
+    self.assertFalse(self.y.study_summary(self.y.study(self.name))["done"])
+    self.kronos(tail=QOS_RULE)
+    self.assertEqual(self.y.study_summary(self.y.study(self.name)), {"done": True, "counts": {"completed": 6, "never run": 2}, "node_hours": 0})
+
 
 class MadeFromARunTest(NeverCase):
   def test_from_a_refused_run(self):

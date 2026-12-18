@@ -415,7 +415,7 @@ class Catalog:
   def study_summary(self, s: Study) -> dict:
     """The study's runs in brief (the list of studies): done: whether it has all the data it asks for (every point of
     every machine, one that cannot run too, its repeats but the warm-up ones of completed runs as they would run now:
-    Run… would fill nothing, the runs under way left out); counts: as its plan's (counts, its runs gone apart);
+    Run… would fill nothing, the runs under way left out; not of the points never run, [[never]]); counts: as its plan's (counts, its runs gone apart);
     node_hours: of all its runs. Kept until the study, the configuration, its runs, the builds or its pins change."""
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     cfg = self.config()
@@ -432,9 +432,10 @@ class Catalog:
       plan, _ = self.runs_of(s)
       states = self.run_states(s, rows, plan)
       have = self.counting(states, rows, ended=True)
-      keys = {(r["target"], x["key"]) for r in plan for x in r["point"].get("subs") or [r["point"]]}
+      never = self.never_of(s, plan)
+      keys = {(r["target"], x["key"]) for r in plan for x in r["point"].get("subs") or [r["point"]]} - set(never)
       done = bool(keys) and all(have[k][0] >= s.repeats - s.warmup for k in keys)
-      out = {"done": done, "counts": self.counts(*self.plan_rows(s, plan, rows, states))}
+      out = {"done": done, "counts": self.counts(*self.plan_rows(s, plan, rows, states, never=never))}
     except Exception as e:  # (not worked out: not done, its runs by state)
       log.debug(f"study {s.name}: its runs not worked out: {e}")
       counts = defaultdict(int)
