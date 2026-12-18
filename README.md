@@ -349,17 +349,20 @@ or by *Open*; the matrix's *Mark as unread* undoes it. *Dismiss* hides one until
 outdated …), *N dismissed* shows them, *Show again*. Kept by the server, the same in every browser (`GET /api/attention`,
 `POST /api/attention/dismiss`, `/api/activity/looked`). What ended before this version is no item. The number beside
 *Activity* counts them; a study's, machine's or code's number in its list is red while it has one (none new: a red *!*).
-*Under way now*: each Try and Run with a run
-under way, by its study (a link to its runs of that one), how far (*12 of 32 runs: 3 running, 17 pending, 10 ✓, 2 failed*),
-its machines, Slurm's estimated start of those pending, and under it each run running with its point, machine, since when
-and at which job step; the builds under way, each a link to its log (`GET /api/active`, of the database: no machine is
-asked). *Since you last looked*: the log of everything (the History's actions, outcomes and changes of every study, machine
+
+*Under way now*: each Try and Run with a run under way, by its study (a link to its runs of that one), how far
+(*12 of 32 runs: 3 running, 17 pending, 10 ✓, 2 failed*), its machines, Slurm's estimated start of those pending, and under
+it each run running with its point, machine, since when and at which job step; the builds under way, each a link to its log
+(`GET /api/active`, of the database: no machine is asked).
+
+*Since you last looked*: the log of everything (the History's actions, outcomes and changes of every study, machine
 and code), newest first, by day, a line *where you left off*; *Mark all as seen* moves it to the top. Where you left off is
 kept by the server, the same in every browser; your own actions are never new. Filtered by a study, machine or code and by
 whom (*you*, *shipyard*, *outside*), in the URL (`#/activity?study=2&who=shipyard`); *older…* the ones before. Nothing
 configured yet: the first steps there. Beside each study (the list of Runs), machine and code (Configuration) a small number:
 its events in the log since you last looked; opening the study, or the machine's or code's editor, takes them as seen, in
 every browser (`POST /api/activity/seen`); opening Activity takes nothing as seen by itself.
+
 *Notify me on this computer* (Activity's head) asks the browser for desktop notifications, then is a toggle, per browser:
 while a shipyard tab is open, also in the background, a Try or Run done, a build done or failed, something new in *Needs
 attention* (not what one of these said already) pop up; never what you did (nor what is new of a study, machine or code you
@@ -367,6 +370,7 @@ just did something to: its runs outdated by your save). More than three at once 
 opens what it is about. What was there when the page came is no news, and another tab or a reload does not say it again. A tab in the
 background says it with its counts, up to a minute late. The browser allows them on localhost or https only: shipyard on
 another computer through a tunnel, `ssh -L 8766:localhost:8766 HOST`, then `http://localhost:8766`.
+
 From a terminal: `shipyard activity` is the log, newest last, a line each (when, who, what it is about, what happened), the
 newest 50 (`-n`); `--since last` (after where you left off, your own too), `2h`, `1d`, `2026-12-16`, `"2026-12-16 14:00"`;
 `--study`, `--machine`, `--code` (an id or title); `--changes`, `--actions`, `--outcomes` (none: all); a line where you left
@@ -374,6 +378,7 @@ off; `--seen` moves it to now, the same the page has (alone: nothing shown). `sh
 numbered, each with the command that deals with it (`shipyard study status 2 --batch 82`, `shipyard connect beverin`,
 `shipyard machine test beverin`), outdated data points, files to fetch and Verify worked out there and then (a second or so);
 `--dismiss 2 3` hides those of the list it printed last, also when it changed since.
+
 *Builds*: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
 A cell opens its live log, scripts, fingerprint, warnings and history. A cell where a build finished since you last
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).
