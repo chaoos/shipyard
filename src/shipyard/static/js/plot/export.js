@@ -1,12 +1,21 @@
-// A plot's downloads: SVG, PNG, its data (CSV), a matplotlib script
+// A plot's downloads: SVG, PNG, PDF, its data (CSV), a matplotlib script; all plots in one PDF
 import {app} from '../app.js';
 import {toast} from '../lib/toast.js';
 import {studyTitle} from '../runs/study.js';
 import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotFns, plotLook, plotNames, plotNum, plotTitle, plotXText, plotYText} from './data.js';
+import {pdfOf} from './pdf.js';
 import {plotAll, plotColor, plotDims, plotFigSvg, plotScale} from './svg.js';
 // --- downloads: made here (light) ---
 function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
+// figs: [{svg, W, H}], a page each; title: the document's
+function pdfSave(name, figs, title) {
+  let r;
+  try { r = pdfOf(figs, title); }
+  catch (e) { return toast(`The PDF could not be made (${e.message}): download the SVG`, {kind: 'error'}); }
+  plotSave(name + '.pdf', new Blob([r.bytes], {type: 'application/pdf'}));
+  if (r.odd.length) toast(`PDF: no letters for ${r.odd.join(', ')} in its fonts, shown as ?: the SVG has them`, 8000);
+}
 const PLOT_CSV = ['series', 'y', 'value', 'low', 'high', 'repeats', 'ideal'];
 // a plot series: the column of each of its names' value, as the name (one called like another column: plot, a second such plot_NAME)
 function plotPanelCols(p) {
@@ -141,6 +150,7 @@ export function plotDownload(i, kind) {
   if (kind === 'csv') return plotSave(name + '.csv', new Blob([plotCsv(p, P)], {type: 'text/csv'}));
   if (kind === 'py') return plotSave(name + '.py', new Blob([plotPy(p, P)], {type: 'text/x-python'}));
   const svg = plotFigSvg(p, P, 'light', false);
+  if (kind === 'pdf') return pdfSave(name, [{svg, W, H}], `${studyTitle()}: ${plotTitle(p, P.d) || p.name || 'plot'}`);
   if (kind === 'svg') return plotSave(name + '.svg', new Blob([svg], {type: 'image/svg+xml'}));
   const img = new Image();
   img.onload = () => {
@@ -150,4 +160,16 @@ export function plotDownload(i, kind) {
   };
   img.onerror = () => toast('The PNG could not be made: download the SVG', 6000);
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+// All plots in one PDF, a page each in their order (closed ones too); those without points left out
+export function plotPdfAll() {
+  const figs = [];
+  let none = 0;
+  for (const p of app.runPlot.plots) {
+    const P = plotAll(p), {W, H} = plotDims(p, P);
+    if (P.none) none++; else figs.push({svg: plotFigSvg(p, P, 'light', false), W, H});
+  }
+  if (!figs.length) return toast(`Nothing to download: ${none > 1 ? 'no plot has' : 'the plot has no'} points`);
+  pdfSave(`${studyTitle()}-plots`.replace(/[^\w.-]+/g, '_'), figs, `${studyTitle()}: plots`);
+  if (none) toast(`${none} plot${none > 1 ? 's' : ''} without points left out`, 6000);
 }

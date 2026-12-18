@@ -11,7 +11,7 @@ import {runsN} from '../runs/facts.js';
 import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
 import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
-import {plotDownload} from './export.js';
+import {plotDownload, plotPdfAll} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotPanelTitle, plotScale, unitOf} from './svg.js';
 // --- the tab ---
 const plotAsRun = (runs, k, v) => plotDistinct(runs, k).find(x => pairSame(x, v)) ?? v;  // (a value of study.toml as the runs have it: 1, not "1")
@@ -47,7 +47,7 @@ export function plotTabHtml() {
     <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
     <span class="meta">${plotSaid()}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
-    ${repsHtml(o && o.warmup)}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
+    ${repsHtml(o && o.warmup)}${app.runPlot.plots.length ? '<button class="small" data-plpdf title="All plots in one PDF, a page each (those without points left out)">PDF of all</button>' : ''}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
     <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: ${plotCurrent() ? 'the completed runs in the results' : 'the runs chosen (Data above)'}${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
   if (!o) return head + `<p class="meta${app.runPlot.busy ? ' pulse' : ''}" style="padding:8px">${app.runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
@@ -72,7 +72,7 @@ function plotCardHtml(p, i) {
   const head = `<div class="row"><a${foldBtn(open, p.name)} class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
       <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
       <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
-      <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button>
+      <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button><button class="small" data-pldl="pdf" title="The plot as PDF (light, vector, its text as text)">PDF</button>
       <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
       <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
   if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
@@ -306,6 +306,7 @@ export function wirePlot() {
     const t = ev.target;
     if (!app.runPlot || !t.closest('#pl')) return;
     if (t.closest('[data-plrefresh]')) return loadPlotData();
+    if (t.closest('[data-plpdf]')) return plotPdfAll();
     if (t.closest('[data-plrevert]')) { discardPlots(); app.runReps = null; return rerenderPlot(); }
     if (t.closest('[data-plsave]')) {
       const bad = app.runPlot.plots.find(p => !String(p.name || '').trim());

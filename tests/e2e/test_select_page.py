@@ -6,11 +6,15 @@ import csv
 import io
 import json
 import re
+import shutil
+import subprocess
+import tempfile
 import tomllib
 import unittest
 import urllib.error
 import urllib.request
 import zipfile
+from pathlib import Path
 from urllib.parse import quote, unquote
 
 from tests.e2e.base import PageTest, expect, page_modules
@@ -551,6 +555,43 @@ class SeveralNamesPlotTest(PageTest):
         script = got("py")
         compile(script, "plot.py", "exec")
         self.assertIn('[r["a"], r["b"]] == key' if len(panels) > 1 else 'r["a"] == key', script)
+    self.assertEqual(pg.errors, [])
+
+  def test_pdf(self):
+    """A plot as PDF, all of them in one (a page each, closed ones too, those without points left out): the text of the
+    SVG as text in it."""
+    pg = self.open("#/runs/ms/plot", wait="#pl .plotcard svg [data-pt]")
+    card = pg.locator('#pl [data-plot="0"]')
+    texts = pg.evaluate("() => [...document.querySelectorAll('#pl [data-plot=\"0\"] .plotfig svg text')].map(t => t.textContent)")
+    self.assertIn("a=2", texts)
+
+    pg.evaluate("() => { URL.createObjectURL = b => { window.dlBlob = b; return '#'; }; HTMLAnchorElement.prototype.click = function () { window.dlName = this.download; }; }")  # (a download: what it would save)
+
+    def pdf(button):
+      pg.evaluate("() => { window.dlBlob = null; }")
+      button.click()
+      pg.wait_for_function("() => window.dlBlob")
+      name, kind, b = pg.evaluate("async () => [window.dlName, window.dlBlob.type, Array.from(new Uint8Array(await window.dlBlob.arrayBuffer()))]")
+      self.assertEqual(kind, "application/pdf")
+      return name, bytes(b)
+    name, one = pdf(card.locator('[data-pldl="pdf"]'))
+    self.assertEqual(name, "ms-one.pdf")
+    self.assertTrue(one.startswith(b"%PDF-1.4") and one.endswith(b"%%EOF\n"))
+    self.assertIn(b"/Count 1 ", one)
+    if shutil.which("pdftotext"):
+      with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "a.pdf").write_bytes(one)
+        got = subprocess.run(["pdftotext", str(Path(d) / "a.pdf"), "-"], capture_output=True, text=True, timeout=60).stdout
+      self.assertEqual([t for t in texts if t not in got], [])
+    page_modules(pg)
+    pg.evaluate("() => shipyard.app.runPlot.plots.push({name: 'none', x: 'n', y: ['t'], fixed: {b: 'zz'}})")  # (no run has it)
+    expect(card.locator(".plotfig")).to_have_count(1)
+    expect(pg.locator('#pl [data-plot="1"] .plotfig')).to_have_count(0)  # (closed: in it all the same)
+    name, all_ = pdf(pg.locator("#pl [data-plpdf]"))
+    self.assertEqual(name, "ms-plots.pdf")
+    self.assertIn(b"/Count 2 ", all_)
+    self.assertEqual(all_.count(b"/Type /Page "), 2)
+    expect(pg.locator("#toasts .tmsg").last).to_have_text("1 plot without points left out")
     self.assertEqual(pg.errors, [])
 
 

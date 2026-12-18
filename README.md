@@ -1353,8 +1353,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   series value and `{y}`; `{nruns}` is the number of runs in the plot (in a line's label: of the line, e.g.
   `{BRANCH} ({nruns} runs)`); other braces stay as they are (the value buttons insert one at the cursor). Hover over a point for its value,
   error and repeats; click it for its runs, where one can be left out (*Don't count*, as unticking it in
-  Post-process). *Download* gives the plot as SVG or PNG, its points as CSV, or a matplotlib script
-  with the data in it (`python3 STUDY-NAME.py` writes a PDF and a PNG). *Save* writes `[[plot]]`
+  Post-process). *Download* gives the plot as SVG, PNG or PDF, its points as CSV, or a matplotlib script
+  with the data in it (`python3 STUDY-NAME.py` writes a PDF and a PNG). *PDF of all* (above the plots)
+  gives all of them in one file, `STUDY-plots.pdf`, a page per plot in their order (closed ones too; those
+  without points left out). A PDF is the figure as drawn, its size (570 × 330 pt a plot), vector, its text
+  as text in Helvetica and Symbol, not embedded (a character they do not have is a `?`, and said); for
+  embedded fonts, or a PDF made on the command line, the script. *Save* writes `[[plot]]`
   into study.toml; nothing is written to the results. A plot with its own `data = "…"` there (*Selecting the
   data*, above) draws those runs whatever the others show;
   *Build* builds what the runs (or the points chosen) need without running them (tab *Builds*: their

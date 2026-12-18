@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {esc} from '../lib/util.js';
 import {colKeys, ppPost, showUnit} from '../runs/post.js';
+import {textWidth} from './pdffont.js';
 import {PLOT_INK, PLOT_MARKS, PLOT_PAL, plotDashAttr, plotData, plotField, plotFill, plotFns, plotLook, plotMany, plotNames, plotNum, plotRuns, plotShown, plotTuples, plotTitle, plotXText, plotYText} from './data.js';
 // --- drawing: an SVG (its own colours: on the page as the theme, in a download light) ---
 function plotTicks(a, b, n = 6) {  // (nice ticks over [a, b])
@@ -182,14 +183,15 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   if (o.ent === undefined && L.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
   const where = p.legend || 'top right';
   if (where !== 'none' && ent.length && (ent.length > 1 || (p.y || []).length > 1)) {
-    const lw = Math.min(280, 44 + 7.2 * Math.max(...ent.map(e => e.label.length))), lh = 8 + 18 * ent.length;
+    const shown = l => l.length > 36 ? l.slice(0, 35) + '…' : l;
+    const lw = Math.min(280, 44 + 1.1 * Math.max(...ent.map(e => textWidth(shown(e.label), 11.5)))), lh = 8 + 18 * ent.length;  // (system-ui: a little wider than Helvetica)
     const lx = where.endsWith('left') ? ml + 10 : ml + pw - lw - 10, ly = where.startsWith('top') ? mt + 8 : mt + ph - lh - 8;
     svg += `<rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="5" fill="${th.bg}" fill-opacity=".88" stroke="${th.grid}"/>`;
     ent.forEach((e, i) => {
       const y = ly + 15 + 18 * i;
-      svg += e.ideal ? `<path d="M${lx + 8},${y}h22" stroke="${e.c}" stroke-width="1.5" stroke-dasharray="5 4"/>`
-        : (e.look.dash !== 'none' ? `<path d="M${lx + 8},${y}h22" stroke="${e.c}" stroke-width="2"${plotDashAttr(e.look.dash)}/>` : '') + (e.look.mark ? plotMark(e.look.mark, lx + 19, y, 4, e.c, th.bg) : '');
-      svg += `<text x="${lx + 36}" y="${y + 4}" font-size="11.5" fill="${th.ink}">${xe(e.label.length > 36 ? e.label.slice(0, 35) + '…' : e.label)}</text>`;
+      svg += e.ideal ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="1.5" stroke-dasharray="5 4"/>`
+        : (e.look.dash !== 'none' ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="2"${plotDashAttr(e.look.dash)}/>` : '') + (e.look.mark ? plotMark(e.look.mark, lx + 19, y, 4, e.c, th.bg) : '');
+      svg += `<text x="${lx + 36}" y="${y + 4}" font-size="11.5" fill="${th.ink}">${xe(shown(e.label))}</text>`;
     });
   }
   return svg + '</svg>';
