@@ -93,7 +93,7 @@ class BatchesTest(AttentionCase):
     self.run_(batch=b2, state="failed", finished=time.time(), dont_count="1")
     self.run_("n=2", batch=b2, state="submission failed", error="submit: local: sbatch: error: QOSMaxNodePerJobLimit", finished=time.time())
     self.ended()
-    self.assertEqual(self.mine()[f"batch:{b2}"]["text"], f"Run #{b2}: 1 of 2 runs: submission failed")
+    self.assertEqual(self.mine()[f"batch:{b2}"]["text"], f"Run #{b2}: 1 of 2 runs failed (submission failed)")  # (sbatch refused it: a failed run)
     self.assertTrue(run_counts({"dont_count": None, "do_count": "1"}, 0))
     self.assertFalse(run_counts({"dont_count": "1", "do_count": None}, 1))
 

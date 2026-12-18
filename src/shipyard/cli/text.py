@@ -293,9 +293,9 @@ def explain_text(x: dict, only=None) -> str:
 RUN_COLORS = {"completed": "32", "waiting": "36", "submitting": "36", "pending": "36", "running": "35", "new": "90",
               "problem": "31", "failed": "31", "timeout": "31", "oom": "31", "node_fail": "31", "lost": "31",
               "cancelled": "90", "preempted": "33", "outdated": "33", "files missing": "33", "gone": "90",
-              "mixed": "33", "submission failed": "38;5;202", "never run": "90"}  # (mixed: a run some of whose job steps failed, not all; sbatch refused it: red-orange)
+              "mixed": "33", "submission failed": "31", "never run": "90"}  # (mixed: a run some of whose job steps failed, not all; sbatch refused it: failed)
 # the order of a study's counts (as the page has them): under way, ended, then those not run yet, those it no longer has
-COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "files missing", "outdated", *FAILED, SUBMIT_FAILED, "problem", "new", "never run", "gone")
+COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "files missing", "outdated", *FAILED, "problem", "new", "never run", "gone")
 COUNT_LABEL = {"new": "to run", "gone": "no longer in the study", "files missing": "with files missing"}
 
 
@@ -322,8 +322,8 @@ def run_text(r) -> str:
     out += f" {fmt_s(time.time() - r['started'])}" + (f" on {r['nodelist']}" if r.get("nodelist") else "")
   elif st == "cancelled" and r.get("error"):
     out += f" ({r['error']})"
-  elif st == SUBMIT_FAILED and r.get("error"):  # (submission failed (sbatch: error: QOSMaxNodePerJobLimit): still to run)
-    out += f" ({refused_why(r['error'])}): still to run"
+  elif st == SUBMIT_FAILED and r.get("error"):  # (submission failed (QOSMaxNodePerJobLimit): what sbatch said first)
+    out += f" ({refused_why(r['error'])})"
   elif st in ("failed", "timeout", "oom", "node_fail", "lost") and (r.get("error") or r.get("exit_code")):
     out += f" ({r.get('error') or 'exit ' + str(r['exit_code']).split(':')[0]})"
   if steps := steps_text(r.get("steps"), st):  # (completed (15 of 93 steps failed))

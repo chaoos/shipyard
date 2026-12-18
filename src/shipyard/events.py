@@ -85,16 +85,14 @@ def failed_why(state, code, error) -> str | None:
 
 
 def batch_said(n, states: list[str], why=(), took=None, hours=None, ended=None) -> str:
-  """'#82 done: 10 ✓, 2 failed (exit 15), 3 h 12 min, 41 node-hours' of a batch's runs' states (submission failed and
-  cancelled apart); why: what the failed ones say, took: s from its first submit to its last end, hours: its node-hours,
-  ended: when that was, said if long before it was noticed ('03:12')."""
+  """'#82 done: 10 ✓, 2 failed (exit 15), 3 h 12 min, 41 node-hours' of a batch's runs' states (cancelled apart; one
+  sbatch refused with the failed: 'submission failed' its why); why: what the failed ones say, took: s from its first
+  submit to its last end, hours: its node-hours, ended: when that was, said if long before it was noticed ('03:12')."""
   ok = sum(s == "completed" for s in states)
-  refused = sum(s == "submission failed" for s in states)
   cancelled = sum(s == "cancelled" for s in states)
-  failed = len(states) - ok - refused - cancelled
+  failed = len(states) - ok - cancelled
   parts = [f"{ok} ✓"] if ok or not states else []
-  parts += [f"{k} {w}" + (f" ({listed(why)})" if w == "failed" and why else "")
-            for k, w in ((failed, "failed"), (refused, "submission failed"), (cancelled, "cancelled")) if k]
+  parts += [f"{k} {w}" + (f" ({listed(why)})" if w == "failed" and why else "") for k, w in ((failed, "failed"), (cancelled, "cancelled")) if k]
   parts += [took_said(took)] if took else []
   parts += [f"{hours:.0f} node-hours" if hours >= 9.5 else f"{hours:.1f} node-hours"] if hours and hours >= 0.05 else []
   return f"#{n} done: " + ", ".join(parts) + (f" (ended {ended})" if ended else "")
@@ -544,7 +542,7 @@ class Events:
       if all(x == "cancelled" for x in states):
         self.event_noted(*mark)
         continue
-      bad = [r for r in rows if r["state"] not in ("completed", "submission failed", "cancelled")]
+      bad = [r for r in rows if r["state"] not in ("completed", "cancelled")]
       why = [failed_why(r["state"], r["exit_code"], r["error"]) for r in bad]
       start = min((r["submitted"] or r["queued"] for r in rows if r["submitted"] or r["queued"]), default=None)
       end = max((r["finished"] for r in rows if r["finished"]), default=None)
@@ -555,7 +553,7 @@ class Events:
       detail = {"runs": len(rows), "ok": states.count("completed"), "failed": len(bad), "refused": states.count("submission failed"),
                 "cancelled": states.count("cancelled"), "node_hours": round(hours, 2)}
       self.event_noted(*mark, "shipyard", "batch_done", "study", study, text, {"batch": bid}, detail,
-                       bool(bad) or "submission failed" in states, rows_about(rows, self.code_of_study(study)), None)
+                       bool(bad), rows_about(rows, self.code_of_study(study)), None)
 
   def sweep_builds(self):
     """build_done, build_failed (also lost), build_skipped (what it needs did not succeed: no attention) of builds that

@@ -10,7 +10,7 @@ import {ago, cls, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {NEVER, RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, cellRunOf, countsOf, fetching, neverRan, neverSome, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, refused, refusedWhy, repSay, runStateLabel, saysWhy, setAside, stepText, stepTip, stepsText, stepsWhich, whyNotShown} from './facts.js';
+import {NEVER, RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, neverRan, neverSome, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, refused, refusedWhy, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, stepsWhich, whyNotShown} from './facts.js';
 import {fetchBtn, missBadge} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
@@ -25,7 +25,7 @@ function showPicked(rows) {
   if (app.runOlderFor === app.runPick) return;
   app.runOlderFor = app.runPick;
   for (const row of app.runPick == null ? [] : rows) for (const [t, c] of Object.entries(row.by))
-    if (c.runs.some(r => r.run.id === app.runPick) && (cellRunOf(c.runs) || {run: {}}).run.id !== app.runPick) app.runOlder.add(olderKey(t, row.slug));
+    if (c.runs.some(r => r.run.id === app.runPick) && shownOf(c.runs).run.id !== app.runPick) app.runOlder.add(olderKey(t, row.slug));
 }
 export function runsTable(study) {
   const b = batchShown(study), d = ofBatch(study, b);
@@ -40,41 +40,40 @@ export function runsTable(study) {
   return `<table class="runs"><tr><th class="vcol"><input type="checkbox" data-ptsel-all title="Choose every point (or none)" aria-label="every point" ${rows.length && rows.every(row => runPoints.has(row.slug)) ? 'checked' : ''}>${every.length > 1 || (app.runOn && !targets.length) ? onFilter(all.flatMap(row => Object.keys(row.by).map(target => ({target}))), 'points') : ''}</th>${builds ? '<th class="vcol" title="The builds a run of the point runs: those of its run group, or one alone (Settings → What runs where)">builds</th>' : ''}${names.map(n => `<th class="vcol">${esc(valueTitle(n))}</th>`).join('')}${one.length ? `<th class="vcol" title="${esc(oneTip)}">points</th>` : ''}${targets.map(t => `<th style="width:${(100 / targets.length).toFixed(1)}%">${esc(tT(t))}</th>`).join('')}</tr>
     ${rows.map(row => { const of = Object.keys(row.r.have || {}).filter(Boolean); return `<tr><td><input type="checkbox" data-ptsel="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="Choose this point: the buttons above act on the points chosen" aria-label="choose ${esc(row.slug)}"></td>
       ${builds ? `<td class="vals">${esc(buildsT(builds.get(row.slug)))}</td>` : ''}${names.map(n => `<td class="vals mono">${esc(row.r.values[n] === undefined ? '' : valText(shownVal(n, row.r.values[n])))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${of.length || 1}" title="${esc(of.length ? oneTip + '\n' + of.join('\n') : row.slug)}" style="white-space:nowrap">${of.length || 1} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}
-      ${targets.map(t => pointCell(d, t, row)).join('')}</tr>${targets.filter(t => row.by[t] && row.by[t].runs.length > (cellRunOf(row.by[t].runs) ? 1 : 0) && app.runOlder.has(olderKey(t, row.slug))).map(t => `<tr class="older" data-under><td colspan="${cols}">${olderHtml(d, t, row, b)}</td></tr>`).join('')}`; }).join('')}${targets.length ? '' : `<tr><td colspan="${cols}" class="meta">No runs${b ? ` of ${batchText(b)}` : ''} on ${esc(tT(app.runOn))} · <a href="#" data-run="clearon">every machine</a></td></tr>`}</table>` + goneHtml(d);
+      ${targets.map(t => pointCell(d, t, row)).join('')}</tr>${targets.filter(t => row.by[t] && row.by[t].runs.length > 1 && app.runOlder.has(olderKey(t, row.slug))).map(t => `<tr class="older" data-under><td colspan="${cols}">${olderHtml(d, t, row, b)}</td></tr>`).join('')}`; }).join('')}${targets.length ? '' : `<tr><td colspan="${cols}" class="meta">No runs${b ? ` of ${batchText(b)}` : ''} on ${esc(tT(app.runOn))} · <a href="#" data-run="clearon">every machine</a></td></tr>`}</table>` + goneHtml(d);
 }
 // a point never run on a machine ([[never]]): grey, why (its runs there are stay, shown); one to run: a rule of its point made there
 const NEVER_CELL = 'a rule of the study (Settings → What runs where: Never run): the machine will not take it; Try and Run leave it out, its runs there are stay';
 const neverBadge = why => `<span class="badge ${cls(NEVER)}" title="${esc(`never run: ${why}\n${NEVER_CELL}`)}">${NEVER}</span>`;
-const neverBtn = (target, slug, shown) => `<button type="button" class="nvadd${shown ? ' on' : ''}" data-run="nevercell" data-t="${esc(target)}" data-p="${esc(slug)}" title="Never run this point on ${esc(tT(target))}: a rule of the study that catches it (shown first, to widen there)">never run…</button>`;
-// a point on a machine: the run there that counts (cellRunOf), else what is to run (also where sbatch refused its runs: nothing
-// ran), else that it is never run there (why); how many count of those the study wants; the others, how many under way, newer
-// ones that failed (a failure is not hidden behind an older run that counts), newer ones sbatch refused
+const neverBtn = (target, slug) => `<button type="button" class="nvadd" data-run="nevercell" data-t="${esc(target)}" data-p="${esc(slug)}" title="Never run this point on ${esc(tT(target))}: a rule of the study that catches it (shown first, to widen there)">never run…</button>`;
+// a point on a machine: the run there that counts (shownOf: one sbatch refused as one that failed), else what is to run, else
+// that it is never run there (why); how many count of those the study wants; the others, how many under way, newer ones that
+// failed (a failure is not hidden behind an older run that counts; its title: how many of them sbatch refused)
 function pointCell(d, target, row) {
   const c = row.by[target];
   if (!c) return '<td></td>';
-  const x = cellRunOf(c.runs), r = x || c.todo[0] || c.runs[0] || c.nv, k = olderKey(target, row.slug), open = app.runOlder.has(k), problem = c.todo.map(t => t.problem).find(Boolean);
+  const x = c.runs.length ? shownOf(c.runs) : null, r = x || c.todo[0] || c.nv, k = olderKey(target, row.slug), open = app.runOlder.has(k), problem = c.todo.map(t => t.problem).find(Boolean);
   const {n, of, warm, each} = countsOf(r, d), todo = c.todo.length, hours = c.todo.reduce((a, t) => a + (t.node_hours || 0), 0);
   const some = neverSome(d, target, row.slug);  // (of a run of several points: those of them never run)
   const tip = [`${n} of ${of} run${of > 1 ? 's' : ''} that count: under way, or completed and not outdated`, d.warmup ? `and ${warm} of ${d.warmup} warm-up` : '', ...each.map(([s, v]) => `${s}: ${v}`),
     todo && !problem ? `to run: ${todo} (Run…)` : '', ...Object.entries(some || {}).map(([s, w]) => `${s}: never run (${w})`)].filter(Boolean).join('\n');
   const others = c.runs.filter(o => o !== x), busy = others.filter(isUnderWay), whys = {};
-  const newer = x ? c.runs.slice(0, c.runs.indexOf(x)) : c.runs, failed = newer.filter(o => RUN_FAILED.includes(o.run.state) && o.run.state !== 'cancelled'), sf = newer.filter(o => refused(o.run));
+  const newer = x ? c.runs.slice(0, c.runs.indexOf(x)) : c.runs, failed = newer.filter(o => RUN_FAILED.includes(o.run.state) && o.run.state !== 'cancelled'), sf = failed.filter(o => refused(o.run));
   for (const o of others) (w => { whys[w] = (whys[w] || 0) + 1; })(whyNotShown(o, x));
-  const also = [busy.length ? `${busy.length} under way` : '', failed.length ? `<span class="fl">${failed.length} failed</span>` : '',
-    sf.length ? `<span class="sfl" title="${esc(`sbatch refused ${sf.length > 1 ? 'them' : 'it'}: ${refusedWhy(sf[0].run)}; nothing ran, ${c.never ? `the point is never run there: ${c.never}` : 'the point is still to run'}`)}">${sf.length} submission failed</span>` : ''].filter(Boolean);
+  const also = [busy.length ? `${busy.length} under way` : '', failed.length ? `<span class="fl"${sf.length ? ` title="${esc(`${sf.length === failed.length ? (sf.length > 1 ? 'all' : 'it') : `${sf.length} of them`}: submission failed (sbatch refused ${sf.length > 1 ? 'them' : 'it'}: ${refusedWhy(sf[0].run)})`)}"` : ''}>${failed.length} failed</span>` : ''].filter(Boolean);
   const count = `<span title="${esc(tip)}">${n}/${of}</span>`;
   const bad = problem ? `${runBadge('problem')}<span class="bad" title="${esc(msgT(problem))}">${errHtml(problem)}</span>` : '';
   const more = others.length ? ` · <button type="button" data-older="${esc(k)}" aria-expanded="${open}" title="${esc(`${open ? 'Hide' : 'Show'} the runs of this point there: the one shown first, then the newest first\nnot shown: ${Object.entries(whys).map(([w, m]) => `${m} ${w}`).join(', ')}`)}">${others.length} other${others.length > 1 ? 's' : ''}${also.length ? ` (${also.join(', ')})` : ''} ${open ? '▾' : '▸'}</button>` : '';
   if (!x && c.never) return `<td class="nv">${neverBadge(c.never)} <span class="why">${esc(c.never)}</span>${more ? `<span class="rcnt">${more.slice(3)}</span>` : ''}</td>`;
-  if (!x) return `<td>${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="estimate${todo > 1 ? ` of ${todo} runs` : ''}: time limit × nodes">${esc(fmtH(hours, '~'))} nh</span>` : ''}`}<span class="rcnt">${count}${more}</span>${problem ? '' : neverBtn(target, row.slug, sf.length)}</td>`;
+  if (!x) return `<td>${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="estimate${todo > 1 ? ` of ${todo} runs` : ''}: time limit × nodes">${esc(fmtH(hours, '~'))} nh</span>` : ''}`}<span class="rcnt">${count}${more}</span>${problem ? '' : neverBtn(target, row.slug)}</td>`;
   const sel = c.runs.some(o => o.run.id === app.runPick && (o === x || !open));
   return `<td class="rc${sel ? ' sel' : ''}" data-rid="${x.run.id}" title="${esc(runTip(x.run))}">${stateHtml(x)}${c.never ? ' ' + neverBadge(c.never) : ''}${valuesHtml(x)}${bad}
     <span class="rcnt">${runLink(x)} · ${count}${more}</span></td>`;
 }
 // all the runs of a point on a machine, a row each: the one its cell shows first, then the newest first, each with why it is not shown
 function olderHtml(d, target, row, b) {
-  const all = row.by[target].runs, x0 = cellRunOf(all), runs = x0 ? [x0, ...all.filter(r => r !== x0)] : all, several = runs.some(r => r.run.points);
-  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, ${x0 ? 'the one shown first, then the newest first' : `the newest first: sbatch refused them, nothing ran (${row.by[target].never ? `the point is never run there: ${esc(row.by[target].never)}` : 'the point is still to run'})`} ${fetchBtn(runs)}</div>
+  const all = row.by[target].runs, x0 = shownOf(all), runs = [x0, ...all.filter(r => r !== x0)], several = runs.some(r => r.run.points);
+  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the one shown first, then the newest first ${fetchBtn(runs)}</div>
     <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>why not shown</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
     ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
       <td>${runBadge(x.state, x)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td>${whyCell(r, x0)}<td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
@@ -83,7 +82,7 @@ function olderHtml(d, target, row, b) {
 function whyCell(r, shown) {
   const w = whyNotShown(r, shown), x = r.run;
   const tip = !w ? 'the run the point\'s cell shows: the newest that counts (else the newest)' : w === 'outdated' ? outdatedOf(r).join('\n') : w === 'does not count' ? noCountWhy(r)
-    : refused(x) ? `sbatch refused it: ${refusedWhy(x)}; nothing ran, ${r.never ? `its point is never run there: ${r.never}` : 'its point is still to run'}`
+    : refused(x) ? `sbatch refused it: ${refusedWhy(x)}${r.never ? `; its point is never run there: ${r.never}` : ''}; why, in its view (a click)`
     : RUN_FAILED.includes(x.state) && w === runStateLabel(x.state) ? `${w}: why, in its view (a click)` : w.startsWith('counts too') ? `it counts too, but ${repSay(shown)} is newer` : w;
   return `<td class="meta" data-why title="${esc(tip)}">${esc(w || 'shown')}</td>`;
 }

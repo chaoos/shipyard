@@ -170,11 +170,11 @@ class KeptTest(NeverCase):
     return ids
 
   def test_counts_and_machine(self):
-    """Before: the refused at 32 to run, 64 failed, the machine refused. With the rule: both never run (neither to run nor
-    failed), how the machine went as its other runs say; the runs stay as they are, none outdated; the plan says them so."""
+    """Before: the refused at 32 and 64 failed (and to run), the machine failed. With the rule: both never run (neither to
+    run nor failed), how the machine went as its other runs say; the runs stay as they are, none outdated; the plan says them so."""
     ids = self.kept()
     before = self.counts()
-    self.assertEqual(before, {"completed": 2, "failed": 1, "new": 6})
+    self.assertEqual(before, {"completed": 2, "failed": 2, "new": 6})
     self.assertEqual(self.y.study_plan(self.name)["machines"][A100]["state"], "failed")
     rows, why = self.rows(), {i: e["why"] for i, e in self.states().items()}
     self.kronos(tail=QOS_RULE)

@@ -414,9 +414,8 @@ class Planning:
   def counts(runs, gone=()) -> dict:
     """What a study has of what it needs (plan_rows), as the list of studies and its header show it: the runs under way,
     the completed ones that count (those without a file it copies back: files missing), those Run would submit (new; or
-    problem); a point on a machine none of whose runs count, once, as its newest is: failed … or outdated (one sbatch
-    refused not: nothing ran, the point is to run). Not every old
-    run. One that ended and is not to count (a try of before, unticked) not; each of gone (of a point, a machine or a
+    problem); a point on a machine none of whose runs count, once, as its newest is: failed (one sbatch refused too) …
+    or outdated. Not every old run. One that ended and is not to count (a try of before, unticked) not; each of gone (of a point, a machine or a
     run group the study no longer has) under gone only. A point on a machine never run (never): never run, once, unless a
     run of it counts (its kept runs not: neither failed nor outdated, nothing to run)."""
     out, newest, counted, never = defaultdict(int), {}, set(), set()
@@ -429,11 +428,11 @@ class Planning:
       elif x["state"] not in FINAL or x["counts"]:
         out["files missing" if x["missing"] and x["state"] == "completed" else x["state"]] += 1
         counted.add(k)
-      elif not x["off"] and x["state"] != SUBMIT_FAILED:  # (sbatch refused it: nothing ran, its point to run)
+      elif not x["off"]:
         newest[k] = x
     for k, x in newest.items():
       if k not in counted:
-        out[x["state"] if x["state"] != "completed" else "outdated"] += 1
+        out[{"completed": "outdated", SUBMIT_FAILED: "failed"}.get(x["state"], x["state"])] += 1
     for k in never - counted:
       out["never run"] += 1
     n = sum(not (x["run"].get("off") and x["run"]["state"] in FINAL) for x in gone)

@@ -155,12 +155,8 @@ class Attention:
       name = b["study"]
       base = {"title": self.title_now("study", name), "at": at, "study": name, "href": study_href(name, batch=bid)}
       if bad:
-        refused = [r for r in bad if r["state"] == "submission failed"]
-        failed = [r for r in bad if r["state"] != "submission failed"]
-        why = [w for r in failed if (w := failed_why(r["state"], r["exit_code"], r["error"]))]
-        of_all = lambda k: runs_said(k) if k == len(rows) else f"{k} of {runs_said(len(rows))}"  # noqa: E731
-        said = [f"{of_all(len(failed))} failed" + (f" ({listed(why)})" if why else "")] if failed else []
-        said += [f"{len(refused)} submission failed" if failed else f"{of_all(len(refused))}: submission failed"] if refused else []
+        why = [w for r in bad if (w := failed_why(r["state"], r["exit_code"], r["error"]))]  # (sbatch refused it: submission failed)
+        said = [(runs_said(len(bad)) if len(bad) == len(rows) else f"{len(bad)} of {runs_said(len(rows))}") + " failed" + (f" ({listed(why)})" if why else "")]
         items.append({**base, "item": f"batch:{bid}", "sig": ",".join(str(r["id"]) for r in bad), "kind": "failed", "red": True,
                       "text": f"{kind} #{bid}: " + ", ".join(said), "of": self.attn_of(("study", name), *rows_about(bad, self.code_of_study(name))),
                       "acts": [{"act": "open", "label": "Open"}, {"act": "again", "label": "Try again"}], "runs": [r["id"] for r in bad],

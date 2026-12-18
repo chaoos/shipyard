@@ -39,7 +39,6 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .badge.hollow { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
 .badge.mixed { background: var(--warn-bg); color: var(--warn); }  /* (a run some of whose job steps failed, not all: neither green nor red) */
-.s-submission-failed { background: var(--refused-bg); color: var(--refused); }  /* (sbatch refused it: red-orange, not a failure of the run) */
 .s-never-run { background: var(--none-bg); color: var(--none); }  /* (a point the machine will not take: never run, [[never]]) */
 .nvform { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 8px 0; }  /* (the dialog Never run…) */
 /* a study whose runs are not in yet: a bar where a text comes, a badge; its buttons about as wide as with a number */
@@ -59,8 +58,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .runs .rc .bad { display: inline-block; max-width: 32em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .runs .rc:hover, .runs .rc.sel { background: var(--code); }
 .runs .rcnt { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
-.runs td.nv { background: var(--none-bg); color: var(--none); } .runs td .nvadd { border: 0; background: none; color: var(--muted); padding: 0 2px; font: inherit; font-size: 12px; opacity: 0; } .runs td:hover .nvadd, .runs td .nvadd:focus, .runs td .nvadd.on { opacity: 1; } .runs td .nvadd:hover { color: var(--accent); text-decoration: underline; }  /* (never run: grey; a rule of a point to run made in its cell: seen on hover, reached by Tab) */
-.runs .rcnt button { border: 0; border-radius: 3px; background: none; color: var(--accent); padding: 0 2px; font: inherit; } .runs .rcnt button:hover { text-decoration: underline; } .runs .rcnt .fl { color: var(--err); } .runs .rcnt .sfl { color: var(--refused); }  /* (newer runs that failed, behind the one that counts; that sbatch refused) */
+.runs td.nv { background: var(--none-bg); color: var(--none); } .runs td .nvadd { border: 0; background: none; color: var(--muted); padding: 0 2px; font: inherit; font-size: 12px; opacity: 0; } .runs td:hover .nvadd, .runs td .nvadd:focus { opacity: 1; } .runs td .nvadd:hover { color: var(--accent); text-decoration: underline; }  /* (never run: grey; a rule of a point to run made in its cell: seen on hover, reached by Tab) */
+.runs .rcnt button { border: 0; border-radius: 3px; background: none; color: var(--accent); padding: 0 2px; font: inherit; } .runs .rcnt button:hover { text-decoration: underline; } .runs .rcnt .fl { color: var(--err); }  /* (newer runs that failed, behind the one that counts) */
 .runs tr.older > td { padding: 4px 8px 10px 30px; background: color-mix(in srgb, var(--code) 45%, transparent); }  /* (the runs of a point on a machine, opened below its row) */
 .runs tr.older .runs { width: auto; margin-top: 2px; } .runs tr.older .runs th { position: static; background: none; }
 .runs tr.older .runs .why, .runs tr.older .runs .bad { display: inline-block; vertical-align: bottom; }
@@ -349,9 +348,8 @@ details.inh { font-size: 12px; }
 .runtl { border-collapse: collapse; margin: 2px 0 6px 1em; font-size: 12px; width: auto; }
 .runtl td { padding: 1px 14px 1px 0; vertical-align: top; overflow-wrap: anywhere; border: 0; }
 .runtl td.when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
-.runtl .h-failed td:last-child, .runtl .h-lost td:last-child, .runtl .h-timeout td:last-child, .runtl .h-oom td:last-child, .runtl .h-node_fail td:last-child { color: var(--err); }
+.runtl .h-failed td:last-child, .runtl .h-lost td:last-child, .runtl .h-timeout td:last-child, .runtl .h-oom td:last-child, .runtl .h-node_fail td:last-child, .runtl .h-submission-failed td:last-child { color: var(--err); }
 .runtl tr.mixed td:last-child { color: var(--warn); }  /* (its end, of a run some of whose steps failed, not all) */
-.runtl .h-submission-failed td:last-child { color: var(--refused); }
 /* a run's errors (runs/errors.js): its failed steps, each error with a caret where long, a link to its line */
 .banner.runerrs { white-space: normal; padding: 8px 10px; }
 .runerrs > summary { cursor: pointer; list-style: none; flex-wrap: nowrap; gap: 0 8px; }  /* (closed: one line, its caret) */
@@ -364,7 +362,7 @@ details.inh { font-size: 12px; }
 .runerrs .errbody { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .runerrs .errmsg1 { color: var(--fg); } .runerrs .e-slurm .errmsg1 { color: var(--muted); }
 .runerrs pre.errmsg { margin: 2px 0; padding: 4px 6px; background: var(--bg); color: var(--fg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; font-size: 12px; }
-.banner.refused pre.errmsg { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); color: var(--fg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.banner.runerr pre.errmsg { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); color: var(--fg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 .runerrs .errat { margin-left: 6px; white-space: nowrap; font-size: 12px; }
 .runerrs .errplaces { margin: 2px 0; }
 #run-detail > .row .stepsb[role=button] { cursor: pointer; }

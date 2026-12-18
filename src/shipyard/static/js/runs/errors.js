@@ -25,9 +25,8 @@ async function loadErrors(x) {
 }
 // the reason kept with the run, as before (its file a link: that tab)
 const reasonHtml = x => `<div class="banner err runerr" style="margin-top:6px;white-space:pre-wrap">${buildLinks(esc(buildMsgT(msgT(x.error)))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>`;
-// sbatch refused it (submission failed): what it said, whole; nothing ran (not a failure of the run), its point is still to run
-// (never: why its point is never run there now, [[never]]: not to run)
-const refusedHtml = (x, never) => `<div class="banner refused runerr" style="margin-top:6px"><b>submission failed</b>: sbatch refused the job, nothing ran; ${never ? `its point is never run there: ${esc(never)} (a rule of the study: Settings → What runs where)` : 'its point is still to run (<b>Run…</b> submits it again: change what it asks for first)'}<pre class="errmsg">${esc(msgT(x.error || ''))}</pre></div>`;
+// sbatch refused it (submission failed): what it said, whole; nothing ran (never: why its point is never run there now, [[never]])
+const refusedHtml = (x, never) => `<div class="banner err runerr" style="margin-top:6px"><b>submission failed</b>: sbatch refused the job, nothing ran${never ? `; its point is never run there: ${esc(never)} (a rule of the study: Settings → What runs where)` : ''}<pre class="errmsg">${esc(msgT(x.error || ''))}</pre></div>`;
 const isOpen = k => (app.runErrOpen || (app.runErrOpen = new Set())).has(k);
 const boxK = id => `${id}:box`;
 // its badge 'N steps failed' (its cell's, its head's): its errors shown (those of a completed run), the block open

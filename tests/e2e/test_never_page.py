@@ -1,6 +1,7 @@
 """Never run on the page: from a run sbatch refused (as jureca's QOSMaxNodePerJobLimit at 32 nodes), Never run… shows a rule
 that catches its point only (its machine, its values, sbatch's why), widened there; saved: the points it catches grey in the
-matrix with why (their runs there are stay, behind '1 other'), the counts '2 never run', Run… fewer; Try and Run say how
+matrix with why (their runs there are stay: one sbatch refused shown as one that failed, the rule's badge beside it), the
+counts '2 never run', Run… fewer; Try and Run say how
 many they leave out; a point to run makes one in its cell; the rules in Settings → What runs where, one taken out there: its
 points to run again."""
 import json
@@ -42,11 +43,11 @@ class NeverPageTest(PageTest):
 
   def test_a_from_a_refused_run(self):
     """Its view: Never run… shows the rule of its point (machine, nodes and size, sbatch's why) and what it catches (1 of 8);
-    widened to nodes >= 32: 2; saved: those cells grey, never run, why, the refused run behind '1 other'; the counts; the
-    run's view: Never run… off, why. The rule in Settings → What runs where; taken out there and saved: to run again."""
+    widened to nodes >= 32: 2; saved: those cells never run (64's grey, why; 32's its refused run, a failed run, the rule's
+    badge beside it); the counts; the run's view: Never run… off, why. The rule in Settings → What runs where; taken out there and saved: to run again."""
     rid = self.refused("kron")
     pg = self.open(f"#/runs/kron/run/{rid}", wait="#run-detail")
-    expect(pg.locator("#run-view .chips.counts").first).to_have_text("8 to run")
+    expect(pg.locator("#run-view .chips.counts").first).to_have_text(re.compile(r"^1 failed\s*8 to run$"))  # (sbatch refused it: failed)
     pg.locator('#run-detail [data-run="never1"]').click()
     dl = pg.locator("dialog[open]")
     expect(dl.locator("h4")).to_have_text("Never run")
@@ -64,12 +65,14 @@ class NeverPageTest(PageTest):
     expect(pg.locator("#toasts .tmsg").last).to_have_text("Never run: 2 points left out by Try and Run")
     expect(pg.locator("#run-view .chips.counts").first).to_have_text(re.compile(r"6 to run\s*2 never run"))
     expect(pg.locator('[data-run="run"]')).to_have_text("Run 6…")
-    for slug in (P32, P64):
-      c = self.cell(pg, A100, slug)
-      expect(c).to_have_class("nv")
-      expect(c.locator(".badge").first).to_have_text("never run")
-      expect(c.locator(".why")).to_have_text("QOSMaxNodePerJobLimit")
-    expect(self.cell(pg, A100, P32).locator("[data-older]")).to_have_text(re.compile(r"^1 other \(1 submission failed\) [▸▾]"))  # (open: the run shown is it)
+    c = self.cell(pg, A100, P64)
+    expect(c).to_have_class("nv")
+    expect(c.locator(".badge").first).to_have_text("never run")
+    expect(c.locator(".why")).to_have_text("QOSMaxNodePerJobLimit")
+    c = self.cell(pg, A100, P32)  # (its run sbatch refused: shown as one that failed is, the rule beside it)
+    expect(c).to_have_attribute("data-rid", str(rid))
+    expect(c.locator(".badge")).to_have_text(["submission failed", "never run"])
+    expect(c.locator(".badge").nth(1)).to_have_attribute("title", re.compile("^never run: QOSMaxNodePerJobLimit"))
     grey = pg.evaluate("getComputedStyle(document.querySelector('#run-view td.nv')).backgroundColor")
     self.assertNotIn(grey, ("rgba(0, 0, 0, 0)", "transparent"))
     expect(self.cell(pg, CPU, P32).locator(".badge").first).to_have_text("to run")
@@ -77,7 +80,7 @@ class NeverPageTest(PageTest):
     expect(pg.locator('#run-detail [data-run="never1"]')).to_have_attribute("title", re.compile("is never run on .*: QOSMaxNodePerJobLimit"))
     expect(pg.locator('#run-detail [data-run="again1"]')).to_be_disabled()  # (it would be left out)
     expect(pg.locator('#run-detail [data-run="again1"]')).to_have_attribute("title", re.compile("is never run on .*: QOSMaxNodePerJobLimit"))
-    box = pg.locator("#run-detail .banner.refused")
+    box = pg.locator("#run-detail .banner.err.runerr")
     expect(box).to_contain_text("nothing ran; its point is never run there: QOSMaxNodePerJobLimit (a rule of the study")
     expect(box).not_to_contain_text("still to run")
     toml = (self.sb.studies / "kron/study.toml").read_text()
@@ -102,7 +105,7 @@ class NeverPageTest(PageTest):
     expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
     self.sb.wait_for(lambda: "[[never]]" not in (self.sb.studies / "kron/study.toml").read_text(), 15, msg="saved without the rule")
     pg.goto(self.url + "/#/runs/kron")
-    expect(pg.locator("#run-view .chips.counts").first).to_have_text("8 to run")
+    expect(pg.locator("#run-view .chips.counts").first).to_have_text(re.compile(r"^1 failed\s*8 to run$"))
     expect(pg.locator("#run-view td.nv")).to_have_count(0)
 
   def test_b_try_run_and_a_cell(self):

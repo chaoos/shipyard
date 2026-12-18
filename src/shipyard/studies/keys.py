@@ -125,9 +125,9 @@ CODE_ENV_PH = re.compile(rf"(?<![$\{{])\{{({CODE_NAME})\.env\}}(?!\}})")  # ({CO
 BUILD_PH = re.compile(r"(?<![$\{])\{(prefix|build|src)\}")  # (of the build: a run of several codes has one per code)
 SLOT_ENV_PH = re.compile(rf"(?<![$\{{])\{{({CODE_NAME}(?::[\w-]+)?)\.env\}}(?!\}})")  # ({CODE.env}, {CODE:VARIANT.env})
 ONE_BUILD_PH = re.compile(rf"(?<![$\{{])\{{({CODE_NAME}):([\w-]+)\.(env|prefix|build|src|variant)\}}(?!\}})")  # ({CODE:VARIANT.…})
-SUBMIT_FAILED = "submission failed"  # (sbatch refused it: QOSMaxNodePerJobLimit …; nothing ran, its point still to run)
+SUBMIT_FAILED = "submission failed"  # (sbatch refused it: QOSMaxNodePerJobLimit …; a failed run like any other, its word its own)
 FINAL = ("completed", "failed", "timeout", "oom", "node_fail", "cancelled", "preempted", "lost", SUBMIT_FAILED)
-FAILED = tuple(s for s in FINAL if s not in ("completed", SUBMIT_FAILED))  # (it ran, and failed)
+FAILED = tuple(s for s in FINAL if s != "completed")
 
 
 def study_files(cfg: Config) -> list[Path]:

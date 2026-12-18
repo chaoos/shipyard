@@ -3,7 +3,7 @@ loaded around it far from its end, the line marked, its number right; also in st
 keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only. The red block
 closed when the run is opened: one line. A completed run whose step Slurm says CANCELLED 0:6 (aborted, as 433's): failed.
 A run some of whose steps failed, not all: its state in yellow. One sbatch refused (QOSMaxNodePerJobLimit): submission failed,
-red-orange, its point still to run."""
+a failed run like any other, its word its own."""
 import copy
 import re
 import unittest
@@ -335,50 +335,68 @@ class RunErrorsPageTest(Runs, PageTest):
     self.assertEqual(pg.errors, [])
 
   def test_submission_failed(self):
-    """sbatch refused it (as jureca's QOSMaxNodePerJobLimit): submission failed, not failed; its point still to run (its cell
-    to run, the run behind '1 other (1 submission failed)', red-orange, why in its title); its view says sbatch's words whole,
-    in red-orange, no red block, nothing on the machine; the counts: to run, none failed."""
+    """sbatch refused it (as jureca's QOSMaxNodePerJobLimit): submission failed, a failed run like any other: its cell shows
+    it (its word, in failed's red), the counts '1 failed' (and the point to run, as one whose run failed), how the machine
+    went failed (Run…'s head and what it says); its view says sbatch's words whole in its red block, nothing on the machine,
+    its history ends red; Delete… ticks it with the failed (no kind of its own)."""
     x = self.refused
     self.assertEqual(x["state"], "submission failed", x)
     self.assertIn("sbatch: error: QOSMaxNodePerJobLimit\nsbatch: error: Batch job submission failed", x["error"])
     d = self.sb.get("/api/study/rrefused")
-    self.assertEqual(d["counts"], {"new": 1})
-    self.assertEqual(d["machines"][TARGET]["state"], "submission failed")
+    self.assertEqual(d["counts"], {"failed": 1, "new": 1})
+    self.assertEqual(d["machines"][TARGET]["state"], "failed")
     pg = self.open("#/runs/rrefused", wait="#run-view table.runs")
-    cell = pg.locator("#run-view table.runs td", has=pg.locator("[data-older]"))
-    expect(cell.locator(".badge").first).to_have_text("to run")
-    expect(pg.locator("#run-view td.rc")).to_have_count(0)  # (no run in its cell)
-    more = cell.locator("[data-older]")
-    expect(more).to_have_text("1 other (1 submission failed) ▸")
-    expect(more.locator(".sfl")).to_have_attribute("title", "sbatch refused it: QOSMaxNodePerJobLimit; nothing ran, the point is still to run")
+    red = pg.evaluate("""(() => { const f = document.createElement('span'); f.className = 'badge s-failed'; document.body.append(f);
+      const g = getComputedStyle(f), d = [g.color, g.backgroundColor]; f.remove(); return d; })()""")
+    cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
+    expect(cell.locator(".badge").first).to_have_text("submission failed")
+    expect(cell.locator(".badge").first).to_have_css("color", red[0])
+    expect(cell.locator(".badge").first).to_have_css("background-color", red[1])
+    expect(cell).not_to_contain_text("QOSMaxNodePerJobLimit")  # (why: in its view)
+    expect(cell.locator("[data-older]")).to_have_count(0)
+    expect(pg.locator("#run-view td .badge", has_text="to run")).to_have_count(0)
     chips = pg.locator("#run-view .detail .chips.counts").first
-    expect(chips).to_have_text("1 to run")  # (none failed)
-    refused = pg.evaluate("""(() => { const e = document.createElement('span'); e.className = 'badge s-submission-failed'; document.body.append(e);
-      const s = getComputedStyle(e), c = [s.color, s.backgroundColor], f = document.createElement('span'); f.className = 'badge s-failed'; document.body.append(f);
-      const g = getComputedStyle(f), d = [g.color, g.backgroundColor]; e.remove(); f.remove(); return [c, d]; })()""")
-    self.assertNotEqual(refused[0], refused[1])  # (red-orange, not failed's red)
-    more.click()
-    row = pg.locator(f'#run-view tr.older tr[data-rid="{x["id"]}"]')
-    expect(row.locator(".badge").first).to_have_text("submission failed")
-    expect(row.locator(".badge").first).to_have_css("color", refused[0][0])
-    expect(row.locator(".badge").first).to_have_css("background-color", refused[0][1])
-    expect(row.locator("td[data-why]")).to_have_text("submission failed")
-    expect(row.locator("td[data-why]")).to_have_attribute("title", "sbatch refused it: QOSMaxNodePerJobLimit; nothing ran, its point is still to run")
-    self.assertIn("it never ran", row.get_attribute("title"))
-    row.locator("a.rclink").click()
+    expect(chips).to_have_text(re.compile(r"^1 failed\s*1 to run$"))
+    expect(chips.locator(".badge").first).to_have_class(re.compile(r"\bs-failed\b"))
+    pg.locator('[data-run="run"]').click()
+    expect(pg.locator("dialog[open]")).to_have_count(1)
+    if "Not verified" in pg.locator("dialog[open]").text_content():
+      pg.locator("dialog[open]").locator('button[value="anyway"]').click()
+    dl = pg.locator("dialog[open]", has_text="Run ")
+    expect(dl.locator("th .badge")).to_have_text("failed")
+    expect(dl.locator(".meta", has=pg.locator(".badge"))).to_contain_text("QOSMaxNodePerJobLimit")
+    expect(dl.locator("[data-rsum]")).to_have_text("1 run")  # (as one that failed: short of its runs that count)
+    dl.locator('button[value="no"]').click()
+    expect(pg.locator("dialog[open]")).to_have_count(0)
+    cell.locator("a.rclink").click()
     head = pg.locator("#run-detail > .row .badge").first
     expect(head).to_have_text("submission failed")
-    box = pg.locator("#run-detail .banner.refused")
-    expect(box).to_contain_text("submission failed: sbatch refused the job, nothing ran; its point is still to run")
+    expect(head).to_have_css("color", red[0])
+    box = pg.locator("#run-detail .banner.err.runerr")
+    expect(box).to_contain_text("submission failed: sbatch refused the job, nothing ran")
+    expect(box).not_to_contain_text("to run")
     expect(box.locator("pre.errmsg")).to_have_text(x["error"])
-    expect(box).to_have_css("color", refused[0][0])
-    expect(pg.locator("#run-detail .runerrs, #run-detail .banner.err")).to_have_count(0)
     expect(pg.locator("#run-detail")).to_contain_text("It never ran: nothing on the machine.")
     pg.locator("#run-detail [data-runhist]").click()
     expect(pg.locator("#run-detail .runtl tr").last).to_have_class(re.compile(r"\bh-submission-failed\b"))
-    expect(pg.locator("#run-detail .runtl tr").last.locator("td").last).to_have_css("color", refused[0][0])
+    expect(pg.locator("#run-detail .runtl tr").last.locator("td").last).to_have_css("color", red[0])
     self.assertEqual(pg.errors, [])
-
+    y = self.sb.yard()  # (and one that failed beside it: Delete… of several)
+    try:
+      other = y.x("INSERT INTO runs (study, target, pkey, rep, slug, point, points, variant, state, error, queued, finished) SELECT study, target, pkey, rep, "
+                  "slug, point, points, variant, 'failed', 'exit 3', queued, finished FROM runs WHERE id=?", (x["id"],))[0]
+    finally:
+      y.db.close()
+    pg = self.open("#/runs/rrefused", wait=f'#run-view td.rc[data-rid="{other}"]')
+    pg.locator('#run-view [data-run="delruns"]').click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator('[data-dkind="failed"]')).to_have_text("failed (2)")
+    expect(dl.locator('[data-dkind="refused"]')).to_have_count(0)
+    dl.locator('[data-dkind="failed"]').click()
+    for i in (x["id"], other):
+      expect(dl.locator(f'[data-did="{i}"]')).to_be_checked()
+    dl.locator('button[value="no"]').click()
+    self.assertEqual(pg.errors, [])
 
 if __name__ == "__main__":
   unittest.main()

@@ -473,34 +473,35 @@ class RunFactsTest(unittest.TestCase):
       {run: {id: 300, state: 'failed', counts: false}}, {run: {id: 253, state: 'completed', counts: true}, rep: 1},
       {run: {id: 250, state: 'completed', counts: true}, rep: null, warm: true}, {run: {id: 240, state: 'completed', counts: false, aside: 'of a Try that is not to count'}},
       {run: {id: 230, state: 'completed', counts: true}, rep: 2}, {run: {id: 220, state: 'completed', counts: false}}]"""
-    got = run_js("runs/facts.js", f"(rs => {{ const x = m.cellRunOf(rs); return [x.run.id, rs.map(r => m.whyNotShown(r, x))]; }})({runs})")
+    got = run_js("runs/facts.js", f"(rs => {{ const x = m.shownOf(rs); return [x.run.id, rs.map(r => m.whyNotShown(r, x))]; }})({runs})")
     self.assertEqual(got, [253, ["outdated", "failed", "", "a warm-up run", "does not count", "counts too (r2)", "older"]])
     got = run_js("runs/facts.js", """[
       [{run: {id: 3, state: 'failed', counts: false}}, {run: {id: 2, state: 'completed', counts: false, outdated: ['x']}}],
       [{run: {id: 3, state: 'running', counts: true}}, {run: {id: 2, state: 'completed', counts: true}, rep: 1}],
       [{run: {id: 3, state: 'pending', counts: true}, warm: true}, {run: {id: 2, state: 'completed', counts: true}, warm: true}],
       [{run: {id: 3, state: 'completed', counts: false, off: true}}, {run: {id: 2, state: 'completed', counts: false, off: true}}],
-      [{run: {id: 3, state: 'completed', counts: false}}, {run: {id: 2, state: 'completed', counts: true}}]].map(rs => m.cellRunOf(rs).run.id)""")
+      [{run: {id: 3, state: 'completed', counts: false}}, {run: {id: 2, state: 'completed', counts: true}}]].map(rs => m.shownOf(rs).run.id)""")
     self.assertEqual(got, [3, 3, 3, 3, 2])  # (none counts: the newest; under way counts; warm-ups only: the newest of them)
     self.assertEqual(run_js("runs/facts.js", "(rs => m.whyNotShown(rs[0], rs[1]))([{run: {id: 3, state: 'completed', counts: false}}, {run: {id: 2, state: 'completed', counts: true}}])"), "newer")
 
   def test_submission_failed(self):
-    """A run sbatch refused (the shapes of 480: jureca's QOSMaxNodePerJobLimit, its directory made; 127: beverin's, none) is
-    not the one its cell shows: nothing ran, the point is to run (none: null, also where all its runs were refused); beside
-    another it says submission failed; it never ran, nothing on the machine to ask for, its view says why (not its cell);
-    in the counts after the run failures."""
+    """A run sbatch refused (the shapes of 480: jureca's QOSMaxNodePerJobLimit, its directory made; 127: beverin's, none) is a
+    failed run like any other: its cell shows it as it shows one that failed (the newest, none counting; behind one that
+    counts, said failed), beside another its state's word; it never ran, nothing on the machine to ask for, its view says why
+    (not its cell); in the counts with the failed (the server's: 'failed')."""
     qos = "submit: jureca: sbatch: error: QOSMaxNodePerJobLimit\nsbatch: error: Batch job submission failed: Job violates accounting/QOS policy"
     procs = "submit: beverin: sbatch: error: Batch job submission failed: More processors requested than permitted"
     runs = f"""[{{run: {{id: 480, state: 'submission failed', counts: false, job: null, run_dir: '/x/480', error: {json.dumps(qos)}}}}},
       {{run: {{id: 300, state: 'failed', counts: false, job: '7_0', run_dir: '/x/300'}}}}, {{run: {{id: 127, state: 'submission failed', counts: false, error: {json.dumps(procs)}}}}}]"""
-    got = run_js("runs/facts.js", f"""(rs => {{ const x = m.cellRunOf(rs), none = m.cellRunOf([rs[0], rs[2]]);
-      return [x.run.id, rs.map(r => m.whyNotShown(r, x)), none, [rs[0], rs[2]].map(r => m.whyNotShown(r, none)), rs.map(r => [m.neverRan(r.run), m.saysWhy(r.run), m.refused(r.run)]),
-        rs.map(r => m.refusedWhy(r.run)), m.cellRunOf([])]; }})({runs})""")
-    self.assertEqual(got, [300, ["submission failed", "", "submission failed"], None, ["submission failed", "submission failed"],
-                           [[True, False, True], [False, False, False], [True, False, True]],
-                           ["QOSMaxNodePerJobLimit", "", "Batch job submission failed: More processors requested than permitted"], None])
-    got = run_js("runs/facts.js", "m.countEntries({new: 2, 'submission failed': 1, failed: 1, completed: 3, problem: 1}).map(e => e[0])")
-    self.assertEqual(got, ["completed", "failed", "submission failed", "problem", "new"])
+    got = run_js("runs/facts.js", f"""(rs => {{ const x = m.shownOf(rs), only = m.shownOf([rs[2]]);
+      return [x.run.id, rs.map(r => m.whyNotShown(r, x)), only.run.id, rs.map(r => [m.neverRan(r.run), m.saysWhy(r.run), m.refused(r.run), m.RUN_FAILED.includes(r.run.state)]),
+        rs.map(r => m.refusedWhy(r.run))]; }})({runs})""")
+    self.assertEqual(got, [480, ["", "failed", "submission failed"], 127,
+                           [[True, False, True, True], [False, False, False, True], [True, False, True, True]],
+                           ["QOSMaxNodePerJobLimit", "", "Batch job submission failed: More processors requested than permitted"]])
+    got = run_js("runs/facts.js", """(rs => m.whyNotShown(rs[0], rs[1]))([{run: {id: 480, state: 'submission failed', counts: false}},
+      {run: {id: 400, state: 'completed', counts: true}, rep: 1}])""")
+    self.assertEqual(got, "submission failed")  # (newer, behind one that counts: as one that failed)
 
   def test_how_many_count(self):
     """Of those the study wants but its warm-up; of a run of several points: the fewest of theirs."""

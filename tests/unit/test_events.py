@@ -71,7 +71,7 @@ class PureTest(unittest.TestCase):
     self.assertEqual(E.version_said("deleted", None, 4, []), "removed")
     self.assertEqual(E.version_said("found", "again", 3, []), "found again")
     self.assertEqual(E.batch_said(82, ["completed"] * 10 + ["failed", "timeout", "submission failed", "cancelled"]),
-                     "#82 done: 10 ✓, 2 failed, 1 submission failed, 1 cancelled")
+                     "#82 done: 10 ✓, 3 failed, 1 cancelled")  # (sbatch refused one: with the failed)
     self.assertEqual(E.batch_said(3, ["failed"]), "#3 done: 1 failed")
 
   def test_failed_why(self):
