@@ -21,12 +21,13 @@ from .checks import StudyChecks
 from .points import StudyPoints
 from .build import StudyBuild
 from .old import StudyOld
+from .never import StudyNever
 
 if TYPE_CHECKING:
   from ..config import Config
 
 
-class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld):
+class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNever):
   """A study as its files define it. Raises ValueError for what is wrong with the definition itself; problems
   of single points (a check that fails, a value that does not divide) are collected in problems."""
 
@@ -234,6 +235,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld):
     self.output_paths = {k: o["path"] for o in self.outputs for k in (o.get("there"), o["name"]) if k}  # (in the run's directory; one written elsewhere by its path too)
     self.output_there = {k: o["there"] for o in self.outputs if "there" in o for k in (o["there"], o["name"])}
     self.whens = self.check_whens(cfg)  # ({output: its condition (When)}: copied back only where it holds)
+    self.never = self.check_never(d.get("never", []), cfg)  # (points a machine will not take: never run, studies/never.py)
     sure = {k for o in self.outputs if o["name"] not in self.whens for k in (o["name"], o.get("there"), o["path"]) if k}
     self.when_of = {k: self.whens[o["name"]] for o in self.outputs if o["name"] in self.whens for k in (o["name"], o.get("there"), o["path"]) if k and k not in sure}
     self.extract = check_extract(d.get("extract", []), self.name, self.output_paths)

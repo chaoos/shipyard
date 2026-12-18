@@ -61,6 +61,7 @@ export function renameValue(f, a, b) {
   for (const x of f.files || []) { x.text = ph(x.text); x.name = ph(x.name); }
   const qs = x => typeof x === 'string' ? x.split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/).map((p, i) => i % 2 ? p : nm(p)).join('') : x;  // (not in quotes: a text)
   for (const o of f.outputs || []) { o.path = ph(o.path); o.when = qs(o.when); }  // (its condition: a, {a}, as the computed values)
+  for (const x of f.never || []) x.when = qs(x.when);  // (and the points never run)
   if (f.profile) f.profile.command = ph(f.profile.command);
   // Post-process and the plots: the files values are taken from, a CSV value's condition ({a}: not its columns), the
   // derived columns (a, {a}), the plots' x, series, panels, fixed values and texts ({a})

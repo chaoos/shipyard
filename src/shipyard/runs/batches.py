@@ -149,18 +149,19 @@ class Batches:
     runs = [r for r in kept["runs"] if r["id"] in ids]
     return {"runs": runs, "machines": [m for m in kept["machines"] if m["machine"] in {base_of(r["target"]) for r in runs}]}
 
-  def machine_states(self, s: Study, plan, rows, states) -> dict:
+  def machine_states(self, s: Study, plan, rows, states, never=()) -> dict:
     """How the study went on each of its targets, by the run of each of its points there its row shows (shown_run: the one
     that counts, else the newest; a cancelled one, or one sbatch refused, only where there is no other): {target: {state,
     text, run and batch: those of the run that says so (None: none)}}. state: failed, submission failed (sbatch refused
     one: nothing ran), no values (it ran as the study is now: one of them did), else ok (some completed as the study is
     now), else under way, else outdated (completed, the study changed since) or failed (then too, or cancelled), none
-    (no run of its points)."""
+    (no run of its points). Of a point never run there (never: its (target, key)), a run that failed or sbatch refused
+    says nothing: the machine will not take it."""
     at, points = defaultdict(list), defaultdict(set)
     for run in plan:
       points[run["target"]].add(run["point"]["key"])
     for r in sorted(rows, key=run_order):
-      if run := states[r["id"]]["run"]:
+      if (run := states[r["id"]]["run"]) and not ((r["target"], run["point"]["key"]) in never and r["state"] in (*FAILED, SUBMIT_FAILED)):
         at[(r["target"], run["point"]["key"])].append(r)
     # (cancelled, refused by sbatch: it says nothing of how the one before it went; it never counts)
     newest = {k: shown_run([r for r in rs if r["state"] not in ("cancelled", SUBMIT_FAILED)] or [r for r in rs if r["state"] != SUBMIT_FAILED] or rs,

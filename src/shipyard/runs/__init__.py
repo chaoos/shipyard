@@ -26,7 +26,8 @@ from .browse import Browsing
 from .verify import Verifying
 from .history import RunHistory
 from .steps import Steps
+from .never import Never
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never):
   """Yard: studies."""

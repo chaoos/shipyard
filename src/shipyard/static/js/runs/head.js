@@ -9,7 +9,7 @@ import {closeBtn, esc, fmtH, ico, itemsHtml, pathCopy, shPath} from '../lib/util
 import {batchShown, machinesHtml} from './batches.js';
 import {DONE_CHIP, buildMark, countChips} from './chips.js';
 import {deletable} from './delete.js';
-import {buildsOf, nodeHours, ofBatch, runsN, studyRuns} from './facts.js';
+import {buildsOf, nodeHours, ofBatch, runsN, studyRuns, toRun} from './facts.js';
 import {workingHtml} from './parts.js';
 import {UNDER_WAY, bOn, bselKey, needsBuild, runBuildSel, runBusy, runGroupsText, runIn, runPoints} from './study.js';
 import {verifyTabLabel} from './verify.js';
@@ -49,7 +49,7 @@ function ofPlan(d) {
   if (app.runOn && !targetsOf.includes(app.runOn)) app.runOn = '';
   const sel = runPoints.size || app.runOn ? ` (${[runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', app.runOn ? 'on ' + tT(app.runOn) : ''].filter(Boolean).join(', ')})` : '';
   const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && runIn(r));
-  const nNew = d.runs.filter(r => !r.run && !r.problem && runIn(r)).length;
+  const nNew = d.runs.filter(r => toRun(r) && runIn(r)).length;
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
   const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b));
   const rel = chosenB.length ? chosenB : buildsOf(d, r => !r.problem && runIn(r)), toBuild = rel.filter(needsBuild).length;

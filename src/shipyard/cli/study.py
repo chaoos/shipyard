@@ -187,6 +187,7 @@ def guide_print(res: dict):
 def wait_submitted(y: Yard, args, r):
   titles = y.config().titles()
   print(f"{r['runs']} runs to submit" + (f", {r['skipped']} with problems left out" if r["skipped"] else "")
+        + (f", {r['never']} never run left out" if r.get("never") else "")
         + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
   for x in r["problems"]:
     print(paint(f"problem: {said(titles, x)}", "failed"))

@@ -19,7 +19,7 @@ from ..common import ACTIVE, log
 from ..config import Config
 from ..kept import mtime_of, study_stamp
 from ..status import AllJobs, brief
-from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field
+from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field, never_field
 from ..studies.values import point_values
 from .helpers import UNDER_WAY
 from .migrate import ANEW, Busy, migrate
@@ -237,8 +237,8 @@ class Catalog:
       (check / f.name).write_text(f"name = {json.dumps(new)}\n" + (text if "name" not in data else text.split("\n", 1)[1]))
       try:
         s = Study(check / f.name, self.config())
-      except ValueError as e:  # (an output file's condition: at its field)
-        if (x := when_field(e, draft.get("outputs"))) is e:
+      except ValueError as e:  # (an output file's condition, a rule of points never run: at its field)
+        if (x := when_field(e, draft.get("outputs"))) is e and (x := never_field(e)) is e:
           raise
         raise x from None
       yield s
@@ -318,10 +318,11 @@ class Catalog:
     finally:
       check.unlink(missing_ok=True)
 
-  def save_study_raw(self, name, raw: str, restore=None, base=None, force=False) -> dict:
+  def save_study_raw(self, name, raw: str, restore=None, base=None, force=False, origin="TOML") -> dict:
     """A study's study.toml as typed (tab TOML: its comments stay): checked as a whole first (a file of its own next to
     it, its job script and files where they are); nothing is written if it is wrong. Its id (name, or its
-    directory's) stays; the results anew (the values taken may have changed). base, force: as save_study's."""
+    directory's) stays; the results anew (the values taken may have changed). base, force: as save_study's; origin: of its
+    version (a rule of points never run added: never run)."""
     f, _ = self.study_entry(name)
     if base and not force:
       self.check_study_base(name, base)
@@ -333,7 +334,7 @@ class Catalog:
       tmp = f.with_name(f".{f.name}.tmp")
       tmp.write_text(raw)
       tmp.replace(f)
-      self.history_saved("studies", name, "restore" if restore else "TOML", f"restored version {int(restore)}" if restore else None)
+      self.history_saved("studies", name, "restore" if restore else origin, f"restored version {int(restore)}" if restore else None)
     self.changed()
     try:  # (the values taken may have changed: anew from the runs' files)
       self.write_results(self.study(name), again=True)

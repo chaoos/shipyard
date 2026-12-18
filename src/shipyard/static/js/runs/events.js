@@ -24,7 +24,8 @@ import {loadDataTab} from './data.js';
 import {deletable, deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
 import {showErrors} from './errors.js';
-import {buildsOf, countOff, ofBatch, repSay} from './facts.js';
+import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
+import {askNever} from './never.js';
 import {loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
@@ -90,7 +91,7 @@ export function closeRun() {
 }
 // (what Try or Run submitted, said; seen among all the runs: one batch's shown no more)
 function queued(r) {
-  toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
+  toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}${r.never ? `, ${r.never} never run (left out)` : ''}`);
   if (app.runBatch != null) { app.runBatch = null; syncRoute(); }
 }
 export function wireRunView() {
@@ -364,7 +365,7 @@ export function wireRunView() {
     if (add) {
       app.runForm = readStudyForm(); app.runFormDirty = true;
       const k = add.dataset.sadd;
-      app.runForm[k] = [...(app.runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'computed' ? {name: '', expr: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
+      app.runForm[k] = [...(app.runForm[k] || []), k === 'axes' ? {name: '', values: '', zip: '', about: ''} : k === 'computed' ? {name: '', expr: '', about: ''} : k === 'files' ? {name: '', text: '', fill: true, source: ''} : k === 'outputs' ? {name: '', path: '', about: '', keep: true} : k === 'never' ? {machine: '', when: '', why: ''} : {name: '', file: '', how: 'regex', regex: '', column: '', key: '', type: 'float', match: 'last'}];
       renderRunInnerKeep();
       const rows = document.querySelectorAll(`[data-srow="${k}"]`); if (rows.length) rows[rows.length - 1].querySelector(k === 'axes' || k === 'computed' ? '[data-r=name]' : 'input').focus();
       return;
@@ -439,7 +440,7 @@ export function wireRunView() {
     const one = ['again1', 'reset1', 'cancel1', 'count1'].includes(act) && (runById(app.runData, app.runPick) || null);
     const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';
     if (act === 'run') {  // (Run…: what goes in, the shared data)
-      const d = app.runData, news = d.runs.filter(r => !r.run && !r.problem);
+      const d = app.runData, news = d.runs.filter(toRun);
       const c = await askRun(d, news.length ? 'fill' : 'more', buildsOf(d, r => !r.problem).filter(needsBuild).length);
       if (!c || !(await verifyGate(c.on))) return;
       runBusy.add(act); renderRun();
@@ -468,6 +469,12 @@ export function wireRunView() {
       return;
     }
     if (act === 'reset1') return one && deleteRuns(act, [one], {what: `the run ${esc(name1)}`}, runBusy);
+    if (act === 'never1' || act === 'nevercell') {  // (Never run…: a rule of its point, shown first)
+      const r1 = act === 'never1' && runById(app.runData, app.runPick);
+      if (act === 'never1' && !r1) return;
+      if (await askNever(app.runData, r1 ? {run: r1.run.id} : {target: b.dataset.t, point: b.dataset.p})) await loadRun(true);
+      return;
+    }
     if (act === 'delbatch') {  // (the Try or Run shown: its runs, of the points and the machine chosen)
       const d = app.runData, b = batchShown(d), of = ofBatch(d, b), all = !runPoints.size && !app.runOn;
       return b && deleteRuns(act, [...of.runs.filter(runIn), ...(all ? of.gone : [])], {b}, runBusy);

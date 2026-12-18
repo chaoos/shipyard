@@ -13,7 +13,7 @@ const clientMarks = [programSpots];  // (the page's own checks, fns of the form:
 const tabOf = el => (el.closest('[data-sfpanel]') || {dataset: {}}).dataset.sfpanel;
 // The field of an error's path (the form's keys down to it: ['scaling', 'counts'], ['axes', 2, 'values'], ['jobs', 0,
 // 'script']): {el, tab}; {tab} when only its tab is known
-const ROWS = ['axes', 'computed', 'files', 'outputs'];
+const ROWS = ['axes', 'computed', 'files', 'outputs', 'never'];
 function fieldOfPath(root, path, tab) {
   if (!Array.isArray(path) || !path.length) return {tab};
   const [k, i, f] = path;

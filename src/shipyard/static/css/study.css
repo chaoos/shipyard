@@ -40,6 +40,8 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
 .badge.mixed { background: var(--warn-bg); color: var(--warn); }  /* (a run some of whose job steps failed, not all: neither green nor red) */
 .s-submission-failed { background: var(--refused-bg); color: var(--refused); }  /* (sbatch refused it: red-orange, not a failure of the run) */
+.s-never-run { background: var(--none-bg); color: var(--none); }  /* (a point the machine will not take: never run, [[never]]) */
+.nvform { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 8px 0; }  /* (the dialog Never run…) */
 /* a study whose runs are not in yet: a bar where a text comes, a badge; its buttons about as wide as with a number */
 .ph, .phb { display: inline-block; max-width: 70%; background: var(--code); border-radius: 4px; } .ph { height: .8em; vertical-align: -1px; } .phb { width: 4.5em; } .phb::before { content: '\a0'; }
 .buildslot { display: inline-flex; justify-content: center; align-items: center; min-width: 5em; } .buildslot button { flex: 1; } button[data-run=run] { min-width: 5em; }
@@ -57,6 +59,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .runs .rc .bad { display: inline-block; max-width: 32em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .runs .rc:hover, .runs .rc.sel { background: var(--code); }
 .runs .rcnt { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.runs td.nv { background: var(--none-bg); color: var(--none); } .runs td .nvadd { border: 0; background: none; color: var(--muted); padding: 0 2px; font: inherit; font-size: 12px; visibility: hidden; } .runs td:hover .nvadd, .runs td .nvadd:focus, .runs td .nvadd.on { visibility: visible; } .runs td .nvadd:hover { color: var(--accent); text-decoration: underline; }  /* (never run: grey; a rule of a point to run made in its cell) */
 .runs .rcnt button { border: 0; border-radius: 3px; background: none; color: var(--accent); padding: 0 2px; font: inherit; } .runs .rcnt button:hover { text-decoration: underline; } .runs .rcnt .fl { color: var(--err); } .runs .rcnt .sfl { color: var(--refused); }  /* (newer runs that failed, behind the one that counts; that sbatch refused) */
 .runs tr.older > td { padding: 4px 8px 10px 30px; background: color-mix(in srgb, var(--code) 45%, transparent); }  /* (the runs of a point on a machine, opened below its row) */
 .runs tr.older .runs { width: auto; margin-top: 2px; } .runs tr.older .runs th { position: static; background: none; }
@@ -150,6 +153,7 @@ pre.profis { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; padd
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
+.srow.never { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; } .srow.never.head { border: 0; padding: 0 8px; margin: 0; }  /* (points never run: What runs where) */
 .srow.ppex { display: flex; flex-direction: column; gap: 8px; }
 /* a value taken: closed (the default), a line (caret, name, code, file, pattern, unit) and what is wrong; open, its fields */
 .pphead { display: flex; gap: 8px; align-items: center; cursor: pointer; min-width: 0; }

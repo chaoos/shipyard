@@ -1,7 +1,7 @@
 // A study's counts as chips, read the same in the list of studies and its header (no DOM: the node harness tests it)
 import {buildMsgT, msgT, reasonText, tT} from '../lib/names.js';
 import {cls, esc, fmtWhen} from '../lib/util.js';
-import {RUN_FAILED, countEntries, runStateLabel} from './facts.js';
+import {NEVER, RUN_FAILED, countEntries, runStateLabel} from './facts.js';
 // a study with all the data it asks for (the server's study_done): marked so in the list and its header
 const DONE_TITLE = 'All the data the study asks for: each point of each machine has its repeats (but the warm-up ones) of completed runs that are not outdated';
 export const DONE_CHIP = `<span class="badge donechip" title="${DONE_TITLE}">✓ done</span>`;
@@ -10,11 +10,13 @@ const OUTDATED_TIP = 'points none of whose runs count on a machine, their newest
 const MISSING_TIP = 'completed, and they count, but a file the study copies back is not here (the run says which, and why)';
 const GONE_TIP = 'runs kept of a point, a machine or a run group the study no longer has (below the table; those that ended and are not to count: there only)';
 const QUIET_TIP = 'failed runs; each point has its data anyway (Delete… clears them)';
+const NEVER_TIP = 'points a machine will not take, by a rule of the study (Settings → What runs where: Never run): Try and Run leave them out; their runs there are stay';
 // (small: the list's, narrow: words (n of them) shorter there, the full ones in the title)
 const inWords = (cl, n, words, short, tip, small) => `<span class="badge ${cl}" title="${esc(small ? `${n} ${words}: ${tip}` : tip)}">${n} ${small ? short : words}</span>`;
 const chip = (done, small) => ([k, n]) => k === 'outdated' ? `<span class="badge s-stale" title="${esc(OUTDATED_TIP)}">${n} outdated</span>`
   : k === 'files missing' ? inWords('s-stale', n, 'with files missing', 'files missing', MISSING_TIP, small)
   : k === 'gone' ? inWords('gone', n, 'no longer in the study', 'not in the study', GONE_TIP, small)
+  : k === NEVER ? inWords(cls(k), n, NEVER, NEVER, NEVER_TIP, small)
   : done && RUN_FAILED.includes(k) ? `<span class="badge quiet" title="${esc(QUIET_TIP)}">${n} ${esc(runStateLabel(k))}</span>`
   : `<span class="badge ${cls(k)}${k === 'new' ? ' hollow' : ''}">${n} ${esc(runStateLabel(k))}</span>`;
 // a study's runs by state (the server's counts: the list and the header the same) in one order; small: the list's;

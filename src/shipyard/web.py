@@ -639,6 +639,13 @@ class Handler(BaseHandler):
                                          arg.get("runs") or None, arg.get("on") or None, arg.get("batch") or None,
                                          arg.get("values") or None))
 
+  def post_study_never(self, arg, name):  # (a rule of points never run: made from a run or a point ({run} or {target, point}), or {rule} checked (dry) or added)
+    y = self.hub
+    if isinstance(arg.get("rule"), dict):
+      return self.send_json(y.add_never(name, arg["rule"], bool(arg.get("dry")), arg.get("base") or None, bool(arg.get("force"))))
+    rule = y.never_draft(name, arg.get("run"), arg.get("target"), arg.get("point"))
+    self.send_json({"rule": rule, **y.add_never(name, rule, dry=True)})
+
   def get_study_verify(self, arg, name):  # (tab Verify: what is verified where; asks the machines nothing)
     on = [x for x in str(arg.get("on") or "").split(",") if x]
     self.send_kept(arg, f"verify:{name}:{','.join(on)}", lambda: self.hub.verify_state(name, on or None))
@@ -826,6 +833,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
+  ("POST", r"/api/study/([\w.-]+)/never", Handler.post_study_never),
   ("POST", r"/api/study/([\w.-]+)/runs", Handler.post_study_runs),
   ("POST", r"/api/study/([\w.-]+)/dont_count", Handler.post_study_dont_count),
   ("POST", r"/api/study/([\w.-]+)/fetch", Handler.post_study_fetch),

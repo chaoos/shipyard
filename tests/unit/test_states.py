@@ -317,7 +317,7 @@ class SubmitTest(Case):
     rows = self.y.q("SELECT * FROM runs WHERE study=? ORDER BY id", (self.name,))
     self.assertEqual([(r["batch"], r["rep"], r["state"], r["attempt"]) for r in rows], [(got[0]["batch"], 1, "waiting", 1), (got[1]["batch"], 2, "waiting", 1)])
     self.assertEqual([b["kind"] for b in self.y.q("SELECT kind FROM batches WHERE study=? ORDER BY id", (self.name,))], ["try", "run"])
-    self.assertEqual(self.y.submit_study(self.name, only=["n=1"]), {"runs": 0, "batch": None, "skipped": 0, "builds": [], "problems": []})
+    self.assertEqual(self.y.submit_study(self.name, only=["n=1"]), {"runs": 0, "batch": None, "skipped": 0, "never": 0, "builds": [], "problems": []})
     self.y.x("UPDATE runs SET state='failed', error='e' WHERE id=?", (rows[0]["id"],))
     r = self.y.submit_study(self.name, runs_=[rows[0]["id"]])
     self.assertEqual(r["runs"], 1)

@@ -2182,6 +2182,7 @@ class StudyFormTest(PageTest):
         computed: [[{name: 'a', expr: '1', about: ''}], [{name: 'a', expr: '2', about: ''}, {name: 'b', expr: 'a', about: ''}]],
         files: [[{name: 'in', text: 'a', fill: true}], [{name: 'in', text: 'b', fill: false}]],
         outputs: [[], [{name: 'o', path: 'o.txt', about: '', keep: true}]],
+        never: [[], [{machine: 'local%default', when: 'n > 1', why: 'QOS'}, {machine: '', when: 'n == 2', why: ''}]],
         extract: [[], [{name: 't', file: 'stdout', how: 'regex', regex: 't=(\\S+)', match: 'last'}]],
         keep_std: [{stdout: true, stderr: true}, {stdout: false, stderr: false}],
         shared: [{scope: 'point', per_build: true}, {scope: 'study', per_build: false}],

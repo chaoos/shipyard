@@ -174,6 +174,7 @@ export function summaryHtml(f = readStudyForm()) {
     ${app.runNew ? row('in', 'where', `<code>${esc(((runMeta.locations || []).find(l => l.pattern === app.runLoc) || {}).dir || '')}/</code><i>the next number</i>, given when it is created`) : ''}
     ${row(n.codes.length > 1 ? 'programs' : 'program', 'where', n.code ? `${n.codes.map(of).join('; ')}${each} · ${n.commit === 'follow' ? 'follows the code' : 'commit pinned when first submitted'}` : none)}
     ${row('machines', 'where', list(n.targets.map(tT)))}
+    ${n.never.length ? row('never run', 'where', n.never.map(x => `${x.machine ? `<code>${esc(tT(x.machine))}</code>` : 'every machine'}${x.when ? ` <span class="meta">only if</span> <code>${esc(x.when)}</code>` : ''}${x.why ? ` <span class="meta">(${esc(x.why)})</span>` : ''}`).join('<br>')) : ''}
     ${row('scaling', 'varies', esc(scalingText(n.scaling)))}
     ${row('other values', 'varies', n.axes.length ? n.axes.map(a => `<code>${esc(axisText(a))}</code>`).join('<br>') : none)}
     ${row('runs', 'varies', countHtml(f, ['varies', 'repeats']) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}

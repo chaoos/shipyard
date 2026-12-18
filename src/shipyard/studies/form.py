@@ -14,6 +14,7 @@ from .plots import SHOW_REPEATS, plot_form, plots_from_form
 from .envs import build_id
 from .extract import glob_re, path_matches, where_text
 from .old import convert, args_left
+from .never import never_rows
 
 
 def derive_from_form(rows: list) -> list[dict]:
@@ -217,6 +218,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "combine": str(data.get("combine", "") or ""),
     "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])),
+    "never": [{k: str(x.get(k) or "") for k in ("machine", "when", "why")} for x in data.get("never") or [] if isinstance(x, dict)],  # (points never run)
     "patches": [{"file": str(x.get("file", "")), "diff": read(x["diff"]) if x.get("diff") else "", **of(x),
                  **({"values": [str(v) for v in x["values"]]} if isinstance(x.get("values"), list) else {})} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
@@ -259,6 +261,15 @@ def when_field(e: Exception, rows) -> Exception:
   rows = list(rows or [])
   i = next((i for k in ("name", "path") for i, o in enumerate(rows) if key(o, k) == m[1]), None)
   return e if i is None else FieldError(str(e), ["outputs", i, "when"], "outputs")
+
+
+def never_field(e: Exception) -> Exception:
+  """An error of the study of a form whose rule of points never run is wrong (… never run N: …): a FieldError at its field
+  (["never", N - 1, "when"], tab What runs where); another: as it is."""
+  m = re.search(r"(?:^|: )never run (\d+): (when)?", str(e))
+  if not m or getattr(e, "path", None) is not None:
+    return e
+  return FieldError(str(e), ["never", int(m[1]) - 1, "when" if m[2] else "machine"], "where")
 
 
 def extract_from_form(rows: list) -> list[dict]:
@@ -584,6 +595,9 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   only = str(f.get("only") or "").split()
   if only:
     data["only"] = only
+  nv = never_rows(f["never"] if isinstance(f.get("never"), list) else old.get("never"))  # (a page of before: as they were)
+  if nv:
+    data["never"] = nv
   ex = extract_from_form(f.get("extract") or [])
   if ex:
     data["extract"] = ex
@@ -706,7 +720,7 @@ def study_toml(data: dict) -> str:
     for k in ("marker", "script"):
       for e in x.get(k) or []:
         lines += ["", f"[[{head}.{k}]]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in e.items()]
-  for t in ("patch", "files", "output", "extract", "derive", "plot"):
+  for t in ("patch", "files", "output", "extract", "derive", "plot", "never"):
     for e in data.get(t, []):
       subs = {k: v for k, v in e.items() if t == "plot" and k == "functions" and isinstance(v, list) and all(isinstance(x, dict) for x in v)}
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items() if k not in subs]

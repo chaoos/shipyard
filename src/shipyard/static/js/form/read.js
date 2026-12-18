@@ -74,6 +74,7 @@ export function readStudyForm() {
   f.axes = rows('axes').map(r => ({name: val(r, 'name'), values: val(r, 'values'), zip: val(r, 'zip') || '', about: val(r, 'about'), one_run: !!val(r, 'one_run')}));
   f.computed = rows('computed').map(r => ({name: val(r, 'name'), expr: val(r, 'expr'), about: val(r, 'about')}));
   f.outputs = rows('outputs').map(r => ({name: val(r, 'name'), path: val(r, 'path'), when: val(r, 'when'), about: val(r, 'about'), keep: val(r, 'keep')}));
+  f.never = rows('never').map(r => ({machine: val(r, 'machine'), when: val(r, 'when'), why: val(r, 'why')}));
   if (root.querySelector('[data-skeep]')) f.keep_std = Object.fromEntries([...root.querySelectorAll('[data-skeep]')].map(x => [x.dataset.skeep, x.checked]));
   f.files = rows('files').map(r => ({name: val(r, 'name'), text: val(r, 'text'), fill: val(r, 'fill'), source: r.dataset.source || '', code: val(r, 'code')}));
   f.build = readBuild(root, app.runForm);  // (the changes to the build of each code: tab Build)
@@ -105,9 +106,10 @@ export function normForm(f) {
     patches: (f.patches || []).map(p => ({file: t(p.file), diff: t(p.diff), code: t(p.code)})), build: normBuild(f),
     profile: normProf(f.profile),
     jobs: jobsOf(f).map(j => ({machines: [...(j.machines || [])].sort(), script: t(j.script).replace(/\s+$/, ''), tasks: t(j.tasks).trim(), profile: normProf(j.profile)})),
-    shared: {scope: t((f.shared || {}).scope) || 'point', per_build: (f.shared || {}).per_build !== false}, one_script: !!f.one_script && formUnits(f).length > 1, had: hadOf(f)};
+    shared: {scope: t((f.shared || {}).scope) || 'point', per_build: (f.shared || {}).per_build !== false}, one_script: !!f.one_script && formUnits(f).length > 1, had: hadOf(f),
+    never: (f.never || []).map(x => ({machine: t(x.machine).trim(), when: t(x.when).trim(), why: t(x.why).trim()})).filter(x => x.machine || x.when)};
 }
-export const FORM_TAB = {had: 'varies', name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build: 'build',
+export const FORM_TAB = {had: 'varies', never: 'where', name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'build', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs'};
 export function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
   if (!app.runFormOrig || app.runNew) return [];
@@ -172,7 +174,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
 }
 export const LABELS = {had: 'the runs there are had', name: 'id', title: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', jobs: 'job scripts of some machines', build: 'changes to the build',
   tasks: 'tasks per run', one_script: 'job scripts', shared: 'shared directory', computed: 'computed values', keep_std: 'stdout, stderr in results/',
-  scaling: 'scaling', axes: 'other values', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file'};
+  scaling: 'scaling', axes: 'other values', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file', never: 'never run'};
 export const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 // (the words of the form's select)
 const sharedText = s => ({point: 'the repeats of a point', target: 'the points of a machine', study: "all the study's runs on a machine"}[s.scope] || s.scope || 'the repeats of a point') + (s.per_build ? ', a new one for each build' : '');
@@ -249,6 +251,7 @@ export function changeHtml([k, a, b]) {
   else if (k === 'files') body = byName(a, b, x => `<code>${esc(x.name)}</code>`, true);
   else if (k === 'outputs') body = byName(a, b, x => `<code>${esc(x.name === x.path ? x.path : x.name + ': ' + x.path)}</code>${x.when ? ` only if <code>${esc(x.when)}</code>` : ''}`);
   else if (k === 'extract') body = byName(a, b, x => `<code>${esc(exText(x))}</code>`);
+  else if (k === 'never') body = byName(...[a, b].map(xs => (Array.isArray(xs) ? xs : []).map(x => ({...x, name: JSON.stringify(x)}))), x => `${x.machine ? `<code>${esc(tT(x.machine))}</code>` : 'every machine'}${x.when ? ` only if <code>${esc(x.when)}</code>` : ''}${x.why ? ` (${esc(x.why)})` : ''}`);
   else if (k === 'code') body = `${qq(a && cT(a))} → ${qq(b && cT(b))}`;
   else body = `${qq(a)} → ${qq(b)}`;
   const label = esc(LABELS[k] || k);

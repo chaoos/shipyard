@@ -84,7 +84,7 @@ class Submitting:
     [run ids]: each of these again, one run (a batch of the kind theirs is). new_runs says which. Their builds are
     requested (the study builds, with the codes they need) and each group goes in once its build is done. only: [slugs]
     (default: all points); on: [targets or machines] (default: all). {runs: how many, batch: its id (None: nothing to
-    submit), skipped: those with a problem, builds: [ids], problems}."""
+    submit), skipped: those with a problem, never: points on a machine left out, never run ([[never]]), builds: [ids], problems}."""
     if mode not in ("fill", "again", "try"):
       raise ValueError(f"mode {mode!r}: fill, again or try")
     s = self.study(name)
@@ -113,7 +113,8 @@ class Submitting:
           raise ValueError(f"{s.name}: no run {', '.join(str(x) for x in sorted(ids - {r['id'] for r in mine})) or 'named'}")
         kinds = {b["kind"] for b in self.q(f"SELECT kind FROM batches WHERE id IN ({','.join('?' * len(mine))})", [r["batch"] for r in mine])}
         kind = "try" if kinds == {"try"} else "run"
-      new = self.new_runs(s, runs, rows, self.run_states(s, rows, runs), mode, ids, batch, only, on, values)
+      left = []  # (of points never run: not submitted)
+      new = self.new_runs(s, runs, rows, self.run_states(s, rows, runs), mode, ids, batch, only, on, values, left=left)
       chosen, want, now, bid = [r for r in new if not r["problem"]], set(), time.time(), None
       warm = defaultdict(list)  # ((target, point): the warm-up runs of this batch)
       own = own_point if s.size_alias else lambda v: v
@@ -143,7 +144,7 @@ class Submitting:
           requested.append(key)
       builds = self.request(requested) if requested else []
     self.wake.set()
-    return {"runs": len(chosen), "batch": bid, "skipped": len(new) - len(chosen), "builds": builds, "problems": problems}
+    return {"runs": len(chosen), "batch": bid, "skipped": len(new) - len(chosen), "never": len(left), "builds": builds, "problems": problems}
 
   def advance_studies(self):
     """(scheduler) Runs waiting for their build: once it is done (and their warm-up run has a job: hold_back), snapshot it

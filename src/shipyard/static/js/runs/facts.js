@@ -8,6 +8,14 @@ export const refused = x => !!x && x.state === SUBMIT_FAILED;
 export const refusedWhy = x => ((x.error || '').split('\n').find(l => l.includes('sbatch: error: ')) || x.error || '').replace(/^.*?sbatch: error: /, '').trim();
 // a run that never ran (its build failed: no job, no directory on the machine; sbatch refused it): nothing to look at there
 export const neverRan = x => refused(x) || (!!x && !x.run_dir && !x.job && RUN_FAILED.includes(x.state));
+// a point a machine will not take, by a rule of the study ([[never]]: studies/never.py): Try and Run leave it out; the count of them
+export const NEVER = 'never run';
+// why the point (its slug) is never run on target (d: the study's plan); '' it is run there; of a run of several points some of
+// whose are: {its points: why}
+export const neverOf = (d, target, slug) => ((d && d.never) || {})[`${target} ${slug}`] || '';
+export const neverSome = (d, target, slug) => ((d && d.never_some) || {})[`${target} ${slug}`] || null;
+// a run of the plan Run would submit (not one there is, with a problem, of a point never run)
+export const toRun = r => !r.run && !r.problem && !r.never;
 // 'build N' in a text already escaped: a link to that build in Builds (its log)
 export const buildLinks = html => html.replace(/\bbuild (\d+)\b/g, '<a href="#/build/$1" title="Build $1 in the Builds view: its log">build $1</a>');
 // why a run is not as it would run now: of a run of the plan (r.run.outdated) or of /runs and /process (r.outdated)
@@ -18,14 +26,15 @@ export const repSay = r => r.rep != null ? `r${r.rep}` : repText(r);
 // the point of the study a run is of now (its own name of it, slug, may be one of before)
 export const pointOf = r => r.point ?? r.slug;
 // The runs of a study's plan as its table has them, a row per point: [{slug, r (one of its runs), by: {machine: {runs: [those
-// there, the newest first], todo: [those Run would submit]}}}]
+// there, the newest first], todo: [those Run would submit], never: why it is never run there ([[never]]), else ''}}}]
 export function pointRows(runs) {
   const rows = new Map();
   for (const r of runs) {
     const slug = pointOf(r);
     if (!rows.has(slug)) rows.set(slug, {slug, r, by: {}});
-    const by = rows.get(slug).by, c = by[r.target] || (by[r.target] = {runs: [], todo: []});
-    if (r.run) c.runs.unshift(r); else c.todo.push(r);
+    const by = rows.get(slug).by, c = by[r.target] || (by[r.target] = {runs: [], todo: [], never: ''});
+    if (r.never) c.never = r.never;
+    if (r.run) c.runs.unshift(r); else if (r.never) c.nv = r; else c.todo.push(r);  // (never run: nothing to run; its own entry, without a run: nv)
   }
   return [...rows.values()];
 }
@@ -49,8 +58,9 @@ export function countsOf(r, d) {
   const have = r.have || {'': 0}, each = Object.entries(have).filter(([k]) => k);
   return {n: Math.min(...Object.values(have)), of: Math.max(1, (d.repeats || 1) - (d.warmup || 0)), warm: Math.min(d.warmup || 0, ...Object.values(r.warmed || {'': 0})), each};
 }
-// how many runs the study is, of the points and machines ok(r) says: each its repeats (not the runs there are)
-export const studyRuns = (d, ok = () => true) => new Set(d.runs.filter(ok).map(r => r.target + ' ' + pointOf(r))).size * (d.repeats || 1);
+// how many runs the study is, of the points and machines ok(r) says: each its repeats (not the runs there are; not of the points
+// never run)
+export const studyRuns = (d, ok = () => true) => new Set(d.runs.filter(r => ok(r) && !r.never).map(r => r.target + ' ' + pointOf(r))).size * (d.repeats || 1);
 // A study's node-hours by machine: {toRun (the estimate of the runs Run would submit), used (by the runs there are, those no
 // longer in the study too)}
 export function nodeHours(d) {
@@ -149,7 +159,7 @@ export function stepTip(x) {
 // (Fetch is at its missing files)
 export const fetching = x => !!(x && x.fetching);
 // the order of a study's counts (the list and its header): under way, ended, then those not run yet, those it no longer has
-const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'files missing', 'outdated', ...RUN_FAILED, SUBMIT_FAILED, 'problem', 'new', 'gone'];
+const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'files missing', 'outdated', ...RUN_FAILED, SUBMIT_FAILED, 'problem', 'new', NEVER, 'gone'];
 const countRank = k => COUNT_ORDER.includes(k) ? COUNT_ORDER.indexOf(k) : COUNT_ORDER.length;  // (a state it does not know: last)
 export const countEntries = counts => Object.entries(counts || {}).sort((a, b) => countRank(a[0]) - countRank(b[0]));
 // a run state as the page says it: 'new' (no run yet) is 'to run' (Builds' new: built, not looked at yet); stored as is

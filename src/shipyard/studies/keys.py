@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "commit", "repeats", "scheduler", "build_target", "tasks", "hooks", "collect",
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
               "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "shared",
-              "show_repeats", "one_run", "run_groups", "job", "build"}
+              "show_repeats", "one_run", "run_groups", "job", "build", "never"}
 JOB_KEYS = {"machines", "script", "tasks", "profile"}  # ([[job]]: a job script of its own for some of the machines)
 OUTPUT_KEYS = {"name", "path", "about", "when"}  # (when: copied back only where it holds, studies/when.py)
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)

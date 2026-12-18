@@ -90,7 +90,7 @@ class Planning:
     return cold
 
   def new_runs(self, s: Study, runs: list, rows: list, states: dict, mode="fill", ids=None, batch=None, only=None, on=None,
-               values=None, cold=None) -> list[dict]:
+               values=None, cold=None, never=None, left=None) -> list[dict]:
     """The runs that would go in, of the points only and the targets on (default: all), each a run of the plan (runs_of)
     with warm (2: an extra warm-up run; 1: the point's warm-up, for one of its points at least; 0), rep: the place it will
     have among those of its point that count (of several points: the last of theirs), keys: of its points, warm_of: those
@@ -99,7 +99,10 @@ class Planning:
     runs (batch: {runs: N, warmup: W}; a warm-up the point has not yet is one of them); try: one of each, of a run of
     several points those with the values ({name: [values]}; None: all); None: none. ids: these runs again, one each, of
     the points the study has (nothing else). Repeats that get a new shared directory (cold_shared): an extra warm-up run
-    first (of try and ids, one run each: that run is it). cold: cold_shared of rows, if there is one."""
+    first (of try and ids, one run each: that run is it). cold: cold_shared of rows, if there is one. Points never run
+    (never: never_of runs, if there is one) none: left (a list) gets (target, slug) of each run so left out."""
+    never = self.never_of(s, runs) if never is None else never
+    left = [] if left is None else left
     have, out, slots, cold, warming, heated = self.counting(states, rows), [], {}, cold or self.cold_shared(s, rows, states), defaultdict(list), set()
     for r in rows:
       for x in states[r["id"]]["points"].values() if r["state"] in UNDER_WAY and r["id"] in states else []:
@@ -130,7 +133,10 @@ class Planning:
         subs = [x for x in e["point"]["subs"] if x["key"] is not None] if e["run"] and e["run"]["point"].get("subs") is not None else None
         if e["run"] and subs != []:  # (by the names its points have now)
           now = {x["key"]: x for x in e["run"]["point"].get("subs") or []}
-          subs = None if subs is None else [now[x["key"]] for x in subs]
+          subs = None if subs is None else [now[x["key"]] for x in subs if (r["target"], x["key"]) not in never]
+          if subs == [] or subs is None and (r["target"], e["run"]["point"]["key"]) in never:  # (never run: not again either)
+            left.append((r["target"], e["run"]["point"]["slug"]))
+            continue
           add(e["run"], subs, r["warm"] == 2 or chill(e["run"], subs))
       return out
     has = lambda axes: all(axes[n] in vs for n, vs in (values or {}).items() if n in axes)  # noqa: E731
@@ -141,11 +147,22 @@ class Planning:
       planned = run["point"].get("subs")
       if mode == "try":
         subs = None if planned is None else [x for x in planned if has(x["axes"])]
-        if has(run["point"]["axes"]) and subs != []:
-          add(run, subs, chill(run, subs))
+        if not has(run["point"]["axes"]) or subs == []:
+          continue
+        subs = None if subs is None else [x for x in subs if (t, x["key"]) not in never]
+        if subs == [] or subs is None and (t, key) in never:
+          left.append((t, run["point"]["slug"]))
+          continue
+        add(run, subs, chill(run, subs))
         continue
-      need, extra = {}, {}
-      for k in [x["key"] for x in planned] if planned is not None else [key]:
+      need, extra, ks = {}, {}, [x["key"] for x in planned] if planned is not None else [key]
+      if all((t, k) in never for k in ks):
+        left.append((t, run["point"]["slug"]))
+        continue
+      for k in ks:
+        if (t, k) in never:  # (of a run of several points: those others)
+          need[k] = extra[k] = 0
+          continue
         past, warmed, _ = have[(t, k)]
         lacks = max(0, s.warmup - warmed)
         need[k] = lacks + (more if mode == "again" else max(0, s.repeats - s.warmup - past))
@@ -172,10 +189,14 @@ class Planning:
       except Exception as e:
         log.warning(f"study {s.name}: results not rewritten: {e}")
 
-  def plan_rows(self, s: Study, runs, rows, states, cold=None) -> tuple[list, list]:
+  def plan_rows(self, s: Study, runs, rows, states, cold=None, never=None) -> tuple[list, list]:
     """The study's runs as its plan has them: (by point, those there are (each the run of the plan its point is of now:
     run_states) and those Run would submit (new_runs, fill), each with row (its row of runs; None: a new one); those of
-    points it no longer has), with run as counts takes them. rows: its runs; cold: cold_shared of them, if there is one."""
+    points it no longer has), with run as counts takes them. rows: its runs; cold: cold_shared of them, if there is one.
+    A point on a machine never run (never: never_of runs, if there is one): each of its runs with never (why), and one
+    of its own without row and instance (run None) in place of those Run would submit."""
+    never = self.never_of(s, runs) if never is None else never
+    full = self.never_slots(runs, never)[0]
     by, gone = defaultdict(list), []
     for r in sorted(rows, key=run_order):
       e = states[r["id"]]
@@ -185,8 +206,14 @@ class Planning:
       by[(r["target"], e["run"]["point"]["key"])].append(dict(
         e["run"], point=e["point"], instance=None if e["problem"] else e["instance"], group_inst=e["run"]["instance"], problem=e["problem"], id=r["id"],
         rep=r["rep"], warm=e["warm"], row=r, run=self.run_counted(r, e)))
-    for run in self.new_runs(s, runs, rows, states, cold=cold):
+    for run in self.new_runs(s, runs, rows, states, cold=cold, never=never):
       by[(run["target"], run["point"]["key"])].append(dict(run, row=None, run=None))
+    for run in runs:
+      if (k := (run["target"], run["point"]["key"])) in full and not any(e["row"] is None for e in by[k]):
+        by[k].append(dict(run, warm=0, instance=None, group_inst=None, row=None, run=None))
+    for k, why in full.items():
+      for e in by[k]:
+        e["never"] = why
     return [e for k in dict.fromkeys((r["target"], r["point"]["key"]) for r in runs) for e in by[k]], gone
 
   @staticmethod
@@ -211,9 +238,9 @@ class Planning:
           self.x("UPDATE runs SET error=? WHERE id=?", (why, r["id"]))
           rows[k] = {**r, "error": why}
     states = self.run_states(s, rows.values(), plan)
-    memo = {}
+    memo, never = {}, self.never_of(s, plan)
     have, cold = self.counting(states, rows.values()), self.cold_shared(s, rows.values(), states, memo)
-    runs, gone_rows = self.plan_rows(s, plan, rows.values(), states, cold)
+    runs, gone_rows = self.plan_rows(s, plan, rows.values(), states, cold, never)
     builds, hours, checked, waits = {}, defaultdict(float), set(), {}
     out_runs, shared_used, failed = [], False, {}
     planned = {(r["target"], r["point"]["key"]): r["point"] for r in plan}
@@ -249,7 +276,7 @@ class Planning:
           checked.add((code, t, run["variant"]))
         except ValueError as e:
           run["problem"] = failed[(code, t, run["variant"], p["slug"])] = str(e)
-      if run["node_hours"] and not run["problem"] and row is None:  # (of those Run would submit)
+      if run["node_hours"] and not run["problem"] and row is None and not run.get("never"):  # (of those Run would submit)
         hours[base_of(t)] += run["node_hours"]
       e = states[row["id"]] if row else None
       pt = planned[(t, p["key"])]  # (the study's point: all its points, also when this run has some of them only)
@@ -262,7 +289,7 @@ class Planning:
                        "cold": [k for k, x in keys.items() if cold(run, x)],  # (its next repeats: an extra warm-up run first)
                        "pins": self.run_pins(s, code, run), "res": run["res"], "node_hours": run["node_hours"],
                        "in": self.run_in_results(s, row, e, p["slug"]) if row else s.run_in(t, p["slug"], run["rep"]),
-                       "run": self.run_shown(row, e) if row else None, "row": row})
+                       "run": self.run_shown(row, e) if row else None, "row": row, **({"never": run["never"]} if run.get("never") else {})})
     gone = []  # (runs kept of a point, machine or run group the study no longer has: shown apart, why)
     for row in (x["row"] for x in gone_rows):
       vals, e = point_values(row), states[row["id"]]
@@ -333,13 +360,18 @@ class Planning:
           warnings += [sv.job_said(f"{s.group_name(u)}: {x}" if len(s.units) > 1 and not sv.own_scripts else x, True)
                        for x in env_levels(sv.script_text, sv.several)]
     warnings += [x["text"] for x in self.unused_values(s)]  # (values that change nothing in the runs of a job script)
+    warnings += s.never_warnings()
     fine = {(r["target"], r["key"]) for r in out_runs if r["instance"] and not r["problem"]}
+    full, some = self.never_slots(plan, never)
+    slug = {r["point"]["key"]: r["point"]["slug"] for r in plan}
     groups = {(r["code"], r["target"], r["instance"], json.dumps(r["res"], sort_keys=True), r["rep"] if s.warmup else 0)
               for r in plan if (r["target"], r["point"]["key"]) in fine}  # (warm-up repeats: an array per repeat)
     return {**self.study_is(s), "versions": self.history_ids("studies", s.name),  # (its runs' settings: vN of its history)
             # (the Tries and Runs its runs are of)
             "batches": self.batch_list(s, plan, rows.values(), states),
-            "machines": self.machine_states(s, plan, rows.values(), states),  # (how it went on each)
+            "machines": self.machine_states(s, plan, rows.values(), states, full),  # (how it went on each)
+            # (points never run: {"TARGET SLUG": why}; of a run of several points some of whose are: {"TARGET SLUG": {its point: why}})
+            "never": {f"{t} {slug[k]}": why for (t, k), why in full.items()}, "never_some": {f"{t} {slug[k]}": x for (t, k), x in some.items()},
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in plan)),
             "per_run": {f"{r['target']} {r['point']['slug']}": r["node_hours"] for r in plan if r["rep"] == 1},
             "pins": pins, "show_repeats": s.show_repeats,
@@ -377,11 +409,14 @@ class Planning:
     problem); a point on a machine none of whose runs count, once, as its newest is: failed … or outdated (one sbatch
     refused not: nothing ran, the point is to run). Not every old
     run. One that ended and is not to count (a try of before, unticked) not; each of gone (of a point, a machine or a
-    run group the study no longer has) under gone only."""
-    out, newest, counted = defaultdict(int), {}, set()
+    run group the study no longer has) under gone only. A point on a machine never run (never): never run, once, unless a
+    run of it counts (its kept runs not: neither failed nor outdated, nothing to run)."""
+    out, newest, counted, never = defaultdict(int), {}, set(), set()
     for r in runs:
       x, k = r["run"], (r["target"], r["point"]["key"])
-      if not x:
+      if r.get("never") and not (x and (x["state"] not in FINAL or x["counts"])):  # (never run: once, unless a run of it counts)
+        never.add(k)
+      elif not x:
         out["problem" if r["problem"] else "new"] += 1
       elif x["state"] not in FINAL or x["counts"]:
         out["files missing" if x["missing"] and x["state"] == "completed" else x["state"]] += 1
@@ -391,6 +426,8 @@ class Planning:
     for k, x in newest.items():
       if k not in counted:
         out[x["state"] if x["state"] != "completed" else "outdated"] += 1
+    for k in never - counted:
+      out["never run"] += 1
     n = sum(not (x["run"].get("off") and x["run"]["state"] in FINAL) for x in gone)
     if n:
       out["gone"] = n

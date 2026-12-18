@@ -7,7 +7,7 @@ import {openDialog} from '../lib/widgets.js';
 import {machinesSaid} from './batches.js';
 import {kbText} from './delete.js';
 import {machineBadge} from './chips.js';
-import {buildsByPoint, pointOf} from './facts.js';
+import {buildsByPoint, neverOf, neverSome, pointOf} from './facts.js';
 import {runPoints} from './study.js';
 // --- Try and Run: the dialogs --------------------------------------------------------------------------------------
 // Try: one run of each of the points on each of the machines, asked each time (nothing chosen beforehand): null, or
@@ -29,7 +29,7 @@ export function askTry(d) {
       <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(msgT(p.problem) || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span><span class="mono">${esc(valsText(p))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(p.slug)))}</span>` : ''}<span class="mono" data-tnp></span></span><span class="meta">${esc(msgT(p.problem) || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
       <b>Machines</b>
       <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(tT(t))}</span></label>`).join('')}</div>
-      <p><b data-tsum></b> <span class="meta" data-thours></span></p>
+      <p><b data-tsum></b> <span class="meta" data-tnever></span> <span class="meta" data-thours></span></p>
       <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`, {cls: 'ask wide'});
     const chosen = () => {  // ({name: [values ticked]} of the names not all ticked; null: all)
       const out = {};
@@ -56,12 +56,13 @@ export function askTry(d) {
       }
       const none = dl.querySelector('[data-tnone]');
       if (none) none.hidden = !!shown || !pts.length;
-      const x = pick(), n = x.points.length * x.on.length;
-      const nh = x.points.reduce((a, p) => a + x.on.reduce((b, t) => b + ((d.per_run || {})[t + ' ' + p] || 0), 0), 0);
+      const x = pick(), nv = x.points.reduce((a, p) => a + x.on.filter(t => neverOf(d, t, p)).length, 0), n = x.points.length * x.on.length - nv;  // (never run: left out)
+      const nh = x.points.reduce((a, p) => a + x.on.reduce((b, t) => b + (neverOf(d, t, p) ? 0 : (d.per_run || {})[t + ' ' + p] || 0), 0), 0);
       const why = empty ? `${empty[0]}: tick at least one value` : !x.points.length ? 'choose the points' : !x.on.length ? 'choose the machines' : '';
-      dl.querySelector('[data-tsum]').textContent = why || `${n} run${n > 1 ? 's' : ''}`;
+      dl.querySelector('[data-tsum]').textContent = why || `${n} run${n !== 1 ? 's' : ''}`;
+      dl.querySelector('[data-tnever]').textContent = !why && nv ? `· ${nv} never run, left out (a rule of the study)` : '';
       dl.querySelector('[data-thours]').textContent = !why && nh && !sel ? `${fmtH(nh, 'about ')} node-hours (time limits)` : '';
-      dl.querySelector('[data-tgo]').disabled = !!why;
+      dl.querySelector('[data-tgo]').disabled = !!why || !n;
     };
     dl.addEventListener('change', upd);
     dl.addEventListener('click', ev => {
@@ -106,7 +107,8 @@ export function askRun(d, how, toBuild) {
     const builds = buildsByPoint(d), slots = new Map(), pts = new Map(), one = d.one_run || [], axes = Object.keys(d.axes || {});
     for (const r of d.runs) {
       const k = r.target + '\u0000' + r.key;
-      if (!slots.has(k)) slots.set(k, {target: r.target, slug: pointOf(r), have: r.have || {'': 0}, warmed: r.warmed || {}, cold: r.cold || [], problem: r.problem, pins: r.pins || []});
+      if (!slots.has(k)) slots.set(k, {target: r.target, slug: pointOf(r), have: r.have || {'': 0}, warmed: r.warmed || {}, cold: r.cold || [], problem: r.problem, pins: r.pins || [],
+        never: neverOf(d, r.target, pointOf(r)), some: neverSome(d, r.target, pointOf(r)) || {}});  // (never run: none goes in; of a run of several points: those of them)
       if (!pts.has(pointOf(r))) pts.set(pointOf(r), r);
     }
     const valsOf = r => (axes.length ? axes : Object.keys(r.values || {})).filter(n => !one.includes(n)).map(n => `${n}=${r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n]))}`).join('  ') || pointOf(r);
@@ -123,7 +125,7 @@ export function askRun(d, how, toBuild) {
         <label>after <input type="number" min="0" step="1" data-rw value="0"> warm-up runs</label></div>
       <div class="wrap" style="max-height:40vh;overflow:auto;margin:4px 0 10px"><table class="runs"><tr><th><input type="checkbox" data-rpall title="all the points, or none"></th><th>point</th>${one.length ? '<th>points</th>' : ''}${targets.map(t => `<th><label><input type="checkbox" data-ron="${esc(t)}" ${tOn.has(t) ? 'checked' : ''}> ${esc(tT(t))}</label>${(d.machines || {})[t] ? ` ${machineBadge(d.machines[t])}` : ''}</th>`).join('')}</tr>
         ${[...pts.values()].map(r => `<tr><td><input type="checkbox" data-rpt="${esc(pointOf(r))}" aria-label="${esc(`point ${valsOf(r)}${builds ? ' ' + buildsT(builds.get(pointOf(r))) : ''}`)}" ${ptOn.has(pointOf(r)) ? 'checked' : ''}></td><td><span class="mono">${esc(valsOf(r))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(pointOf(r))))}</span>` : ''}</td>${one.length ? `<td class="meta">${Math.max(...[...slots.values()].filter(x => x.slug === pointOf(r)).map(x => Object.keys(x.have).length))}</td>` : ''}${targets.map(t => `<td data-rc="${esc(t + '\u0000' + r.key)}"></td>`).join('')}</tr>`).join('')}</table></div>
-      <p><b data-rsum></b> <span class="meta" data-rhours></span><span class="meta" data-rbuild></span></p>
+      <p><b data-rsum></b> <span class="meta" data-rnever></span> <span class="meta" data-rhours></span><span class="meta" data-rbuild></span></p>
       ${commitsHtml(d)}
       <b>Shared data</b> <span class="meta">(<code>{shared_dir}</code>: what runs leave there for later runs, e.g. a tune cache)</span>
       <div data-shbox><p class="meta pulse">looking on ${machines.map(m => esc(mT(m))).join(', ')}…</p></div>
@@ -134,25 +136,26 @@ export function askRun(d, how, toBuild) {
       return {how: dl.querySelector('[name=rhow]:checked').value, points: P, on: T, n: /^\d+$/.test(nv) ? +nv : -1, w: wv === '' ? 0 : /^\d+$/.test(wv) ? +wv : -1};
     };
     const runsOf = (x, c) => {  // (how many runs go in of a point on a machine)
-      if (x.problem) return 0;
-      const of = Object.keys(x.have), most = f => Math.max(...of.map(f));  // (as the server's new_runs: of a run of several points, those lacking most)
+      if (x.problem || x.never) return 0;
+      const of = Object.keys(x.have).filter(k => !(k in x.some)), most = f => Math.max(...of.map(f));  // (as the server's new_runs: of a run of several points, those lacking most)
       const need = k => cold(x, k) + (c.how === 'more' ? c.n : Math.max(0, R - (anew(x) ? 0 : x.have[k])));
       return most(k => Math.max(c.how === 'more' ? c.w - cold(x, k) : 0, need(k) && !cold(x, k) && x.cold.includes(k) ? 1 : 0)) + most(need);
     };
     const upd = () => {
       const c = pick(), P = new Set(c.points), T = new Set(c.on);
       repin = new Set(commitsPicked(dl));
-      let n = 0, nh = 0;
+      let n = 0, nh = 0, nv = 0;
       for (const [k, x] of slots) {
         const cell = dl.querySelector(`[data-rc="${CSS.escape(k)}"]`);
         if (!cell) continue;
         const go = P.has(x.slug) && T.has(x.target) && c.n >= 0 && c.w >= 0 ? runsOf(x, c) : 0, h = low(x);
-        n += go; nh += go * ((d.per_run || {})[x.target + ' ' + x.slug] || 0);
+        n += go; nh += go * ((d.per_run || {})[x.target + ' ' + x.slug] || 0); nv += P.has(x.slug) && T.has(x.target) && !!x.never;
         const each = Object.entries(x.have).filter(([s]) => s).map(([s, v]) => `${s}: ${v}`).join('\n');
-        cell.innerHTML = x.problem ? `<span class="bad" title="${esc(msgT(x.problem))}">problem</span>` : `<span class="${h >= R ? 'ok' : ''}" title="${esc(`${h} of ${R} runs that count${each ? '\n' + each : ''}`)}">${h}/${R}</span>${go ? ` <b>+${go}</b>` : ''}`;
+        cell.innerHTML = x.problem ? `<span class="bad" title="${esc(msgT(x.problem))}">problem</span>` : x.never ? `<span class="meta" title="${esc(`never run: ${x.never} (a rule of the study): left out`)}">never run</span>` : `<span class="${h >= R ? 'ok' : ''}" title="${esc(`${h} of ${R} runs that count${each ? '\n' + each : ''}`)}">${h}/${R}</span>${go ? ` <b>+${go}</b>` : ''}`;
       }
       const why = c.how === 'more' && c.n < 1 ? 'how many more?' : c.w < 0 ? 'the warm-up runs: a whole number' : !c.points.length ? 'choose the points' : !c.on.length ? 'choose the machines' : !n ? (c.how === 'fill' ? 'each has its runs: nothing to run (more of each?)' : 'nothing to run') : '';
       dl.querySelector('[data-rsum]').textContent = why || `${n} run${n > 1 ? 's' : ''}`;
+      dl.querySelector('[data-rnever]').textContent = nv ? `· ${nv} never run, left out (a rule of the study)` : '';
       dl.querySelector('[data-rhours]').textContent = !why && nh ? `${fmtH(nh, 'about ')} node-hours (time limits)` : '';
       dl.querySelector('[data-rbuild]').textContent = repin.size ? '; the builds of the newer commit first' : toBuild ? `; ${toBuild} build${toBuild > 1 ? 's' : ''} first (not up to date)` : '';
       const go = dl.querySelector('[data-rgo]');
