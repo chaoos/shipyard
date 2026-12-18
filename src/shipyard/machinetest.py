@@ -2,7 +2,6 @@
 background on the server (followed by its state), its result kept as the machine's when it is of the saved settings."""
 
 from __future__ import annotations
-import contextlib
 import hashlib
 import json
 import re
@@ -281,19 +280,24 @@ rm -rf "$d"
       self.changed()
 
     def work():
-      with gate or contextlib.nullcontext():
+      while gate is not None and not gate.acquire(timeout=0.25):  # (its turn; cancelled while it waits: at once)
+        if st.get("cancel"):
+          return end("cancelled")
+      try:
         with self.tests_lock:
           st.update(waiting=False, started=time.time())
-        try:
-          if st.get("cancel"):
-            raise TestCancelled()
-          end("done", result=self.test_kept(t, lambda: self.test_run(t, step, lambda: st.get("cancel"))))
-        except TestCancelled:
-          end("cancelled")
-        except Disconnected:
-          end("error", error=f"{t['m'].name} is disconnected: connect it first")
-        except Exception as e:  # noqa: BLE001
-          end("error", error=str(e))
+        if st.get("cancel"):
+          raise TestCancelled()
+        end("done", result=self.test_kept(t, lambda: self.test_run(t, step, lambda: st.get("cancel"))))
+      except TestCancelled:
+        end("cancelled")
+      except Disconnected:
+        end("error", error=f"{t['cfg'].title('machines', t['m'].name)} is disconnected: connect it first")
+      except Exception as e:  # noqa: BLE001
+        end("error", error=str(e))
+      finally:
+        if gate is not None:
+          gate.release()
     return st, work
 
   def test_state(self, name, key=None) -> dict:

@@ -288,6 +288,28 @@ class TestAllTest(YardCase):
     self.assertEqual(len(self.y.q("SELECT * FROM machine_tests")), 6)  # (each kept: of its saved settings)
     self.assertFalse(self.y.test_state("m1")["now"]["as_edited"])
 
+  def test_cancelled_while_it_waits_for_its_turn(self):
+    go = threading.Event()
+    real = Machine.sh_lines
+
+    def held(m, *a, **kw):  # (the first 4 hold their turns until go)
+      go.wait(20)
+      return real(m, *a, **kw)
+    with mock.patch.object(Machine, "sh_lines", held):
+      self.y.test_all()
+      waiting = [n for n, m in self.y.tests_all()["machines"].items() if m["waiting"]]
+      self.assertEqual(len(waiting), 6 - TESTS_AT_ONCE)
+      self.y.test_cancel(waiting[0])
+      t0 = time.time()
+      while (self.y.test_state(waiting[0])["now"] or {}).get("state") == "testing" and time.time() - t0 < 5:
+        time.sleep(0.05)
+      self.assertEqual(self.y.test_state(waiting[0])["now"]["state"], "cancelled")  # (at once, not when its turn comes)
+      self.assertLess(time.time() - t0, 2)
+      go.set()
+      a = self.wait_all()
+    self.assertEqual(sorted(m["state"] for m in a["machines"].values()), ["cancelled"] + ["done"] * 5)
+    self.assertIsNone(a["machines"][waiting[0]]["ok"])  # (nothing kept of it)
+
   def test_not_connected_skipped_and_kept(self):
     self.sb.write("machines/far.toml", '[machines.far]\nhost = "far.invalid"\nroot = "/x"\n[machines.far.envs.a]\n')
     self.reload()
