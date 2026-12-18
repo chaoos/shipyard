@@ -7,8 +7,9 @@ import {buildMsgT} from '../lib/names.js';
 import {$} from '../lib/util.js';
 import {dropSrvMarks, markCfgErrors} from './check.js';
 import {cmdTargetsMark} from './commands.js';
-import {gatherForm} from './editor.js';
+import {cfgEditing, gatherForm} from './editor.js';
 import {cfgStepMarks, cfgSummary} from './steps.js';
+import {cfgTestMark} from './test.js';
 import {pathOf, stepOfPath} from './tomlpath.js';
 export const cfgDraftUrl = () => `/api/config-draft/${app.cfgSel.kind}`;
 // The form or TOML shown, as sent (null: no editor drawn); the TOML carried from the form: its renames; the form of a
@@ -17,12 +18,12 @@ export function cfgDraftBody() {
   const s = app.cfgSel;
   if (!s || !app.cfgShown) return null;
   const orig = s.name || '', base = app.cfgBase, c = app.cfgCarry;
-  if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? {raw: r.value, orig, base, ...(c && c.renames ? {renames: c.renames} : {})} : null; }
-  return app.cfgTab === 'form' && $('#cfg-editor .editor') ? {form: gatherForm(), orig, base, ...(!orig && c && c.restore_of ? {restore_of: c.restore_of} : {})} : null;
+  if (cfgEditing() === 'toml') { const r = $('#cfg-raw'); return r ? {raw: r.value, orig, base, ...(c && c.renames ? {renames: c.renames} : {})} : null; }
+  return cfgEditing() === 'form' && $('#cfg-editor .editor') ? {form: gatherForm(), orig, base, ...(!orig && c && c.restore_of ? {restore_of: c.restore_of} : {})} : null;
 }
 export const cfgDraft = drafter({
   url: cfgDraftUrl, body: cfgDraftBody,
-  apply: (d, sent) => { app.cfgDraftRes = d; cfgDraftApply(d, sent); },
+  apply: (d, sent) => { app.cfgDraftRes = d; cfgDraftApply(d, sent); cfgTestMark(); },  // (Test: of what is typed now, or from before)
 });
 export function cfgDraftReset() {  // (another editor drawn: nothing of the one before)
   cfgDraft.cancel(); app.cfgDraftRes = null; app.cfgDraftSteps = new Map();

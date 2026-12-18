@@ -305,8 +305,8 @@ class RoutesTest(Runs, PageTest):
     self.assertEqual(self.hash(pg), f"#/runs/demo/run/{rid}")
 
   def test_settings_step_and_config_routes(self):
-    """A study's settings step and a machine's or code's step or tab: in the URL, and opened by it; a machine not
-    there: said, the lists shown."""
+    """A study's settings step and a machine's or code's step or tab (a machine's Test too): in the URL, and opened by
+    it; a machine not there: said, the lists shown."""
     pg = self.open("#/runs/demo/settings/script", wait='#study-form .stabs [data-sftab="script"].on')
     expect(pg.locator('[data-sfpanel="script"]')).to_be_visible()
     pg.locator('#study-form .stabs [data-sftab="outputs"]').click()
@@ -317,6 +317,16 @@ class RoutesTest(Runs, PageTest):
     self.assertEqual(self.hash(pg), "#/config/codes/demo/build")
     pg.locator('#cfg-editor [data-ctab="toml"]').click()
     self.assertEqual(self.hash(pg), "#/config/codes/demo/toml")
+    pg = self.open("#/config/machines/local/test", wait='#cfg-editor [data-ctab="test"].on')  # (a machine's Test tab)
+    expect(pg.locator("#cfg-test")).to_be_visible()
+    expect(pg.locator('#cfg-editor [data-cpanel="machine"]')).to_be_hidden()
+    pg.locator('#cfg-editor [data-ctab="form"]').click()
+    self.assertEqual(self.hash(pg), "#/config/machines/local")
+    expect(pg.locator('#cfg-editor [data-cpanel="machine"]')).to_be_visible()
+    pg.locator('#cfg-editor [data-ctab="test"]').click()
+    self.assertEqual(self.hash(pg), "#/config/machines/local/test")
+    pg = self.open("#/config/codes/demo/test", wait='#cfg-editor [data-ctab="form"].on')  # (a code has none: its form)
+    expect(pg.locator('#cfg-editor [data-ctab="test"]')).to_have_count(0)
     pg = self.open("#/config/machines/nosuch")
     expect(pg.locator(".toast[role=alert]")).to_contain_text("No machine nosuch")
     pg.wait_for_function("() => location.hash === '#/config/machines'")

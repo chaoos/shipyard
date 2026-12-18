@@ -11,7 +11,7 @@
 // settings), /runs/STUDY/run/ID; ?batch= (the runs of one Try or Run only: tab runs, with a run or not); ?data= (the runs
 // process, plot and results take: a selection, lib/selection.js, or the name of a saved one; none: the current ones);
 // ?trial, ?kept=K of an old link: nothing now. /run/ID: a run; /run/NAME: an old link, a study.
-// Config: /config[/KIND[/NAME|_new[/toml|history|STEP]]]. What is as it is anyway (tab log, runs, form; the first
+// Config: /config[/KIND[/NAME|_new[/toml|test|history|STEP]]] (test: a machine's only). What is as it is anyway (tab log, runs, form; the first
 // step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
 const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
 const ST_KEYS = ['new', 'stale', 'failed', 'running', 'never', 'remote'];
@@ -19,7 +19,7 @@ const RUN_TABS = ['runs', 'builds', 'verify', 'process', 'plot', 'results', 'set
 export const DATA_TABS = ['process', 'plot', 'results'];  // (those with the Data selector: runs/data.js)
 const FORM_STEPS = ['where', 'varies', 'repeats', 'build', 'files', 'script', 'preview', 'outputs', 'summary'];
 const OLD_STEPS = {patch: 'build'};  // (a tab of before: where it is now)
-const CFG_TABS = ['form', 'toml', 'history'];
+const CFG_TABS = ['form', 'toml', 'test', 'history'];  // (test: a machine's only)
 const CFG_STEP_KEYS = {machines: ['machine', 'builds', 'envs', 'run', 'runenvs', 'summary'],
   codes: ['code', 'where', 'env', 'build', 'tunnel', 'by', 'on', 'variants', 'run', 'summary']};
 const CELL_RE = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/;
@@ -83,7 +83,7 @@ export function parseRoute(hash) {
     if (!s[2]) return config(s[1], null, false, 'form', null);
     if (!/^[\w-]+$/.test(s[2])) return unknown;
     const isNew = s[2] === '_new', steps = CFG_STEP_KEYS[s[1]];
-    const tab = CFG_TABS.includes(s[3]) ? s[3] : 'form', step = tab === 'form' && steps.includes(s[3]) && s[3] !== steps[0] ? s[3] : null;
+    const tab = CFG_TABS.includes(s[3]) && (s[3] !== 'test' || s[1] === 'machines') ? s[3] : 'form', step = tab === 'form' && steps.includes(s[3]) && s[3] !== steps[0] ? s[3] : null;
     return config(s[1], isNew ? null : s[2], isNew, tab, step);
   }
   return unknown;
@@ -105,7 +105,7 @@ export function formatRoute(r) {
   if (r.view === 'runid') return `#/run/${r.run}`;
   if (r.view === 'config') {
     const steps = CFG_STEP_KEYS[r.kind] || [], one = r.isNew ? '_new' : r.name;
-    const sub = r.tab && r.tab !== 'form' ? '/' + r.tab : r.step && r.step !== steps[0] && steps.includes(r.step) ? '/' + r.step : '';
+    const sub = r.tab && r.tab !== 'form' && (r.tab !== 'test' || r.kind === 'machines') ? '/' + r.tab : r.step && r.step !== steps[0] && steps.includes(r.step) ? '/' + r.step : '';
     return '#/config' + (r.kind ? `/${r.kind}` + (one ? `/${one}${sub}` : '') : '');
   }
   return '#' + (r.raw || '');

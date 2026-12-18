@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {profIsHtml} from '../form/jobs.js';
 import {readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad} from '../history.js';
-import {onTab, tabBack, tabsHtml} from '../lib/keys.js';
+import {onTab, tabBack, tabOn, tabsHtml} from '../lib/keys.js';
 import {failedHtml, isFailed, loadingHtml} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
 import {focusKey, refocus} from '../lib/paint.js';
@@ -21,20 +21,25 @@ import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatch
 import {KINDS, cfgAsks, cfgData, cleanAct, cleanLoad, cleanShow, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
 import {staleNote} from './summary.js';
-import {cfgRootIs, cfgTest} from './test.js';
+import {TEST_TIP, cfgRootIs, cfgTest, cfgTestCancel, cfgTestMark, testLoad} from './test.js';
+// The tab whose form or TOML is edited: a machine's Test tab keeps it in the page, hidden (what is typed stays, Save
+// saves it, Test tests it); else the tab shown
+export const cfgEditing = () => app.cfgTab === 'test' ? app.cfgEditTab : app.cfgTab;
 export function renderCfgEditor() {
   setTitle();
+  if (app.cfgTab === 'test' && !(app.cfgSel && app.cfgSel.kind === 'machines')) app.cfgTab = 'form';  // (a code has none)
+  if (app.cfgTab === 'form' || app.cfgTab === 'toml') app.cfgEditTab = app.cfgTab;
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? noneHtml() : app.cfgSel ? frameHtml(app.cfgSel) : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; cfgDraftReset(); return; }  // (there again: drawn)
-  const key = `${kind}/${name}/${app.cfgTab}`;
-  if (app.cfgShown === key) { cfgRootIs(); return; }  // (keeps what is being typed)
+  const tab = cfgEditing(), key = `${kind}/${name}/${tab}`;
+  if (app.cfgShown === key) { cfgTabShow(); cfgRootIs(); return; }  // (keeps what is being typed; Test and back too)
   cfgDraftReset();
-  if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || app.cfgTab !== 'toml')) app.cfgRestore = null;
+  if (app.cfgRestore && (app.cfgRestore.key !== `${kind}/${name || ''}` || tab !== 'toml')) app.cfgRestore = null;
   const cc = app.cfgCarry;  // (the other tab's changes: on the tab they were carried to only)
-  if (cc && (cc.key !== `${kind}/${name || ''}` || app.cfgTab !== (cc.from === 'form' ? 'toml' : 'form'))) app.cfgCarry = null;
+  if (cc && (cc.key !== `${kind}/${name || ''}` || tab !== (cc.from === 'form' ? 'toml' : 'form'))) app.cfgCarry = null;
   const carry = app.cfgCarry;
   const kept = isNew && (app.cfgRestore ? (app.cfgRestore.raw.match(new RegExp(`^\\s*\\[${kind}\\.([\\w-]+)`, 'm')) || [])[1]
     : carry && carry.restore_of && carry.restore_of.split('~')[0]);  // (a removed one restored: its own; in the form too, the server's kept_id)
@@ -46,6 +51,7 @@ export function renderCfgEditor() {
     eheadWatch(ed); app.cfgOrig = ''; app.cfgPrefill = null; app.cfgShown = null; return;  // (drawn again: a machine added meanwhile, the form)
   }
   if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
+  if (kind === 'machines') setTimeout(testLoad, 0);  // (its Test: going on, its last; the tab's mark)
   const f = carry ? carry.form : e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
   const file = e ? (e.alone ? `<div class="meta">file ${fileHtml(e.file)}</div>`
@@ -53,10 +59,10 @@ export function renderCfgEditor() {
     : `<div class="meta">goes into ${fileHtml(`${cfgData.dir}/${kind}/${id}.toml`)}</div>`;
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   let body;
-  if (app.cfgTab === 'history') {
+  if (tab === 'history') {
     body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
       <div class="vhist">${vhistHtml(kind, name)}</div>`;
-  } else if (app.cfgTab === 'toml') {
+  } else if (tab === 'toml') {
     const raw = app.cfgRestore ? app.cfgRestore.raw : carry ? carry.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this computer\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`
       : `[codes.${id}]\ntitle = ""  # the name shown\npath = ""   # the local clone, e.g. ~/projects/quda\nbuild = \'\'\'\n\n\'\'\'\n`);
     body = `${app.cfgRestore ? `<div class="banner info" style="margin:8px 0">${app.cfgRestore.of ? `Version ${app.cfgRestore.n} of the removed ${kind.slice(0, -1)} ${esc(app.cfgRestore.shown)}, not saved: <b>Add</b> makes it again (its history goes on; checked as a whole first). <a${asBtn()} data-hback>Start empty instead</a>`
@@ -103,10 +109,14 @@ export function renderCfgEditor() {
       variants: `<div id="cfg-variants">${Object.entries(f.variants || {}).map(([v, l]) => variantBlock(v, l)).join('')}</div>`,
       run: `<div class="fields">${runFields(f, 'of the machine and environment')}</div>`});
   }
-  const withCmd = cmdOpen && kind === 'codes' && app.cfgTab !== 'history';  // (kept open: back on the form, there again)
+  const withCmd = cmdOpen && kind === 'codes' && tab !== 'history';  // (kept open: back on the form, there again)
   const was = onTab('ctab'), ae = document.activeElement;
   const keep = app.cfgKeep && app.cfgKeep.key === key && app.cfgKeep.ed === ed.firstElementChild ? app.cfgKeep : null, fk = keep && (focusKey(ae, ed) || ae === document.body && keep.fk);
   app.cfgKeep = null;
+  const edit = `${tab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
+    ${tab === 'form' && carry ? `<div class="banner info" style="margin:8px 0">From the TOML, not saved. <a${asBtn()} data-hback>The form as saved</a></div>` : ''}
+    ${kind === 'codes' && tab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}`;
+  const test = app.cfgTab === 'test';  // (a machine's: its form or TOML beside it, hidden)
   ed.innerHTML = `<div class="editor${withCmd ? ' withcmd' : ''}">
     <div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${isNew ? 'New ' + KINDS[kind].toLowerCase() : KINDS[kind] + ' ' + esc(e.title || name)}</h3>
       <span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(id)}${isNew ? ' when added' : ''}</span>${isNew ? '' : `<button class="small" data-copy="${esc(name)}" title="Copy the id">Copy</button>`}
@@ -114,24 +124,22 @@ export function renderCfgEditor() {
       <span style="margin-left:auto" class="row">
         ${isNew ? '' : e.named_in && e.named_in.length ? `<button class="danger" data-cfg="delete" aria-disabled="true" title="named in ${esc(namedIn(e))}: change those first">Delete</button>` : '<button class="danger" data-cfg="delete">Delete</button>'}
         ${kind === 'machines' && !isNew ? '<button class="danger" data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
-        ${kind === 'machines' ? '<button data-cfg="test">Test</button>' : ''}
+        ${kind === 'machines' ? `<button data-cfg="test" title="${TEST_TIP}">Test</button>` : ''}
         ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}<div id="cfg-out" role="alert"></div></div>
-    ${tabsHtml([['form', 'Form'], ['toml', 'TOML'], ...isNew ? [] : [['history', 'History', 'Its versions: each save one, what it changed, restoring one']]], app.cfgTab, 'ctab', {label: `The ${what}`})}
-    ${app.cfgTab === 'form' && comments ? `<p class="help">Saving the form rewrites the ${kind.slice(0, -1)}'s TOML, without its comments (the TOML tab keeps them).</p>` : ''}
-    ${app.cfgTab === 'form' && carry ? `<div class="banner info" style="margin:8px 0">From the TOML, not saved. <a${asBtn()} data-hback>The form as saved</a></div>` : ''}
-    ${kind === 'codes' && app.cfgTab === 'form' ? `<div class="sgrid"><div class="smain">${body}</div><aside class="sph" id="cfg-ph">${cfgPhHtml()}</aside></div>` : body}
-    <div id="cfg-clean"></div><div id="cfg-test"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
+    ${tabsHtml(cfgTabs(kind, isNew), app.cfgTab, 'ctab', {label: `The ${what}`})}
+    ${kind === 'machines' ? `<div class="cedit"${test ? ' hidden' : ''}>${edit}</div><div id="cfg-test" role="tabpanel" aria-label="Test"${test ? '' : ' hidden'}></div>` : edit}
+    <div id="cfg-clean"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
   tabBack('ctab', was);
   eheadWatch(ed);
   if (kind === 'machines' && name) cleanShow(name);
   ed.querySelectorAll('.fields').forEach(syncSource);
-  if (carry && carry.renames && app.cfgTab === 'form') {  // (renamed in the form before: still renamed, its builds go along)
+  if (carry && carry.renames && tab === 'form') {  // (renamed in the form before: still renamed, its builds go along)
     const back = Object.fromEntries(Object.entries(carry.renames).map(([o, n]) => [n, o]));
     ed.querySelectorAll('.sub[data-layer=envs] [data-key], .sub[data-layer=variants] [data-key]').forEach(k => { if (k.value in back && back[k.value]) k.dataset.orig = back[k.value]; });
   }
-  if (app.cfgTab === 'history') vhistLoad(kind, name);
+  if (tab === 'history') vhistLoad(kind, name);
   if (app.cfgRestore || carry) app.cfgDirty = true;
   bsMode();
   app.cfgOrig = cfgSnap(); cfgMarksOrig();
@@ -141,17 +149,29 @@ export function renderCfgEditor() {
   }
   if (kind === 'codes' && (name || f && f.path)) bsOfferNow();  // (the TOML tab's carry has no form)
   validateCfg(); cfgStepMarks(); cfgMarks(); subSumAll(ed);
-  if (app.cfgStep === 'summary' && app.cfgTab === 'form') cfgSummary();
+  if (app.cfgStep === 'summary' && tab === 'form') cfgSummary();
   cfgDraft.now();  // (checked as drawn, at once: the TOML tab's line, the steps' marks, the builds that would fail)
-  if (kind === 'codes' && app.cfgTab === 'form') { cfgFlowsRender(); byMatchAll(); }
-  if (withCmd || (kind === 'codes' && app.cfgTab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
+  if (kind === 'codes' && tab === 'form') { cfgFlowsRender(); byMatchAll(); }
+  if (withCmd || (kind === 'codes' && tab === 'form')) { app.cmdData = null; cfgPhRender(); cmdRefresh(); }
   const p = app.cfgPrefill; app.cfgPrefill = null;
-  if (p && isNew && kind === 'machines' && app.cfgTab === 'form') prefill(ed, p);
+  if (p && isNew && kind === 'machines' && tab === 'form') prefill(ed, p);
+  if (kind === 'machines') cfgTestMark();
+}
+// The editor's tabs: a machine's Test (a new one's too: before Add), History of a saved one
+const cfgTabs = (kind, isNew) => [['form', 'Form'], ['toml', 'TOML'], ...kind === 'machines' ? [['test', 'Test', TEST_TIP]] : [],
+  ...isNew ? [] : [['history', 'History', 'Its versions: each save one, what it changed, restoring one']]];
+// Form or TOML ↔ Test, the editor as it is: the one panel hidden, the other shown, the tab on
+function cfgTabShow() {
+  const ed = $('#cfg-editor .editor'), t = app.cfgTab === 'test', c = ed && ed.querySelector(':scope > .cedit'), o = $('#cfg-test');
+  if (!c || !o) return;
+  c.hidden = t; o.hidden = !t;
+  tabOn(ed.querySelector('[data-ctab]').parentElement, 'ctab', app.cfgTab);
+  cfgTestMark();
 }
 // Before the first answer (the page just opened on it): its heading and tabs, what it waits for
 const frameHtml = ({kind, name}) => `<div class="eframe"><div class="ehead"><div class="row"><h3>${ico(kind === 'machines' ? 'machine' : 'code')}${name ? KINDS[kind] + ' ' + esc(titleOf(kind, name)) : 'New ' + KINDS[kind].toLowerCase()}</h3>
     ${name ? `<span class="meta mono idchip" title="${ID_TIP[kind]}">id ${esc(name)}</span>` : ''}</div></div>
-  ${tabsHtml([['form', 'Form'], ['toml', 'TOML'], ...name ? [['history', 'History']] : []], app.cfgTab, 'ctab', {label: `The ${kind.slice(0, -1)}`})}${loadingHtml(`the ${kind.slice(0, -1)}`)}</div>`;
+  ${tabsHtml(cfgTabs(kind, !name), app.cfgTab, 'ctab', {label: `The ${kind.slice(0, -1)}`})}${loadingHtml(`the ${kind.slice(0, -1)}`)}</div>`;
 // Nothing chosen: the first steps while there is no machine or no code (the banner says what is wrong, if anything)
 const noneHtml = () => cfgData.error ? ''
   : !Object.keys(cfgData.machines).length ? `<div class="editor"><h3>No machines yet.</h3><p class="help">First the machines it builds on, then the codes.</p>
@@ -171,7 +191,7 @@ function prefill(ed, p) {
 // (of any layer of the code). The steps with a field marked: '!'
 function validateCfg() {
   const ed = $('#cfg-editor .editor');
-  if (!ed || !app.cfgSel || app.cfgTab !== 'form') return;
+  if (!ed || !app.cfgSel || cfgEditing() !== 'form') return;
   checkCfgFields(ed); parallelMarks(ed);
   if (app.cfgSel.kind === 'codes') { buildTypeCheck(ed); preConfCheck(ed); }
   cfgStepMarks();
@@ -267,12 +287,12 @@ function cfgSave(force = false) {
   return s.done = cfgAction('save', force).finally(() => { if (cfgSaving === s) cfgSaving = null; if (cfgMissed) { cfgMissed = false; cfgLive(); } });
 }
 async function cfgAction(what, force = false) {  // (force: Save mine anyway, over a change since it was opened)
-  const sel = app.cfgSel, {kind, name} = sel, tab = app.cfgTab;
+  const sel = app.cfgSel, {kind, name} = sel, tab = cfgEditing();
   try {
     if (what === 'save') {
       let body;
       const r0 = app.cfgRestore || {}, c = app.cfgCarry || {};  // (carried: the version it was restored from, the renames of the form)
-      if (app.cfgTab === 'toml') body = {raw: $('#cfg-raw').value, restore: r0.n || c.restore || null, restore_of: r0.of || c.restore_of || null, renames: c.renames || null};
+      if (tab === 'toml') body = {raw: $('#cfg-raw').value, restore: r0.n || c.restore || null, restore_of: r0.of || c.restore_of || null, renames: c.renames || null};
       else body = {form: gatherForm(), restore: c.restore || null, restore_of: c.restore_of || null};
       if (name) Object.assign(body, {base: app.cfgBase, force});
       const note = body.note = $('#cfg-note')?.value.trim() || null;
@@ -291,7 +311,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       toastGone('Not saved: ');  // (of the try before)
       toast(`Saved ${r.title}: ${r.file}.` + stale + moved + also + lost, moved || also ? 8000 : stale || lost ? 6000 : 3000);
       if (!here) { const s = app.cfgSel; if (s && s.kind === kind && s.name === name) cfgMissed = true; else await loadConfig(true); return; }  // (there again: cfgLive)
-      if (r.id !== name) { app.cfgSel = cfgSaving.sel = {kind, name: r.id}; if (!app.cfgDirty) app.cfgStep = ''; }  // (added: its id given, in place of the new one; on the tab it was saved from)
+      if (r.id !== name) { app.cfgSel = cfgSaving.sel = {kind, name: r.id, ...sel.token ? {token: sel.token} : {}}; if (!app.cfgDirty) app.cfgStep = ''; }  // (added: its id given, in place of the new one; on the tab it was saved from; its Test under way followed on)
       await loadConfig();
       if (r.id !== name) syncRoute();
     } else if (what === 'delete') {
@@ -305,7 +325,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       if (!confirm(`Delete ${kind.slice(0, -1)} ${t}? (Its builds stay on the machines and in the history.)${runs}`)) return;
       const r = await api(`/api/config/${kind}/${encodeURIComponent(name)}/delete`, {});
       toast(`Removed ${t} from ${r.file}`); app.cfgDirty = false; app.cfgShown = null; app.cfgCarry = null; go({view: 'config'}, {push: false});
-    } else if (what === 'test') await cfgTest();  // (its errors: its own, below the form)
+    }
   } catch (e) {
     if (app.cfgSel !== sel) return toastError(e, `${titleOf(kind, name || '')}${name ? ': ' : ''}not ${what === 'save' ? 'saved' : 'deleted'}: `);  // (left meanwhile: not in what is shown now)
     const err = `<div class="err-inline">${esc(e.message)}</div>`;
@@ -313,6 +333,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
     cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: ');  // (an error toast: until closed)
     const el = what === 'save' && markCfgErrors(e);  // (a value's: at its field, on its step, the cursor in it)
     if (!el) { reveal('#cfg-out'); return; }
+    if (app.cfgTab === 'test') { app.cfgTab = app.cfgEditTab; cfgTabShow(); syncRoute(); }  // (saved from Test: the form, at it)
     const p = el.closest('[data-cpanel]'); if (p) cfgGoStep(p.dataset.cpanel, true);
     cfgStepMarks(); el.focus({preventScroll: true}); reveal(el);
   }
@@ -321,8 +342,8 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
 // The form or TOML differs from the machine or code as shown (cfgDirty: something was typed or clicked there; a field
 // left as it was, a block opened and closed: no change); a version restored, not saved: changed
 function cfgSnap() {
-  if (app.cfgTab === 'toml') { const r = $('#cfg-raw'); return r ? r.value : ''; }
-  if (app.cfgTab !== 'form' || !$('#cfg-editor .editor')) return '';
+  if (cfgEditing() === 'toml') { const r = $('#cfg-raw'); return r ? r.value : ''; }
+  if (cfgEditing() !== 'form' || !$('#cfg-editor .editor')) return '';
   const bs = x => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k in BS && typeof v === 'string' && v ? JSON.parse(v)  // (a build system's
     : v && typeof v === 'object' && !Array.isArray(v) ? bs(v) : v]));                                                    // settings: JSON, their order as touched)
   try { return sortedJson(bs(gatherForm())); } catch (e) { return 'error: ' + e.message; }
@@ -349,18 +370,20 @@ export function leaveCfg() {  // (discarded: not asked again, as the hash change
 }
 // Form ↔ TOML with changes not saved: they go along (app.cfgCarry), as the server reads them (the draft check's): the
 // form's as the TOML its Save would write, the TOML's as its form. What does not go across: said, and asked whether to
-// discard it (no: it stays as it is). History: asked, as leaving
+// discard it (no: it stays as it is). History: asked, as leaving. Test: the form or TOML stays as it is, hidden (back
+// to it: as it was; to the other one: from it, as from that tab)
 let cfgCarrying = false;  // (a switch on its way: the clicks meanwhile not)
 async function cfgSwitchTab(to) {
   if (cfgSaving && cfgSaving.sel === app.cfgSel) await cfgSaving.done;
-  const from = app.cfgTab, s = app.cfgSel;
-  if (to === from || cfgCarrying || !s) return;
+  const on = app.cfgTab, from = cfgEditing(), s = app.cfgSel;
+  if (to === on || cfgCarrying || !s) return;
+  if (on !== 'history' && (to === 'test' || to === from)) { app.cfgTab = to; renderCfgEditor(); syncRoute(); return; }  // (the editor as it is)
   const go1 = () => {  // (the note typed: on the other tab too)
     const note = $('#cfg-note')?.value;
     app.cfgTab = to; app.cfgShown = null; renderCfgEditor(); syncRoute();
     if (note && $('#cfg-note')) $('#cfg-note').value = note;
   };
-  if (to === 'history' || from === 'history' || !cfgChanged()) { if (leaveCfg()) { app.cfgCarry = null; go1(); } return; }
+  if (to === 'history' || on === 'history' || !cfgChanged()) { if (leaveCfg()) { app.cfgCarry = null; go1(); } return; }
   const {kind, name} = s, e = name ? cfgData[kind][name] : null, was = app.cfgCarry;
   const restore = app.cfgRestore ? {restore: app.cfgRestore.n, restore_of: app.cfgRestore.of || null}
     : was ? {restore: was.restore, restore_of: was.restore_of} : {restore: null, restore_of: null};
@@ -372,12 +395,12 @@ async function cfgSwitchTab(to) {
     d = l && l.key === cfgDraftUrl() + ' ' + JSON.stringify(body) ? l.result : await api(cfgDraftUrl(), body);
     if (from === 'form' ? d.toml == null : !d.form) throw new Error(d.error || 'not read');
   } catch (err) {
-    if (app.cfgSel !== s || app.cfgTab !== from) return;  // (another one meanwhile)
+    if (app.cfgSel !== s || app.cfgTab !== on) return;  // (another one meanwhile)
     toastError(err, 'Not carried over: ');
     if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; go1(); }  // (the saved one; no: as typed)
     return;
   } finally { cfgCarrying = false; }
-  if (app.cfgSel !== s || app.cfgTab !== from) return;
+  if (app.cfgSel !== s || app.cfgTab !== on) return;
   const key = `${kind}/${name || ''}`;
   if (from === 'form') app.cfgCarry = {key, from, raw: d.toml, renames: body.form.renames || null, ...restore};
   else if (e && sortedJson(d.form) === sortedJson(e.form)) {  // (the values as saved: the form as it is)
@@ -463,7 +486,10 @@ export function wireConfigEditor() {
     if (cf) { if (!cf.classList.contains('busy')) { pulse(cf, true); cfgSave(true).finally(() => pulse(cf, false)); } return; }
     const c = t.closest('[data-cfg]');
     if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)
+    if (c && c.dataset.cfg === 'test') { if (!c.classList.contains('busy')) cfgSwitchTab('test').then(() => { if (app.cfgTab === 'test') cfgTest(); }); return; }  // (to its tab, and started)
     if (c) { if (c.classList.contains('busy')) return; pulse(c, true); (c.dataset.cfg === 'save' ? cfgSave() : cfgAction(c.dataset.cfg)).finally(() => pulse(c, false)); return; }
+    const tb = t.closest('#cfg-test [data-test]');
+    if (tb) { if (!tb.disabled) (tb.dataset.test === 'cancel' ? cfgTestCancel : cfgTest)(); return; }
     const cl = t.closest('[data-clean]');
     if (cl && !cl.disabled) { cleanAct(cl.dataset.clean, app.cfgSel && app.cfgSel.name); return; }
     const add = t.closest('[data-cfg-add]');

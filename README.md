@@ -387,8 +387,13 @@ is kept while the page refreshes, and in the browser.
   still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/ID.toml` or `codes/ID.toml`; every change is
   checked against the whole configuration first. A new one's id is the next number (one made as TOML:
   the table's key); the form asks for its *title*, the name shown, any text, unique among machines
-  (codes), changed any time: nothing moves. The id is shown read-only beside the heading (*Copy*). A machine's *Test*
-  checks ssh, the root, `git`, and that each environment loads.
+  (codes), changed any time: nothing moves. The id is shown read-only beside the heading (*Copy*). A machine's tab *Test*
+  (Form · TOML · Test · History; *Test* in its header goes there and starts it) checks ssh, the root, `git`, that each
+  environment loads, and the variables the codes built there require, of the settings as they are in the form or TOML
+  (saved or not; a new one's before *Add*): on the server, in the background (the page may go elsewhere meanwhile, or be
+  reloaded; *Cancel*), each check ✓ or ✗ as it comes, with its output and time. The tab's title says how it went (*Test …*,
+  *Test ✓*, *Test ✗*); a result of other settings than those shown says so (*From before your changes*, *Test again*).
+  The last test of the saved settings is kept as the machine's status (a restart too).
 - **History:** each save of a machine, code or study is a version of it, kept in shipyard's
   database (`versions`, the texts in `blobs`, each once): a machine's or code's TOML; a study's
   study.toml, job scripts and the files it names (not its results). Whenever shipyard reads them
