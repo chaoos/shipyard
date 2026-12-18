@@ -1326,9 +1326,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   **Job steps:** once a run ended, one `sacct` per machine for all that ended together asks Slurm of their steps (each `srun`;
   steps it still says are running are asked again at the next polls, three times at most); with the calls of `shipyard_capture`
   (`shipyard.capture`: also for `mpirun`, and runs of before, from their files here: no machine asked) each is put to its line
-  of the job script. A run some of whose steps failed says how many, yellow: *completed · 15 of 93 steps failed* (it counts
-  all the same; a failed run too, not for its only step), the first five in its title; `study status` too. A step cancelled in
-  a run that completed is not counted as failed (a monitor in the background ends with the job). `GET /api/run/ID/steps`.
+  of the job script. A run some of whose steps failed says how many, yellow: *15 of 93 steps failed* (a completed one counts
+  all the same; a failed run too, not for its only step), the first five in its title; `study status` too. Some of them, not
+  all: its state says *partially completed*, half red, half green; what it is as Slurm says it (completed, failed …, its exit)
+  in its title, and a click on it in its view opens its failed steps; it counts as that (`study status`: *partially completed
+  (completed · 15 of 93 steps failed)*). A step cancelled counts as failed (an abort is CANCELLED 0:6), not in a run that was
+  cancelled; one that did not end in a run that completed not (a monitor in the background ends with the job). `GET /api/run/ID/steps`.
   A run running says at which step it is: *running 41m · step 12 of 93* (in its cell, its head, `study status`), *step 12 of
   about 20* where an `srun` is in a loop or an if (how many run is not known before); its title the step's program or file.
   The number of launches is counted when it is submitted (the runs submitted before: at their first poll); the step is asked
