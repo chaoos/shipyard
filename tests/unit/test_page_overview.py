@@ -40,15 +40,17 @@ class OverviewFactsTest(unittest.TestCase):
       {"item": "build:8", "kind": "build", "of": of(code=["quda"], machine=["beverin"]), "text": "build 8 failed"},
       {"item": "builds", "kind": "builds", "of": of(), "text": "3 builds finished", "builds": [
         {"id": 1, "code": "kronos", "machine": BEV[0]}, {"id": 2, "code": "kronos", "machine": "qbig%gpu"}, {"id": 5, "code": "kronos", "machine": JUR[1]}]},
-      {"item": "machine:jureca", "kind": "machine", "machine": "jureca", "of": of(machine=["jureca"]), "text": "disconnected"},
+      {"item": "machine:jureca", "kind": "machine", "machine": "jureca", "of": of(machine=["jureca"]), "text": "disconnected, 36 runs under way there"},
       {"item": "machine:qbig", "kind": "machine", "machine": "qbig", "of": of(machine=["qbig"]), "text": "disconnected"},
       {"item": "test:beverin", "kind": "test", "machine": "beverin", "of": of(machine=["beverin"]), "text": "its test failed"},
       {"item": "outdated:s", "kind": "outdated", "of": of(study=["s"]), "text": "2 outdated data points"}]
     study = {"codes": ["kronos"], "targets": BEV + JUR}
     pick = lambda going: self.js(f"m.attnOfStudy({json.dumps(items)}, 's', {{...{json.dumps(study)}, going: {going}}}).map(x => [x.item, x.text, (x.builds || []).map(b => b.id)])")
     self.assertEqual(pick("null"), [["batch:3", "Try #3: 1 run failed", []], ["build:7", "build 7 failed", []], ["builds", "2 builds finished", [1, 5]],
-                                    ["machine:jureca", "disconnected", []], ["outdated:s", "2 outdated data points", []]])
-    self.assertEqual([x[0] for x in pick("new Set(['beverin'])")], ["batch:3", "build:7", "builds", "outdated:s"])  # (none of its runs under way on jureca)
+                                    ["machine:jureca", "disconnected, 36 runs under way there", []], ["outdated:s", "2 outdated data points", []]])
+    self.assertEqual([x[0] for x in pick("new Map([['beverin', 2]])")], ["batch:3", "build:7", "builds", "outdated:s"])  # (none of its runs under way on jureca)
+    self.assertIn(["machine:jureca", "disconnected, 36 runs under way there (20 of them its own)", []], pick("new Map([['jureca', 20]])"))  # (of all studies: its own said)
+    self.assertIn(["machine:jureca", "disconnected, 36 runs under way there", []], pick("new Map([['jureca', 36]])"))
     self.assertEqual(self.js(f"m.attnOfStudy({json.dumps(items[4:5])}, 's', {{codes: ['quda'], targets: ['local'], going: null}})"), [])
 
   def test_under_way(self):
@@ -65,7 +67,7 @@ class OverviewFactsTest(unittest.TestCase):
       {"id": 7, "kind": "run", "n": 5, "ended": 2, "running": 1, "pending": 2, "waiting": 0, "est": "2026-12-19T06:00:00", "targets": [BEV[0], BEV[1], JUR[0], JUR[1]]},
       {"id": None, "kind": None, "n": 1, "ended": 0, "running": 0, "pending": 1, "waiting": 0, "est": None, "targets": ["local%default"]}])
     self.assertEqual(self.js(f"m.batchNow({json.dumps(d)}, 7)"), {"n": 5, "targets": [BEV[0], BEV[1], JUR[0], JUR[1]], "counts": {"completed": 1, "running": 1, "pending": 2, "failed": 1}})
-    self.assertEqual(self.js(f"[...m.goingOn({json.dumps(d)})].sort()"), ["beverin", "jureca", "local"])
+    self.assertEqual(self.js(f"[...m.goingOn({json.dumps(d)})].sort()"), [["beverin", 1], ["jureca", 2], ["local", 3]])  # (run 4, of two points: once)
     self.assertEqual(self.js("m.underWayOf({runs: [], batches: []})"), [])
 
   def test_builds_and_verify_in_numbers(self):

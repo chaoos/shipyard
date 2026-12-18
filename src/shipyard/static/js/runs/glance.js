@@ -19,7 +19,8 @@ export function targetShort(targets) {
 // Needs attention's items (GET /api/attention) of the study name: its own (a Try or Run that failed or is done, runs pending
 // long, outdated, files to fetch, Verify); a build that failed of its codes on its machines; of the builds done and not looked
 // at, those (one item, its text of them); a machine not connected with its runs under way there (going: the machines they are
-// on; null: not known, any of its). codes, targets: the study's
+// on, each with how many, said when the item's runs are not all its own; null: not known, any of its). codes, targets: the
+// study's
 export function attnOfStudy(items, name, {codes, targets, going: on = null}) {
   const ms = new Set(targets.map(machineOf)), cs = new Set(codes);
   const has = (x, k, set) => ((x.of || {})[k] || []).some(n => set.has(n));
@@ -29,13 +30,23 @@ export function attnOfStudy(items, name, {codes, targets, going: on = null}) {
       const bs = (x.builds || []).filter(b => cs.has(b.code) && ms.has(machineOf(b.machine)));
       return bs.length ? [{...x, builds: bs, text: `${bs.length} build${bs.length > 1 ? 's' : ''} finished`}] : [];
     }
-    if (x.kind === 'machine') return ms.has(x.machine) && (!on || on.has(x.machine)) ? [x] : [];
+    if (x.kind === 'machine') {
+      if (!ms.has(x.machine) || on && !on.has(x.machine)) return [];
+      const k = on && on.get(x.machine), all = +((/(\d+) runs? /.exec(x.text) || [])[1] || 0);
+      return [k && all > k ? {...x, text: `${x.text} (${k} of them its own)`} : x];
+    }
     if (x.kind === 'test') return [];  // (the machine's, in its own place)
     return ((x.of || {}).study || []).includes(name) ? [x] : [];
   });
 }
-// the machines the study's runs are under way on
-export const goingOn = d => new Set([...d.runs, ...(d.gone || [])].filter(r => r.run && stillGoing(r.run.state)).map(r => machineOf(r.target)));
+// the machines the study's runs are under way on: how many there (each run once; a run of several points is in the plan once per point)
+export function goingOn(d) {
+  const ids = new Map();
+  for (const r of [...d.runs, ...(d.gone || [])]) if (r.run && stillGoing(r.run.state)) ids.set(r.run.id, machineOf(r.target));
+  const out = new Map();
+  for (const m of ids.values()) out.set(m, (out.get(m) || 0) + 1);
+  return out;
+}
 // Each Try and Run of the study with a run under way, the newest first, and the runs under way in none (of before: id null):
 // [{id, kind, n (its runs), ended, running, pending, waiting, est (Slurm's earliest start of those pending), targets}]
 export function underWayOf(d) {
