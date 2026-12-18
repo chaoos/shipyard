@@ -22,7 +22,7 @@ import {readStudyForm} from './read.js';
 import {studyValues} from './places.js';
 import {paintUsedIn, summaryHtml} from './summary.js';
 export let runPrevBusy = false;
-let runPrevTimer = null, runTestBusy = false;
+let runPrevTimer = null, runTestBusy = false, runPrevAsk = null;  // (runPrevAsk: the preview asked, until it is answered)
 function tryHtml() {
   const o = runTry.out;
   if (!o) return '';
@@ -341,14 +341,20 @@ export function schedulePreview(ms = 700) {
   clearTimeout(runPrevTimer);
   runPrevTimer = setTimeout(() => unpressed(loadPreview), ms);
 }
+// none to come (one asked: its answer waited for): the study is being deleted (app.runDeleting; a preview of it then: 404)
+export async function stopPreview() {
+  clearTimeout(runPrevTimer);
+  if (runPrevAsk) await runPrevAsk.catch(() => {});
+  clearTimeout(runPrevTimer);
+}
 export async function loadPreview() {
-  if (!$('#study-form') || !app.runForm) return;
+  if (!$('#study-form') || !app.runForm || (!app.runNew && app.runDeleting === app.runSel)) return;
   const f = readStudyForm();
   if (!formRuns(f)) { app.runPrev = null; runPrevBusy = false; updatePreviewParts(); return; }  // (no run yet: Summary says what is missing)
   const body = {name: app.runNew ? null : app.runSel, location: app.runLoc, form: f, pick: app.runPrevPick};
   runPrevBusy = true;
   const sent = JSON.stringify(body);
-  try { app.runPrev = await api('/api/studies/preview', body); }
+  try { app.runPrev = await (runPrevAsk = api('/api/studies/preview', body).finally(() => { runPrevAsk = null; })); }
   catch (e) { app.runPrev = {error: e.message, runs: []}; }
   runPrevBusy = false;
   if ((app.runNew ? null : app.runSel) === body.name && $('#study-form')) { setKnown(readStudyForm(), app.runPrev); phRepaint($('#study-form')); }  // (what is known now: the editors marked again; not of another study)

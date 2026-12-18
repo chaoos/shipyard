@@ -7,7 +7,7 @@ import {PROFILERS, insertIntoScript, insertPlaceholder, jobToggle, profCheck, sa
 import {paintCounts} from '../form/marks.js';
 import {exampleFile, renameValue, runTry, scriptTemplate, startNewStudy, valueSlots} from '../form/model.js';
 import {paintPhBad} from '../form/phcheck.js';
-import {loadPreview, pickRun, runOfUnit, schedulePreview, showFormTab, sourcePreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
+import {loadPreview, pickRun, runOfUnit, schedulePreview, showFormTab, sourcePreview, stopPreview, testScript, tryExtract, updatePreviewParts} from '../form/preview.js';
 import {formChanges, formDirty, readStudyForm, updateFormTabs} from '../form/read.js';
 import {addRefValue} from '../form/summary.js';
 import {tabBack} from '../lib/keys.js';
@@ -387,8 +387,9 @@ export function wireRunView() {
     }
     if (t.closest('[data-sdelete]')) {
       if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${app.runFormInfo.path || ''}). The runs' directories on the machines stay, and what Verify left there (verify/).`)) return;
-      try { await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); go({view: 'runs'}, {push: false}); }
+      try { app.runDeleting = app.runSel; await stopPreview(); await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); go({view: 'runs'}, {push: false}); }
       catch (e) { toastError(e); }
+      finally { app.runDeleting = null; }
       return;
     }
     if (t.closest('[data-runhist]')) { app.runHist = !app.runHist; if (app.runHistOf && app.runHistOf.err) app.runHistOf = null; return renderRun(); }  // (a run's history, open or closed: for all runs; one that failed asked again)
