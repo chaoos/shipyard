@@ -142,8 +142,18 @@ table.runs.fit > tbody > tr > td > .bad { display: block; }
 table.runs.fit > tbody > tr > td > .badge { max-width: 100%; white-space: normal; }
 table.runs.fit > tbody > tr > td > .badge.mixed { flex-wrap: wrap; }
 table.runs.fit > tbody > tr > td > .rcnt button { white-space: normal; text-align: left; }  /* ('9 others (4 under way) ▸': wrapping too, not over the next cell) */
-table.runs.fit tr.older .runs { overflow-wrap: normal; } table.runs.fit tr.older .runs :is(.rc, .badge) { white-space: normal; } table.runs.fit tr.older .runs .rc > td:is(:nth-child(-n+2), [data-sort]) { white-space: nowrap; }  /* (a cell's others, opened below its row: wrapping within the band; run, Try, when whole) */
+table.runs.fit tr.older .runs { overflow-wrap: normal; } table.runs.fit tr.older .runs :is(.rc, .badge) { white-space: normal; } table.runs.fit tr.older .runs .rc > td:is(:nth-child(-n+3), [data-sort]) { white-space: nowrap; } table.runs.fit tr.older .runs th { white-space: normal; }  /* (a cell's others, opened below its row: wrapping within the band, their heads too; its tick, run, Try, when whole) */
 table.runs.gone .rc { white-space: normal; } table.runs.gone td.mono { overflow-wrap: anywhere; }  /* (the runs no longer in the study: wrapping too, never sideways) */
+/* chosen (runs/chosen.js): a cell's tick before its state, quiet till it or its cell is pointed at; a chosen cell or run: an
+   accent inset and tint; a cell without a run: a click chooses it */
+table.runs.fit th.eh .el > input { margin: 0 4px 0 0; vertical-align: -2px; } table.runs.fit > tbody > tr > td > input.cb { margin: 3px 3px 0 0; vertical-align: top; }
+table.runs.fit > tbody > tr > td > input.cb:not(:checked) { opacity: .5; } table.runs.fit > tbody > tr > td:hover > input.cb, table.runs.fit > tbody > tr > td > input.cb:focus-visible { opacity: 1; }
+table.runs.fit > tbody > tr > td[data-ct]:not([data-rid]) { cursor: pointer; }
+table.runs.fit > tbody > tr > td > input.cb + .badge { max-width: calc(100% - 20px); }  /* ('partially completed' beside its tick, wrapping there) */
+table.runs.fit > tbody > tr > td.chosen { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.runs tr.rc.chosen > td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); } .runs tr.rc.chosen > td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.runs th.ck, .runs td.ck { width: 14px; padding-left: 6px; padding-right: 0; }  /* (a run's tick: narrow, its table wrapping within a band) */
+.cmdbar .said .newer { color: var(--warn); }
 table.runs.fit > tbody > tr > td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }  /* (gone to by Shift+Tab: below the head and the bar) */
 /* the Overview: its description, then two columns (what needs you, what is under way | the rest); one under 900px */
 #ov .sdesc .md { font-size: 13.5px; }

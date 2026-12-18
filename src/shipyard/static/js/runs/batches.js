@@ -12,7 +12,7 @@ import {batchLabel, countingText, machineBadge, machineText} from './chips.js';
 import {batchOf, batchText, isShort, ofBatch} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {planOld} from './parts.js';
-import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints} from './study.js';
+import {UNDER_WAY, loadRun, resultsAnew, runIn} from './study.js';
 import {renderRun} from './view.js';
 // the batch chosen (?batch=): null: every run (also: not there any more)
 export const batchShown = d => app.runBatch == null ? null : batchOf(d, {batch: app.runBatch}) || null;
@@ -26,11 +26,13 @@ export function batchBarHtml(d, line = '') {  // (line: what is the same in ever
     ${b ? `<input type="text" id="batch-note" value="${esc(typed ?? b.note ?? '')}" placeholder="a note on this ${b.kind === 'try' ? 'Try' : 'Run'}" aria-label="note on ${batchText(b)}" title="A note, e.g. what it was for: shown in the list (saved as you leave the field or press Enter; Escape: as it was)">
     <label class="meta" title="Its runs count: repeats of their points, in the results. Unticked: none of them but those set to count by themselves (Count of the run; they stay; Run… then runs what is missing)"><input type="checkbox" id="batch-counts" ${b.counts ? 'checked' : ''}> counts</label>${!b.counts && b.counting ? `<span class="meta" id="batch-counting" title="Set to count by themselves (Count of the run): they stay so while it is unticked; ticked, all its runs count">${esc(countingText(b).trim())}</span>` : ''}`
       : app.runBatch != null && planOld() ? `<span class="meta pulse">loading #${app.runBatch}…</span>` : app.runBatch != null ? `<span class="meta">No Try or Run #${app.runBatch} with runs here (deleted?): all runs are shown</span>` : ''}${line}
-    ${fetchBtn([...ofBatch(d, b).runs.filter(runIn), ...(b && !runPoints.size && !app.runOn ? ofBatch(d, b).gone : [])], runPoints.size || app.runOn ? 'Fetch missing files of the chosen' : undefined)}
+    ${fetchBtn([...ofBatch(d, b).runs.filter(runIn), ...batchGone(d, b)], app.runChosen.size || app.runOn ? 'Fetch missing files of the chosen' : undefined)}
     ${giveBtn(ofBatch(d, b).runs.filter(r => isShort(r) && runIn(r)), 'here')}
-    ${acceptBtns(ofBatch(d, b).runs.filter(runIn), runPoints.size || app.runOn ? ' the chosen' : '')}
-    ${b ? `<button class="small danger" data-run="delbatch" ${ofBatch(d, b).runs.some(r => runIn(r) && !UNDER_WAY.includes(r.run.state)) || ofBatch(d, b).gone.length ? '' : 'disabled'} title="Delete ${runPoints.size || app.runOn ? 'the chosen of its runs' : 'its runs, and it with them'}: what each takes is listed (asks first)">Delete…</button>` : ''}</div>`;
+    ${acceptBtns(ofBatch(d, b).runs.filter(runIn), app.runChosen.size || app.runOn ? ' the chosen' : '')}
+    ${b ? `<button class="small danger" data-run="delbatch" ${ofBatch(d, b).runs.some(r => runIn(r) && !UNDER_WAY.includes(r.run.state)) || batchGone(d, b).length ? '' : 'disabled'} title="Delete ${app.runChosen.size || app.runOn ? 'the chosen of its runs' : 'its runs, and it with them'}: what each takes is listed (asks first)">Delete…</button>` : ''}</div>`;
 }
+// of a Try or Run shown, its runs no longer in the study the bar's buttons act on: all, or those chosen (none of a machine chosen)
+export const batchGone = (d, b) => b && !app.runOn ? ofBatch(d, b).gone.filter(runIn) : [];
 // what the Run dialog says of the machines whose runs (those their rows show) failed or gave no values (the badges there: of each)
 export const machinesSaid = d => Object.entries(d.machines || {}).filter(([, m]) => ['failed', 'no values'].includes(m.state))
   .map(([t, m]) => `<div class="meta">${esc(tT(t))} ${machineBadge(m)} ${esc(machineText(m))}</div>`).join('');

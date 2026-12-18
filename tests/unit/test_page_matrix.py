@@ -55,10 +55,10 @@ class MatrixFitTest(unittest.TestCase):
     html = run_js("runs/matrix.js", f"(async () => {{ const d = {json.dumps(d)}; return [m.runsTable(d), m.matrixLine(d)]; }})()")
     table, line = html
     self.assertEqual(re.findall(r'<th class="mh" colspan="(\d+)"[^>]*>([^<]*)</th>', table), [("4", "beverin"), ("2", "daint-alps"), ("2", "jureca")])
-    self.assertEqual(re.findall(r'<span class="el">([^<]*)</span>', table), ["gpu/mi300", "gpu/mi200", "cpu/mi300", "cpu/mi200", "hopper", "grace", "a100", "epyc7742"])
+    self.assertEqual(re.findall(r'<span class="el"><input[^>]*>([^<]*)</span>', table), ["gpu/mi300", "gpu/mi200", "cpu/mi300", "cpu/mi200", "hopper", "grace", "a100", "epyc7742"])
     self.assertIn(f'data-t="{JURECA[0]}" data-sortas="{JURECA[0]}" title="{JURECA[0]}\nsbatch refused">', table)
     self.assertEqual(re.findall(r'<th class="vcol"[^>]*>([^<]*)</th>', table), ["nodes"])
-    self.assertIn('<table class="runs fit">', table)
+    self.assertIn('<table class="runs fit" role="grid" aria-multiselectable="true"', table)
     self.assertRegex(line, r'<span class="mono">size</span> 64 in every point')
     one = {**d, "runs": [r for r in runs if r["values"]["nodes"] == 1]}  # (one point, e.g. of a Try shown: its values in its row)
     table, line = run_js("runs/matrix.js", f"(async () => {{ const d = {json.dumps(one)}; return [m.runsTable(d), m.matrixLine(d)]; }})()")

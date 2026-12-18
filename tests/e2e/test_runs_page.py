@@ -1,7 +1,7 @@
 """The Runs view: switching study (the list's highlight and the new study loading at once; a late answer of the study
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
-above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
-repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
+above the study; the filter, two lines a study, the deleted ones readable); the points chosen by their rows' boxes (a box
+chooses its point's cell, with the run it shows; tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
 outdated data points counted as points (a run of several: each), the runs chosen (Data) per study; a run's detail: when it ran, its values; a run that never ran
 (its build failed): its build a link, no output asked for; a completed run with nothing on stdout opens on its output
 file; its job.sh a tab; its paths in one line, its table's columns packed; the machine
@@ -438,18 +438,18 @@ class RunsPageTest(Runs, PageTest):
     b.click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(1)
     bar = pg.locator("#run-view .cmdbar")
-    expect(bar).to_contain_text("1 point chosen (2 runs)")
+    expect(bar).to_contain_text("1 chosen: 1 completed · clear")
     hash_ = pg.evaluate("location.hash")
     bar.get_by_role("link", name="clear").click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(0)
-    expect(bar).not_to_contain_text("chosen")
+    expect(bar.locator(".said")).to_have_text(re.compile(r"^Nothing chosen"))
     self.assertEqual(pg.evaluate("location.hash"), hash_)
 
   def test_tick_all_and_range(self):
     pg = self.open("#/runs/rp/runs", wait="#run-view input[data-ptsel]")
     pg.locator("#run-view [data-ptsel-all]").click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(6)
-    expect(pg.locator("#run-view .cmdbar")).to_contain_text("6 points chosen (12 runs)")
+    expect(pg.locator("#run-view .cmdbar")).to_contain_text("6 chosen: 6 completed")
     self.box(pg, "n=1").click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(5)
     self.assertTrue(pg.locator("#run-view [data-ptsel-all]").evaluate("e => e.indeterminate && !e.checked"))
@@ -468,7 +468,7 @@ class RunsPageTest(Runs, PageTest):
     boxes = pg.locator('#run-view input[data-ptsel="n=2"]')
     expect(boxes).to_have_count(1)
     boxes.click(modifiers=["Shift"])  # (the first click here: no range from rp's n=1)
-    expect(pg.locator("#run-view .cmdbar")).to_contain_text("1 point chosen")
+    expect(pg.locator("#run-view .cmdbar")).to_contain_text("1 chosen")
     self.assertEqual(self.chosen(pg), ["n=2"])
 
   def test_plot_click_does_not_choose(self):
@@ -478,7 +478,7 @@ class RunsPageTest(Runs, PageTest):
     pt = pg.locator("#run-view .plotcard svg [data-pt]").first
     pt.click(force=True)  # (a transparent circle over the point)
     expect(pg.locator("#run-view .plotpick")).to_be_visible()
-    self.assertEqual(pg.evaluate("shipyard.runPoints.size"), 0)
+    self.assertEqual(pg.evaluate("shipyard.app.runChosen.size"), 0)
 
   def test_plots_follow_the_theme(self):
     """A theme chosen while plots are shown: the figures and the lines' colour fields in its colours, at once."""
@@ -914,12 +914,12 @@ class RunsTwoTargetsTest(PageTest):
     pg = self.open("#/runs/rp2/runs", wait="#run-view select[data-onfilter]")
     table, bar = pg.locator("#run-view select[data-onfilter]"), pg.locator("#run-view .cmdbar")
     expect(pg.locator("#run-view .svhead select")).to_have_count(0)
-    expect(bar).to_contain_text("The buttons act on the whole study")
+    expect(bar).to_contain_text("Nothing chosen: tick cells or runs")
     table.select_option(self.OTHER)
     expect(bar).to_contain_text("Box%other only: the buttons act on its runs")  # (its title)
     expect(bar.locator('[data-run="cancel"]')).to_have_attribute("title", re.compile(r"\(on Box%other\)"))
     bar.get_by_role("link", name="every machine").click()
-    expect(bar).to_contain_text("The buttons act on the whole study")
+    expect(bar).to_contain_text("Nothing chosen: tick cells or runs")
     expect(table).to_have_value("")
     expect(table).to_be_focused()
     pg.locator('#run-view [data-rtab="builds"]').click()  # (its table has one too)
@@ -981,7 +981,7 @@ class RunsTwoTargetsTest(PageTest):
     expect(pg.locator("#run-view select[data-onfilter], #run-view .svhead select")).to_have_count(0)
     pg.select_option("#run-batch", "")
     expect(pg.locator("#run-view select[data-onfilter]")).to_have_value("")
-    expect(pg.locator("#run-view .cmdbar")).to_contain_text("The buttons act on the whole study")
+    expect(pg.locator("#run-view .cmdbar")).to_contain_text("Nothing chosen: tick cells or runs")
 
   def test_scope_of_a_batch_without_the_machine(self):
     """One machine chosen, then a Try shown that has no run there: still that one, in the select and beside the buttons;
@@ -998,7 +998,7 @@ class RunsTwoTargetsTest(PageTest):
     none = pg.locator("#run-view table.runs td", has_text="No runs of Try")
     expect(none).to_contain_text(f"No runs of Try #{b} on Box%other")
     none.locator('[data-run="clearon"]').click()
-    expect(chip).to_contain_text("The buttons act on the whole study")
+    expect(chip).to_contain_text("Nothing chosen: tick cells or runs")
     expect(pg.locator("#run-view td.rc")).to_have_count(1)
     self.assertIn(f"batch={b}", pg.url)
 

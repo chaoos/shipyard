@@ -9,6 +9,7 @@ import {cT, msgT, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {ago, cls, esc, fmtH, fmtSecs, fmtWhen} from '../lib/util.js';
 import {accBadge} from './accept.js';
+import {cellItem, isRunChosen} from './chosen.js';
 import {batchLink} from './batches.js';
 import {MIXED, NEVER, RUN_FAILED, acceptedOf, batchOf, countsOf, fetching, mixedSteps, neverRan, neverSome, noCountWhy, notCounted, outdatedOf, pointOf, pointRows, refused, refusedWhy, repSay, runStateLabel, saysWhy, shownOf, stepText, stepTip, stepsText, stepsWhich, trueState, whyNotShown} from './facts.js';
 import {fetchBtn, missBadge} from './fetch.js';
@@ -52,18 +53,24 @@ export function pointCell(d, target, row) {
   const count = `<span title="${esc(tip)}">${n}/${of}</span>`;
   const bad = problem ? `${runBadge('problem')}<span class="bad" title="${esc(msgT(problem))}">${errHtml(problem)}</span>` : '';
   const more = others.length ? ` · <button type="button" data-older="${esc(k)}" aria-expanded="${open}" title="${esc(`${open ? 'Hide' : 'Show'} the runs of this point there: the one shown first, then the newest first\nnot shown: ${Object.entries(whys).map(([w, m]) => `${m} ${w}`).join(', ')}`)}">${others.length} other${others.length > 1 ? 's' : ''}${also.length ? ` (${also.join(', ')})` : ''} ${open ? '▾' : '▸'}</button>` : '';
-  if (cellKind(c) === 'N') return `<td class="nv">${neverBadge(c.never)} <span class="why">${esc(c.never)}</span>${more ? `<span class="rcnt">${more.slice(3)}</span>` : ''}</td>`;
-  if (!x) return `<td>${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="estimate${todo > 1 ? ` of ${todo} runs` : ''}: time limit × nodes">${esc(fmtH(hours, '~'))} nh</span>` : ''}`}<span class="rcnt">${count}${more}</span>${problem ? '' : neverBtn(target, row.slug)}</td>`;
+  const kind = cellKind(c), on = app.runChosen.has(cellItem(target, row.slug)), est = hours ? `~${fmtH(hours)} nh` : '';
+  const say = `${tT(target)}, ${row.slug}: ${x ? (mixedSteps(x.run) ? MIXED : runStateLabel(x.run.state)) : kind === 'N' ? NEVER : problem ? 'cannot run' : ['to run', est].filter(Boolean).join(', ')}${on ? ', chosen' : ''}`;
+  const tick = `<input type="checkbox" class="cb" data-csel${on ? ' checked' : ''} aria-label="${esc(`choose ${tT(target)}, ${row.slug}`)}" title="${esc(x ? 'Choose this cell: with the run it shows now (the commands act on that one)' : 'Choose this cell: its point on this machine (a click on it does too)')}">`;
+  const td = (c2, more2 = '') => `<td${(k2 => k2 ? ` class="${k2}"` : '')([c2, on ? 'chosen' : ''].filter(Boolean).join(' '))} data-ct="${esc(target)}" data-cp="${esc(row.slug)}" aria-selected="${on}" aria-label="${esc(say)}"${more2}>${tick}`;
+  if (kind === 'N') return `${td('nv')}${neverBadge(c.never)} <span class="why">${esc(c.never)}</span>${more ? `<span class="rcnt">${more.slice(3)}</span>` : ''}</td>`;
+  if (!x) return `${td('')}${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="estimate${todo > 1 ? ` of ${todo} runs` : ''}: time limit × nodes">${esc(fmtH(hours, '~'))} nh</span>` : ''}`}<span class="rcnt">${count}${more}</span>${problem ? '' : neverBtn(target, row.slug)}</td>`;
   const sel = c.runs.some(o => o.run.id === app.runPick && (o === x || !open));
-  return `<td class="rc${sel ? ' sel' : ''}" data-rid="${x.run.id}" title="${esc(runTip(x.run))}">${stateHtml(x)}${c.never ? ' ' + neverBadge(c.never) : ''}${valuesHtml(x)}${bad}
+  return `${td(`rc${sel ? ' sel' : ''}`, ` data-rid="${x.run.id}" title="${esc(runTip(x.run))}"`)}${stateHtml(x)}${c.never ? ' ' + neverBadge(c.never) : ''}${valuesHtml(x)}${bad}
     <span class="rcnt">${runLink(x)} · ${count}${more}</span></td>`;
 }
+// a run's tick, of a cell's others or no longer in the study (on: chosen)
+export const runTick = (x, on) => `<td class="ck"><input type="checkbox" data-rsel="${x.id}"${on ? ' checked' : ''} aria-label="choose run ${x.id}" title="Choose this run: the commands act on it"></td>`;
 // all the runs of a point on a machine, a row each: the one its cell shows first, then the newest first, each with why it is not shown
 export function olderHtml(d, target, row, b, meta = true) {  // (meta: its line above; not in a run's tab, its summary says it)
   const all = row.by[target].runs, x0 = shownOf(all), runs = [x0, ...all.filter(r => r !== x0)], several = runs.some(r => r.run.points);
   return `${meta ? `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the one shown first, then the newest first ${fetchBtn(runs)}</div>` : ''}
-    <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>why not shown</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
-    ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
+    <table class="runs"><tr>${meta ? '<th class="ck"></th>' : ''}<th>run</th><th>of</th><th>state</th><th>now</th><th>why not shown</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
+    ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued, on = meta && isRunChosen(app.runChosen, x.id); return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}${on ? ' chosen' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}">${meta ? runTick(x, on) : ''}<td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
       <td>${runBadge(x.state, x)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td>${whyCell(r, x0)}<td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
 }
 // In a run's tab: the runs of its point on its machine (of one no longer in the study: those of its point there that are not

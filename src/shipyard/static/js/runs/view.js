@@ -37,7 +37,7 @@ import {studyOverviewHtml} from './overview.js';
 import {headNow, planOld} from './parts.js';
 import {fitRunTabs, missingRunHtml} from './runtabs.js';
 import {postHtml} from './post.js';
-import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
+import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runList, runMeta, runToml, warmBadge} from './study.js';
 import {historyHtml} from './timeline.js';
 import {verifyHtml} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
@@ -171,7 +171,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   const fk = focusKey(document.activeElement, v), lk = focusKey(app.runLastField, v);
   if (fk && caretEnd) fk.end = true;
   const after = () => {
-    for (const pa of v.querySelectorAll('[data-ptsel-all]')) pa.indeterminate = runPoints.size > 0 && !pa.checked;  // (some points chosen, not all; a band's each)
+    for (const x of v.querySelectorAll('input[data-some]')) x.indeterminate = true;  // (a row's, a column's, all: some of their cells chosen, not all)
     codeEnhance(v);  // (the code editors made now: made by their observer later, they would take the focus away again)
     if (!lk) return;  // (where a placeholder clicked goes: that field as drawn now, its caret as it was; before the focus, which may set it)
     const f = app.runLastField = findByKey(v, lk);

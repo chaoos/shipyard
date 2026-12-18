@@ -18,7 +18,8 @@ import {$, MEANWHILE, agoT, api, apiKept, asBtn, badge, conflictHtml, esc, fmtWh
 import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, setTitle, view} from '../nav.js';
 import {loadDataTab, loadResults} from './data.js';
-import {RUN_FAILED, pointOf} from './facts.js';
+import {chosenIn, chosenSave, resolveChosen} from './chosen.js';
+import {RUN_FAILED} from './facts.js';
 import {fetchAsked} from './fetch.js';
 import {loadOvAttn, ovAttnTag} from './overview.js';
 import {headNow, keepPlan, keepPlansOf, part, workingOf, workingTip} from './parts.js';
@@ -49,7 +50,6 @@ export const warmBadge = x => isWarm(x) ? ` <span class="badge warm" title="${es
 export let runList = null;
 let runAt = 0;
 export let runMeta = {locations: [], codes: {}, machines: {}};
-export const runPoints = new Set();  // (the points the actions are limited to; none: all)
 export const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
 export const bselKey = b => (b.code || '') + ' ' + b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
 export const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
@@ -57,7 +57,8 @@ export const runGroupsText = d => {  // (the study's run groups, and whether oth
   const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.run_groups.flat().length;
   return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(b => esc(buildT(b))).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
 };
-export const runIn = r => (!runPoints.size || runPoints.has(pointOf(r))) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for)
+export const runIn = r => (!app.runChosen.size || chosenIn(app.runChosen, r)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for: of the chosen, else any)
+export const chosenKept = () => chosenSave(app.runSel, app.runChosen);  // (kept for this browser tab: runs/chosen.js)
 export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
 // (which runs count changed: what Post-process and Plot have of them, asked for anew)
 export function resultsAnew() {
@@ -164,11 +165,21 @@ function planIn(turn, r, e) {
   if (e && connLost(e)) { outage(e); return; }  // (the study as it was)
   worked('plan', r || {});
   if (e) app.runData = {failed: e, for: turn.want};  // (the pane says so: not there, or under its head the error with Retry)
-  else if (r.data) { app.runData = app.runHead = r.data; keepPlan(turn.want, r.data, r.at); }
+  else if (r.data) { app.runData = app.runHead = r.data; keepPlan(turn.want, r.data, r.at); if (!r.working) chosenGone(r.data); }
   else if (isFailed(app.runData)) app.runData = null;
   turn.planned = true;
   drawStudy(turn, {main: true});
   fetchAsked();  // (Activity's Fetch…: its dialog)
+}
+// (of the chosen, the runs deleted and the points no longer in the study: dropped, said once; of a plan worked out, not the
+// last known meanwhile, which may lack runs made since)
+function chosenGone(d) {
+  if (app.runSel !== d.name || !app.runChosen.size) return;
+  const {gone} = resolveChosen(app.runChosen, d);
+  if (!gone.length) return;
+  for (const k of gone) app.runChosen.delete(k);
+  chosenKept();
+  toast(`${gone.length} chosen ${gone.length > 1 ? 'are' : 'is'} gone: deleted, or no longer in the study`, {kind: 'info'});
 }
 // The study drawn as a part of it came in; main: its plan (or head), form: its form. A poll's only when something changed (or
 // runs are running: their times), and never its form or while one is in a text field, a list or the editor

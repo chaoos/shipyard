@@ -19,16 +19,18 @@ import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
 import {go, plainClick, syncRoute, view} from '../nav.js';
 import {leavePost, loadPlotData, rerenderPlot} from '../plot/tab.js';
-import {batchShown} from './batches.js';
+import {batchGone, batchShown} from './batches.js';
+import {chooseShown, resolveChosen} from './chosen.js';
 import {loadDataTab} from './data.js';
 import {deletable, deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
 import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
 import {askNever} from './never.js';
+import {matrixChoose} from './matrix.js';
 import {loadOvAttn, ovAttnItem} from './overview.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
 import {leaveTab, showRun} from './runtabs.js';
-import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
+import {UNDER_WAY, bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -203,21 +205,7 @@ export function wireRunView() {
   });
   $('#run-view').addEventListener('click', async ev => {
     const t = ev.target;
-    const ps = t.closest('input[data-ptsel]');
-    if (ps) {  // (a point chosen or not: its state as clicked; shift: the boxes from the last one clicked too)
-      const on = ps.checked, boxes = [...ps.closest('table').querySelectorAll('input[data-ptsel]')], i = boxes.indexOf(ps);
-      const from = ev.shiftKey && app.runPtLast != null ? boxes.map((x, j) => x.dataset.ptsel === app.runPtLast ? j : -1).filter(j => j >= 0).sort((a, b) => Math.abs(a - i) - Math.abs(b - i))[0] : undefined;
-      for (const x of from === undefined ? [ps] : boxes.slice(Math.min(from, i), Math.max(from, i) + 1)) on ? runPoints.add(x.dataset.ptsel) : runPoints.delete(x.dataset.ptsel);
-      app.runPtLast = ps.dataset.ptsel;
-      return renderRun();
-    }
-    const pa = t.closest('input[data-ptsel-all]');
-    if (pa) {  // (every point shown, or none)
-      if (pa.checked) pa.closest('table').querySelectorAll('input[data-ptsel]').forEach(x => runPoints.add(x.dataset.ptsel));
-      else runPoints.clear();
-      app.runPtLast = null;
-      return renderRun();
-    }
+    if (app.runTab === 'runs' && matrixChoose(ev)) return;  // (a tick; a cell not run, clicked; Ctrl/Cmd-click)
     const tb = t.closest('[data-rtab]');
     if (tb) return showRunTab(tb.dataset.rtab);
     const oa = t.closest('[data-ovattn]'), ox = oa && ovAttnItem(oa.closest('[data-ovitem]').dataset.ovitem);
@@ -437,12 +425,18 @@ export function wireRunView() {
     }
     const b = t.closest('[data-run]');
     if (!b) return;
-    if (b.dataset.run === 'clearpts') { ev.preventDefault(); runPoints.clear(); app.runPtLast = null; return renderRun(); }
+    if (b.dataset.run === 'clearsel') { ev.preventDefault(); app.runChosen.clear(); app.runPtLast = app.runCellLast = null; chosenKept(); return renderRun(); }  // (not Escape: only this)
+    if (b.dataset.run === 'choosenewer' && app.runData && !app.runData.failed) {
+      ev.preventDefault(); const d = app.runData;
+      chooseShown(app.runChosen, ofBatch(d, batchShown(d)), resolveChosen(app.runChosen, d, ofBatch(d, batchShown(d))).newer); chosenKept(); return renderRun();
+    }
     if (b.dataset.run === 'clearbuilds') { ev.preventDefault(); runBuildSel.clear(); return renderRun(); }
     if (b.dataset.run === 'clearon') { ev.preventDefault(); app.runOn = ''; renderRun(); const s = $('#run-view [data-onfilter]'); if (s) s.focus({preventScroll: true}); return; }
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
-    const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
-    if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
+    const act = b.dataset.run, on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '', chosen = app.runChosen.size > 0;
+    const busyIds = chosen ? [...app.runData.runs, ...(app.runData.gone || [])].filter(r => r.run && UNDER_WAY.includes(r.run.state) && runIn(r)).map(r => r.run.id) : null;  // (Cancel: those chosen)
+    if (act === 'cancel' && busyIds && !busyIds.length) return;  // (none of the chosen under way: none, not all)
+    if (act === 'cancel' && !confirm(`Cancel the ${chosen ? `${busyIds.length} chosen run${busyIds.length > 1 ? 's' : ''}` : 'runs'} under way${onText} of ${studyTitle()}?`)) return;
     const one = ['again1', 'reset1', 'cancel1', 'count1'].includes(act) && (runById(app.runData, app.runPick) || null);
     const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';
     if (act === 'run') {  // (Run…: what goes in, the shared data)
@@ -482,8 +476,8 @@ export function wireRunView() {
       return;
     }
     if (act === 'delbatch') {  // (the Try or Run shown: its runs, of the points and the machine chosen)
-      const d = app.runData, b = batchShown(d), of = ofBatch(d, b), all = !runPoints.size && !app.runOn;
-      return b && deleteRuns(act, [...of.runs.filter(runIn), ...(all ? of.gone : [])], {b}, runBusy);
+      const d = app.runData, b = batchShown(d), of = ofBatch(d, b);
+      return b && deleteRuns(act, [...of.runs.filter(runIn), ...batchGone(d, b)], {b}, runBusy);
     }
     if (act === 'try') {
       const x = await askTry(app.runData);
@@ -503,14 +497,15 @@ export function wireRunView() {
     runBusy.add(act); renderRun();
     try {
       if (act === 'build') {
-        const chosen = app.runData ? app.runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
+        const ticked = app.runData ? app.runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
+        const of = ticked.length ? ticked : app.runChosen.size ? buildsOf(app.runData, r => !r.problem && runIn(r)).filter(needsBuild).map(b => [b.target, b.variant, b.code]) : null;  // (those the chosen need)
+        const r = of && !of.length ? {builds: []} : await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, of ? {repin, builds: of} : {repin, points: [], on});  // (none: not all)
         toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total})` : 'Nothing to build');
       } else if (act === 'again1') {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'again', runs: [one.run.id]});
         queued(r);
       } else if (act === 'cancel') {
-        toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {points, on})).cancelled} run(s) cancelled`);
+        toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, busyIds ? {ids: busyIds} : {points: [], on})).cancelled} run(s) cancelled`);
       } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(app.runSel)}/poll`, {});
     } catch (e) { toastError(e); }
     finally { runBusy.delete(act); await loadRun(true); }

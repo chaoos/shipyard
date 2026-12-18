@@ -22,10 +22,11 @@ import {refresh, state} from './live.js';
 import {plotsDirty} from './plot/data.js';
 import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
+import {chosenLoad} from './runs/chosen.js';
 import {RUN_TAB_LABELS} from './runs/head.js';
 import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
-import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
+import {loadRun, runBuildSel, runList} from './runs/study.js';
 import {leaveTab, routeTabs} from './runs/runtabs.js';
 import {renderRun, renderRunInnerKeep, renderRunList} from './runs/view.js';
 export let hashOpen = false;
@@ -227,7 +228,7 @@ function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
     const was = app.runKept.get(r.study);  // (seen before: as it was then, till it is worked out anew)
     leaveTab();  // (its run tab shown: as it is, for when it is shown again)
-    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runOpen = []; app.runMore = false; app.tabScroll = {}; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runOpen = []; app.runMore = false; app.tabScroll = {}; app.runBatch = null; app.runChosen = chosenLoad(r.study); app.runOlder.clear(); app.runPtLast = null; app.runCellLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;

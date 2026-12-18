@@ -87,7 +87,7 @@ class AcceptPageTest(PageTest):
     pg.keyboard.press("Escape")
     pg.locator('#run-view input[data-ptsel="n=2"]').check()
     expect(bar).to_have_text("Accept the chosen as current… (1 run)")
-    pg.locator('#run-view [data-run="clearpts"]').click()
+    pg.locator('#run-view [data-run="clearsel"]').click()
     pg.locator("#run-batch").select_option(str(self.batches[1]))
     expect(bar).to_have_text("Accept as current… (2 runs)")
     bar.click()

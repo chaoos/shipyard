@@ -110,7 +110,7 @@ class FetchPageTest(PageTest):
     self.go(pg)
     expect(self.toast(pg)).to_contain_text("1 run still misses some: log: not there")
     expect(bar).to_have_count(0)
-    pg.locator('#run-view [data-run="clearpts"]').click()
+    pg.locator('#run-view [data-run="clearsel"]').click()
     pg.locator("#run-batch").select_option(str(self.batches[1]))
     expect(bar).to_have_text("Fetch missing files (1 run)")
     bar.click()

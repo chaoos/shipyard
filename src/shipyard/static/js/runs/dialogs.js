@@ -9,7 +9,7 @@ import {machinesSaid} from './batches.js';
 import {kbText} from './delete.js';
 import {machineBadge} from './chips.js';
 import {buildsByPoint, neverOf, neverSome, pointOf} from './facts.js';
-import {runPoints} from './study.js';
+import {runIn} from './study.js';
 // --- Try and Run: the dialogs --------------------------------------------------------------------------------------
 // Try: one run of each of the points on each of the machines, asked each time (nothing chosen beforehand): null, or
 // {points, on, values}
@@ -127,7 +127,8 @@ export function askRun(d, how, toBuild) {
     const anew = x => x.pins.some(k => repin.has(k));
     const low = x => anew(x) ? 0 : Math.min(...Object.values(x.have));
     const warm = d.warmup || 0, cold = (x, k) => Math.max(0, warm - (anew(x) ? 0 : x.warmed[k] || 0));  // (the warm-up runs a point has not yet)
-    const ptOn = runPoints.size ? new Set(runPoints) : new Set(pts.keys()), tOn = new Set(app.runOn ? [app.runOn] : targets);
+    const its = app.runChosen.size ? d.runs.filter(runIn) : null;  // (those of the chosen: their points and machines ticked)
+    const ptOn = its ? new Set(its.map(pointOf)) : new Set(pts.keys()), tOn = new Set(its ? its.map(r => r.target) : app.runOn ? [app.runOn] : targets);
     const dl = openDialog(`<form method="dialog"><h4>Run ${esc(d.title || d.name)}</h4>
       <p class="meta">The runs there are stay as they ran: a new one is the next repeat of its point. A cell: the runs of the point that count (under way, or completed and not outdated; warm-up runs not) of the study's ${R}${one.length ? `; a run of several points (${esc(one.join(', '))}): the fewest of its points (hover: each), the runs only of those short of them` : ''}.</p>
       ${machinesSaid(d)}

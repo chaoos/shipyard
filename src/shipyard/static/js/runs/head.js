@@ -6,12 +6,14 @@ import {errHtml} from '../form/fields.js';
 import {tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {esc, ico, itemsHtml} from '../lib/util.js';
+import {batchShown} from './batches.js';
 import {DONE_CHIP, buildMark, countChips} from './chips.js';
+import {chosenSum, resolveChosen} from './chosen.js';
 import {deletable} from './delete.js';
-import {buildsOf, studyRuns, toRun} from './facts.js';
+import {buildsOf, ofBatch, toRun} from './facts.js';
 import {workingHtml} from './parts.js';
 import {studyTabsHtml} from './runtabs.js';
-import {UNDER_WAY, bOn, bselKey, needsBuild, runBuildSel, runBusy, runIn, runPoints} from './study.js';
+import {UNDER_WAY, bOn, bselKey, needsBuild, runBuildSel, runBusy, runIn} from './study.js';
 import {verifyTabLabel} from './verify.js';
 // the study's tabs, always there, in this order, then the run tabs open (runs/runtabs.js; the browser tab's title says the one shown)
 export const RUN_TAB_LABELS = {overview: 'Overview', runs: 'Runs', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
@@ -42,15 +44,22 @@ export function headHtml(h, d, {done = false, failed = false} = {}) {
 // what is wrong with the study, what to look at (Try and Run refuse while it has problems): on every tab
 const problemsHtml = d => `${d.problems.length ? `<div class="banner err" style="margin-top:8px">${itemsHtml(d.problems, errHtml)}</div>` : ''}
     ${(d.warnings || []).length ? `<div class="banner warn" style="margin-top:8px">${itemsHtml(d.warnings, errHtml)}</div>` : ''}`;
-// (the points chosen, the machine its table shows only: what the buttons act on)
-const chosenText = () => [runPoints.size ? `${runPoints.size} point${runPoints.size > 1 ? 's' : ''}` : '', app.runOn ? 'on ' + tT(app.runOn) : ''].filter(Boolean).join(', ');
-// Runs: what the buttons above its table act on (the points ticked, the machine chosen; none: the study), Run…, Try…, Cancel, Delete…
+// (the cells and runs chosen, the machine its table shows only: what the buttons act on; ch: of chosenHere)
+const chosenText = ch => [ch.n ? `${ch.n} chosen` : '', app.runOn ? 'on ' + tT(app.runOn) : ''].filter(Boolean).join(', ');
+// the chosen as they are now: how many, what they are, the cells that show newer runs than they were chosen with
+function chosenHere(d) {
+  if (!app.runChosen.size) return {n: 0, by: [], newer: []};
+  const {items, newer} = resolveChosen(app.runChosen, d, ofBatch(d, batchShown(d)));
+  return {...chosenSum(items), newer};
+}
+// Runs: what the buttons above its table act on (the cells and runs ticked, the machine chosen; none: the study), Run…, Try…, Cancel, Delete…
 export function runsBarHtml(d) {
-  const sel = chosenText(), m = studyRuns(d, runIn), of = sel ? ` (${sel})` : '';
-  const underWay = d.runs.some(r => r.run && UNDER_WAY.includes(r.run.state) && runIn(r));
-  const said = runPoints.size ? `<b>${runPoints.size} point${runPoints.size > 1 ? 's' : ''} chosen</b>${app.runOn ? ` on ${esc(tT(app.runOn))}` : ''} (${m} run${m !== 1 ? 's' : ''}): the buttons act on them · <a href="#" data-run="clearpts">clear</a>`
+  const ch = chosenHere(d), sel = chosenText(ch), of = sel ? ` (${sel})` : '', k = ch.newer.length;
+  const underWay = [...d.runs, ...(d.gone || [])].some(r => r.run && UNDER_WAY.includes(r.run.state) && runIn(r));
+  const newer = k ? ` · <span class="newer" title="chosen with the run each showed then: the commands act on that one">${k} chosen cell${k > 1 ? 's' : ''} now show${k > 1 ? '' : 's'} ${k > 1 ? 'newer runs' : 'a newer run'}</span> · <a href="#" data-run="choosenewer" title="choose ${k > 1 ? 'them' : 'it'} with the run${k > 1 ? 's' : ''} shown now">choose ${k > 1 ? 'those' : 'that'}</a>` : '';
+  const said = app.runChosen.size ? `<b>${ch.n} chosen</b>${ch.by.length ? `: ${ch.by.map(([w, n]) => `${n} ${esc(w)}`).join(' · ')}` : ''}${app.runOn ? ` (on ${esc(tT(app.runOn))} only)` : ''} · <a href="#" data-run="clearsel">clear</a>${newer}`
     : app.runOn ? `<b>${esc(tT(app.runOn))}</b> only: the buttons act on its runs · <a href="#" data-run="clearon">every machine</a>`
-    : '<span class="meta">The buttons act on the whole study: tick points, or choose a machine, for some only</span>';
+    : '<span class="meta">Nothing chosen: tick cells or runs (the buttons act on the whole study meanwhile)</span>';
   return `<div class="cmdbar rbar${sel ? ' on' : ''}"><span class="said">${said}</span><span class="cmds">
       ${runBtn(d)}
       ${tryBtn(!(d.points || []).length)}
@@ -60,7 +69,7 @@ export function runsBarHtml(d) {
 // Builds: Build (the builds ticked, else what the runs need, of the points and machine chosen on Runs), or what they are
 export function buildsBarHtml(d) {
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
-  const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)), sel = chosenText();
+  const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)), sel = chosenText(chosenHere(d));
   const rel = chosenB.length ? chosenB : buildsOf(d, r => !r.problem && runIn(r)), toBuild = rel.filter(needsBuild).length;
   const building = d.builds.filter(b => (b.active || []).length).length;
   const said = chosenB.length ? `<b>${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen</b>: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a>`

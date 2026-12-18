@@ -13,7 +13,7 @@ import {batchLabel} from './chips.js';
 import {dataNow, isCurrent} from './data.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, batchText, fetching, outdatedOf, repSay, setAside} from './facts.js';
 import {closeRuns} from './runtabs.js';
-import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints, studyTitle, warmBadge} from './study.js';
+import {UNDER_WAY, loadRun, resultsAnew, runIn, studyTitle, warmBadge} from './study.js';
 import {renderRun, runBadge} from './view.js';
 export const kbText = k => k == null ? '' : k >= 1e6 ? fmtMem(k) : fmtBytes(k * 1024);
 const DAYS = 30;  // (batches older than: at first)
@@ -106,8 +106,8 @@ function askDelete(d, rows, what, on = []) {
     }).catch(e => { if (dl.isConnected) { answer = {}; at('[data-dsaid]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; draw(); } });
   });
 }
-// the runs Delete… of the study offers: those of the points and the machine chosen, else all, also no longer in it
-export const deletable = d => runPoints.size || app.runOn ? d.runs.filter(r => r.run && runIn(r)) : [...d.runs, ...(d.gone || [])].filter(r => r.run);
+// the runs Delete… of the study offers: those chosen (of the machine chosen), else all, also no longer in it
+export const deletable = d => app.runChosen.size ? [...d.runs, ...(d.gone || [])].filter(r => r.run && runIn(r)) : app.runOn ? d.runs.filter(r => r.run && runIn(r)) : [...d.runs, ...(d.gone || [])].filter(r => r.run);
 // asked, then deleted: runs (of the plan), or of one Try or Run b; ticked at first: the one, or b's
 export async function deleteRuns(act, rows, {what, b = null} = {}, busy) {
   const d = app.runData, name = app.runSel, one = rows.length === 1;
