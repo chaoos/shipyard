@@ -134,9 +134,9 @@ ul.att .mk { width: 16px; text-align: center; flex: none; font-weight: 700; colo
 ul.att .mk.err { color: var(--err); } ul.att .mk.warn { color: var(--warn); } ul.att .mk.info { color: var(--info); } ul.att .mk.ok { color: var(--ok); }
 ul.att .tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 ul.att .acts { display: flex; gap: 6px; flex: none; }
-#ov .uw { display: grid; grid-template-columns: 100px 150px minmax(0, 1fr); gap: 0 12px; align-items: center; font-size: 13px; padding: 4px 0; }
+#ov .uw { display: grid; grid-template-columns: minmax(70px, max-content) minmax(60px, 150px) minmax(0, 1fr); gap: 0 12px; align-items: center; font-size: 13px; padding: 4px 0; }
 #ov .uw .pbar { margin: 0; }
-#ov .uw .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ov .uw .meta { overflow-wrap: anywhere; }  /* (all it says, in as many lines as it takes) */
 #ov .bv { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 0 12px; align-items: baseline; font-size: 12.5px; padding: 3px 0; }
 #ov table.bym { border-collapse: collapse; font-size: 12.5px; width: 100%; }
 #ov table.bym td { padding: 3px 6px 3px 0; vertical-align: top; }
