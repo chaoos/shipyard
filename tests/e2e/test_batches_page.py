@@ -203,15 +203,15 @@ class BatchesPageTest(PageTest):
   def test_e_how_a_machine_went(self):
     """Its newest run of n=2 failed: a badge in its Overview, a link to that run; the Run dialog says why."""
     pg = self.page_at(f"?batch={self.tri}")
-    expect(pg.locator("#run-view .mstates")).to_have_count(0)
     pg.locator('#run-view [data-run="run"]').click()
     dl = pg.locator("dialog.ask")
     expect(dl.locator("th .badge")).to_have_text("failed")
     expect(dl).to_contain_text(f"n=2: failed (Run #{self.run_})")
     dl.locator('button[value="no"]').click()
     pg.locator('#run-view [data-rtab="overview"]').click()
-    badge = pg.locator("#run-view .mstates a")
-    expect(badge).to_have_text(re.compile(r"local%default\s+failed"))
+    expect(pg.locator("#ov table.bym a[data-ovon]")).to_have_text("default")
+    badge = pg.locator("#ov table.bym .bymt a:not([data-ovon])")
+    expect(badge).to_have_text("failed")
     self.assertIn(f"n=2: failed (Run #{self.run_})", badge.get_attribute("title"))
     badge.press("Enter")
     expect(pg.locator("#run-head")).to_have_text(f"{T} · n=2 · #{self.ids[1]}")
@@ -239,10 +239,10 @@ class BatchesPageTest(PageTest):
   def test_h_nothing_run(self):
     """No bar, no badges while nothing was ever run."""
     pg = self.open("#/runs/demo/runs", wait="#run-view table.runs")
-    expect(pg.locator(".batchbar, .mstates")).to_have_count(0)
+    expect(pg.locator(".batchbar, #ov table.bym .badge")).to_have_count(0)
     pg.locator('#run-view [data-rtab="overview"]').click()
     expect(pg.locator("#run-view details.about")).to_be_visible()
-    expect(pg.locator(".batchbar, .mstates")).to_have_count(0)
+    expect(pg.locator(".batchbar, #ov table.bym .badge")).to_have_count(0)
 
 
 if __name__ == "__main__":

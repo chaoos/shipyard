@@ -212,7 +212,8 @@ class Attention:
                     "of": self.attn_of(*(("code", b["code"]) for b in done), *(("machine", b["machine"]) for b in done)), "href": "#/builds",
                     "acts": [{"act": "looked", "label": "All looked at"}], "cmd": "shipyard builds",
                     "builds": [{"id": b["id"], "text": f"{KIND_LABEL.get(b['kind'] or 'build', 'build')} {b['id']}: {self.title_of('codes', b['code'])}"
-                                f"{'' if b['variant'] == 'default' else ':' + b['variant']} on {self.title_of('targets', b['machine'])}", "at": b["finished"]}
+                                f"{'' if b['variant'] == 'default' else ':' + b['variant']} on {self.title_of('targets', b['machine'])}", "at": b["finished"],
+                                "code": b["code"], "machine": b["machine"]}  # (code, machine: a study's Overview, those of its own)
                                for b in reversed(done)]})
 
   def attn_machines(self, items):

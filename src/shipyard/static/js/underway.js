@@ -29,7 +29,7 @@ function buildLine(b) {
     + ` <span class="meta">${kindOf(b)}</span> ${badge(b.state)} ${secs(at)}${b.progress && progText(b.progress) ? ` · ${esc(progText(b.progress))}` : ''}</li>`;
 }
 // Slurm's '2026-12-18T14:05:00': the time, the day too when not today
-function estText(t) {
+export function estText(t) {
   const d = new Date(t);
   if (isNaN(d)) return t;
   const today = d.toDateString() === new Date().toDateString();

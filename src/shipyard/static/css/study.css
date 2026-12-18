@@ -93,14 +93,37 @@ button[data-run=run] { min-width: 5em; }
 .cmdbar .said { font-size: 12.5px; }
 .cmdbar .cmds { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-left: auto; }
 #bt .runs th { top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 2; }  /* (Builds: no box of its own, the page scrolls) */
-/* the Overview */
-#ov h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+/* the Overview: its description, then two columns (what needs you, what is under way | the rest); one under 900px */
 #ov .sdesc .md { font-size: 13.5px; }
+#ov .ov { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 4px 28px; margin-top: 4px; }
+@media (max-width: 900px) { #ov .ov { grid-template-columns: minmax(0, 1fr); } }
+#ov h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+#ov h4 .meta { text-transform: none; letter-spacing: 0; font-weight: 400; }
+#ov h4 .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; }
+#ov p { margin: 4px 0; font-size: 13px; }
+ul.att { list-style: none; margin: 0; padding: 0; }
+ul.att li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+ul.att li:last-child { border-bottom: 0; }
+ul.att .mk { width: 16px; text-align: center; flex: none; font-weight: 700; color: var(--muted); }
+ul.att .mk.err { color: var(--err); } ul.att .mk.warn { color: var(--warn); } ul.att .mk.info { color: var(--info); } ul.att .mk.ok { color: var(--ok); }
+ul.att .tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+ul.att .acts { display: flex; gap: 6px; flex: none; }
+#ov .uw { display: grid; grid-template-columns: 100px 150px minmax(0, 1fr); gap: 0 12px; align-items: center; font-size: 13px; padding: 4px 0; }
+#ov .uw .pbar { margin: 0; }
+#ov .uw .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ov .bv { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 0 12px; align-items: baseline; font-size: 12.5px; padding: 3px 0; }
+#ov table.bym { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+#ov table.bym td { padding: 3px 6px 3px 0; vertical-align: top; }
+#ov table.bym td:first-child { color: var(--muted); white-space: nowrap; width: 1px; padding-right: 12px; }
+#ov table.bym .bymt { margin-right: 12px; white-space: nowrap; display: inline-block; }
+#ov table.bym a { color: var(--fg); text-decoration: none; } #ov table.bym a:hover { text-decoration: underline; }
+#ov .bl { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+#ov .bl:last-of-type { border-bottom: 0; }
+#ov .bl b { font-weight: 600; }
+#ov .meta { font-size: 12.5px; }
 details.about summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
 details.about summary b { color: var(--fg); font-weight: 600; }
 details.about > .meta { margin-top: 4px; }
-.mstates { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 6px; font-size: 12.5px; color: var(--muted); }  /* (how each machine went) */
-.mstates a { color: inherit; text-decoration: none; } .mstates a:hover { text-decoration: underline; }
 .badge.gone { background: transparent; color: var(--muted); border: 1px dashed var(--line); }
 .instlist { font-size: 12.5px; margin-top: 6px; }
 .srow { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0; }

@@ -22,6 +22,7 @@ const VERIFY_TIP = {verified: 'verified: the environment loads, the programs are
 const checking = {};  // {study: what is being verified of it (runVerify.busy)}: there again on coming back to it
 const shownVerify = () => app.runVerify && app.runVerify.name === app.runSel ? app.runVerify : null;
 const verifyUnits = () => (v => v && v.data && !isFailed(v.data) ? v.data.units : [])(shownVerify());
+export const verifyKnown = () => (v => v ? v.data : null)(shownVerify());  // (the Overview's line: null, not known yet; {failed}; {units})
 function verifyOf(name) {  // (the study's, made when another's was there)
   if (!app.runVerify || app.runVerify.name !== name) app.runVerify = {name, data: null, busy: checking[name] = checking[name] || new Set(), seq: 0};
   return app.runVerify;

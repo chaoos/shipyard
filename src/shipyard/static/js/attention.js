@@ -98,7 +98,7 @@ async function tryAgain(x) {
   } catch (e) { toastError(e); }
   askAttn(true);
 }
-async function attnAct(x, what, b) {
+export async function attnAct(x, what, b) {  // (the Overview's too: runs/events.js)
   const route = () => go(parseRoute(x.href));
   if (what === 'open') { if (x.batch != null) lookedAt([x.batch]); return route(); }
   if (what === 'log') { lookedAt([], x.builds); return route(); }

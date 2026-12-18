@@ -135,7 +135,7 @@ class BuildsTest(AttentionCase):
     x = self.items()
     self.assertNotIn(f"build:{bad}", x)
     self.assertEqual(x["builds"]["text"], "2 builds finished")
-    self.assertEqual([b["id"] for b in x["builds"]["builds"]], [ok, ok - 1])
+    self.assertEqual([(b["id"], b["code"], b["machine"]) for b in x["builds"]["builds"]], [(ok, "demo", T), (ok - 1, "demo", T)])  # (code, machine: a study's Overview takes its own)
     self.y.looked_at(builds=[ok, ok - 1])
     self.assertEqual(self.items(), {})
     self.y.looked_at(builds=[ok], off=True)  # (Mark as unread)

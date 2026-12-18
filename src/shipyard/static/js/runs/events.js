@@ -1,5 +1,6 @@
 // The study view's handlers, kept whole: input, focus, change and click (the runs' actions and the form's)
 import {app} from '../app.js';
+import {attnAct} from '../attention.js';
 import {formCheck} from '../form/check.js';
 import {curUnit, errGo, formUnits, markScaling} from '../form/fields.js';
 import {autoPrograms, buildOf, loadBuilds, lookPrograms, reloadBuilds, updateBuildParts} from '../form/build.js';
@@ -25,6 +26,7 @@ import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
 import {showErrors} from './errors.js';
 import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
 import {askNever} from './never.js';
+import {loadOvAttn, ovAttnItem} from './overview.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
@@ -76,6 +78,7 @@ export async function showRunTab(tab) {
   }
   if (tab === 'runs' && app.runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
+  if (tab === 'overview') { renderRun(); await Promise.all([loadVerify(false), loadOvAttn()]); renderRun(); return true; }  // (its Verify line, Needs attention: as they are now)
   renderRun();
   if (tab === 'process' || tab === 'results') await loadDataTab();  // (the runs chosen meanwhile, in another tab)
   return true;
@@ -224,6 +227,14 @@ export function wireRunView() {
     }
     const tb = t.closest('[data-rtab]');
     if (tb) return showRunTab(tb.dataset.rtab);
+    const oa = t.closest('[data-ovattn]'), ox = oa && ovAttnItem(oa.closest('[data-ovitem]').dataset.ovitem);
+    if (ox) {  // (the Overview's Needs attention: as Activity's; then asked anew)
+      await attnAct(ox, oa.dataset.ovattn, oa);
+      await loadOvAttn(true);
+      return renderRun();
+    }
+    const om = t.closest('a[data-ovon]');
+    if (om && plainClick(ev)) { ev.preventDefault(); app.runOn = om.dataset.ovon; return showRunTab('runs'); }  // (By machine: Runs, that one only)
     if (t.closest('[data-rnew-cancel]')) {
       if (formDirty() && !confirm('Discard the new study?')) return;
       app.runNew = false; app.runFormDirty = false; syncRoute(); return renderRun();

@@ -1,5 +1,5 @@
-// A study's Tries and Runs on its page: the bar above the runs' table (one chosen, its note, whether it counts), and how
-// each machine went, under the study's buttons
+// A study's Tries and Runs on its page: the bar above the runs' table (one chosen, its note, whether it counts); what the Run
+// dialog says of how each machine went
 import {app} from '../app.js';
 import {tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
@@ -30,12 +30,6 @@ export function batchBarHtml(d) {
     ${giveBtn(ofBatch(d, b).runs.filter(r => isShort(r) && runIn(r)), 'here')}
     ${acceptBtns(ofBatch(d, b).runs.filter(runIn), runPoints.size || app.runOn ? ' the chosen' : '')}
     ${b ? `<button class="small danger" data-run="delbatch" ${ofBatch(d, b).runs.some(r => runIn(r) && !UNDER_WAY.includes(r.run.state)) || ofBatch(d, b).gone.length ? '' : 'disabled'} title="Delete ${runPoints.size || app.runOn ? 'the chosen of its runs' : 'its runs, and it with them'}: what each takes is listed (asks first)">Delete…</button>` : ''}</div>`;
-}
-// how it went on each machine: a badge, a link to the run that says so; '' while nothing was ever run
-export function machinesHtml(d) {
-  const ms = Object.entries(d.machines || {});
-  if (!d.runs.some(r => r.run) && !(d.gone || []).length) return '';
-  return `<div class="mstates">${ms.map(([t, m]) => (x => m.run ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, run: m.run}))}" title="${esc(machineText(m) + '\nopen that run')}">${x}</a>` : `<span title="${esc(machineText(m))}">${x}</span>`)(`${esc(tT(t))} ${machineBadge(m)}`)).join('')}</div>`;
 }
 // what the Run dialog says of the machines whose runs (those their rows show) failed or gave no values (the badges there: of each)
 export const machinesSaid = d => Object.entries(d.machines || {}).filter(([, m]) => ['failed', 'no values'].includes(m.state))

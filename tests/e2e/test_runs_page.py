@@ -965,7 +965,7 @@ class RunsTwoTargetsTest(PageTest):
     pg.locator("#run-view td.rc .badge.s-failed").first.click()
     expect(pg.locator("#run-detail .banner.err")).to_have_text("build 7 of demo@Box%default:default failed: exit code 1")
     pg.locator('[data-rtab="overview"]').click()  # (how it went on each machine: its Overview)
-    expect(pg.locator("#run-view .mstates .badge").first).to_have_attribute("title", "n=1: build 7 of demo@Box%default:default failed: exit code 1 (Try #1)")
+    expect(pg.locator("#ov table.bym .badge").first).to_have_attribute("title", "n=1: build 7 of demo@Box%default:default failed: exit code 1 (Try #1)")
 
   def test_scope_of_a_batch_on_one_machine(self):
     """A Try of one machine shown (by a link of before: Runs, that Try): its table has no select (its runs are of one); all
