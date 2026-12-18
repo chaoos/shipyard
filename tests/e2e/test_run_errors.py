@@ -2,7 +2,8 @@
 loaded around it far from its end, the line marked, its number right; also in stderr), a long one folded (its caret by
 keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only. The red block
 closed when the run is opened: one line. A completed run whose step Slurm says CANCELLED 0:6 (aborted, as 433's): failed.
-A run some of whose steps failed, not all: its state in yellow. One sbatch refused (QOSMaxNodePerJobLimit): submission failed,
+A run some of whose steps failed, not all: 'partially completed', half red, half green; its title and a click on it say its
+true state. One sbatch refused (QOSMaxNodePerJobLimit): submission failed,
 a failed run like any other, its word its own."""
 import copy
 import re
@@ -194,7 +195,7 @@ class RunErrorsPageTest(Runs, PageTest):
       d["runs"].insert(i, o)  # (older: the cell shows 435's)
     pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", shapes))
     cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
-    expect(cell.locator(".badge")).to_have_text(["failed", "8 of 14 steps failed"])
+    expect(cell.locator(".badge")).to_have_text(["partially completed", "8 of 14 steps failed"])  # (some of its steps failed, not all)
     expect(cell.locator(".bad, .why")).to_have_count(0)
     cell.locator("[data-older]").click()
     rows = pg.locator("#run-view tr.older tr[data-rid]")
@@ -202,7 +203,7 @@ class RunErrorsPageTest(Runs, PageTest):
     expect(rows.nth(1).locator("td[data-why]")).to_have_text("failed")
     expect(rows.nth(1).locator("td[data-why]")).to_have_attribute("title", "failed: why, in its view (a click)")
     expect(rows.nth(1).locator(".badge")).to_have_text("failed")
-    expect(rows.nth(0).locator(".badge")).to_have_text(["failed", "8 of 14 steps failed"])
+    expect(rows.nth(0).locator(".badge")).to_have_text(["partially completed", "8 of 14 steps failed"])
     said = pg.evaluate("""() => [...document.querySelectorAll('#run-view table.runs, #run-view table.runs *')].flatMap(e => [e.textContent,
       ...[...e.attributes].map(a => a.value)]).join('\\n')""")
     for t in ("aborted", "KMem", "sbatch", "time: no match"):  # (the badge of its steps says how each failed: exit 134)
@@ -255,7 +256,7 @@ class RunErrorsPageTest(Runs, PageTest):
                      [("0", "COMPLETED", "0:0", 0), ("1", "CANCELLED", "0:6", 1), ("2", "COMPLETED", "0:0", 0)])
     pg = self.open("#/runs/rabort", wait="#run-view td.rc")
     cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
-    expect(cell.locator(".badge")).to_have_text(["completed", "1 of 3 steps failed"])
+    expect(cell.locator(".badge")).to_have_text(["partially completed", "1 of 3 steps failed"])
     self.assertIn("step 1 (echo): cancelled", cell.locator(".stepsb").get_attribute("title"))
     cell.click()
     expect(pg.locator("#run-detail > .row .stepsb")).to_have_text("1 of 3 steps failed")
@@ -264,53 +265,88 @@ class RunErrorsPageTest(Runs, PageTest):
     expect(box).to_have_class(re.compile(r"\bwarn\b"))
     expect(box.locator(".errstep .errsteph")).to_have_count(1)
     expect(box.locator(".errstep .errsteph")).to_contain_text("step 1 · echo · cancelled")
-    expect(box.locator("> summary")).to_have_text(re.compile(r"^completed · 1 of 3 steps failed · \d+ error messages?$"))
+    expect(box.locator("> summary")).to_have_text(re.compile(r"^completed \(exit 0\) · 1 of 3 steps failed · \d+ error messages?$"))
     self.assertEqual(pg.errors, [])
 
-  def test_mixed_state_in_yellow(self):
-    """Some of a run's steps failed, not all: its state's word as it is, in yellow (as the badge of its steps), neither green
-    nor red, its title why: 433's shape (completed, 1 of 3) in its cell and its head; 435's (failed, 6 of 12 and the batch)
-    in its cell, its head and its history's end. A failed run none of whose steps failed: red as before."""
-    def seen(el, c):  # (as it is drawn last: the view is drawn anew once its parts are in)
-      expect(el).to_have_css("color", c[0])
-      expect(el).to_have_css("background-color", c[1])
+  def test_partially_completed(self):
+    """Some of a run's steps failed, not all: 'partially completed', half red, half green (the colours of failed and of
+    completed; no yellow), its title its true state: 433's shape (completed, 1 of 3) in its cell and its head, a click on it
+    there: its true state and its failed steps (the block, opened), again: closed; 435's (failed, exit 134, 6 of 12 and the
+    batch) in its cell, its head and its history's end. A failed run none of whose steps failed: 'failed', red as before."""
+    def colours(cls):  # (of a badge of that class: color, background)
+      return pg.evaluate("""c => { const e = document.createElement('span'); e.className = 'badge ' + c; document.body.append(e);
+        const s = getComputedStyle(e), r = [s.color, s.backgroundColor]; e.remove(); return r; }""", cls)
+    def halved(el):  # (its two halves red and green, color and background each, as drawn last: the view is drawn anew once its parts are in)
+      expect(el).to_have_text("partially completed")
+      for i, (c, bg) in enumerate((red, green)):
+        expect(el.locator("> i").nth(i)).to_have_css("color", c)
+        expect(el.locator("> i").nth(i)).to_have_css("background-color", bg)
     x = self.aborted
     pg = self.open("#/runs/rabort", wait="#run-view td.rc")
+    red, green, yellow = colours("s-failed"), colours("s-completed"), colours("s-stale")
+    self.assertNotEqual(red, green)
     cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
-    st, sb = cell.locator(".badge", has_text="completed"), cell.locator(".stepsb")
-    expect(st).to_have_class(re.compile(r"\bs-completed\b.*\bmixed\b"))
-    expect(st).to_have_attribute("title", "completed: 1 of 3 steps failed, 2 did not")
-    yellow = pg.evaluate("""(() => { const e = document.createElement('span'); e.className = 'badge s-stale'; document.body.append(e);
-      const s = getComputedStyle(e), c = [s.color, s.backgroundColor]; e.remove(); return c; })()""")  # (the badge of its steps')
-    seen(sb, yellow)
-    seen(st, yellow)
-    cell.click()
-    head = pg.locator("#run-detail > .row .badge", has_text="completed")
-    expect(head).to_have_class(re.compile(r"\bmixed\b"))
-    seen(head, yellow)
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc")  # (its steps none failed: red)
-    st = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"] .badge', has_text="failed")
+    expect(cell.locator(".badge")).to_have_text(["partially completed", "1 of 3 steps failed"])
+    st = cell.locator(".badge.mixed")
+    expect(st).to_have_class(re.compile(r"\bs-completed\b.*\bmixed\b"))  # (its true state)
+    expect(st).to_have_attribute("title", "its state: completed (exit 0); 1 of 3 steps failed: 1; 2 did not")
+    halved(st)
+    self.assertNotIn(yellow[1], (red[1], green[1]))
+    w = pg.evaluate("s => [...document.querySelector(s).children].map(c => c.getBoundingClientRect().width)", f'#run-view td.rc[data-rid="{x["id"]}"] .badge.mixed')
+    self.assertLess(abs(w[0] - w[1]), 0.25 * max(w), w)  # (split about down the middle)
+    expect(pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"] .rcnt')).to_contain_text("1/1")  # (it counts: completed)
+    cell.click()  # (the matrix: the click opens the run, as before)
+    head = pg.locator("#run-detail > .row .badge.mixed")
+    expect(head).to_have_attribute("role", "button")
+    expect(head).to_have_attribute("aria-expanded", "false")
+    self.assertTrue(head.get_attribute("title").startswith("its state: completed (exit 0); 1 of 3 steps failed: 1; 2 did not\n"))
+    halved(head)
+    box = pg.locator("#run-detail .runerrs")
+    expect(box).to_have_count(0)  # (behind its badges)
+    head.click()  # (its true state and its failed steps)
+    expect(box).to_have_attribute("open", "")
+    expect(box.locator("> summary")).to_have_text(re.compile(r"^completed \(exit 0\) · 1 of 3 steps failed · \d+ error messages?$"))
+    expect(box.locator(".errstep")).to_contain_text("step 1 · echo · cancelled")
+    expect(box.locator(".errstep")).to_be_visible()
+    expect(pg.locator("#run-detail > .row .badge.mixed")).to_have_attribute("aria-expanded", "true")
+    pg.locator("#run-detail > .row .badge.mixed").click()  # (again: closed)
+    expect(box).to_have_count(0)
+    expect(pg.locator("#run-detail > .row .badge.mixed")).to_have_attribute("aria-expanded", "false")
+    pg.locator("#run-detail > .row .badge.mixed").focus()
+    pg.keyboard.press("Enter")  # (by keyboard too)
+    expect(box.locator(".errstep")).to_be_visible()
+    pg = self.open("#/runs/rerr", wait="#run-view td.rc")  # (its steps none failed: 'failed', red)
+    st = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"] .badge').first
+    expect(st).to_have_text("failed")
     expect(st).not_to_have_class(re.compile(r"\bmixed\b"))
-    expect(st).to_have_css("color", re.compile(r"^rgb"))
-    expect(st).not_to_have_css("color", yellow[0])
+    expect(st).to_have_css("color", red[0])
     def steps(d):
-      next(r for r in d["runs"] if r["run"] and r["run"]["id"] == self.rid)["run"]["steps"] = {
+      run = next(r for r in d["runs"] if r["run"] and r["run"]["id"] == self.rid)["run"]
+      run["exit_code"], run["steps"] = "134:0", {
         "of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 3, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"],
         "first": ["step 3 (sendrecv_2d in k=strong): exit 255"]}
     pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", steps))
     cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
-    st = cell.locator(".badge", has_text="failed").first
+    st = cell.locator(".badge.mixed")
     expect(st).to_have_class(re.compile(r"\bs-failed\b.*\bmixed\b"))
-    expect(st).to_have_attribute("title", "failed: 6 of 12 steps failed + batch, 6 did not")
-    seen(st, yellow)
+    expect(st).to_have_attribute("title", "its state: failed (exit 134); 6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11; 6 did not")
+    halved(st)
+    expect(cell.locator(".rcnt")).to_contain_text("0/1")  # (it does not count: failed)
+    expect(cell.locator('.rclink')).to_have_attribute("aria-label", re.compile(r": partially completed \(failed \(exit 134\)\)$"))
     cell.click()
-    head = pg.locator("#run-detail > .row .badge", has_text="failed").first
-    expect(head).to_have_text("failed")
-    seen(head, yellow)
+    head = pg.locator("#run-detail > .row .badge.mixed")
+    halved(head)
+    box = pg.locator("#run-detail .runerrs")
+    expect(box).not_to_have_attribute("open", "")  # (a failed run's block: there, closed)
+    head.click()
+    expect(box).to_have_attribute("open", "")
+    expect(box.locator("> summary")).to_contain_text("6 of 12 steps failed + batch")
     pg.locator("#run-detail [data-runhist]").click()
     end = pg.locator("#run-detail .runtl tr.h-failed")
     expect(end).to_have_class(re.compile(r"\bmixed\b"))
-    expect(end.locator("td").last).to_have_css("color", yellow[0])
+    expect(end.locator(".badge.mixed")).to_have_text("partially completed")
+    expect(end.locator("td").last).to_contain_text(re.compile(r"^partially completed \(failed"))
+    halved(end.locator(".badge.mixed"))
     self.assertEqual(pg.errors, [])
 
   def test_stderr_and_a_long_one_folded(self):

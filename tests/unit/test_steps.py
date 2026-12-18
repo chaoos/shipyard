@@ -207,8 +207,9 @@ class TextTest(unittest.TestCase):
     self.assertEqual(steps_text({"n": 1, "failed": 1}, "failed"), "")  # (it failed: said)
     self.assertEqual(steps_text({"n": 1, "failed": 1}, "completed"), "1 of 1 step failed")
     self.assertEqual(steps_text({"n": 0, "from": "none"}, "completed"), "")
-    self.assertEqual(run_text({"state": "completed", "steps": s}), "completed (15 of 93 steps failed)")
-    self.assertEqual(run_text({"state": "failed", "exit_code": "1:0", "steps": {"n": 197, "failed": 45}}), "failed (exit 1) (45 of 197 steps failed)")
+    self.assertEqual(run_text({"state": "completed", "steps": s}), "partially completed (completed · 15 of 93 steps failed)")  # (some failed, not all)
+    self.assertEqual(run_text({"state": "failed", "exit_code": "1:0", "steps": {"n": 197, "failed": 45}}), "partially completed (failed, exit 1 · 45 of 197 steps failed)")
+    self.assertEqual(run_text({"state": "failed", "exit_code": "1:0", "steps": {"n": 3, "failed": 3}}), "failed (exit 1) (3 of 3 steps failed)")
     self.assertEqual(run_text({"state": "completed"}), "completed")
 
 

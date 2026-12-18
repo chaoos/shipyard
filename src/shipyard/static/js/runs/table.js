@@ -10,14 +10,14 @@ import {ago, cls, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {NEVER, RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, neverRan, neverSome, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, refused, refusedWhy, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, stepsWhich, whyNotShown} from './facts.js';
+import {MIXED, NEVER, RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, mixedSteps, neverRan, neverSome, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, refused, refusedWhy, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, stepsWhich, trueState, whyNotShown} from './facts.js';
 import {fetchBtn, missBadge} from './fetch.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
 const isUnderWay = r => UNDER_WAY.includes(r.run.state);
 const runRoute = (id, batch = app.runBatch) => formatRoute({view: 'runs', study: app.runSel, run: id, batch});
 // a run's name, a link to it: its place among those of its point that count (r2), or #ID; read out: its id and state too
-const runLink = r => `<a class="rclink" href="${esc(runRoute(r.run.id))}" aria-label="${esc(`${repSay(r)}, run ${r.run.id}: ${runStateLabel(r.run.state)}`)}" title="run ${r.run.id}: its output, files and values">${repSay(r)}</a>`;
+const runLink = r => `<a class="rclink" href="${esc(runRoute(r.run.id))}" aria-label="${esc(`${repSay(r)}, run ${r.run.id}: ${mixedSteps(r.run) ? `${MIXED} (${trueState(r.run)})` : runStateLabel(r.run.state)}`)}" title="run ${r.run.id}: its output, files and values">${repSay(r)}</a>`;
 // the other runs of a point on a machine, shown below its row: app.runOlder has olderKey(r) once opened
 const olderKey = (target, slug) => target + ' ' + slug;
 // (a run opened that is not the one its cell shows, by a link: its row shown, once)

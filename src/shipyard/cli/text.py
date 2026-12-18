@@ -293,7 +293,7 @@ def explain_text(x: dict, only=None) -> str:
 RUN_COLORS = {"completed": "32", "waiting": "36", "submitting": "36", "pending": "36", "running": "35", "new": "90",
               "problem": "31", "failed": "31", "timeout": "31", "oom": "31", "node_fail": "31", "lost": "31",
               "cancelled": "90", "preempted": "33", "outdated": "33", "files missing": "33", "gone": "90",
-              "mixed": "33", "submission failed": "31", "never run": "90"}  # (mixed: a run some of whose job steps failed, not all; sbatch refused it: failed)
+              "submission failed": "31", "never run": "90"}  # (sbatch refused it: failed)
 # the order of a study's counts (as the page has them): under way, ended, then those not run yet, those it no longer has
 COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "files missing", "outdated", *FAILED, "problem", "new", "never run", "gone")
 COUNT_LABEL = {"new": "to run", "gone": "no longer in the study", "files missing": "with files missing"}
@@ -308,12 +308,25 @@ def rpaint(text, state):
   return f"\033[{RUN_COLORS.get(state, '0')}m{text}\033[0m" if sys.stdout.isatty() else text
 
 
+MIXED = "partially completed"  # (a run some of whose job steps failed, not all: mixed_steps)
+
+
+def mpaint(text, state, mixed=False):
+  """rpaint; of a run partially completed (mixed): those words half red, half green, the rest in its state's colour."""
+  a, m, b = text.partition(MIXED) if mixed and sys.stdout.isatty() else (text, "", "")
+  return "".join([rpaint(a, state) if a else "", f"\033[31m{m[:9]}\033[0m{m[9]}\033[32m{m[10:]}\033[0m" if m else "", rpaint(b, state) if b else ""])
+
+
 def run_text(r) -> str:
   """A run's state in a few words: pending (Priority, ~10:00), running 3m on nid001 · step 2 of 6, failed (exit 7), completed
-  (2 of 6 steps failed)."""
+  (2 of 6 steps failed); some of its steps failed, not all: partially completed (completed · 2 of 28 steps failed), partially
+  completed (failed, exit 134 · 6 of 12 steps failed + batch) (its error: shipyard study errors)."""
   if not r:
     return "new"
   st, out = r["state"], r["state"]
+  if mixed_steps(r.get("steps"), st):
+    ex = str(r.get("exit_code") or "").split(":")[0]
+    return f"{MIXED} ({st}{f', exit {ex}' if ex and st != 'completed' else ''} · {steps_text(r['steps'], st)})"
   if st == "pending" and r.get("reason"):
     out += f" ({r['reason']}" + (f", ~{r['est_start'][11:16]}" if r.get("est_start") and "T" in r["est_start"] else "") + ")"
   elif st == "waiting" and r.get("reason"):
@@ -423,5 +436,5 @@ def print_runs(runs, args, metrics=(), titles=None, note=lambda rs: ""):
           text = f"{rep_text(dict(run, rep=r.get('rep')))} {text}"
         if run and run.get("current") in ("outdated", "not in the study", "files missing", "accepted"):
           text += f" ({run['current']}{', accepted' if run.get('accepted') and run['current'] != 'accepted' else ''})"
-        cells.append(rpaint(text, "mixed" if run and mixed_steps(run.get("steps"), st) else st))
+        cells.append(mpaint(text, st, run and mixed_steps(run.get("steps"), st)))
       print(f"  {slug:<30} " + "  |  ".join(cells) + note(rs))

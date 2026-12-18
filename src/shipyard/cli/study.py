@@ -16,9 +16,9 @@ from ..names import base_of, sh_path
 from ..params import value_text
 from ..runs.helpers import shown_run
 from ..runs.steps import mixed_steps, step_no
-from ..studies import FAILED, FINAL, split_multi
+from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
-from .text import batch_text, change_lines, counts_text, day_time, first_line, gb, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
+from .text import MIXED, batch_text, change_lines, counts_text, day_time, first_line, gb, mpaint, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -575,13 +575,14 @@ def cmd_study_history(y: Yard, args):
   print(f"{args.study}: {label(y.config().titles(), 'targets', r['target'])} {r['slug']} {rep_text(r)} (run {r['id']})")
   when = lambda t: f"{time.localtime(t).tm_mday:2d} {time.strftime('%b %H:%M:%S', time.localtime(t))}"  # noqa: E731
   kept, evs = False, y.run_history(r["id"])
-  end = next((e for e in reversed(evs) if e["what"] == r["state"]), None) if mixed_steps(r.get("steps"), r["state"]) and r["state"] in FAILED else None
+  end = next((e for e in reversed(evs) if e["what"] == r["state"]), None) if mixed_steps(r.get("steps"), r["state"]) else None
   for e in evs:
     if not e["known"] and not kept:
       kept = True
       print("  (of before, shipyard kept its times only, not each state:)")
     late = f"  (seen {when(e['seen'])})" if e["seen"] and e["at"] and e["seen"] - e["at"] > 60 else ""
-    print(f"{when(e['at'])}  {rpaint(e['say'], 'mixed' if e is end else e['what'])}{late}")  # (its end, of a run some of whose steps failed, not all)
+    say = f"{MIXED} ({e['say']})" if e is end else e["say"]  # (its end, of a run some of whose steps failed, not all)
+    print(f"{when(e['at'])}  {mpaint(say, e['what'], e is end)}{late}")
 
 
 def cmd_study_copy(y: Yard, args):

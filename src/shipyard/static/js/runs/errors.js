@@ -1,7 +1,7 @@
 // What went wrong in a run (GET /api/run/ID/errors: studies/errors.py): each error once, with a link to its line (its file's
 // tab, loaded around it, the line marked), long ones folded (a caret; those opened in app.runErrOpen, kept over a repaint);
 // its failed job steps, each with the errors of its file (folded where there are more than 5), the program's own first.
-// A failed run: red; one that completed with failed steps: yellow, behind its badge (app.runErrShow). Closed, one line: how it
+// A failed run: red; one that completed with failed steps: yellow, behind its badges (app.runErrShow). Closed, one line: how it
 // failed, its failed steps, how many error messages; opened (its caret, its badge) it shows them, kept open over a repaint
 // (app.runErrOpen). Loaded once the run is opened, anew when it changed (errKey); meanwhile, and where its files say nothing,
 // the reason kept with the run (x.error)
@@ -34,6 +34,8 @@ export function showErrors(id, on) {
   app.runErrShow = on;
   if (on) isOpen(boxK(id)) || app.runErrOpen.add(boxK(id));
 }
+// whether its errors are shown, opened (its badge 'partially completed' in its head opens them, or closes them)
+export const errorsOpen = x => isOpen(boxK(x.id)) && (x.state !== 'completed' || !!app.runErrShow);
 const caret = (k, open, what) => `<a class="jcaret" ${foldBtn(open, what)} data-errfold="${esc(k)}" title="${open ? 'Fold it' : `Open it: ${what}`}">${open ? '▾' : '▸'}</a>`;
 const fileName = f => f.split('/').pop();
 // a link to the line of a file (copied back): its tab, there
@@ -137,6 +139,11 @@ export function wireErrors() {
     }
     const go = t.closest('[data-errline]');
     if (go) { ev.preventDefault(); return openError(go.dataset.errline, +go.dataset.at, go.dataset.text); }
+    const mx = t.closest('#run-detail > .row [data-mixed]');
+    if (mx) {  // (partially completed: its true state and its failed steps, the block opened; again: closed)
+      if (mx.getAttribute('aria-expanded') === 'true') { app.runErrOpen.delete(boxK(app.runPick)); app.runErrShow = false; } else showErrors(app.runPick, true);
+      return renderRun();
+    }
     if (t.closest('#run-detail > .row .stepsb')) { showErrors(app.runPick, !app.runErrShow); return renderRun(); }  // (a completed run's: its errors, or not)
     const sl = t.closest('[data-errslurm]');
     if (sl) {

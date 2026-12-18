@@ -3,8 +3,9 @@ kept): 435 (jureca: Slurm's clock some 20 s after the node's, every capture went
 failed, and the batch step), 334 (93 steps, its last terminated: 10 captures had become steps of their own), 433 (28
 steps: 12 of its job script, 16 its program starts itself), 330 (captures only: as before). Their kept runs worked out
 again of what is kept (run_steps, the captures in the run's folder), no machine asked; one whose captures are not here
-now left as it is. A run some of whose steps failed, not all: its state in yellow (the CLI's too)."""
+now left as it is. A run some of whose steps failed, not all: 'partially completed', half red, half green (the CLI's too)."""
 
+import argparse
 import json
 import unittest
 from unittest import mock
@@ -13,7 +14,8 @@ from tests.unit.test_submitting import SubmitCase
 
 import io
 
-from shipyard.cli.text import print_runs
+from shipyard.cli.study import cmd_study_history
+from shipyard.cli.text import print_runs, run_text
 from shipyard.runs.steps import launches, mixed_steps, steps_counts, steps_of, steps_text
 
 HEAD = "#!/bin/bash\n#SBATCH --nodes=1\n#SBATCH --time=00:30:00\nsource /x/env.sh\nset +e\n"
@@ -174,7 +176,8 @@ class RealShapesTest(unittest.TestCase):
 
 
 class MixedTest(unittest.TestCase):
-  """Some of its steps failed, not all: its state's word as Slurm says it, in yellow (neither green nor red); all failed: red."""
+  """Some of its steps failed, not all: 'partially completed', half red, half green, its state as Slurm says it beside it;
+  all failed: red."""
 
   def counts(self, blocks, said, files, caps, completed, **kw):
     return steps_counts(steps_of(launches(job(blocks))[0], said and slurm(said), captures(files, caps), T0, completed=completed, **kw),
@@ -192,18 +195,32 @@ class MixedTest(unittest.TestCase):
                       mixed_steps({"n": 3, "failed": 0}, "completed"), mixed_steps(None, "completed"), mixed_steps({"of": 12, "n": 4}, "running")],
                      [False, False, False, False, False])
 
-  def test_the_cli_paints_it_yellow(self):
-    """shipyard study status: 433's cell yellow (33), a completed run without failed steps green, one all of whose failed red."""
-    runs = [{"target": "m", "slug": f"n={i}", "rep": 1, "run": {"id": i, "state": st, "steps": steps, "current": "yes"}}
-            for i, (st, steps) in enumerate([("completed", {"n": 28, "failed": 2, "from": "slurm"}), ("completed", {"n": 3, "failed": 0}),
-                                             ("failed", {"n": 2, "failed": 2, "from": "slurm"}), ("failed", {"n": 12, "failed": 6, "batch": "exit 134"})])]
+  def test_the_cli_says_partially_completed(self):
+    """shipyard study status: 433's (completed, 2 of 28) and 435's (failed, exit 134, 6 of 12 and the batch) 'partially
+    completed', 'partially' red, 'completed' green, the rest in its state's colour; a completed run without failed steps
+    green, one all of whose failed red, as before. Not a terminal: the words alone."""
+    e435 = "aborted (exit 134): [KMem] Allocation failed (in k=strong/sendrecv_2d.log)"
+    runs = [{"target": "m", "slug": f"n={i}", "rep": 1, "run": {"id": i, "state": st, "steps": steps, "current": "yes", "exit_code": ex, "error": err}}
+            for i, (st, ex, err, steps) in enumerate([("completed", "0:0", None, self.counts(B435, s433(), F435, C433, True)),
+                                                      ("completed", "0:0", None, {"n": 3, "failed": 0}),
+                                                      ("failed", "1:0", "exit 1", {"n": 2, "failed": 2, "from": "slurm"}),
+                                                      ("failed", "134:0", e435, self.counts(B435, S435, F435, C435, False))])]
+    self.assertEqual([run_text(r["run"]) for r in runs], ["partially completed (completed · 2 of 28 steps failed)", "completed",
+                                                          "failed (exit 1) (2 of 2 steps failed)",
+                                                          "partially completed (failed, exit 134 · 6 of 12 steps failed + batch)"])
     out = io.StringIO()
     out.isatty = lambda: True
     with mock.patch("sys.stdout", out):
       print_runs(runs, None)
     lines = out.getvalue().splitlines()[1:]
-    self.assertEqual([x.split("\033[")[1].split("m")[0] for x in lines], ["33", "32", "31", "33"])
-    self.assertIn("completed (2 of 28 steps failed)", lines[0])
+    self.assertEqual(lines[0].split(None, 1)[1], "\033[31mpartially\033[0m \033[32mcompleted\033[0m\033[32m (completed · 2 of 28 steps failed)\033[0m")
+    self.assertEqual([x.split("\033[")[1].split("m")[0] for x in lines[1:3]], ["32", "31"])
+    self.assertEqual(lines[3].split(None, 1)[1], "\033[31mpartially\033[0m \033[32mcompleted\033[0m\033[31m (failed, exit 134 · 6 of 12 steps failed + batch)\033[0m")
+    self.assertNotIn("33m", out.getvalue())  # (no yellow)
+    out = io.StringIO()
+    with mock.patch("sys.stdout", out):
+      print_runs(runs, None)
+    self.assertIn("n=3                            partially completed (failed, exit 134 · 6 of 12 steps failed + batch)\n", out.getvalue())
 
 
 class KeptAgainTest(SubmitCase):
@@ -282,3 +299,28 @@ class KeptAgainTest(SubmitCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class PartiallyCompletedTest(SubmitCase):
+  """A run some of whose steps failed, not all: only its word and look change; what it counts as stays its state as Slurm
+  says it (counts, to run, results.csv's state); shipyard study history says 'partially completed (completed)' at its end."""
+
+  def test_it_counts_as_its_state_and_its_history_says_it(self):
+    self.study("repeats = 1", axes="n = [1, 2, 3]")
+    a = self.sb.add_run(self.y, self.name, "n=1", "completed", exit_code="0:0", steps=json.dumps({"of": 12, "n": 28, "failed": 2, "from": "slurm+captures", "v": 3, "ids": ["3", "25"]}))
+    b = self.sb.add_run(self.y, self.name, "n=2", "failed", exit_code="134:0", error="aborted (exit 134): [KMem] Allocation failed",
+                        steps=json.dumps({"of": 12, "n": 12, "failed": 6, "from": "slurm+captures", "v": 3, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}))
+    plan = self.y.study_plan(self.name)
+    self.assertEqual(plan["counts"], {"completed": 1, "failed": 1, "new": 2})  # (n=2: a failed run, to run as ever)
+    self.assertEqual({r["slug"]: r["run"]["state"] for r in plan["runs"] if r["run"]}, {"n=1": "completed", "n=2": "failed"})
+    self.assertEqual({r["slug"]: r["run"]["counts"] for r in plan["runs"] if r["run"]}, {"n=1": True, "n=2": False})
+    self.y.write_results(self.y.study(self.name), again=True)
+    csv = (self.y.study(self.name).results_dir / "results.csv").read_text()
+    self.assertIn(",completed,", csv)
+    self.assertNotIn("partially", csv)
+    for rid, end in ((a, "partially completed (completed)"), (b, "partially completed (failed)")):
+      out = io.StringIO()
+      with mock.patch("sys.stdout", out):
+        cmd_study_history(self.y, argparse.Namespace(study=self.name, point=str(rid), target=None, rep=None))
+      self.assertTrue(out.getvalue().rstrip().endswith(f"  {end}"), out.getvalue())
+      self.assertEqual(out.getvalue().count("partially completed"), 1)

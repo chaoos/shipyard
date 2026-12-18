@@ -370,9 +370,9 @@ def steps_text(steps, state=None) -> str:
 
 
 def mixed_steps(steps, state) -> bool:
-  """Some of a run that ended failed of its job steps, not all (the batch not counted): its state's word stays (completed,
-  failed: as Slurm says), in yellow, neither green nor red (433: completed, 2 of 28; 435: failed, 6 of 12); not of one
-  cancelled (grey)."""
+  """Some of a run that ended failed of its job steps, not all (the batch not counted): it says 'partially completed', half
+  red, half green (433: completed, 2 of 28; 435: failed, 6 of 12); what it counts as stays its state (as Slurm says); not
+  of one cancelled (grey)."""
   return isinstance(steps, dict) and 0 < (steps.get("failed") or 0) < (steps.get("n") or 0) and state in FINAL and state != "cancelled"
 
 

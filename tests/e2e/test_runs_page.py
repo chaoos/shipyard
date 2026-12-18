@@ -722,7 +722,7 @@ class RunsPageTest(Runs, PageTest):
     expect(box.locator(".errstep")).to_contain_text("step 1 · false · exit 1")
     expect(box.locator(".errstep")).to_be_visible()
     box.locator("> summary").click()  # (closed: its line)
-    expect(box.locator("> summary")).to_have_text(re.compile(r"^completed · 1 of 3 steps failed · \d+ error messages?$"))
+    expect(box.locator("> summary")).to_have_text(re.compile(r"^completed \(exit 0\) · 1 of 3 steps failed · \d+ error messages?$"))
     expect(box.locator(".errstep")).to_be_hidden()
     pg.locator('#run-detail [data-run="closelog"]').click()
     b.click()  # (the badge of its cell: the run, its errors open)

@@ -38,7 +38,9 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .s-verified { background: var(--ok-bg); color: var(--ok); } .s-outdated, .s-not-verified { background: var(--warn-bg); color: var(--warn); } .s-checking { background: var(--info-bg); color: var(--info); } .s-disconnected { background: var(--err-bg); color: var(--err); }  /* (tab Verify) */
 .badge.hollow { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 .s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
-.badge.mixed { background: var(--warn-bg); color: var(--warn); }  /* (a run some of whose job steps failed, not all: neither green nor red) */
+/* (a run some of whose job steps failed, not all: 'partially completed', half red, half green) */
+.badge.mixed { display: inline-flex; padding: 0; overflow: hidden; } .badge.mixed > i { font-style: normal; padding: 1px 4px 1px 7px; background: var(--err-bg); color: var(--err); } .badge.mixed > i + i { padding: 1px 7px 1px 4px; background: var(--ok-bg); color: var(--ok); }
+.badge.mixed[role=button] { cursor: pointer; } .badge.mixed[role=button]:hover > i { text-decoration: underline; }
 .s-never-run { background: var(--none-bg); color: var(--none); }  /* (a point the machine will not take: never run, [[never]]) */
 .nvform { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 8px 0; }  /* (the dialog Never run…) */
 /* a study whose runs are not in yet: a bar where a text comes, a badge; its buttons about as wide as with a number */
@@ -349,7 +351,6 @@ details.inh { font-size: 12px; }
 .runtl td { padding: 1px 14px 1px 0; vertical-align: top; overflow-wrap: anywhere; border: 0; }
 .runtl td.when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .runtl .h-failed td:last-child, .runtl .h-lost td:last-child, .runtl .h-timeout td:last-child, .runtl .h-oom td:last-child, .runtl .h-node_fail td:last-child, .runtl .h-submission-failed td:last-child { color: var(--err); }
-.runtl tr.mixed td:last-child { color: var(--warn); }  /* (its end, of a run some of whose steps failed, not all) */
 /* a run's errors (runs/errors.js): its failed steps, each error with a caret where long, a link to its line */
 .banner.runerrs { white-space: normal; padding: 8px 10px; }
 .runerrs > summary { cursor: pointer; list-style: none; flex-wrap: nowrap; gap: 0 8px; }  /* (closed: one line, its caret) */

@@ -569,7 +569,7 @@ class RunFactsTest(unittest.TestCase):
 
   def test_the_line_of_the_red_block(self):
     """A run's red block closed says one line: how it failed, its failed steps, how many error messages. The shapes of 435
-    (its steps as Slurm numbers them: 6 of 12), 334, 433 (completed, two steps failed: its yellow one), 330 (steps of its
+    (its steps as Slurm numbers them: 6 of 12), 334, 433 (completed, two steps failed: its exit, partially completed), 330 (steps of its
     captures), one error, a set -e that ended early, more than the reader keeps."""
     errs = lambda n: [{"text": f"e{i}"} for i in range(n)]  # noqa: E731
     cases = {
@@ -588,8 +588,8 @@ class RunFactsTest(unittest.TestCase):
     got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(cases)}).map(([k, [x, d]]) => [k, m.errorsLine(x, d)]))")
     self.assertEqual(got, {"435": "failed: aborted (exit 134) · 6 of 12 steps failed · 42 error messages",
                            "334": "failed: terminated (exit 143) · 24 of 103 steps failed · 10 error messages",
-                           "433": "completed · 2 of 28 steps failed · 2 error messages",
-                           "330": "completed · 15 of 93 steps failed · 2 error messages",
+                           "433": "completed (exit 0) · 2 of 28 steps failed · 2 error messages",
+                           "330": "completed (exit 0) · 15 of 93 steps failed · 2 error messages",
                            "one": "timeout · 1 error message",
                            "set -e": "failed: exit 1 · 1 of 12 steps failed · 81 of its launches did not run · 3 error messages",
                            "many": "failed: exit 1 · 100+ error messages"})
@@ -609,14 +609,15 @@ class RunFactsTest(unittest.TestCase):
                            "330": ["15 of 93 steps failed", "15 of 93 steps failed: 64, 66 …"],
                            "old": ["1 of 3 steps failed", "1 of 3 steps failed"], "one": ["", ""]})
 
-  def test_mixed_steps_in_yellow(self):
-    """Some of a run's steps failed, not all: its state in yellow (mixedSteps), its title why. The shapes of 435 (failed, 6 of
-    12 and the batch), 334, 433 (completed, 2 of 28), 330 (captures only); not: all failed, none, one step, cancelled, running."""
+  def test_partially_completed(self):
+    """Some of a run's steps failed, not all: 'partially completed' (mixedSteps), its title its true state, with its exit, and
+    its steps. The shapes of 435 (failed, 6 of 12 and the batch), 334, 433 (completed, 2 of 28), 330; not: all failed, none,
+    one step, cancelled, running."""
     runs = {
-      "435": {"state": "failed", "steps": {"n": 12, "failed": 6, "from": "slurm+captures", "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}},
-      "334": {"state": "failed", "steps": {"n": 93, "failed": 19, "from": "slurm+captures", "batch": "exit 143"}},
-      "433": {"state": "completed", "steps": {"n": 28, "failed": 2, "from": "slurm+captures", "ids": ["3", "25"]}},
-      "330": {"state": "completed", "steps": {"n": 93, "failed": 15, "from": "captures"}},
+      "435": {"state": "failed", "exit_code": "134:0", "steps": {"n": 12, "failed": 6, "from": "slurm+captures", "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}},
+      "334": {"state": "failed", "exit_code": "143:0", "steps": {"n": 93, "failed": 19, "from": "slurm+captures", "batch": "exit 143"}},
+      "433": {"state": "completed", "exit_code": "0:0", "steps": {"n": 28, "failed": 2, "from": "slurm+captures", "ids": ["3", "25"]}},
+      "330": {"state": "completed", "exit_code": "0:0", "steps": {"n": 107, "failed": 15, "from": "slurm+captures"}},
       "timeout": {"state": "timeout", "steps": {"n": 5, "failed": 1, "from": "slurm"}},
       "all": {"state": "failed", "steps": {"n": 3, "failed": 3, "from": "slurm"}},
       "one": {"state": "failed", "steps": {"n": 1, "failed": 1, "from": "slurm", "batch": "exit 1"}},
@@ -628,8 +629,10 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(got, {"435": True, "334": True, "433": True, "330": True, "timeout": True, "all": False, "one": False, "none": False,
                            "cut": False, "running": False, "old": False})
     self.assertFalse(run_js("runs/facts.js", "m.mixedSteps(null)"))
-    self.assertEqual(run_js("runs/facts.js", f"[m.mixedTip({json.dumps(runs['435'])}), m.mixedTip({json.dumps(runs['433'])})]"),
-                     ["failed: 6 of 12 steps failed + batch, 6 did not", "completed: 2 of 28 steps failed, 26 did not"])
+    self.assertEqual(run_js("runs/facts.js", "m.MIXED"), "partially completed")
+    self.assertEqual(run_js("runs/facts.js", f"['435', '433', 'timeout'].map(k => m.mixedTip({json.dumps(runs)}[k]))"),
+                     ["its state: failed (exit 134); 6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11; 6 did not",
+                      "its state: completed (exit 0); 2 of 28 steps failed: 3, 25; 26 did not", "its state: timeout; 1 of 5 steps failed; 4 did not"])
 
   def test_build_links(self):
     """'build N' in an escaped text: a link to that build in Builds; other words as they were."""

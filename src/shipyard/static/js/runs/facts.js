@@ -132,15 +132,19 @@ export function stepsText(x) {
 }
 // which: '6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11' (Slurm's ids of them; without Slurm's steps their places)
 export const stepsWhich = x => (t => t && x.steps.ids && x.steps.ids.length ? `${t}: ${x.steps.ids.join(', ')}${x.steps.ids.length < x.steps.failed ? ' …' : ''}` : t)(stepsText(x));
-// some of a run that ended failed of its job steps, not all (the batch not counted): its state's word stays (completed, failed:
-// as Slurm says), in yellow, neither green nor red (433: completed, 2 of 28; 435: failed, 6 of 12); not of one cancelled (grey)
+// some of a run that ended failed of its job steps, not all (the batch not counted): its badge says 'partially completed', half
+// red, half green (433: completed, 2 of 28; 435: failed, 6 of 12); what it counts as stays its state (as Slurm says); not of one
+// cancelled (grey)
 export const mixedSteps = x => !!x && !!x.steps && x.steps.failed > 0 && x.steps.failed < x.steps.n && x.state !== 'cancelled'
   && (x.state === 'completed' || RUN_FAILED.includes(x.state));
-// (the title of its state then)
-export const mixedTip = x => `${runStateLabel(x.state)}: ${stepsText(x)}, ${x.steps.n - x.steps.failed} did not`;
+export const MIXED = 'partially completed';
+// its state as Slurm says it, with its exit: 'failed (exit 134)', 'completed (exit 0)', 'timeout'
+export const trueState = x => `${runStateLabel(x.state)}${x.exit_code != null && x.exit_code !== '' ? ` (exit ${String(x.exit_code).split(':')[0]})` : ''}`;
+// (the title of its badge then: its true state, its steps)
+export const mixedTip = x => `its state: ${trueState(x)}; ${stepsWhich(x)}; ${x.steps.n - x.steps.failed} did not`;
 // the one line of a run's red block (its errors: GET /api/run/ID/errors), what it shows closed: 'failed: aborted (exit 134) ·
-// 6 of 12 steps failed · 42 error messages'; a completed run with failed steps: 'completed · 2 of 28 steps failed · …'
-export const errorsLine = (x, d) => [RUN_FAILED.includes(x.state) ? `${runStateLabel(x.state)}${d.how ? ': ' + d.how : ''}` : 'completed', stepsText(x),
+// 6 of 12 steps failed · 42 error messages'; a completed run with failed steps: 'completed (exit 0) · 2 of 28 steps failed · …'
+export const errorsLine = (x, d) => [RUN_FAILED.includes(x.state) && d.how ? `${runStateLabel(x.state)}: ${d.how}` : mixedSteps(x) ? trueState(x) : runStateLabel(RUN_FAILED.includes(x.state) ? x.state : 'completed'), stepsText(x),
   d.not_launched ? `${d.not_launched} of its launches did not run` : '', `${d.errors.length}${d.more ? '+' : ''} error message${d.errors.length === 1 && !d.more ? '' : 's'}`].filter(Boolean).join(' · ');
 // whether the matrix says beside a run's state why it is so (how far, how long, the values it could not take): not of one that
 // failed, its state says it (with the badge of its failed steps); its error is in its view's red block, a click away
