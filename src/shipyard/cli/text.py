@@ -293,9 +293,9 @@ def explain_text(x: dict, only=None) -> str:
 RUN_COLORS = {"completed": "32", "waiting": "36", "submitting": "36", "pending": "36", "running": "35", "new": "90",
               "problem": "31", "failed": "31", "timeout": "31", "oom": "31", "node_fail": "31", "lost": "31",
               "cancelled": "90", "preempted": "33", "outdated": "33", "files missing": "33", "gone": "90",
-              "mixed": "33", "submission failed": "38;5;202"}  # (mixed: a run some of whose job steps failed, not all; sbatch refused it: red-orange)
+              "mixed": "33", "submission failed": "38;5;202", "never run": "90"}  # (mixed: a run some of whose job steps failed, not all; sbatch refused it: red-orange)
 # the order of a study's counts (as the page has them): under way, ended, then those not run yet, those it no longer has
-COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "files missing", "outdated", *FAILED, SUBMIT_FAILED, "problem", "new", "gone")
+COUNT_ORDER = ("running", "pending", "submitting", "waiting", "completed", "files missing", "outdated", *FAILED, SUBMIT_FAILED, "problem", "new", "never run", "gone")
 COUNT_LABEL = {"new": "to run", "gone": "no longer in the study", "files missing": "with files missing"}
 
 

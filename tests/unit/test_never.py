@@ -217,6 +217,13 @@ class KeptTest(NeverCase):
     self.assertEqual(self.y.study_summary(self.y.study(self.name)), {"done": True, "counts": {"completed": 6, "never run": 2}, "node_hours": 0})
 
 
+class CliTest(unittest.TestCase):
+  def test_counts(self):
+    """shipyard study: never run after those to run, before those no longer in the study, as the page has them."""
+    from shipyard.cli.text import counts_text
+    self.assertEqual(counts_text({"gone": 1, "never run": 2, "new": 3, "completed": 4}), "4 completed, 3 to run, 2 never run, 1 no longer in the study")
+
+
 class MadeFromARunTest(NeverCase):
   def test_from_a_refused_run(self):
     """Never run… of 480 (sbatch refused 32 nodes on jureca's a100): its machine, its point's values (nodes, size: those its
