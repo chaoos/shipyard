@@ -18,7 +18,7 @@ import {$, MEANWHILE, agoT, api, apiKept, asBtn, badge, conflictHtml, esc, fmtWh
 import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, setTitle, view} from '../nav.js';
 import {loadDataTab, loadResults} from './data.js';
-import {RUN_FAILED, pointOf} from './facts.js';
+import {RUN_FAILED, SUBMIT_FAILED, pointOf} from './facts.js';
 import {headNow, keepPlan, keepPlansOf, part, workingOf, workingTip} from './parts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
@@ -64,7 +64,7 @@ export function resultsAnew() {
 }
 export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
 export const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
-export const RUN_ENDED = ['completed', ...RUN_FAILED];  // (ended: the values it has are data, a run that failed too)
+export const RUN_ENDED = ['completed', ...RUN_FAILED, SUBMIT_FAILED];  // (ended: the values it has are data, a run that failed too)
 export const JOB_WIDE = ['elapsed_s', 'node_hours'];  // (a run's own: of completed runs only)
 export function instancesHtml(list) {
   if (!list || !list.length) return '';

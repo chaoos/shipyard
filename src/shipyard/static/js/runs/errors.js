@@ -10,7 +10,7 @@ import {logLine, logTo} from '../lib/log.js';
 import {buildMsgT, msgT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, esc, foldBtn, shPath} from '../lib/util.js';
-import {RUN_FAILED, buildLinks, errorsLine, stepsText} from './facts.js';
+import {RUN_FAILED, buildLinks, errorsLine, refused, stepsText} from './facts.js';
 import {brKey, brLoadFile, brState, renderRun, renderRunInnerKeep, shownKey} from './view.js';
 // what makes what its files say another: its state, its files copied back or fetched, its steps known
 const errKey = x => JSON.stringify([x.id, x.state, x.copying, x.copied_at, x.fetched && x.fetched.at, x.steps && x.steps.from, x.steps && x.steps.failed]);
@@ -25,6 +25,8 @@ async function loadErrors(x) {
 }
 // the reason kept with the run, as before (its file a link: that tab)
 const reasonHtml = x => `<div class="banner err runerr" style="margin-top:6px;white-space:pre-wrap">${buildLinks(esc(buildMsgT(msgT(x.error)))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>`;
+// sbatch refused it (submission failed): what it said, whole; nothing ran (not a failure of the run), its point is still to run
+const refusedHtml = x => `<div class="banner refused runerr" style="margin-top:6px"><b>submission failed</b>: sbatch refused the job, nothing ran; its point is still to run (<b>Run…</b> submits it again: change what it asks for first)<pre class="errmsg">${esc(msgT(x.error || ''))}</pre></div>`;
 const isOpen = k => (app.runErrOpen || (app.runErrOpen = new Set())).has(k);
 const boxK = id => `${id}:box`;
 // its badge 'N steps failed' (its cell's, its head's): its errors shown (those of a completed run), the block open
@@ -62,6 +64,7 @@ function stepHtml(x, d, s, many) {
 const notHere = (x, d) => d.there ? `<div class="meta">Its files are not here: they are in its directory on the machine (Files); <b>Fetch</b> copies back what it misses.</div>` : '';
 const askSlurm = (x, d) => d.ask_slurm ? `<button class="small" data-errslurm="${x.id}" title="Ask Slurm (sacct) now which of its job steps failed, and how: for a run of before, or one Slurm could not tell when it ended (sites keep that for months)">Ask Slurm for its steps</button>` : '';
 export function errorsHtml(x) {
+  if (refused(x)) return refusedHtml(x);
   const failed = RUN_FAILED.includes(x.state) && x.state !== 'cancelled', steps = x.state === 'completed' && !!stepsText(x);
   if (!failed && !steps) return x.state === 'cancelled' && x.error ? reasonHtml(x) : '';
   if (steps && !app.runErrShow) return '';  // (behind its badge)

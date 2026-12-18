@@ -2,7 +2,8 @@
 loaded around it far from its end, the line marked, its number right; also in stderr), a long one folded (its caret by
 keyboard, open after the page is drawn anew), a completed run's behind its badge; in the matrix its state only. The red block
 closed when the run is opened: one line. A completed run whose step Slurm says CANCELLED 0:6 (aborted, as 433's): failed.
-A run some of whose steps failed, not all: its state in yellow."""
+A run some of whose steps failed, not all: its state in yellow. One sbatch refused (QOSMaxNodePerJobLimit): submission failed,
+red-orange, its point still to run."""
 import copy
 import re
 import unittest
@@ -34,6 +35,8 @@ exit 1
 """
 # rabort: its second step aborted, as Slurm says it of 433's (CANCELLED 0:6); the script goes on: it completes
 RA_STUDY = RE_STUDY.replace('"rerr"', '"rabort"')
+RF_STUDY = RE_STUDY.replace('"rerr"', '"rrefused"')  # (sbatch refuses it, as jureca's QOSMaxNodePerJobLimit)
+REFUSED = "QOSMaxNodePerJobLimit\nBatch job submission failed: Job violates accounting/QOS policy (job submit limit, user's size and/or time limits)\n"
 RA_JOB = """\
 #!/bin/bash
 #SBATCH --nodes=1
@@ -51,6 +54,7 @@ class RunErrorsPageTest(Runs, PageTest):
   def prepare(cls, sb):
     sb.add_study("rerr", RE_STUDY, RE_JOB)
     sb.add_study("rabort", RA_STUDY, RA_JOB)
+    sb.add_study("rrefused", RF_STUDY, RA_JOB)
 
   @classmethod
   def setUpClass(cls):
@@ -65,6 +69,13 @@ class RunErrorsPageTest(Runs, PageTest):
       cls.aborted = cls.sb.wait_for(lambda: (r := next((r["run"] for r in cls.sb.get("/api/study/rabort")["runs"] if r["run"]), None))
                                     and r["state"] in FINAL and not r["copying"] and r["steps"] and "from" in r["steps"] and r, 300, every=0.5,
                                     msg="rabort: its run ended")
+      (cls.sb.slurm / "refuse").write_text(REFUSED)
+      try:
+        cls.sb.post("/api/study/rrefused/submit", {"mode": "fill", "on": [TARGET]})
+        cls.refused = cls.sb.wait_for(lambda: (r := next((r["run"] for r in cls.sb.get("/api/study/rrefused")["runs"] if r["run"]), None))
+                                      and r["state"] not in ("waiting", "submitting") and r, 300, every=0.5, msg="rrefused: its submission ended")
+      finally:
+        (cls.sb.slurm / "refuse").unlink()
     except BaseException:
       cls.tearDownClass()
       raise
@@ -321,6 +332,51 @@ class RunErrorsPageTest(Runs, PageTest):
     pg.wait_for_function("() => !!document.querySelector('#run-detail pre[data-keep] .ll.hit')")
     self.assertIn("Traceback", pg.locator("#run-detail pre[data-keep] .ll.hit").text_content())
     pg.keyboard.press("Shift+Tab")  # (nothing breaks by keyboard after it)
+    self.assertEqual(pg.errors, [])
+
+  def test_submission_failed(self):
+    """sbatch refused it (as jureca's QOSMaxNodePerJobLimit): submission failed, not failed; its point still to run (its cell
+    to run, the run behind '1 other (1 submission failed)', red-orange, why in its title); its view says sbatch's words whole,
+    in red-orange, no red block, nothing on the machine; the counts: to run, none failed."""
+    x = self.refused
+    self.assertEqual(x["state"], "submission failed", x)
+    self.assertIn("sbatch: error: QOSMaxNodePerJobLimit\nsbatch: error: Batch job submission failed", x["error"])
+    d = self.sb.get("/api/study/rrefused")
+    self.assertEqual(d["counts"], {"new": 1})
+    self.assertEqual(d["machines"][TARGET]["state"], "submission failed")
+    pg = self.open("#/runs/rrefused", wait="#run-view table.runs")
+    cell = pg.locator("#run-view table.runs td", has=pg.locator("[data-older]"))
+    expect(cell.locator(".badge").first).to_have_text("to run")
+    expect(pg.locator("#run-view td.rc")).to_have_count(0)  # (no run in its cell)
+    more = cell.locator("[data-older]")
+    expect(more).to_have_text("1 other (1 submission failed) ▸")
+    expect(more.locator(".sfl")).to_have_attribute("title", "sbatch refused it: QOSMaxNodePerJobLimit; nothing ran, the point is still to run")
+    chips = pg.locator("#run-view .detail .chips.counts").first
+    expect(chips).to_have_text("1 to run")  # (none failed)
+    refused = pg.evaluate("""(() => { const e = document.createElement('span'); e.className = 'badge s-submission-failed'; document.body.append(e);
+      const s = getComputedStyle(e), c = [s.color, s.backgroundColor], f = document.createElement('span'); f.className = 'badge s-failed'; document.body.append(f);
+      const g = getComputedStyle(f), d = [g.color, g.backgroundColor]; e.remove(); f.remove(); return [c, d]; })()""")
+    self.assertNotEqual(refused[0], refused[1])  # (red-orange, not failed's red)
+    more.click()
+    row = pg.locator(f'#run-view tr.older tr[data-rid="{x["id"]}"]')
+    expect(row.locator(".badge").first).to_have_text("submission failed")
+    expect(row.locator(".badge").first).to_have_css("color", refused[0][0])
+    expect(row.locator(".badge").first).to_have_css("background-color", refused[0][1])
+    expect(row.locator("td[data-why]")).to_have_text("submission failed")
+    expect(row.locator("td[data-why]")).to_have_attribute("title", "sbatch refused it: QOSMaxNodePerJobLimit; nothing ran, its point is still to run")
+    self.assertIn("it never ran", row.get_attribute("title"))
+    row.locator("a.rclink").click()
+    head = pg.locator("#run-detail > .row .badge").first
+    expect(head).to_have_text("submission failed")
+    box = pg.locator("#run-detail .banner.refused")
+    expect(box).to_contain_text("submission failed: sbatch refused the job, nothing ran; its point is still to run")
+    expect(box.locator("pre.errmsg")).to_have_text(x["error"])
+    expect(box).to_have_css("color", refused[0][0])
+    expect(pg.locator("#run-detail .runerrs, #run-detail .banner.err")).to_have_count(0)
+    expect(pg.locator("#run-detail")).to_contain_text("It never ran: nothing on the machine.")
+    pg.locator("#run-detail [data-runhist]").click()
+    expect(pg.locator("#run-detail .runtl tr").last).to_have_class(re.compile(r"\bh-submission-failed\b"))
+    expect(pg.locator("#run-detail .runtl tr").last.locator("td").last).to_have_css("color", refused[0][0])
     self.assertEqual(pg.errors, [])
 
 

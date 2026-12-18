@@ -5,7 +5,7 @@
   --accent-fg: #fff; --code: #f0f0ec;
   --ok: #1d7a3e; --ok-bg: #e2f3e7; --info: #3c5a99; --info-bg: #e5ecf9; --warn: #8a5a00; --warn-bg: #fbefd4;
   --err: #b42318; --err-bg: #fde5e2; --run: #6d3fc0; --run-bg: #efe7fb; --none: #6b6b70; --none-bg: #eeeeea;
-  --new: #e0a800;
+  --new: #e0a800; --refused: #c2410c; --refused-bg: #ffe9dc;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -13,7 +13,7 @@
     --accent-fg: #0d0d0f; --code: #2a2a2e;
     --ok: #6fd28f; --ok-bg: #18301f; --info: #9fb6ec; --info-bg: #1d2840; --warn: #f0bf5a; --warn-bg: #3a2d10;
     --err: #ff8a7a; --err-bg: #3d1a16; --run: #c3a3f5; --run-bg: #2c2140; --none: #9a9aa2; --none-bg: #2a2a2e;
-    --new: #f5c518;
+    --new: #f5c518; --refused: #ff9f66; --refused-bg: #3d2414;
   }
 }
 :root[data-theme="dark"] {
@@ -21,7 +21,7 @@
     --accent-fg: #0d0d0f; --code: #2a2a2e;
     --ok: #6fd28f; --ok-bg: #18301f; --info: #9fb6ec; --info-bg: #1d2840; --warn: #f0bf5a; --warn-bg: #3a2d10;
     --err: #ff8a7a; --err-bg: #3d1a16; --run: #c3a3f5; --run-bg: #2c2140; --none: #9a9aa2; --none-bg: #2a2a2e;
-    --new: #f5c518;
+    --new: #f5c518; --refused: #ff9f66; --refused-bg: #3d2414;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -129,6 +129,7 @@ button.busy { animation: skel .6s ease-in-out infinite alternate; cursor: progre
 .banner.err { background: var(--err-bg); color: var(--err); }
 .banner.info { background: var(--info-bg); color: var(--info); }
 .banner.warn { background: var(--warn-bg); color: var(--warn); }
+.banner.refused { background: var(--refused-bg); color: var(--refused); }  /* (sbatch refused the job: submission failed) */
 /* a view's data loaded, and none (lib/load.js) */
 .nodata { padding: 16px 8px; } .nodata p + * { margin-top: 6px; }  /* (not .empty: the config editor marks its empty fields so) */
 .banner ul.blist { margin: 0; padding-left: 1.3em; } .banner ul.blist > li + li { margin-top: 4px; } .banner ul.blist > li.more { list-style: none; opacity: .8; }

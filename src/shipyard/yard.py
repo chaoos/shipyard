@@ -79,6 +79,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       self.db.execute(f"PRAGMA user_version={VERSION}")
     self.db.commit()
     self.history_init()
+    self.refused_init()
 
   # database
   def q(self, sql, args=()) -> list[dict]:

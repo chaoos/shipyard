@@ -14,7 +14,7 @@ from .keys import (STUDY_KEYS, JOB_KEYS, OUTPUT_KEYS, STD_FILES, EXTRACT_KEYS, E
                    PER_RANK, profile_command, ENV_NAME, NAME_RE, TRIAL, split_key, kept_of, BUILD_NAME, STUDY_PH,
                    EXPR_IN, ANY_PH, EXPR_NAME, SCALING_KINDS, RUN_SCRIPT, SHARED_SCOPES, ENV_FILE, OWNER_FILE, RESERVED_FILES,
                    OWN_OPTIONS, SHORT_OPTIONS, ALWAYS_COLLECT, ENV_TOKEN, ENV_PH, CODE_ENV_PH, BUILD_PH, SLOT_ENV_PH,
-                   ONE_BUILD_PH, FINAL, FAILED, study_files)
+                   ONE_BUILD_PH, FINAL, FAILED, SUBMIT_FAILED, study_files)
 from .values import (time_hours, zip_groups, parts_of, number, size_value, GRID_RE, grid_parts, counts_of,
                      time_hours_or_none, UNIT_PREFIX, UNIT_BASE, unit_scale, unit_factor, show_unit, column_keys,
                      set_columns, col_of, column_units, split_names, units_text, SPLIT_COL, list_text, RANGE_RE,

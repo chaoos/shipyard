@@ -14,8 +14,8 @@ from ..common import ACTIVE, BAD, log
 from ..names import base_of
 from ..params import split_instance
 from ..render import build_paths
-from ..studies import build_slots, split_multi, Study, is_warm, own_point, point_values, row_points
-from .helpers import cells_of, view_of, code_of, program_paths, run_fp, run_texts, on_target
+from ..studies import SUBMIT_FAILED, build_slots, split_multi, Study, is_warm, own_point, point_values, row_points
+from .helpers import cells_of, view_of, code_of, program_paths, refused, run_fp, run_texts, on_target
 
 
 class Submitting:
@@ -224,9 +224,23 @@ class Submitting:
     return self._submitting_ids
 
   def fail_runs(self, rs, error):
+    """Runs that did not go in: failed; refused by sbatch (QOSMaxNodePerJobLimit …): submission failed, nothing ran."""
     for r in rs:
-      self.x("UPDATE runs SET state='failed', error=?, finished=? WHERE id=? AND state IN ('waiting', 'submitting')",
-             (error, time.time(), r["id"]))
+      self.x("UPDATE runs SET state=?, error=?, finished=? WHERE id=? AND state IN ('waiting', 'submitting')",
+             (SUBMIT_FAILED if refused(error) else "failed", error, time.time(), r["id"]))
+
+  def refused_init(self):
+    """(Runs sbatch refused, kept as failed by a shipyard of before (no job, error "submit: …: sbatch: error: …"):
+    submission failed, their history too, as if so from the first.)"""
+    ids = [r[0] for r in self.db.execute("SELECT id FROM runs WHERE state='failed' AND COALESCE(job, '')='' AND error LIKE 'submit: %sbatch: error: %'")]
+    if not ids:
+      return
+    qs, last = ",".join("?" * len(ids)), self.db.execute("SELECT COALESCE(MAX(id), 0) FROM run_events").fetchone()[0]
+    self.db.execute(f"UPDATE runs SET state=? WHERE id IN ({qs})", (SUBMIT_FAILED, *ids))
+    self.db.execute(f"DELETE FROM run_events WHERE id > ? AND run IN ({qs})", (last, *ids))  # (the trigger's: not a change of now)
+    self.db.execute(f"UPDATE run_events SET what=? WHERE what='failed' AND run IN ({qs})", (SUBMIT_FAILED, *ids))
+    self.db.commit()
+    log.info(f"{len(ids)} run{'s' if len(ids) > 1 else ''} sbatch refused: submission failed (they were failed)")
 
   def submit_group(self, s: Study, target, inst, build_id, ids, began):
     """Snapshot the build, write the job script, the task table and the inputs, submit (an array per resource shape).

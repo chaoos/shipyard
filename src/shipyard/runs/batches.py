@@ -10,7 +10,7 @@ from ..common import log
 from ..hub import NotFound
 from ..names import base_of, env_of
 from ..params import value_text
-from ..studies import FAILED, point_rows
+from ..studies import FAILED, SUBMIT_FAILED, point_rows
 from ..studies.values import point_values, row_points
 from .helpers import UNDER_WAY, shown_run
 from .states import key_values, run_order
@@ -109,7 +109,7 @@ class Batches:
       return f"{total} {ok}"
     if len(n) == 1:
       return f"{total} {rows[0]['state']}"
-    order = ("completed", "running", "pending", "submitting", "waiting", *FAILED)
+    order = ("completed", "running", "pending", "submitting", "waiting", *FAILED, SUBMIT_FAILED)
     return f"{total}: " + ", ".join(f"{n[k]} {ok if k == 'completed' else k}" for k in order if n[k])
 
   def study_batches(self, name) -> list[dict]:
@@ -151,20 +151,20 @@ class Batches:
 
   def machine_states(self, s: Study, plan, rows, states) -> dict:
     """How the study went on each of its targets, by the run of each of its points there its row shows (shown_run: the one
-    that counts, else the newest; a cancelled one only where there is no other): {target: {state, text, run and batch:
-    those of the run that says so (None: none)}}. state:
-    failed, no values (it ran as the study is now: one of them did), else ok (some completed as the study is now), else
-    under way, else outdated (completed, the study changed since) or failed (then too, or cancelled), none (no run of
-    its points)."""
+    that counts, else the newest; a cancelled one, or one sbatch refused, only where there is no other): {target: {state,
+    text, run and batch: those of the run that says so (None: none)}}. state: failed, submission failed (sbatch refused
+    one: nothing ran), no values (it ran as the study is now: one of them did), else ok (some completed as the study is
+    now), else under way, else outdated (completed, the study changed since) or failed (then too, or cancelled), none
+    (no run of its points)."""
     at, points = defaultdict(list), defaultdict(set)
     for run in plan:
       points[run["target"]].add(run["point"]["key"])
     for r in sorted(rows, key=run_order):
       if run := states[r["id"]]["run"]:
         at[(r["target"], run["point"]["key"])].append(r)
-    # (cancelled: it says nothing of how the one before it went; it never counts)
-    newest = {k: shown_run([r for r in rs if r["state"] != "cancelled"] or rs, lambda r: states[r["id"]]["counts"], lambda r: states[r["id"]]["warm"])
-              for k, rs in at.items()}
+    # (cancelled, refused by sbatch: it says nothing of how the one before it went; it never counts)
+    newest = {k: shown_run([r for r in rs if r["state"] not in ("cancelled", SUBMIT_FAILED)] or [r for r in rs if r["state"] != SUBMIT_FAILED] or rs,
+                           lambda r: states[r["id"]]["counts"], lambda r: states[r["id"]]["warm"]) for k, rs in at.items()}
     kinds = {b["id"]: b["kind"].capitalize() for b in self.q("SELECT id, kind FROM batches WHERE study=?", (s.name,))}
     gone = {r["target"] for r in rows}
     out = {}
@@ -174,6 +174,8 @@ class Batches:
         e, why = states[r["id"]], None
         if r["state"] in UNDER_WAY or r["copying"]:
           k = "under way"
+        elif r["state"] == SUBMIT_FAILED:
+          k = SUBMIT_FAILED
         elif r["state"] in FAILED:
           k = "then" if e["why"] or r["state"] == "cancelled" else "failed"
         elif e["why"]:
@@ -182,7 +184,7 @@ class Batches:
           asks, why = self.values_missing(s, self.row_now(r, e))
           asked, k = asked or asks, "no values" if why else "ok"
         by[k].append((r, e, why))
-      k = next((k for k in ("failed", "no values", "ok", "under way", "then") if by[k]), None)
+      k = next((k for k in ("failed", SUBMIT_FAILED, "no values", "ok", "under way", "then") if by[k]), None)
       if k is None:
         out[t] = {"state": "none", "text": "only runs no longer in the study" if t in gone else "never run", "run": None, "batch": None}
         continue
@@ -193,6 +195,8 @@ class Batches:
       of = f"{n} of {len(keys)} points" if len(keys) > 1 else "its point"
       if state == "failed":
         text = (f"{of} failed, " if n > 1 else "") + f"{r['slug']}: {r['error'] or r['state']}" + (f"; the study changed since: {'; '.join(e['why'])}" if e["why"] else "")
+      elif state == SUBMIT_FAILED:  # (nothing ran: to run)
+        text = (f"{len(by[k])} of {len(keys)} points refused by sbatch, " if len(by[k]) > 1 else "sbatch refused ") + f"{r['slug']}: {r['error']}"
       else:
         text = {"ok": f"{of} completed as the study is now" + (f" ({n_acc} accepted as current)" if n_acc else "") + (", with values" if asked else ""),
                 "no values": f"completed as the study is now, but {why}",

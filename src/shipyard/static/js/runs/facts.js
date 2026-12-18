@@ -1,7 +1,13 @@
 // What a run is, read one way everywhere: whether it is outdated, its state's place among the counts; the studies' filter (pure: no imports)
 export const RUN_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'cancelled', 'preempted', 'lost'];
-// a run that never ran (its build failed: no job, no directory on the machine): nothing to look at there
-export const neverRan = x => !!x && !x.run_dir && !x.job && RUN_FAILED.includes(x.state);
+// sbatch refused it (QOSMaxNodePerJobLimit, "More processors requested than permitted" …): no job, nothing ran; not a failure
+// of the run, its point is still to run (studies/keys.py SUBMIT_FAILED)
+export const SUBMIT_FAILED = 'submission failed';
+export const refused = x => !!x && x.state === SUBMIT_FAILED;
+// (what sbatch said first of why: 'QOSMaxNodePerJobLimit'; of "submit: jureca: sbatch: error: …", as runs/helpers.py refused_why)
+export const refusedWhy = x => ((x.error || '').split('\n').find(l => l.includes('sbatch: error: ')) || x.error || '').replace(/^.*?sbatch: error: /, '').trim();
+// a run that never ran (its build failed: no job, no directory on the machine; sbatch refused it): nothing to look at there
+export const neverRan = x => refused(x) || (!!x && !x.run_dir && !x.job && RUN_FAILED.includes(x.state));
 // 'build N' in a text already escaped: a link to that build in Builds (its log)
 export const buildLinks = html => html.replace(/\bbuild (\d+)\b/g, '<a href="#/build/$1" title="Build $1 in the Builds view: its log">build $1</a>');
 // why a run is not as it would run now: of a run of the plan (r.run.outdated) or of /runs and /process (r.outdated)
@@ -57,16 +63,18 @@ export function nodeHours(d) {
 }
 // The run a point's cell shows of its runs on a machine (runs: the newest first, each counting by the server: those under
 // way too): the newest that counts and is no warm-up, else the newest that counts, else the newest
-export const shownOf = runs => runs.find(r => r.run.counts && !r.warm) || runs.find(r => r.run.counts) || runs[0];
+const shownOf = runs => runs.find(r => r.run.counts && !r.warm) || runs.find(r => r.run.counts) || runs[0];
+// that of those that went in (one sbatch refused: nothing ran, the point is to run); null: none did
+export const cellRunOf = runs => (rs => rs.length ? shownOf(rs) : null)(runs.filter(r => !refused(r.run)));
 // why a run counts for nothing whatever its own tick (its Try or Run), or by hand
 const NO_COUNT = 'no repeat of its point, not in the results: ';
 export const noCountWhy = r => NO_COUNT + (r.run.aside || 'set so by hand (Don\'t count, or its tick in Post-process)');
-// why a run of a point is not the one its cell shows (shown: shownOf): outdated, not to count, failed (its state), a warm-up
-// run, it counts too (r2), else older (newer)
+// why a run of a point is not the one its cell shows (shown: cellRunOf, null: none): outdated, not to count, failed (its state),
+// submission failed, a warm-up run, it counts too (r2), else older (newer)
 export function whyNotShown(r, shown) {
   if (r === shown) return '';
   const x = r.run;
-  return isOutdated(r) ? 'outdated' : x.counts === false && (x.off || asideOf(r)) ? 'does not count' : RUN_FAILED.includes(x.state) ? runStateLabel(x.state)
+  return isOutdated(r) ? 'outdated' : x.counts === false && (x.off || asideOf(r)) ? 'does not count' : RUN_FAILED.includes(x.state) || refused(x) || !shown ? runStateLabel(x.state)
     : r.warm ? 'a warm-up run' : x.counts ? `counts too (${repSay(r)})` : x.id < shown.run.id ? 'older' : 'newer';
 }
 // the Try or Run a run is of (d.batches: those there, each as the server's batch_list has it): 'Try #12'
@@ -124,7 +132,7 @@ export const errorsLine = (x, d) => [RUN_FAILED.includes(x.state) ? `${runStateL
   d.not_launched ? `${d.not_launched} of its launches did not run` : '', `${d.errors.length}${d.more ? '+' : ''} error message${d.errors.length === 1 && !d.more ? '' : 's'}`].filter(Boolean).join(' · ');
 // whether the matrix says beside a run's state why it is so (how far, how long, the values it could not take): not of one that
 // failed, its state says it (with the badge of its failed steps); its error is in its view's red block, a click away
-export const saysWhy = x => !!x && !RUN_FAILED.includes(x.state);
+export const saysWhy = x => !!x && !RUN_FAILED.includes(x.state) && !refused(x);
 // where a run running is (x.steps: runs/steps.py): 'step 12 of 93', 'step 12 of about 20', 'step 13' (more than its job
 // script has); '' not known, or one step in all
 export function stepText(x) {
@@ -141,7 +149,7 @@ export function stepTip(x) {
 // (Fetch is at its missing files)
 export const fetching = x => !!(x && x.fetching);
 // the order of a study's counts (the list and its header): under way, ended, then those not run yet, those it no longer has
-const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'files missing', 'outdated', ...RUN_FAILED, 'problem', 'new', 'gone'];
+const COUNT_ORDER = ['running', 'pending', 'submitting', 'waiting', 'completed', 'files missing', 'outdated', ...RUN_FAILED, SUBMIT_FAILED, 'problem', 'new', 'gone'];
 const countRank = k => COUNT_ORDER.includes(k) ? COUNT_ORDER.indexOf(k) : COUNT_ORDER.length;  // (a state it does not know: last)
 export const countEntries = counts => Object.entries(counts || {}).sort((a, b) => countRank(a[0]) - countRank(b[0]));
 // a run state as the page says it: 'new' (no run yet) is 'to run' (Builds' new: built, not looked at yet); stored as is

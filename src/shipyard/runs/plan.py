@@ -13,7 +13,7 @@ from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..render import recipe_text
 from ..studies import (column_units, col_of, split_names, env_levels, multi_inst, split_multi, failure_reason, derive_values,
-                       row_env, FAILED, FINAL)
+                       row_env, FAILED, FINAL, SUBMIT_FAILED)
 from ..studies.values import point_values, row_points
 from .helpers import UNDER_WAY, cells_of, code_of, on_target, view_of
 from .states import fetchable, run_order
@@ -374,7 +374,8 @@ class Planning:
   def counts(runs, gone=()) -> dict:
     """What a study has of what it needs (plan_rows), as the list of studies and its header show it: the runs under way,
     the completed ones that count (those without a file it copies back: files missing), those Run would submit (new; or
-    problem); a point on a machine none of whose runs count, once, as its newest is: failed … or outdated. Not every old
+    problem); a point on a machine none of whose runs count, once, as its newest is: failed … or outdated (one sbatch
+    refused not: nothing ran, the point is to run). Not every old
     run. One that ended and is not to count (a try of before, unticked) not; each of gone (of a point, a machine or a
     run group the study no longer has) under gone only."""
     out, newest, counted = defaultdict(int), {}, set()
@@ -385,7 +386,7 @@ class Planning:
       elif x["state"] not in FINAL or x["counts"]:
         out["files missing" if x["missing"] and x["state"] == "completed" else x["state"]] += 1
         counted.add(k)
-      elif not x["off"]:
+      elif not x["off"] and x["state"] != SUBMIT_FAILED:  # (sbatch refused it: nothing ran, its point to run)
         newest[k] = x
     for k, x in newest.items():
       if k not in counted:

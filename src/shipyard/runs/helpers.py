@@ -31,6 +31,18 @@ SLURM_STATES = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeou
                 "DEADLINE": "timeout", "REVOKED": "cancelled"}
 POLL_RUNNING, POLL_PENDING = 20, 90  # s between looks at a machine's jobs: some running, only pending ones
 LOST_AFTER = 600  # s a submitted job may be in neither squeue nor sacct before it counts as lost
+REFUSED = "sbatch: error: "  # (in a submission's error: sbatch refused the job, no job id; submission failed)
+
+
+def refused(error) -> bool:
+  """Whether a run's error says sbatch refused it (QOSMaxNodePerJobLimit, "More processors requested than permitted" …):
+  "submit: MACHINE: sbatch: error: …", as submit_group keeps it."""
+  return str(error or "").startswith("submit: ") and REFUSED in str(error)
+
+
+def refused_why(error) -> str:
+  """What sbatch said first of why it refused a run: 'QOSMaxNodePerJobLimit'."""
+  return next((x.split(REFUSED, 1)[1].strip() for x in str(error or "").splitlines() if REFUSED in x), str(error or ""))
 
 
 def run_limited(fn, timeout: float):

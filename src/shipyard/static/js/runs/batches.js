@@ -37,8 +37,8 @@ export function machinesHtml(d) {
   if (!d.runs.some(r => r.run) && !(d.gone || []).length) return '';
   return `<div class="mstates">${ms.map(([t, m]) => (x => m.run ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, run: m.run}))}" title="${esc(machineText(m) + '\nopen that run')}">${x}</a>` : `<span title="${esc(machineText(m))}">${x}</span>`)(`${esc(tT(t))} ${machineBadge(m)}`)).join('')}</div>`;
 }
-// what the Run dialog says of the machines whose runs (those their rows show) failed or gave no values (the badges there: of each)
-export const machinesSaid = d => Object.entries(d.machines || {}).filter(([, m]) => ['failed', 'no values'].includes(m.state))
+// what the Run dialog says of the machines whose runs (those their rows show) failed, sbatch refused or gave no values (the badges there: of each)
+export const machinesSaid = d => Object.entries(d.machines || {}).filter(([, m]) => ['failed', 'submission failed', 'no values'].includes(m.state))
   .map(([t, m]) => `<div class="meta">${esc(tT(t))} ${machineBadge(m)} ${esc(machineText(m))}</div>`).join('');
 async function setBatch(name, id, change, opts = {}) {
   try { await api(`/api/study/${encodeURIComponent(name)}/batches`, {id, ...change}, opts); if ('counts' in change && app.runSel === name) resultsAnew(); }

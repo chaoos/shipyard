@@ -9,6 +9,8 @@ for a in "$@"; do if [ "$a" = --test-only ]; then
   if [ -e "$D/reject" ]; then echo "sbatch: error: $(cat "$D/reject")" >&2; exit 1; fi
   echo "sbatch: Job 4999 to start at $(date +%FT%T) using 1 processors on nodes fakenode in partition debug" >&2; exit 0
 fi; done
+# $FAKESLURM_STATE/refuse (each line: Slurm's error, as jureca's QOSMaxNodePerJobLimit) refuses the job: no job id
+if [ -e "$D/refuse" ]; then sed 's/^/sbatch: error: /' "$D/refuse" >&2; exit 1; fi
 script="${@: -1}"; kind=; on=
 for a in "$@"; do case "$a" in --dependency=*) a=${a#*=}; kind=${a%%:*}; on=${a#*:} ;; esac; done
 for j in ${on//:/ }; do compgen -G "$D/run_${j%_*}_*" >/dev/null || compgen -G "$D/done_${j%_*}_*" >/dev/null || { echo "sbatch: error: Batch job submission failed: Job dependency problem" >&2; exit 1; }; done

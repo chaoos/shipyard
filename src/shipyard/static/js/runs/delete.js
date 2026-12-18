@@ -10,7 +10,7 @@ import {syncRoute} from '../nav.js';
 import {accBadge} from './accept.js';
 import {batchLabel} from './chips.js';
 import {dataNow, isCurrent} from './data.js';
-import {RUN_FAILED, acceptedOf, asideOf, batchOf, batchText, fetching, outdatedOf, repSay, setAside} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, batchText, fetching, outdatedOf, refused, repSay, setAside} from './facts.js';
 import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints, studyTitle, warmBadge} from './study.js';
 import {copyingBack} from './table.js';
 import {renderRun, runBadge} from './view.js';
@@ -32,11 +32,11 @@ function askDelete(d, rows, what, on = []) {
     const sum = (rs, k) => rs.reduce((a, r) => a + ((size.get(r.run.id) || {})[k] || 0), 0), both = rs => sum(rs, 'kb') + sum(rs, 'remote_kb');
     const cell = (rs, k) => { const known = rs.some(r => (size.get(r.run.id) || {})[k] != null); return `<td class="num" data-sort="${known ? sum(rs, k) : -1}">${known ? kbText(sum(rs, k)) || '0' : answer ? '–' : '…'}</td>`; };
     const batchesOf = f => [...groups].filter(([k, rs]) => k !== '' && rs.some(r => !keptNow(r.run)) && f(batchOf(d, {batch: k}), rs)).flatMap(([, rs]) => rs);
-    const KINDS = [['oldb', 'outdated Tries and Runs', () => batchesOf((b, rs) => rs.some(isOld) && rs.every(r => isOld(r) || RUN_FAILED.includes(r.run.state))), 'those none of whose runs is as it would run now'],
+    const KINDS = [['oldb', 'outdated Tries and Runs', () => batchesOf((b, rs) => rs.some(isOld) && rs.every(r => isOld(r) || RUN_FAILED.includes(r.run.state) || refused(r.run))), 'those none of whose runs is as it would run now'],
       ['days', null, () => batchesOf(b => b && b.created != null && b.created < Date.now() / 1000 - days * 86400), 'those submitted before'],
       ['data', isCurrent() ? '' : `the data chosen in Results (${dataNow()})`, () => rows.filter(r => chosen.includes(r.run.id)), 'the runs Results, Post-process and Plot show now, and the warm-up ones of them (a run of several points: if all of them are)'],
       ['outdated', 'outdated', () => rows.filter(r => !r.gone && outdatedOf(r).length), 'completed, but not as they would run now'], ['gone', 'no longer in the study', () => rows.filter(r => r.gone), 'of a point, a machine or a run group it no longer has'],
-      ['failed', 'failed', () => rows.filter(r => RUN_FAILED.includes(r.run.state)), 'failed, timed out, cancelled, lost …'], ['aside', 'not to count', () => rows.filter(setAside), 'unticked, or of a Try or Run that does not count'],
+      ['failed', 'failed', () => rows.filter(r => RUN_FAILED.includes(r.run.state)), 'failed, timed out, cancelled, lost …'], ['refused', 'submission failed', () => rows.filter(r => refused(r.run)), 'sbatch refused them: nothing ran'], ['aside', 'not to count', () => rows.filter(setAside), 'unticked, or of a Try or Run that does not count'],
       ['warm', 'warm-up', () => rows.filter(r => r.warm), ''], ['all', 'all', () => rows, '']];
     const pick = f => f().filter(r => !keptNow(r.run));
     const kindsHtml = () => `tick: ${KINDS.map(([k, l, f, t]) => { const n = pick(f).length;
