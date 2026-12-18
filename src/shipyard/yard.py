@@ -60,6 +60,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self._one = threading.local()  # (one_answer: the configuration and the rows its thread answers from; showing; as_config)
     self._readers = queue.LifoQueue(8)  # (connections that only read: reading)
     self.cleanups_lock = threading.RLock()
+    self.tests_lock, self._tests = threading.RLock(), {}  # (machinetest.py: the tests in the background, by key)
     self.kept_init()
     self.asks_init()
     self.looks_init()

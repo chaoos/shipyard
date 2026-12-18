@@ -170,6 +170,8 @@ CREATE TABLE IF NOT EXISTS run_steps (
   started REAL, finished REAL, nodes INTEGER, tasks INTEGER,
   failed INTEGER, counts INTEGER,  -- it failed; it is one of the steps counted (not .batch)
   PRIMARY KEY (run, n));
+-- a machine's last Test of its saved settings (machinetest.py): its status; fingerprint: of the settings tested; result: JSON
+CREATE TABLE IF NOT EXISTS machine_tests (machine TEXT PRIMARY KEY, at REAL, ok INTEGER, fingerprint TEXT, result TEXT);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
 # Printed on the machine after its environment is loaded: what a build was made with.

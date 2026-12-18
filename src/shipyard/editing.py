@@ -23,6 +23,7 @@ from .logs import STANDARD_BUILD_TYPES, project_build_types
 from .buildsys import (RESERVED, SCAN_AGE, SCANNED, SPEC, configured_targets, make_dirs, path_problem, scan_cmake, scan_project,
                        visible_presets)
 from .machines import Machine
+from .machinetest import machine_fingerprint
 from .names import base_of, env_of
 from .runs.helpers import UNDER_WAY
 from .studies import run_dir_name
@@ -334,7 +335,7 @@ class Editing(Impact):
     if kind not in ("machines", "codes"):
       raise NotFound(f"No such kind: {kind} (machines, codes)")
     out = {"toml": None, "file": None, "name": None, "id": None, "errors": [], "error": None, "targets": [], "dropped": [],
-           "stale": [], "files": [], "changed": False, "base": None, "stale_base": False, "notes": [], "warnings": []}
+           "stale": [], "files": [], "changed": False, "base": None, "stale_base": False, "notes": [], "warnings": [], "fingerprint": None}
 
     def refused(e):
       out["errors"].append({"msg": str(e), "path": getattr(e, "path", None), "step": getattr(e, "step", None)})
@@ -372,6 +373,7 @@ class Editing(Impact):
       out["changed"] = any(x["diff"] for x in out["files"])
       try:
         after = Config(cfg.path, p["overrides"])  # (checked: its form can be made)
+        out["fingerprint"] = machine_fingerprint(after.machines[new]) if kind == "machines" else None  # (of a Test of it)
         if raw is not None:
           out["form"] = to_form(kind, p["data"])
         before, now = self.render_all(cfg), self.render_all(after)
@@ -551,6 +553,9 @@ class Editing(Impact):
         self.x("UPDATE builds SET renamed_from=NULL WHERE renamed_from = code || ':' || variant || '@' || machine")  # (back)
         self.x("DELETE FROM checks WHERE machine=?", (b,))
         self.x("UPDATE checks SET machine=? WHERE machine=?", (b, a))
+      if "%" not in old + new:  # (its last Test: the machine's status)
+        self.x("DELETE FROM machine_tests WHERE machine=?", (new,))
+        self.x("UPDATE machine_tests SET machine=? WHERE machine=?", (new, old))
     of = lambda w: new if w == old else new + w[len(old):] if "%" not in old + new and base_of(w) == old else w  # noqa: E731  (in a saved selection)
     self.selections_follow(lambda where: {k: [of(w) if k in ("machine", "target") else w for w in ws] for k, ws in where.items()})
     for key, pairs in keys.items():  # (the runs' directories copied back, and the results)
@@ -751,6 +756,8 @@ class Editing(Impact):
       with self.history_hold(kind, name):
         self.write_config({f: rest})
         self.history_record(kind, name, {}, "deleted", path=str(f))
+      if kind == "machines":  # (one restored, or made anew with its id: never tested)
+        self.x("DELETE FROM machine_tests WHERE machine=?", (name,))
       return {"file": str(f)}
 
   def write_config(self, files: dict):

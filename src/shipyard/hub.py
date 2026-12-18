@@ -287,8 +287,11 @@ class SshTarget:
           subprocess.run([*SSH, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
       except (OSError, subprocess.TimeoutExpired):
         pass
-      p.kill()
-      p.wait()
+      try:
+        p.wait(5)  # (its traps: what it made there removed)
+      except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
       return False
     if buf:
       on_line(buf.decode(errors="replace"))

@@ -1,23 +1,73 @@
-"""Testing a machine (the page's Test): ssh, the root, git and each environment there, as saved or as edited."""
+"""Testing a machine (the page's Test): ssh, the root, git and each environment there, as saved or as edited; in the
+background on the server (followed by its state), its result kept as the machine's when it is of the saved settings."""
 
 from __future__ import annotations
+import hashlib
+import json
+import re
+import subprocess
+import threading
+import time
 
 from .common import MARK
 from .config import PLACEHOLDER, Config, as_lines, elements_of, expand_patterns, text_of
-from .hub import EOF
+from .hub import EOF, Disconnected
 from .logs import FINGERPRINT, fingerprint_sh
 from .machines import Machine
 from .names import env_of
+
+HEAD, REQUIRES = "ssh, the root and git", "variables the codes require"  # (the steps of a test: HEAD, each environment, REQUIRES)
+NEW_KEY = re.compile(r"_new~[\w-]{1,64}")  # (a new machine's test: its key, TOKEN the page's)
+
+
+class TestCancelled(Exception):
+  """A test cancelled (test_cancel): nothing kept."""
+
+
+def machine_fingerprint(data: dict) -> str:
+  """What a Test of a machine depends on: its table as a Config reads it (the same settings, the same text, typed in the
+  form, the TOML or on disk), without its title and description nor those of its environments (they change nothing there);
+  the first 16 hex digits of a sha256."""
+  t = {k: v for k, v in data.items() if k not in ("title", "description")}
+  if isinstance(t.get("envs"), dict):
+    t["envs"] = {e: {k: v for k, v in ec.items() if k != "description"} if isinstance(ec, dict) else ec for e, ec in t["envs"].items()}
+  return hashlib.sha256(json.dumps(t, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def env_result(e, body: str) -> dict:
+  """An environment's part of a test's output: {env, ok, problem} (the line that says it did not load, if it did not)."""
+  lines = [l.strip() for l in body.splitlines() if l.strip()]
+  bad = next((l for l in lines if l.startswith("env: loading failed")), None)
+  if not bad and not any(l.startswith("host ") for l in lines):  # (no fingerprint: it did not run, its wrapper, say)
+    bad = "did not run" + (f": {lines[-1]}" if lines else "")
+  return {"env": e, "ok": not bad, "problem": bad}
+
+
+def test_ok(result: dict) -> bool:
+  """A test's result is ✓: every environment loaded, every variable the codes require set (an error: not)."""
+  return "error" not in result and all(e["ok"] for e in result["envs"]) and all(r["ok"] for r in result["requires"])
+
+
+def copied(st):
+  """A test's state as said (without what only its thread reads)."""
+  return json.loads(json.dumps({k: v for k, v in st.items() if k != "cancel"})) if st else None
 
 
 class MachineTest:
   """Yard: the Test of a machine."""
 
-  def test_machine(self, name=None, form=None, raw=None, renames=None) -> dict:
+  def test_machine(self, name=None, form=None, raw=None, renames=None, step=None, cancelled=lambda: False) -> dict:
     """Whether shipyard can work there: ssh, the root, git, and each environment (with its wrapper) loading; the
     variables the codes built there require. With form or raw: the machine as the editor has it, not saved (a new one:
     name None), checked as Save checks it first. {output, root, of {host, root} (the settings root is of),
-    as_edited, envs [{env, ok, problem}], requires [{what, ok, missing, lines}]}."""
+    as_edited, envs [{env, ok, problem}], requires [{what, ok, missing, lines}]}. Kept as the machine's when it is of
+    its saved settings as it ends (test_keep). step(ended, what): at each step (test_run); cancelled(): true: stopped."""
+    t = self.test_setup(name, form, raw, renames)
+    return self.test_kept(t, lambda: self.test_run(t, step, cancelled))
+
+  def test_setup(self, name=None, form=None, raw=None, renames=None) -> dict:
+    """What a test tests: {cfg, m (its Machine; a new one's: the id it gets), keeps (its root is the saved one's),
+    as_edited, fingerprint (machine_fingerprint of its settings)}; a draft Save refuses: its error."""
     as_edited = form is not None or raw is not None
     with self.lock:
       if as_edited:
@@ -27,19 +77,27 @@ class MachineTest:
       else:
         cfg, m = self.config(), self.machine(name)
       keeps = bool(name) and self.machine(name).host == m.host
+    return {"cfg": cfg, "m": m, "keeps": keeps, "as_edited": as_edited, "fingerprint": machine_fingerprint(cfg.machines[m.name])}
+
+  def test_run(self, t, step=None, cancelled=lambda: False) -> dict:
+    """The test of test_setup's t (test_machine's answer). step(ended, what): the step before ended ({state: ok | failed,
+    output}; None: the first), what starts (None: it was the last): HEAD, "environment E" at each as it comes, REQUIRES."""
+    step = step or (lambda ended, what: None)
+    cfg, m, as_edited = t["cfg"], t["m"], t["as_edited"]
+    step(None, HEAD)
     root = m.resolve_root()
-    if keeps:  # (not of a host not saved, nor a new one's: a setting of its id would take that id: new_entity_id)
+    if t["keeps"]:  # (not of a host not saved, nor a new one's: a setting of its id would take that id: new_entity_id)
       self.set_setting(f"root:{m.name}:{m.root_expr}", root)
     targets = cfg.target_names(m.name)  # (each environment of it: loaded, and what it has)
     blocks = []
-    for t in targets:
-      mc = cfg.targets[t]
-      values = {**{k: text_of(v) for k, v in mc.get("vars", {}).items()}, "root": root, "machine": m.name, "env": env_of(t) or ""}
+    for x in targets:
+      mc = cfg.targets[x]
+      values = {**{k: text_of(v) for k, v in mc.get("vars", {}).items()}, "root": root, "machine": m.name, "env": env_of(x) or ""}
       lists = {k: elements_of(v) for k, v in mc.get("vars", {}).items()}
-      env = PLACEHOLDER.sub(lambda x: values.get(x[1], x[0]), expand_patterns("\n".join(as_lines(mc.get("env"))), lists, t))
+      env = PLACEHOLDER.sub(lambda p: values.get(p[1], p[0]), expand_patterns("\n".join(as_lines(mc.get("env"))), lists, x))
       wrapper = text_of(mc.get("wrapper", ""))
-      blocks.append(f'''echo "{MARK} env {env_of(t)}"
-d=$(mktemp -d)
+      blocks.append(f'''echo "{MARK} env {env_of(x)}"
+d=$(mktemp -d -p "$T")
 cat > "$d/env.sh" <<'{EOF}'
 {env}
 {EOF}
@@ -49,27 +107,50 @@ source "$1" > /dev/null 2>&1 || echo "env: loading failed (exit code $?)"
 {wrapper} bash -l "$d/fp.sh" "$d/env.sh" 2>&1 < /dev/null | grep -v '^env '
 rm -rf "$d"
 ''')
-    res = m.sh(f'''echo "root: {root}"
+    lines, part = [], {"env": None, "at": 0}  # (the part under way: HEAD (env None), or an environment's, from its line at)
+
+    def ended():
+      body = "\n".join(lines[part["at"]:]).strip()
+      return {"state": "ok" if part["env"] is None or env_result(part["env"], body)["ok"] else "failed", "output": body}
+
+    def line(text):
+      if text.startswith(MARK + " env "):
+        step(ended(), f"environment {text[len(MARK) + 5:]}")
+        part.update(env=text[len(MARK) + 5:], at=len(lines) + 1)
+      lines.append(text)
+    limit = 60 + 180 * len(blocks)  # (60: none, still ssh, root and git)
+    if cancelled():
+      raise TestCancelled()
+    # (T: the environments' files there, removed also when it is cancelled or runs too long)
+    if not m.sh_lines(f'''T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; trap 'exit 143' TERM HUP
+echo "root: {root}"
 echo "git: $(git --version 2>&1)"
-''' + "".join(blocks), timeout=60 + 180 * len(blocks)).decode("utf-8", "replace").strip()  # (60: none, still ssh, root and git)
+''' + "".join(blocks), line, cancelled, timeout=limit):
+      if cancelled():
+        raise TestCancelled()
+      raise RuntimeError(f"{m.name}: no answer after {round(limit / 60)} min")
+    res = "\n".join(lines).strip()
     head, *chunks = res.split(MARK + " env ")
     out, envs = head.strip(), []
     for chunk in chunks:  # (each environment's: the line that says it did not load, if it did not)
       e, _, body = chunk.partition("\n")
-      lines = [l.strip() for l in body.splitlines() if l.strip()]
-      bad = next((l for l in lines if l.startswith("env: loading failed")), None)
-      if not bad and not any(l.startswith("host ") for l in lines):  # (no fingerprint: it did not run, its wrapper, say)
-        bad = "did not run" + (f": {lines[-1]}" if lines else "")
-      envs.append({"env": e, "ok": not bad, "problem": bad})
+      envs.append(env_result(e, body))
       out += f"\n\n--- environment {e}\n" + body.strip()
     if not targets:
       out += f"\n\n{m.name} has no environment yet: nothing is built there until it has one (with the env lines that load it)"
-    requires = self.test_requires(m, cfg, targets, root)
+    built = any(x in targets for c in cfg.codes for v in cfg.variants(c) for x in cfg.machines_of(c, v))
+    step(ended(), REQUIRES if built else None)
+    requires = self.test_requires(m, cfg, targets, root) if built else []
+    if cancelled():
+      raise TestCancelled()
     if requires:
-      out += "\n\nrequires_env of the codes built here:\n" + "\n".join(
+      req = "\n".join(
         f"{r['what']}: {r['lines'][0]}" if not r["ok"] and not r["missing"]  # (it does not render)
         else f"{r['what']}: " + (f"NOT SET: {', '.join(r['missing'])}" if r["missing"] else "required variables set")
         + "".join("\n  " + l for l in r["lines"]) for r in requires)
+      out += "\n\nrequires_env of the codes built here:\n" + req
+    if built:
+      step({"state": "ok" if all(r["ok"] for r in requires) else "failed", "output": req if requires else ""}, None)
     return {"output": out, "root": root, "of": {"host": m.host, "root": m.root_expr}, "as_edited": as_edited, "envs": envs, "requires": requires}
 
   def test_requires(self, m: Machine, cfg: Config, targets, root) -> list[dict]:
@@ -103,3 +184,108 @@ rm -rf "$d"
         out.append({"what": what, "ok": not missing, "missing": missing,
                     "lines": [l.split(" ", 1)[1] for l in body.splitlines() if l.startswith("required ")]})
     return out
+
+  # the result kept: the machine's status
+  def test_kept(self, t, fn) -> dict:
+    """fn's result (test_run), kept by test_keep; a failure of the machine (ssh, a time limit) too, as {error}, and raised.
+    Not a disconnected machine's (not tested), nor one cancelled."""
+    try:
+      res = fn()
+    except Disconnected:
+      raise
+    except (RuntimeError, subprocess.TimeoutExpired) as e:  # (NoAnswer too)
+      self.test_keep(t, {"error": str(e)})
+      raise
+    self.test_keep(t, res)
+    return res
+
+  def test_keep(self, t, result) -> bool:
+    """Keeps a test's result as its machine's status (machine_tests) when its settings are those saved now, as it ends
+    (a test as edited too, saved meanwhile or no real edit; a new one added meanwhile); any other is only its editor's."""
+    try:
+      saved = self.config().machines.get(t["m"].name)
+    except ValueError:  # (the configuration does not read now)
+      return False
+    if saved is None or machine_fingerprint(saved) != t["fingerprint"]:
+      return False
+    self.x("INSERT OR REPLACE INTO machine_tests (machine, at, ok, fingerprint, result) VALUES (?, ?, ?, ?, ?)",
+           (t["m"].name, time.time(), int(test_ok(result)), t["fingerprint"], json.dumps(result)))
+    return True
+
+  # in the background (the page: it goes on while the page shows something else, or none)
+  def test_start(self, name, form=None, raw=None, renames=None, key=None) -> dict:
+    """Starts the Test of machine name (_new: a new one, as edited) in the background, as saved or as edited (form or
+    raw); its state (test_state's now or edited) kept under its key: NAME, NAME~edited, or _new~TOKEN (key, the page's
+    TOKEN: a new one in two tabs, two tests). One under way for the key: its state (no second one)."""
+    new = name == "_new"
+    if new and not (key and NEW_KEY.fullmatch(key)):
+      raise ValueError("A new machine's test needs a key: _new~TOKEN")
+    if new and form is None and raw is None:
+      raise ValueError("A new machine is tested as edited: form or raw")
+    as_edited = form is not None or raw is not None
+    key = key if new else f"{name}~edited" if as_edited else name
+    with self.tests_lock:
+      for k in [k for k, s in self._tests.items() if k.startswith("_new~") and s["state"] != "testing" and time.time() - s["started"] > 86400]:
+        del self._tests[k]
+      if (st := self._tests.get(key)) and st["state"] == "testing":
+        return copied(st)
+    t = self.test_setup(None if new else name, form, raw, renames)  # (a draft Save refuses: its error, at once)
+    with self.tests_lock:
+      if (st := self._tests.get(key)) and st["state"] == "testing":
+        return copied(st)
+      st = self._tests[key] = {"state": "testing", "started": time.time(), "ended": None, "as_edited": t["as_edited"], "id": t["m"].name,
+                               "steps": [], "fingerprint": t["fingerprint"], "result": None, "error": None}
+
+    def step(ended, what):
+      with self.tests_lock:
+        if ended and st["steps"]:
+          st["steps"][-1].update(ended, ended=time.time())
+        if what:
+          st["steps"].append({"what": what, "state": "testing", "started": time.time()})
+
+    def end(state, **kw):
+      with self.tests_lock:
+        for s in st["steps"]:
+          if s["state"] == "testing":
+            s.update(state="cancelled" if state == "cancelled" else "failed", ended=time.time())
+        st.update(state=state, ended=time.time(), **kw)
+      self.changed()
+
+    def work():
+      try:
+        end("done", result=self.test_kept(t, lambda: self.test_run(t, step, lambda: st.get("cancel"))))
+      except TestCancelled:
+        end("cancelled")
+      except Disconnected:
+        end("error", error=f"{t['m'].name} is disconnected: connect it first")
+      except Exception as e:  # noqa: BLE001
+        end("error", error=str(e))
+    threading.Thread(target=work, daemon=True, name=f"test-{key}").start()
+    return copied(st)
+
+  def test_state(self, name, key=None) -> dict:
+    """The Test of machine name: {now: the test of its saved settings under way or ended (test_start's state; none since
+    shipyard was started: null), edited: as edited (key: a new one's _new~TOKEN), kept: {at, ok, current (of its saved
+    settings now), result} (its last of saved settings: its status; null: never), fingerprint (of its saved settings now)}."""
+    new = name == "_new"
+    with self.tests_lock:
+      now = None if new else copied(self._tests.get(name))
+      edited = copied(self._tests.get(key if new else f"{name}~edited")) if key or not new else None
+    fp, kept = None, None
+    if not new:
+      try:
+        saved = self.config().machines.get(name)
+      except ValueError:
+        saved = None
+      fp = machine_fingerprint(saved) if saved is not None else None
+      for r in self.q("SELECT at, ok, fingerprint, result FROM machine_tests WHERE machine=?", (name,)):
+        kept = {"at": r["at"], "ok": bool(r["ok"]), "current": r["fingerprint"] == fp, "result": json.loads(r["result"] or "{}")}
+    return {"now": now, "edited": edited, "kept": kept, "fingerprint": fp}
+
+  def test_cancel(self, name, key=None) -> dict:
+    """Cancels the Test of machine name under way: key's, or (none) as saved and as edited."""
+    with self.tests_lock:
+      for k in [key] if key else [name, f"{name}~edited"]:
+        if (st := self._tests.get(k)) and st["state"] == "testing":
+          st["cancel"] = True
+    return self.test_state(name, key)

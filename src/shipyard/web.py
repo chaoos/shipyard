@@ -407,9 +407,17 @@ class Handler(BaseHandler):
   def post_version_name(self, arg, name, n):  # (a name for a study's version; empty: none)
     self.send_json(self.hub.name_version(name, int(n), arg.get("name")))
 
-  def post_machine_test(self, arg, name):  # (the form or TOML as edited, not saved: a new one's, _new)
-    self.send_asked(arg, "Test", None if name == "_new" else name, lambda: self.hub.test_machine(
-      None if name == "_new" else name, form=arg.get("form"), raw=arg.get("raw"), renames=arg.get("renames") or (arg.get("form") or {}).get("renames")))
+  def post_machine_test(self, arg, name):  # (the form or TOML as edited, not saved: a new one's, _new; background: its state, GET follows it)
+    kw = {"form": arg.get("form"), "raw": arg.get("raw"), "renames": arg.get("renames") or (arg.get("form") or {}).get("renames")}
+    if arg.get("background"):
+      return self.send_json(self.hub.test_start(name, key=arg.get("key"), **kw))
+    self.send_json(self.hub.test_machine(None if name == "_new" else name, **kw))  # (a page of before: waited for)
+
+  def get_machine_test(self, arg, name):
+    self.send_json(self.hub.test_state(name, arg.get("key")))
+
+  def post_machine_test_cancel(self, arg, name):
+    self.send_json(self.hub.test_cancel(name, arg.get("key")))
 
   def post_orphans(self, arg, name):  # (the clean-up: in the background; its state, as get_cleanup)
     self.send_json(self.hub.cleanup_look(name, int(arg.get("days", 30))))
@@ -811,6 +819,8 @@ Handler.ROUTES = [
   ("POST", r"/api/remote/fetch", Handler.post_remote_fetch),
   ("POST", r"/api/machine/([^/]+)/(connect|disconnect|reconnect)", Handler.post_connection),
   ("POST", r"/api/machine/([^/]+)/test", Handler.post_machine_test),
+  ("GET", r"/api/machine/([^/]+)/test", Handler.get_machine_test),
+  ("POST", r"/api/machine/([^/]+)/test/cancel", Handler.post_machine_test_cancel),
   ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
   ("POST", r"/api/machine/([^/]+)/prune", Handler.post_prune),
   ("GET", r"/api/machine/([^/]+)/cleanup", Handler.get_cleanup),
