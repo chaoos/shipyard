@@ -24,7 +24,9 @@ PLOT_NAMES = ("series", "panels")  # (a line, a plot per value of a name; of sev
 PLOT_FLAGS = ("ideal", "lines", "markers", "share_x", "share_y")
 PLOT_PANEL = ("columns", "share_x", "share_y", "panel_title")  # (a plot series: a plot per value of panels, side by side; columns per row)
 PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_NAMES) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns",
-                                                                                 "line_styles", "marker_styles", "functions"}
+                                                                                 "line_styles", "marker_styles", "functions", "x_also", "x_also_labels"}
+# x_also: further rows of labels under the x-axis, another value (or number) of the same points each; x_also_labels: {NAME:
+# a row's own name} (none: the value with its unit)
 # line_styles, marker_styles: {line: style}: how a line is drawn (over lines, markers of the plot); functions: lines
 # y = f(x) drawn into the plot, each [[plot.functions]] {expr, label, color, line_style, marker, from, to (its x range)}
 LINE_STYLES = ("solid", "dashed", "dotted", "dashdot", "none")
@@ -130,6 +132,12 @@ def check_plots(rows, where: str) -> list[dict]:
       raise ValueError(f"{w}: x = the value along the x-axis")
     if set(plot_names(p.get("panels"))) & {p.get("x"), *plot_names(p.get("series"))}:
       raise ValueError(f"{w}: panels = a value that is not x or series (a plot per value of it)")
+    xa = p.get("x_also")  # (a text: a list of one)
+    xa = [xa] if isinstance(xa, str) else xa if isinstance(xa, list) else None
+    if "x_also" in p and (xa is None or not all(isinstance(v, str) and v.strip() for v in xa) or len(set(xa)) != len(xa) or p.get("x") in xa):
+      raise ValueError(f"{w}: x_also = [values shown under the x-axis, each once, not x]")
+    if "x_also_labels" in p and (not isinstance(p["x_also_labels"], dict) or not all(isinstance(v, str) for v in p["x_also_labels"].values())):
+      raise ValueError(f"{w}: x_also_labels = {{ NAME = its row's name (a text), … }}")
     y = p.get("y")
     if not isinstance(y, list) or not y or not all(isinstance(v, str) and v.strip() for v in y):
       raise ValueError(f"{w}: y = [the numbers plotted, one or more]")
@@ -195,6 +203,14 @@ def plots_from_form(rows) -> list[dict]:
           d[k] = ns[0]
         else:
           del d[k]
+    if "x_also" in d:  # (a list, in the order ticked; the rows' own names: of those in it, not empty)
+      d["x_also"] = list(dict.fromkeys(str(v).strip() for v in (d["x_also"] if isinstance(d["x_also"], list) else [d["x_also"]]) if v is not None and str(v).strip()))
+      if not d["x_also"]:
+        del d["x_also"]
+    if "x_also_labels" in d:
+      d["x_also_labels"] = {str(k): str(v).strip() for k, v in (d["x_also_labels"] if isinstance(d["x_also_labels"], dict) else {}).items() if str(k) in d.get("x_also", []) and str(v or "").strip()}
+      if not d["x_also_labels"]:
+        del d["x_also_labels"]
     for k in PLOT_FLAGS:
       if k in d:
         d[k] = bool(d[k])

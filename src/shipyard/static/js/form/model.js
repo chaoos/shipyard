@@ -64,14 +64,15 @@ export function renameValue(f, a, b) {
   for (const x of f.never || []) x.when = qs(x.when);  // (and the points never run)
   if (f.profile) f.profile.command = ph(f.profile.command);
   // Post-process and the plots: the files values are taken from, a CSV value's condition ({a}: not its columns), the
-  // derived columns (a, {a}), the plots' x, series, panels, fixed values and texts ({a})
+  // derived columns (a, {a}), the plots' x, series, panels, rows under x, fixed values and texts ({a})
   for (const e of f.extract || []) { e.file = ph(e.file); e.where = ph(e.where); }
   for (const x of [...(f.derive || []), ...(f.computed || [])]) x.expr = nm(x.expr);  // (and the computed values)
   for (const p of f.plots || []) {
-    for (const k of ['x', 'series', 'panels']) if (Array.isArray(p[k])) p[k] = p[k].map(x => x === a ? b : x); else if (p[k] === a) p[k] = b;  // (series, panels: one or several)
+    for (const k of ['x', 'series', 'panels', 'x_also']) if (Array.isArray(p[k])) p[k] = p[k].map(x => x === a ? b : x); else if (p[k] === a) p[k] = b;  // (series, panels: one or several)
     if (/^\s*(current|latest|all|batches:.*|versions:.*)\s+where\s/i.test(p.data || '')) p.data = p.data.replace(new RegExp(`(\\s)${q}(?==)`, 'g'), `$1${b}`);  // (its selection of runs: where a=…)
     for (const k of ['title', 'xlabel', 'ylabel', 'label', 'panel_title']) p[k] = ph(p[k]);
     if (p.fixed && typeof p.fixed === 'object' && a in p.fixed && !(b in p.fixed)) p.fixed = Object.fromEntries(Object.entries(p.fixed).map(([k, v]) => [k === a ? b : k, v]));
+    if (p.x_also_labels && typeof p.x_also_labels === 'object') p.x_also_labels = Object.fromEntries(Object.entries(p.x_also_labels).map(([k, v]) => [k === a && !(b in p.x_also_labels) ? b : k, ph(v)]));  // (the rows under x: their names)
   }
 }
 export function scriptTemplate(f, unit = f && f.one_script && formUnits(f).length > 1 ? null : formUnits(f)[0]) {  // (unit: the runs it is of; null: all, one job script for all)

@@ -1329,7 +1329,14 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   marker per line in all of them; the legend in the first), titled `panel_title` (none: `NAME = {NAME}`)
   under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
   label once (under the bottom row, in the left column), as matplotlib's `sharex`, `sharey`; the
-  downloads have them all (the data a column per NAME, the script `plt.subplots`). A name is x, a series or a plot series, never two: the last one chosen. Each point is the mean, median or minimum of its repeats,
+  downloads have them all (the data a column per NAME, the script `plt.subplots`). A name is x, a series or a plot series, never two: the last one chosen.
+  *Also under x* adds rows of labels under the x-axis, below its label: another value or number of the same points (e.g.
+  `L` under `problem_size`), a thin axis each with a mark at each point and its value there (of several runs or lines
+  at one x: `16–24`, texts `a/b`; too close: those that have room, the last one always), its name below (none: the
+  value with its unit; its own beside *x label*, `{NAME}` filled in); a figure 32 higher per row, the plot as large; of a
+  plot series with *shared x* under the bottom row only. Saved as `x_also = ["L"]` and `x_also_labels = {L = "lattice
+  size"}`; in the downloads too (a column each in the data, `annotate` in the script); an older shipyard refuses
+  `x_also`, as each new key. Each point is the mean, median or minimum of its repeats,
   and its error bar is their standard deviation, standard error, 95% confidence interval
   (t-distribution) or min–max. A plot shows the value, the speedup `t₀/t`, the parallel efficiency
   (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; `t₀`, `x₀` are the smallest x of each line; the relative

@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {toast} from '../lib/toast.js';
 import {studyTitle} from '../runs/study.js';
-import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotFns, plotLook, plotNames, plotNum, plotTitle, plotXText, plotYText} from './data.js';
+import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotAlso, plotAlsoText, plotFns, plotLook, plotNames, plotNum, plotTitle, plotXText, plotYText} from './data.js';
 import {pdfOf} from './pdf.js';
 import {plotAll, plotColor, plotDims, plotFigSvg, plotScale} from './svg.js';
 // --- downloads: made here (light) ---
@@ -22,10 +22,17 @@ function plotPanelCols(p) {
   const used = new Set([...PLOT_CSV, p.x]);
   return plotNames(p.panels).map(k => { const c = !used.has(k) ? k : !used.has('plot') ? 'plot' : `plot_${k}`; used.add(c); return c; });
 }
+// the values under the x-axis: a column each at the end, as the name (one of the plot series: in its column already; called
+// like another column: also_NAME); [[name, column]]
+function plotAlsoCols(p, P) {
+  const pan = P.panels ? plotNames(p.panels) : [], used = new Set([...PLOT_CSV, p.x, ...(P.panels ? plotPanelCols(p) : [])]);
+  return plotAlso(p).filter(k => !pan.includes(k)).map(k => [k, used.has(k) ? `also_${k}` : k]);
+}
 function plotCsv(p, P) {
   const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v), f = v => plotNum(v) ? String(+v.toPrecision(10)) : '';
-  const pan = P.panels ? plotNames(p.panels) : [], rows = [[...(P.panels ? plotPanelCols(p) : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
-  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...pan.map(k => pq.v[k]), l.data ?? l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
+  const pan = P.panels ? plotNames(p.panels) : [], also = plotAlsoCols(p, P), rows = [[...(P.panels ? plotPanelCols(p) : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal', ...also.map(a => a[1])]];
+  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...pan.map(k => pq.v[k]), l.data ?? l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '',
+    ...also.map(([k]) => (pt.also || {})[k] ? plotAlsoText(k, pt.also[k], true) : '')]));
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
 function plotPy(p, P) {
@@ -36,7 +43,7 @@ function plotPy(p, P) {
   const has = o => !!o && Object.keys(o).length > 0, ind = t => t.replace(/^(?=.)/gm, '    ');
   const py = v => JSON.stringify(v), name = plotFile(p);
   const loc = {'top right': 'upper right', 'top left': 'upper left', 'bottom right': 'lower right', 'bottom left': 'lower left'}[p.legend || 'top right'];
-  const pan = plotNames(p.panels), cols = plotPanelCols(p), ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
+  const pan = plotNames(p.panels), panKey = q => pan.length > 1 ? pan.map(k => String(q.v[k])) : String(q.v[pan[0]]), cols = plotPanelCols(p), ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
   const colors = {}, marks = {}, styles = {};
   for (const q of P.list) q.d.lines.forEach((l, li) => {  // (a line: the same colour, line and marker in each plot)
     const j = P.idx ? P.idx.get(l.label) ?? li : li, lk = plotLook(p, l, j);
@@ -47,19 +54,20 @@ function plotPy(p, P) {
   });
   const fns = d.cat ? [] : plotFns(p, P.lines.length, 'light', d.vars), pyNum = v => v === null ? 'None' : String(v);
   const title = plotTitle(p, d), legend = loc && (P.lines.length > 1 || (p.y || []).length > 1 || fns.length > 0);
+  const places = [], {H, top} = (plotFigSvg(p, P, 'light', false, places), plotDims(p, P)), also = plotAlso(p).length > 0;  // (the rows under the x-axis: where the figure has their labels)
   const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;
-  const main = !P.panels ? `fig, ax = plt.subplots(figsize=(7.6, 4.4))
+  const main = !P.panels ? `fig, ax = plt.subplots(figsize=(7.6, ${H / 100}))
 draw(ax, ROWS)
-ax.set_xlabel(XLABEL)
+${also ? 'also(ax, ALSO)\n' : ''}ax.set_xlabel(XLABEL)
 ax.set_ylabel(YLABEL)
 ax.set_title(${py(title)}, loc="left")
-${legend ? `ax.legend(*ordered(*ax.get_legend_handles_labels()), loc=${py(loc)})\n` : ''}` : `PLOTS = ${py(P.list.filter(q => !q.d.none).map(q => [pan.length > 1 ? pan.map(k => String(q.v[k])) : String(q.v[pan[0]]), q.title]))}  # (each plot: its ${pan.join(', ')}, its title)
-${(({pw, ph}) => `COLUMNS = ${P.cols}
-fig, axes = plt.subplots(${P.rows}, COLUMNS, figsize=(${pw / 100 * P.cols}, ${ph / 100 * P.rows + (title ? .4 : 0)}), sharex=${p.share_x ? 'True' : 'False'}, sharey=${p.share_y ? 'True' : 'False'}, squeeze=False)`)(plotDims(p, P))}
+${legend ? `ax.legend(*ordered(*ax.get_legend_handles_labels()), loc=${py(loc)})\n` : ''}` : `PLOTS = ${py(P.list.filter(q => !q.d.none).map(q => [panKey(q), q.title]))}  # (each plot: its ${pan.join(', ')}, its title)
+${also ? `ALSO = ${py(P.list.map((q, k) => [panKey(q), places[k]]).filter((_, k) => !P.list[k].d.none))}  # (each plot: its key, its rows under the x-axis${p.share_x ? ': shared x, under the bottom row' : ''})\n` : ''}${(({pw}) => `COLUMNS = ${P.cols}
+fig, axes = plt.subplots(${P.rows}, COLUMNS, figsize=(${pw / 100 * P.cols}, ${+((H - top) / 100 + (title ? .4 : 0)).toFixed(2)}), sharex=${p.share_x ? 'True' : 'False'}, sharey=${p.share_y ? 'True' : 'False'}, squeeze=False)`)(plotDims(p, P))}
 for k, (key, title) in enumerate(PLOTS):
     ax = axes[k // COLUMNS][k % COLUMNS]
     draw(ax, [r for r in ROWS if ${pan.length > 1 ? `[${cols.map(c => `r[${py(c)}]`).join(', ')}]` : `r[${py(cols[0])}]`} == key])
-    ax.set_title(title, loc="left", fontsize=11)
+${also ? '    also(ax, ALSO[k][1])\n' : ''}    ax.set_title(title, loc="left", fontsize=11)
     if ${p.share_x ? 'k + COLUMNS >= len(PLOTS)' : 'True'}:  # (shared x: under the bottom row only)
         ax.set_xlabel(XLABEL)
         ax.xaxis.set_tick_params(labelbottom=True)
@@ -94,7 +102,7 @@ CATEGORIES = ${d.cat ? 'True' : 'False'}  # (x: names, not numbers)
 XLABEL = ${py(plotXText(p, d))}
 YLABEL = ${py(plotYText(p, d))}
 ${has(p.offsets) ? `OFFSETS = ${py(Object.fromEntries(ls.filter(l => (p.offsets || {})[l.label]).map(l => [l.text, p.offsets[l.label] / 100])))}  # (lines moved sideways by hand, in inches: their values as they are)\n` : ''}
-ROWS = list(csv.DictReader(io.StringIO(DATA)))
+${also && !P.panels ? `ALSO = ${py(places[0])}  # (rows of labels under the x-axis: [its name, [[x, text], …]])\n` : ''}ROWS = list(csv.DictReader(io.StringIO(DATA)))
 ORDER = ${py([...new Set([...ls.map(l => l.text), ...fns.map(f => f.label)])])}  # (the legend: the lines, then the functions)
 num = lambda v: float(v) if v != "" else float("nan")  # noqa: E731
 
@@ -104,7 +112,16 @@ def ordered(handles, labels):
     pairs = sorted(zip(handles, labels), key=lambda hl: ORDER.index(hl[1]) if hl[1] in ORDER else len(ORDER))
     return [h for h, _ in pairs], [label for _, label in pairs]
 
+${also ? `
+def also(ax, rows):
+    """Further labels under the x-axis: rows, [[its name, [[x, text], …]], …]."""
+    for i, (name, at) in enumerate(rows):
+        for x, text in at:
+            ax.annotate(text, (x, 0), xycoords=("data", "axes fraction"), xytext=(0, -40 - 27 * i), textcoords="offset points",
+                        ha="center", va="top", fontsize=8, color="0.4")
+        ax.annotate(name, (0.5, 0), xycoords="axes fraction", xytext=(0, -50 - 27 * i), textcoords="offset points", ha="center", va="top")
 
+` : ''}
 def draw(ax, rows):
     """The lines of a plot: rows, those of DATA in it."""
     for label in dict.fromkeys(r["series"] for r in rows):

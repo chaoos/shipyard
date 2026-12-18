@@ -227,6 +227,27 @@ class PlotNamesTest(unittest.TestCase):
     self.assertIn('panels = "machine"', text)  # (one: a text, an older shipyard reads it)
     self.assertEqual(tomllib.loads(text)["plot"], got)
 
+  def test_rows_under_x(self):
+    """x_also: values under the x-axis, a list (a text: a list of one), none empty, twice or x; their rows' own names texts."""
+    self.assertEqual(check_plots([{**self.P, "x_also": ["L", "P"], "x_also_labels": {"L": "lattice {L}"}}], "s")[0]["x_also"], ["L", "P"])
+    self.assertEqual(check_plots([{**self.P, "x_also": "L"}], "s")[0]["x_also"], "L")
+    for bad in (["L", "L"], ["L", ""], ["n"], "n", [1], 3, {"L": 1}, ""):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, r"x_also = \[values shown under the x-axis, each once, not x\]"):
+        check_plots([{**self.P, "x_also": bad}], "s")
+    for bad in ({"L": 1}, ["L"], "L"):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "x_also_labels = "):
+        check_plots([{**self.P, "x_also": ["L"], "x_also_labels": bad}], "s")
+    got = plots_from_form([{**self.P, "x_also": [" L ", "", "P", "L"], "x_also_labels": {"L": " lattice ", "P": "", "Q": "gone"}},
+                           {**self.P, "name": "q", "x_also": [], "x_also_labels": {"L": "x"}}, {**self.P, "name": "r", "x_also": "L"}])
+    self.assertEqual((got[0]["x_also"], got[0]["x_also_labels"]), (["L", "P"], {"L": "lattice"}))  # (a label of a name not in it, empty: gone)
+    self.assertEqual({k for k in ("x_also", "x_also_labels") if k in got[1]}, set())  # (none: no key)
+    self.assertEqual(got[2]["x_also"], ["L"])
+    with self.assertRaisesRegex(ValueError, "not x"):
+      plots_from_form([{**self.P, "x_also": ["n"]}])
+    text = study_toml({"name": "s", "plot": got})
+    self.assertIn('x_also = ["L", "P"]', text)
+    self.assertEqual(tomllib.loads(text)["plot"], got)
+
 
 # --- a study as its files define it ---------------------------------------------------------------------
 

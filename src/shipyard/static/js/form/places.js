@@ -57,7 +57,7 @@ export function buildSpots(f, codes = []) {
 // where a computed value, a column of the results, is used once the runs are there (no tab of the form)
 const afterRuns = (f, n) => [...(f.extract || []).filter(e => hasName(phUses(e.where), n)).map(e => `value taken ${e.name} (Post-process)`),
   ...(f.derive || []).filter(d => hasName([...calcUses(d.expr), ...phUses(d.expr)], n)).map(d => `derived column ${d.name} (Post-process)`),
-  ...(f.plots || []).filter(p => Object.values(p).flat().some(x => x === n || (typeof x === 'string' && hasName(phUses(x), n))) || n in (p.fixed || {})).map(p => `plot ${p.name || p.title || ''}`.trim())]
+  ...(f.plots || []).filter(p => [...Object.values(p).flat(), ...Object.values(p.x_also_labels || {})].some(x => x === n || (typeof x === 'string' && hasName(phUses(x), n))) || n in (p.fixed || {})).map(p => `plot ${p.name || p.title || ''}`.trim())]
   .map(label => ({tab: '', label, line: ''}));
 // where each of the study's values and each computed value is used: [{name, what, computed, places: [{tab (or href),
 // label, line, spot (where it is: the field, the line, the placeholder)}], via (the computed values it is in), used (a

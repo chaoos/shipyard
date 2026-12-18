@@ -10,7 +10,7 @@ import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
 import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotAlso, plotAlsoName, plotAlsoText, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
 import {plotDownload, plotPdfAll} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotPanelTitle, plotScale, unitOf} from './svg.js';
 // --- the tab ---
@@ -88,6 +88,8 @@ function plotCardHtml(p, i) {
     const items = [...on.map(v => [v, (all.find(o => o[0] === v) || [, `${v} (not in the runs)`])[1], true]), ...offer.filter(([v]) => !on.includes(v)).map(([v, l]) => [v, l, false])];
     return dropHtml(k, on.map(valueTitle).join(', ') || 'none', title, items, {attr: 'data-pser', pre: `pl${i}-`});
   };
+  const also = plotAlso(p), alsoHtml = dropHtml('x_also', also.map(valueTitle).join(', ') || 'none', 'more rows of labels under the x-axis: another value (or number) of the same points, at each of them',
+    [...also.map(v => [v, (xs.find(o => o[0] === v) || [, `${v} (not in the runs)`])[1], true]), ...xs.filter(([v]) => v !== p.x && !also.includes(v)).map(([v, l]) => [v, l, false])], {attr: 'data-pser', pre: `pl${i}-`});
   const as = p.as || 'value';
   const P = plotAll(p), d = P.d;
   app.runPlot.cache[i] = P;
@@ -122,7 +124,7 @@ function plotCardHtml(p, i) {
     <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td>${plotCurrent(p) ? `<button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots, no repeat of its point (as unticking it in Post-process)">Leave out</button>` : ''}</td></tr>`).join('')}</table></div>` : '';
   return `<div class="plotcard" data-plot="${i}">
     ${head}${plotDataHtml(p)}
-    <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label>${plotScaleCtl(p, 'x', d.cat)}
+    <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label><span class="plnames" title="more rows of labels under the x-axis: another value (or number) of the same points, at each of them">also under x ${alsoHtml}</span>${plotScaleCtl(p, 'x', d.cat)}
       <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${plotScaleCtl(p, 'y')}
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
       ${as !== 'value' && as !== 'per_x' || p.ideal ? `<label>scaling ${sel('scaling', p.scaling || 'strong', [['strong', 'strong'], ['weak', 'weak']], 'strong: the same problem on more (ideal: t₀·x₀/x); weak: the problem grows with x (ideal: t₀)')}</label>` : ''}
@@ -137,7 +139,7 @@ function plotCardHtml(p, i) {
       <label>error bars ${sel('error', p.error || 'std', PLOT_ERR, 'the spread of the repeats: standard deviation; standard error of the mean (σ/√n); 95% confidence interval of the mean (t-distribution); their minimum and maximum; derived (speedup, efficiency): the relative errors of t₀ and t combined')}</label>
       ${chk('lines', 'lines', 'lines between the points', true)}${chk('markers', 'markers', 'a marker on each point (a shape per line)', true)}
       <label>legend ${sel('legend', p.legend || 'top right', ['top right', 'top left', 'bottom right', 'bottom left', 'none'])}</label></div>
-    <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N}), and arithmetic of it as in a placeholder (V = {prod(lattice)})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label><label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
+    <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N}), and arithmetic of it as in a placeholder (V = {prod(lattice)})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label>${also.map(k => `<label>${esc(valueTitle(k))} label <input type="text" data-palso="${esc(k)}" value="${esc((p.x_also_labels || {})[k] || '')}" placeholder="${esc(plotAlsoName({...p, x_also_labels: {}}, d, k))}" style="width:130px" spellcheck="false" title="the name of its row under the x-axis (empty: the value with its unit); {NAME} of a value is filled in"></label>`).join('')}<label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
       ${P.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, {nruns} its runs, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
     ${chipsHtml}${colors ? `<div class="plotctl plines">${colors}${resets ? `<span class="row" style="gap:6px">${resets}</span>` : ''}</div>` : ''}
     <div class="plotctl plines">${fnRows}<button class="small" data-pfnadd title="A line y = f(x) drawn into the plot, e.g. 2*x + 1 (its colour, line, markers, label as a line's)">+ function</button></div>
@@ -212,9 +214,15 @@ function plotNamesSet(p, k, ns) {
 function plotSet(i, k, v) {
   const p = app.runPlot.plots[i];
   if (k === 'series' || k === 'panels') { plotNamesSet(p, k, plotNames(v)); v = p[k]; }
+  if (k === 'x_also') v = plotNames(v).length ? plotNames(v) : undefined;
   if (/^[xy]_(base|linthresh)$/.test(k) && v !== '' && v !== undefined) v = +v > 0 ? +v : '';
   if (v === '' || v === undefined) delete p[k]; else p[k] = v;
   if (/^[xy]_scale$/.test(k) && v === 'linear') delete p[k];
+  if (k === 'x' && plotNames(p.x_also).includes(p.x)) plotSet(i, 'x_also', plotNames(p.x_also).filter(n => n !== p.x));  // (x: no longer under it)
+  if (k === 'x_also' && p.x_also_labels) {  // (a row's own name: gone with its row)
+    p.x_also_labels = Object.fromEntries(Object.entries(p.x_also_labels).filter(([n]) => plotNames(p.x_also).includes(n)));
+    if (!Object.keys(p.x_also_labels).length) delete p.x_also_labels;
+  }
   if (k === 'columns' && p.columns !== undefined) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
   if (k === 'x' || k === 'series' || k === 'panels') {  // (a name is x, a series or a plot series: the last one chosen; what is one of them is no longer fixed, nor what it alone decided with it)
     const now = k === 'x' ? [p.x] : plotNames(p[k]);
@@ -249,12 +257,12 @@ export function wirePlot() {
       const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
       return updatePlotHead();
     }
-    if (!app.runPlot || !c || !t.matches('input[type=text][data-pk], input[type=text][data-plabel]')) return;
+    if (!app.runPlot || !c || !t.matches('input[type=text][data-pk], input[type=text][data-plabel], input[type=text][data-palso]')) return;
     const i = +c.dataset.plot;
-    if (t.dataset.plabel !== undefined) {  // (a line's own label: an empty one is the line label's)
-      const p = app.runPlot.plots[i], l = {...(p.labels || {})};
-      if (t.value.trim()) l[t.dataset.plabel] = t.value.trim(); else delete l[t.dataset.plabel];
-      if (Object.keys(l).length) p.labels = l; else delete p.labels;
+    if (t.dataset.plabel !== undefined || t.dataset.palso !== undefined) {  // (a line's own label: an empty one is the line label's; a row's under x: the value's)
+      const p = app.runPlot.plots[i], [k, n] = t.dataset.palso !== undefined ? ['x_also_labels', t.dataset.palso] : ['labels', t.dataset.plabel], l = {...(p[k] || {})};
+      if (t.value.trim()) l[n] = t.value.trim(); else delete l[n];
+      if (Object.keys(l).length) p[k] = l; else delete p[k];
       const fig = c.querySelector('.plotfig'); if (fig) fig.innerHTML = plotFigHtml(p, i);
       return updatePlotHead();
     }
@@ -363,7 +371,7 @@ export function wirePlot() {
     const i = +c.dataset.plot, p = app.runPlot.plots[i], P = app.runPlot.cache[i], [k, li, pi] = pt.dataset.pt.split(':').map(Number);
     const pq = P && P.list[k], l = pq && pq.d.lines[li], q = l && l.pts[pi]; if (!q) return;
     const err = q.hi > q.lo ? (Math.abs(q.hi - q.y - (q.y - q.lo)) < 1e-9 * Math.abs(q.y || 1) ? ` ± ${plotFmt(q.hi - q.y)}` : ` (${plotFmt(q.lo)} – ${plotFmt(q.hi)})`) : '';
-    tip.innerHTML = `${P.panels ? `<span class="meta">${esc(pq.title)}</span><br>` : ''}<b>${esc(l.shown)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}${esc(unitOf(p.x) ? ' ' + unitOf(p.x) : '')}<br>${esc((p.y || []).length > 1 ? l.y : plotLabelY(p).replace(/ \[[^\]]*\]$/, ''))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}${esc((p.as || 'value') === 'value' && unitOf(l.y) ? ' ' + unitOf(l.y) : '')}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
+    tip.innerHTML = `${P.panels ? `<span class="meta">${esc(pq.title)}</span><br>` : ''}<b>${esc(l.shown)}</b><br>${esc(p.x)} = ${esc(plotFmt(q.x))}${esc(unitOf(p.x) ? ' ' + unitOf(p.x) : '')}<br>${plotAlso(p).filter(k => q.also && q.also[k]).map(k => `${esc(k)} = ${esc(plotAlsoText(k, q.also[k]))}<br>`).join('')}${esc((p.y || []).length > 1 ? l.y : plotLabelY(p).replace(/ \[[^\]]*\]$/, ''))} = <b>${esc(plotFmt(q.y))}</b>${esc(err)}${esc((p.as || 'value') === 'value' && unitOf(l.y) ? ' ' + unitOf(l.y) : '')}<br><span class="meta">${q.n} repeat${q.n > 1 ? 's' : ''}${q.n > 1 && (p.as || 'value') === 'value' ? `, σ ${esc(plotFmt(q.sd))}` : ''} · click: its runs</span>`;
     const r = c.getBoundingClientRect();
     tip.style.display = 'block';
     const x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;

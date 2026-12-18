@@ -7,7 +7,7 @@ import {isCurrent} from '../runs/data.js';
 import {batchText, leftOutText, outWhy} from '../runs/facts.js';
 import {ppPost, ppSelected, splitNames, unitsText} from '../runs/post.js';
 import {JOB_WIDE, RUN_ENDED, repsDirty, repsOk, repsText} from '../runs/study.js';
-import {plotLabelY, unitOf, withUnit} from './svg.js';
+import {plotFmt, plotLabelY, unitOf, withUnit} from './svg.js';
 // --- the study's Plot tab: plots of the values Post-process gives (as edited there, saved or not), drawn here; each
 // downloaded on request (SVG, PNG, its data, a matplotlib script), saved into study.toml ([[plot]]) ----------------
 export const PLOT_PAL = {light: ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'],
@@ -176,7 +176,8 @@ export function plotTuples(runs, ks) {
   }
   return [...at.values()].sort((a, b) => { for (const k of ks) { const c = plotCmp(a[k], b[k]); if (c) return c; } return 0; });
 }
-export const plotDistinct = (runs, k) => [...new Set(runs.map(r => plotField(r, k)).filter(v => v !== undefined && v !== null).map(v => JSON.stringify(v)))].map(v => JSON.parse(v)).sort(plotCmp);
+export const plotUniq = vs => [...new Set(vs.filter(v => v !== undefined && v !== null).map(v => JSON.stringify(v)))].map(v => JSON.parse(v)).sort(plotCmp);  // (each once, sorted)
+export const plotDistinct = (runs, k) => plotUniq(runs.map(r => plotField(r, k)));
 // t for a two-sided 95% interval, df degrees of freedom
 const T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042];
 const t95 = df => df <= 30 ? T95[df - 1] : 1.96 + 2.4 / df;
@@ -189,12 +190,12 @@ function plotStat(ys, stat, err) {  // a point of its repeats: {y, lo, hi, n, sd
   else if (err !== 'none' && n > 1) { const e = err === 'sem' ? sd / Math.sqrt(n) : err === 'ci95' ? t95(n - 1) * sd / Math.sqrt(n) : sd; lo = y - e; hi = y + e; }
   return {y, lo, hi, n, sd};
 }
-// What a plot shows: {lines: [{label, y, key, pts: [{x, y, lo, hi, n, runs}], ideal: [[x, y]]}], cat (x not numbers),
+// What a plot shows: {lines: [{label, y, key, pts: [{x, y, lo, hi, n, runs, also}], ideal: [[x, y]]}], cat (x not numbers),
 // cats, warn: [why it may mislead], mixed: [values mixed into a point], none (why there is nothing)}
 export function plotData(p) {
   const all = plotRuns(p), fixed = p.fixed || {}, ser = plotNames(p.series), as = p.as || 'value', scaling = p.scaling || 'strong';
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
-  const axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
+  const also = plotAlso(p), axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
   if (!all.length) {  // (none: those there outdated; or none ended yet)
     const own = plotOwn(p), n = own || plotChosen() ? '' : leftOutText(runsOfStudy().left);
@@ -220,7 +221,8 @@ export function plotData(p) {
     }
     let pts = [...groups.values()].sort((a, b) => plotCmp(a.x, b.x)).map(g => {
       for (const a of axes) if (a !== 'batch' && a !== p.x && !ser.includes(a) && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
-      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state}))};
+      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state})),
+        also: Object.fromEntries(also.map(k => [k, plotDistinct(g.rs.map(q => q.r), k)]).filter(([, vs]) => vs.length))};  // (under the x-axis: each value of its runs once)
     });
     // (its key: y if several, then each name's value, k=value, the machine's alone; of one name as it always was: colours, labels … of saved plots go on)
     const name = show => [p.y.length > 1 ? y : '', ...ser.map(k => (v => k === 'machine' ? v : `${k}=${v}`)(show ? plotShown(k, tu[k]) : String(tu[k])))].filter(Boolean).join(' · ') || y, label = name(false);
@@ -334,6 +336,15 @@ export function plotFill(text, vars) {  // ({name}, {name[0]}, {prod(lattice)}: 
 export const plotTitle = (p, d) => plotFill(p.title !== undefined && p.title !== '' ? p.title : p.name, shownVars(d.vars || {}));
 export const plotXText = (p, d) => plotFill(p.xlabel || withUnit(valueTitle(p.x), unitOf(p.x)), shownVars(d.vars || {}));
 export const plotYText = (p, d) => plotFill(plotLabelY(p), shownVars(d.vars || {}));
+// the values under a plot's x-axis (x_also: a row each), not x; a row's name; the text of a place (its points' values:
+// one as shown, numbers least–most, others a/b; csv: as the data has them, whole)
+export const plotAlso = p => plotNames(p.x_also).filter(k => k && k !== p.x);
+export const plotAlsoName = (p, d, k) => plotFill((p.x_also_labels || {})[k] || withUnit(valueTitle(k), unitOf(k)), shownVars(d.vars || {}));
+export function plotAlsoText(k, vs, csv = false) {
+  const one = v => csv ? (plotNum(v) ? String(+v.toPrecision(10)) : String(v)) : plotNum(v) ? plotFmt(v) : String(plotShown(k, v));
+  const t = !vs.length ? '' : vs.length === 1 ? one(vs[0]) : vs.every(plotNum) ? `${one(Math.min(...vs))}–${one(Math.max(...vs))}` : vs.map(one).join('/');
+  return !csv && t.length > 14 ? t.slice(0, 13) + '…' : t;
+}
 export const plotLineLabel = p => [(p.y || []).length > 1 ? '{y}' : '', ...plotNames(p.series).map(k => k === 'machine' ? '{machine}' : `${k}={${k}}`)].filter(Boolean).join(' · ') || '{y}';
 // more lines than a legend and 8 colours tell apart: said (n: the lines)
 export const plotMany = n => n > 20 ? [`${n} lines: fix some values, or use them as plot series`] : [];
