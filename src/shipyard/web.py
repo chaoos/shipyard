@@ -188,8 +188,11 @@ class Handler(StudyRoutes, BaseHandler):
 
   def get_counts(self, arg):
     """What the page's title counts (a hidden page asks once a minute): the state's activity, and the newest finished job
-    of each cell of its matrix. From the database alone: no machine and no clone is asked, nothing rendered."""
-    self.send_json({"activity": self.activity(arg), "ended": self.hub.ended()})
+    of each cell of its matrix; for its notifications the state's events (newest) and attention (n, stamp). From the
+    database and what is kept alone: no machine and no clone is asked, nothing rendered."""
+    y, a = self.hub, self.hub.attention_brief()
+    self.send_json({"activity": self.activity(arg), "ended": y.ended(), "events": {"newest": y.one("SELECT MAX(id) AS n FROM events")["n"] or 0},
+                    "attention": {"n": a["n"], "stamp": a["stamp"]}})
 
   def get_active(self, arg):
     """What is under way, each run with its study, each build, each batch with a run under way (Activity's Under way now):

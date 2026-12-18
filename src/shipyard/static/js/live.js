@@ -12,6 +12,7 @@ import {isFailed} from './lib/load.js';
 import {setTitles} from './lib/names.js';
 import {$, api, apiKept, esc, q, setHome} from './lib/util.js';
 import {countTitle, fromHash, hashOpen, renderHead, renderNav, seenAnew, syncRoute, view} from './nav.js';
+import {notifyCheck} from './notify.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
@@ -49,6 +50,7 @@ export async function refresh(poll = false, whole = false) {
       await loadMatrix(at, !poll);
     } else if (at !== matrixAt) loadMatrix(at, false).then(renderNav, () => {});  // (not waited for)
   } catch (e) { outage(e); return; }
+  notifyCheck(state);  // (a batch or build done, something new in Needs attention: the desktop's notifications)
   const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
   const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
   const cfgMoved = was != null && state.config_mtime !== was; cfgMtime = state.config_mtime;
@@ -92,8 +94,8 @@ export function refreshSoon() {
   lastRefresh = Date.now();
   refreshing = refresh(true).finally(() => { refreshing = null; if (refreshAgain) { refreshAgain = false; refreshSoon(); } });
 }
-// A hidden page: what runs and failed, in the browser tab's title, once a minute (/api/counts: small, no machine asked);
-// nothing else is drawn. No answer, signed out: the title as it is, asked again a minute later
+// A hidden page: what runs and failed, in the browser tab's title, once a minute (/api/counts: small, no machine asked),
+// and the notifications of what is new since; nothing else is drawn. No answer, signed out: the title as it is, asked again a minute later
 let counting = null;  // (under way: aborted by the state asked for, e.g. shown again)
 async function countHidden() {
   if (refreshing) return;
@@ -103,7 +105,7 @@ async function countHidden() {
   seenAnew();
   const a = await api('/api/counts', undefined, {signal: c.signal}).catch(() => null);
   if (counting === c) counting = null;
-  if (a && !c.signal.aborted) countTitle(a.activity, a.ended);
+  if (a && !c.signal.aborted) { countTitle(a.activity, a.ended); notifyCheck(a); }
 }
 function listen() {
   if (events || document.hidden || typeof EventSource === 'undefined') return;

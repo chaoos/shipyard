@@ -11,6 +11,7 @@ import {toastError} from './lib/toast.js';
 import {$, api, asBtn, esc, fmtWhenS, ico, q} from './lib/util.js';
 import {state} from './live.js';
 import {go, view} from './nav.js';
+import {drawNotify} from './notify.js';
 import {underHtml} from './underway.js';
 
 let now = null, nowErr = null, nowAsked = false, nowAgain = false;  // (Under way now: the last answer, asked one at a time)
@@ -102,6 +103,7 @@ function firstHtml() {
 // the view drawn with what is known (poll: a poll's, waits while one types or selects in it)
 export function renderActivity({poll = false} = {}) {
   if (view !== 'activity') return;
+  drawNotify();  // (the browser's permission may have changed meanwhile)
   const first = firstHtml();
   $('#act-first').hidden = !first;
   paint($('#act-first'), first, {poll});

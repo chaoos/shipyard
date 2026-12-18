@@ -358,6 +358,13 @@ whom (*you*, *shipyard*, *outside*), in the URL (`#/activity?study=2&who=shipyar
 configured yet: the first steps there. Beside each study (the list of Runs), machine and code (Configuration) a small number:
 its events in the log since you last looked; opening the study, or the machine's or code's editor, takes them as seen, in
 every browser (`POST /api/activity/seen`); opening Activity takes nothing as seen by itself.
+*Notify me on this computer* (Activity's head) asks the browser for desktop notifications, then is a toggle, per browser:
+while a shipyard tab is open, also in the background, a Try or Run done, a build done or failed, something new in *Needs
+attention* (not what one of these said already) pop up; never what you did (nor what is new of a study, machine or code you
+just did something to: its runs outdated by your save). More than three at once are one (*4 builds done, 1 failed*); a click
+opens what it is about. What was there when the page came is no news, and another tab or a reload does not say it again. A tab in the
+background says it with its counts, up to a minute late. The browser allows them on localhost or https only: shipyard on
+another computer through a tunnel, `ssh -L 8766:localhost:8766 HOST`, then `http://localhost:8766`.
 *Builds*: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
 A cell opens its live log, scripts, fingerprint, warnings and history. A cell where a build finished since you last
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).

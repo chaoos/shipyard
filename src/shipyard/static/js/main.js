@@ -31,6 +31,7 @@ import {$, wireCopy} from './lib/util.js';
 import {wireCombo, wireDrops, wireEditors, wireHelpFold, wireMdFields} from './lib/widgets.js';
 import {refresh, startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons, wireTheme} from './nav.js';
+import {wireNotify} from './notify.js';
 import {wirePlot} from './plot/tab.js';
 import {wireAccept} from './runs/accept.js';
 import {wireAssume} from './runs/assume.js';
@@ -51,6 +52,7 @@ wireNavIcons();
 wireTheme();
 wireActivity();  // (the start page; the numbers beside Builds and Runs show its Under way now)
 wireAttention();  // (its Needs attention)
+wireNotify();  // (its head: desktop notifications)
 wireMatrix();
 wireMdFields();
 wireFilter();
