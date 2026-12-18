@@ -52,9 +52,12 @@ export function tabBack(attr, was = onTab(attr)) {
   on.focus({preventScroll: true});
 }
 const STEP = {ArrowRight: [0, 1], ArrowLeft: [0, -1], ArrowDown: [1, 0], ArrowUp: [-1, 0]};
-// Left and right (the steps of a form, numbered: up and down too), Home and End: the tab there, shown at once
+// Left and right (the steps of a form, numbered: up and down too), Home and End: the tab there, shown at once (one not in
+// the line, hidden, passed); Delete: a tab that can be closed (its ✕ after it) closed
 function tabKey(ev, tab) {
-  const strip = tab.closest('[role="tablist"]'), all = [...strip.querySelectorAll('[role="tab"]')], [dy, dx] = STEP[ev.key] || [0, 0];
+  const x = tab.nextElementSibling;
+  if (ev.key === 'Delete') { if (x && x.matches('button.brx')) { ev.preventDefault(); x.focus({preventScroll: true}); x.click(); } return; }
+  const strip = tab.closest('[role="tablist"]'), all = [...strip.querySelectorAll('[role="tab"]')].filter(e => !e.hidden), [dy, dx] = STEP[ev.key] || [0, 0];
   const d = dx || (strip.matches('.stabs') ? dy : 0);
   const to = ev.key === 'Home' ? all[0] : ev.key === 'End' ? all[all.length - 1] : d ? all[(all.indexOf(tab) + d + all.length) % all.length] : null;
   if (!to) return;

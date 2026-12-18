@@ -38,8 +38,8 @@ class RunsTableTest(TryMixin, PageTest):
     """[(id, its place)] of a point's runs, as they were submitted."""
     return [(r["run"]["id"], r["rep"]) for r in self.plan()["runs"] if r["slug"] == slug and r["run"]]
 
-  def table(self, hash_="/runs"):
-    return self.open(f"#/runs/{self.name}{hash_}", wait="#run-view td.rc")
+  def table(self, hash_="/runs"):  # (a run: its own tab)
+    return self.open(f"#/runs/{self.name}{hash_}", wait="#run-detail #run-head" if hash_.startswith("/run/") else "#run-view td.rc")
 
   def cell(self, pg, slug="n=1"):
     return pg.locator(f'#run-view tr:has(> td > input[data-ptsel="{slug}"]) > td').last
@@ -80,7 +80,8 @@ class RunsTableTest(TryMixin, PageTest):
     expect(pg.locator("#run-view tr.older")).to_have_count(0)
 
   def test_b_an_older_run_opened(self):
-    """By its link: its view says why it is outdated; closed: the focus back on its link. By its route: its row shown."""
+    """By its link: its own tab, its view says why it is outdated, marked among its point's runs; closed: the focus back on
+    its link. By its route: its tab, marked among them; closed: the Runs tab, nothing opened there."""
     pg = self.table()
     self.cell(pg).locator("[data-older]").click()
     link = pg.locator(f'#run-view tr.older tr[data-rid="{self.old}"] a.rclink')
@@ -89,17 +90,21 @@ class RunsTableTest(TryMixin, PageTest):
     self.assertEqual(pg.evaluate("[location.hash, history.state.n]"), [f"#/runs/{self.name}/run/{self.old}", 1])
     expect(pg.locator("#run-detail .runnow")).to_have_text("outdated the job script or its files changed (what changed)")
     expect(pg.locator("#run-detail .runhist")).to_have_text(re.compile("^queued .* · submitted .* · started .* · ended .* · copied back .*"))
-    expect(pg.locator("#run-view tr.rc.sel")).to_have_attribute("data-rid", str(self.old))
-    expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
+    tab = pg.locator(f'#run-view .svhead [role=tablist] [data-rtab="run:{self.old}"]')
+    expect(tab).to_have_attribute("aria-selected", "true")
+    expect(pg.locator("#run-detail .ptruns tr.rc.sel")).to_have_attribute("data-rid", str(self.old))
     pg.keyboard.press("Escape")
     expect(link).to_be_focused()
+    expect(tab).to_have_count(0)
     pg = self.table(f"/run/{self.old}")
-    expect(pg.locator(f'#run-view tr.older tr.sel[data-rid="{self.old}"]')).to_be_visible()
-    self.cell(pg).locator("[data-older]").click()  # (hidden again, the run still open: its cell marked)
-    expect(pg.locator("#run-view tr.older")).to_have_count(0)
-    expect(pg.locator("#run-view td.rc.sel")).to_have_attribute("data-rid", str(self.new))
+    tab = pg.locator(f'#run-view .svhead [role=tablist] [data-rtab="run:{self.old}"]')
+    expect(pg.locator(f'#run-detail .ptruns tr.sel[data-rid="{self.old}"]')).to_be_visible()
+    expect(tab).to_have_attribute("aria-selected", "true")
     pg.keyboard.press("Escape")
-    expect(self.cell(pg).locator("a.rclink")).to_be_focused()
+    expect(tab).to_have_count(0)
+    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/{self.name}/runs")
+    expect(pg.locator("#run-view tr.older")).to_have_count(0)
+    expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
 
   def test_c_sorted_with_its_row(self):
     """Sorted by a column: what is opened below a row stays below it."""
@@ -121,9 +126,10 @@ class RunsTableTest(TryMixin, PageTest):
     self.addCleanup(toml.write_text, text)
     toml.write_text(text.replace('collect = ["out.txt"]', 'collect = ["out.txt", "trace/*"]'))
     pg = self.table(f"/run/{self.new}")
+    expect(pg.locator("#run-detail .runnow")).to_contain_text("trace/*: not asked for then")
+    pg.locator('[data-rtab="runs"]').click()
     expect(self.cell(pg).locator(".badge")).to_have_text(["completed", "1 file missing"])
     expect(self.cell(pg).locator(".rcnt")).to_contain_text("r1 · 1/2")
-    expect(pg.locator("#run-detail .runnow")).to_contain_text("trace/*: not asked for then")
 
   def test_d_the_one_that_counts(self):
     """Study 3's #253 and #322: the newer run not to count, the older one accepted as current: the cell shows the older one, the
@@ -131,6 +137,8 @@ class RunsTableTest(TryMixin, PageTest):
     self.addCleanup(self.sb.post, f"/api/study/{self.name}/dont_count", {"runs": [[self.new, None]], "off": False})
     pg = self.table(f"/run/{self.new}")
     pg.locator('#run-detail [data-run="count1"]').click()
+    expect(pg.locator('#run-detail [data-run="count1"]')).to_have_text("Count")  # (done: then the Runs tab)
+    pg.locator('[data-rtab="runs"]').click()
     cell = self.cell(pg)
     expect(cell.locator(".rcnt")).to_have_text(re.compile(rf"^#{self.new} · 0/2 · 1 other ▸$"))  # (none counts: the newest)
     expect(cell.locator(".badge")).to_have_text(["completed", "does not count"])
@@ -153,8 +161,8 @@ class RunsTableTest(TryMixin, PageTest):
     expect(rows.locator("td[data-why]")).to_have_text(["shown", "does not count"])
     self.assertIn("set so by hand", rows.nth(1).locator("td[data-why]").get_attribute("title"))
     pg = self.table(f"/run/{self.new}")
-    expect(pg.locator(f'#run-view tr.older tr.sel[data-rid="{self.new}"]')).to_be_visible()
-    expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
+    expect(pg.locator(f'#run-detail .ptruns tr.sel[data-rid="{self.new}"]')).to_be_visible()
+    expect(pg.locator("#run-detail .ptruns tr[data-rid]")).to_have_count(2)
 
   def test_e_try_again_then_run(self):
     """Try again in the first try's view, nothing asked (verified): a new run, the two before as they ran. Run… counts
@@ -168,6 +176,7 @@ class RunsTableTest(TryMixin, PageTest):
     self.wait_state("n=1", ("completed",), also=lambda x: x["id"] not in (self.old, self.new))
     self.assertEqual(self.runs()[:2], before)
     self.assertEqual([b["kind"] for b in self.plan()["batches"]], ["try"] * 3)
+    pg.locator('[data-rtab="runs"]').click()
     expect(self.cell(pg).locator(".rcnt")).to_have_text(re.compile("^r2 · 2/2 · 2 others"), timeout=30000)
     expect(self.cell(pg).locator(".badge")).to_have_text("completed", timeout=30000)
     pg.locator('button[data-run="run"]').click()

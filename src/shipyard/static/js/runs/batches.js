@@ -13,7 +13,7 @@ import {batchOf, batchText, isShort, ofBatch} from './facts.js';
 import {fetchBtn} from './fetch.js';
 import {planOld} from './parts.js';
 import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints} from './study.js';
-import {renderRun, runById} from './view.js';
+import {renderRun} from './view.js';
 // the batch chosen (?batch=): null: every run (also: not there any more)
 export const batchShown = d => app.runBatch == null ? null : batchOf(d, {batch: app.runBatch}) || null;
 // a link to a batch's runs: its short name, the whole in its title
@@ -68,8 +68,6 @@ export function wireBatches() {
     const d = app.runData, t = ev.target;
     if (t.id === 'run-batch') {
       app.runBatch = t.value ? +t.value : null;
-      const r = app.runPick != null && runById(d, app.runPick);
-      if (app.runBatch != null && r && r.run.batch !== app.runBatch) { app.runPick = null; app.runLog = null; app.runLogTab = null; }  // (the run opened: not of it)
       syncRoute(); renderRun();
     } else if (t.id === 'batch-counts') setBatch(app.runSel, app.runBatch, {counts: t.checked});
   });

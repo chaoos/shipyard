@@ -596,11 +596,13 @@ class TryPageTest(TryMixin, PageTest):
     expect(cancel).to_be_disabled()
 
   def test_d_an_old_link(self):
-    """A link of before one pool of runs (?trial, ?kept=K): the study's runs, the run open."""
+    """A link of before one pool of runs (?trial, ?kept=K): the study's runs, the run open (in its tab)."""
     x = self.completed_run()
     for q in ("trial", "kept=1"):
-      pg = self.open(f"#/runs/{self.name}/run/{x['id']}?{q}", wait=f'td.rc[data-rid="{x["id"]}"]')
-      expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(1)
+      pg = self.open(f"#/runs/{self.name}/run/{x['id']}?{q}", wait="#run-detail #run-head")
+      expect(pg.locator(f'#run-view .svhead [role=tab][data-rtab="run:{x["id"]}"]')).to_have_attribute("aria-selected", "true")
+      pg.locator('[data-rtab="runs"]').click()
+      expect(pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')).to_have_count(1)
 
   def test_e_the_tick_of_post_process(self):
     """Unticked in Post-process: at once no repeat of its point, the others' places with it, not part of Save; the table of

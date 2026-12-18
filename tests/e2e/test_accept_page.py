@@ -36,8 +36,8 @@ class AcceptPageTest(PageTest):
     self.sb.add_study(name, STUDY.format(name), script=NOW)
     return ids
 
-  def page(self, hash_="/runs"):
-    return self.open(f"#/runs/{self.name}{hash_}", wait="#run-view td.rc")
+  def page(self, hash_="/runs"):  # (a run: its own tab)
+    return self.open(f"#/runs/{self.name}{hash_}", wait="#run-detail #run-head" if hash_.startswith("/run/") else "#run-view td.rc")
 
   def toast(self, pg):
     return pg.locator("#toasts .tmsg").last
@@ -56,6 +56,7 @@ class AcceptPageTest(PageTest):
     expect(view.locator(".runnow")).to_contain_text("accepted as current, though the job script or its files changed (what changed)")
     expect(view.locator(".runhist")).to_have_text(re.compile(r" · accepted as current .*\d"))
     expect(view.get_by_role("button", name="Accept as current…")).to_have_count(0)
+    pg.locator('[data-rtab="runs"]').click()
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "accepted"])
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .rcnt')).to_contain_text("r1 · 1/2")
     expect(pg.locator("#run-view .chips.counts").first).to_have_text(re.compile("1 completed.*1 outdated.*3 to run"))
@@ -65,9 +66,10 @@ class AcceptPageTest(PageTest):
     pg.locator("#run-view .badge.accepted").click()
     expect(dlg.locator("h4")).to_have_text(f"Run {two}: accepted as current")
     pg.keyboard.press("Escape")
-    pg.locator('[data-rtab="runs"]').click()
+    pg.locator(f'[role=tab][data-rtab="run:{two}"]').click()
     view.get_by_role("button", name="Undo").click()
     expect(self.toast(pg)).to_have_text("1 run outdated again")
+    pg.locator('[data-rtab="runs"]').click()
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "outdated"])
 
   def test_b_of_those_shown(self):
@@ -119,7 +121,9 @@ class AcceptPageTest(PageTest):
     expect(view.locator(".runnow").first).to_contain_text("outdated")
     expect(view.get_by_role("button", name="Accept as current…")).to_have_count(0)
     expect(view.locator(".runnow", has_text="still where they were before")).to_contain_text("real/r1")
+    pg.locator('[data-rtab="runs"]').click()
     expect(pg.locator(".batchbar [data-accept]")).to_have_attribute("data-accept", re.compile(f"^({one},{three}|{three},{one})$"))
+    pg.locator(f'[role=tab][data-rtab="run:{two}"]').click()
     view.locator("a[data-outdated]").click()
     expect(dlg.locator(".da")).to_contain_text("+echo now")
     expect(dlg.locator(".oldact")).to_have_text("It did not complete: it does not count either way.")

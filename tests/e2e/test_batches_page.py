@@ -27,8 +27,11 @@ class BatchesPageTest(PageTest):
     finally:
       y.db.close()
 
-  def page_at(self, hash_="/runs"):  # (?batch=: a link of before the Overview, Runs that batch)
-    return self.open(f"#/runs/{NAME}{hash_}", wait="#run-batch")
+  def page_at(self, hash_="/runs"):  # (?batch=: a link of before the Overview, Runs that batch; a run: its own tab)
+    return self.open(f"#/runs/{NAME}{hash_}", wait="#run-detail #run-head" if hash_.startswith("/run/") else "#run-batch")
+
+  def tab(self, pg, tab="runs"):  # (Runs or a run's tab: what it shows)
+    pg.locator(f'#run-view .svhead [role=tablist] [data-rtab="{tab}"]').click()
 
   def picked(self, pg):
     return pg.locator("#run-batch option:checked")
@@ -43,7 +46,8 @@ class BatchesPageTest(PageTest):
     return pg.evaluate("location.hash")
 
   def test_a_one_chosen(self):
-    """The newest first; chosen: in the URL, its runs only (none to run), a run opened there too; another tab without it."""
+    """The newest first; chosen: in the URL, its runs only (none to run), a run opened there too (in its tab, kept when
+    another is chosen); another tab without it."""
     run, one, two = self.run_, *self.ids[:2]
     pg = self.page_at()
     texts = pg.locator("#run-batch option").all_inner_texts()
@@ -62,12 +66,14 @@ class BatchesPageTest(PageTest):
     pg.locator("#run-view td.rc a.rclink").first.click()
     expect(pg.locator("#run-detail")).to_be_visible()
     self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{one}?batch={run}")
-    pg.locator("#run-batch").select_option(str(self.tri))  # (the run opened is not of it: closed)
+    expect(pg.locator("#run-batch")).to_have_count(0)  # (Runs': not in a run's tab)
+    self.tab(pg)
+    pg.locator("#run-batch").select_option(str(self.tri))  # (the run opened is not of it: its tab stays)
     expect(pg.locator("#run-detail")).to_have_count(0)
-    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.tri}")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.tri}&open={one}")
     pg.locator('#run-view [data-rtab="verify"]').click()
     expect(pg.locator("#run-batch")).to_have_count(0)
-    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/verify")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/verify?open={one}")
     pg = self.page_at("?batch=999")
     expect(pg.locator(".batchbar")).to_contain_text("No Try or Run #999 with runs here")
     expect(self.cells(pg)).to_have_count(2)
@@ -137,8 +143,11 @@ class BatchesPageTest(PageTest):
     expect(btn).to_have_text("Count")
     expect(btn).to_be_enabled()
     self.assertIn("Count this run only: its Try stays not to count", btn.get_attribute("title"))
+    expect(chips).to_have_text(re.compile(r"1 completed\s*1 failed\s*3 to run"))  # (the study's head: on every tab)
+    self.tab(pg)
     pg.locator("#batch-counts").check()
     expect(chips).to_have_text(re.compile(r"2 completed\s*1 failed\s*2 to run"))
+    self.tab(pg, f"run:{self.ids[2]}")
     expect(btn).to_have_text("Don't count")
 
   def test_c_whether_one_counts(self):
@@ -150,27 +159,35 @@ class BatchesPageTest(PageTest):
     finally:
       y.db.close()
     try:
-      pg = self.page_at(f"/run/{self.ids[2]}?batch={self.tri}")
+      pg = self.page_at(f"/runs?batch={self.tri}&open={self.ids[2]}")  # (its run's tab open: the Try's bar is Runs')
       chips = pg.locator("#run-view .detail .row:has(h3) .chips.counts")
       pg.locator("#batch-counts").uncheck()
       expect(chips).to_have_text(re.compile(r"1 completed\s*1 failed\s*3 to run"))
-      btn, said = pg.locator('#run-detail [data-run="count1"]'), pg.locator("#batch-counting")
+      btn, said, run = pg.locator('#run-detail [data-run="count1"]'), pg.locator("#batch-counting"), f"run:{self.ids[2]}"
+      self.tab(pg, run)
       expect(btn).to_have_text("Count")
       btn.click()
       expect(btn).to_have_text("Don't count")
+      self.tab(pg)
       expect(pg.locator("#batch-counts")).not_to_be_checked()
       expect(said).to_have_text("(1 of its runs counts)")
       expect(self.picked(pg)).to_contain_text("does not count (1 of its runs counts)")
       expect(pg.locator(f'#run-view td.rc[data-rid="{other}"]')).to_contain_text("does not count")
       expect(pg.locator(f'#run-view td.rc[data-rid="{self.ids[2]}"]')).not_to_contain_text("does not count")
+      self.tab(pg, run)
       btn.click()
       expect(btn).to_have_text("Count")
+      self.tab(pg)
       expect(said).to_have_count(0)
+      self.tab(pg, run)
       btn.click()
+      expect(btn).to_have_text("Don't count")
+      self.tab(pg)
       expect(said).to_have_count(1)
       pg.locator("#batch-counts").check()
       expect(said).to_have_count(0)
       expect(pg.locator(f'#run-view td.rc[data-rid="{other}"]')).not_to_contain_text("does not count")
+      self.tab(pg, run)
       expect(btn).to_have_text("Don't count")
     finally:
       y = self.sb.yard()
@@ -196,9 +213,9 @@ class BatchesPageTest(PageTest):
     btn.click()
     expect(btn).to_have_text("Don't count")
     expect(pg.locator("#run-head")).to_contain_text("r1")
-    pg.locator("#run-detail").get_by_role("link", name=f"Run #{self.run_}").click()
+    pg.locator("#run-detail").get_by_role("link", name=f"Run #{self.run_}").first.click()  # (its head's; then its point's runs')
     expect(self.picked(pg)).to_contain_text(f"#{self.run_} · Run")
-    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.run_}")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.run_}&open={one}")  # (its tab stays)
 
   def test_e_how_a_machine_went(self):
     """Its newest run of n=2 failed: a badge in its Overview, a link to that run; the Run dialog says why."""
@@ -224,8 +241,10 @@ class BatchesPageTest(PageTest):
     pg.locator('#run-detail [data-run="again1"]').click()
     pg.locator("dialog.ask", has_text="Not verified").locator('button[value="anyway"]').click()
     expect(pg.locator("#toasts .tmsg")).to_contain_text("1 run(s) queued")
-    expect(self.picked(pg)).to_have_text("All runs")
+    expect(pg.locator("#run-detail")).to_be_visible()
     self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{self.ids[0]}")
+    self.tab(pg)
+    expect(self.picked(pg)).to_have_text("All runs")
 
   def test_g_phone_width(self):
     """The page not wider than the screen: a batch chosen, a run open whose directory is a long word."""

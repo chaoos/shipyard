@@ -10,8 +10,9 @@ import {ago, cls, esc, fmtH, fmtSecs, fmtWhen, valText} from '../lib/util.js';
 import {accBadge} from './accept.js';
 import {giveBtn} from './assume.js';
 import {batchLink, batchShown} from './batches.js';
-import {MIXED, NEVER, RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, mixedSteps, neverRan, neverSome, noCountWhy, notCounted, ofBatch, outdatedOf, pointRows, refused, refusedWhy, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, stepsWhich, trueState, whyNotShown} from './facts.js';
+import {MIXED, NEVER, RUN_FAILED, acceptedOf, batchOf, batchText, buildsByPoint, countsOf, fetching, mixedSteps, neverRan, neverSome, noCountWhy, notCounted, ofBatch, outdatedOf, pointOf, pointRows, refused, refusedWhy, repSay, runStateLabel, saysWhy, setAside, shownOf, stepText, stepTip, stepsText, stepsWhich, trueState, whyNotShown} from './facts.js';
 import {fetchBtn, missBadge} from './fetch.js';
+import {whereShort} from './runtabs.js';
 import {RUN_ENDED, UNDER_WAY, isWarm, runPoints, warmBadge} from './study.js';
 import {onFilter, runBadge} from './view.js';
 const isUnderWay = r => UNDER_WAY.includes(r.run.state);
@@ -20,13 +21,6 @@ const runRoute = (id, batch = app.runBatch) => formatRoute({view: 'runs', study:
 const runLink = r => `<a class="rclink" href="${esc(runRoute(r.run.id))}" aria-label="${esc(`${repSay(r)}, run ${r.run.id}: ${mixedSteps(r.run) ? `${MIXED} (${trueState(r.run)})` : runStateLabel(r.run.state)}`)}" title="run ${r.run.id}: its output, files and values">${repSay(r)}</a>`;
 // the other runs of a point on a machine, shown below its row: app.runOlder has olderKey(r) once opened
 const olderKey = (target, slug) => target + ' ' + slug;
-// (a run opened that is not the one its cell shows, by a link: its row shown, once)
-function showPicked(rows) {
-  if (app.runOlderFor === app.runPick) return;
-  app.runOlderFor = app.runPick;
-  for (const row of app.runPick == null ? [] : rows) for (const [t, c] of Object.entries(row.by))
-    if (c.runs.some(r => r.run.id === app.runPick) && shownOf(c.runs).run.id !== app.runPick) app.runOlder.add(olderKey(t, row.slug));
-}
 export function runsTable(study) {
   const b = batchShown(study), d = ofBatch(study, b);
   if (b && !d.runs.length) return goneHtml(d);  // (a batch of runs the study no longer has)
@@ -36,7 +30,6 @@ export function runsTable(study) {
   const oneTip = `In one run (What varies): ${one.join(', ')}. Each run goes through all their values, each a point of the results:`;
   const builds = buildsByPoint(study);  // (run groups, and builds in runs of their own: which a row is of)
   const cols = 1 + (builds ? 1 : 0) + names.length + (one.length ? 1 : 0) + targets.length;
-  showPicked(all);
   return `<table class="runs"><tr><th class="vcol"><input type="checkbox" data-ptsel-all title="Choose every point (or none)" aria-label="every point" ${rows.length && rows.every(row => runPoints.has(row.slug)) ? 'checked' : ''}>${every.length > 1 || (app.runOn && !targets.length) ? onFilter(all.flatMap(row => Object.keys(row.by).map(target => ({target}))), 'points') : ''}</th>${builds ? '<th class="vcol" title="The builds a run of the point runs: those of its run group, or one alone (Settings → What runs where)">builds</th>' : ''}${names.map(n => `<th class="vcol">${esc(valueTitle(n))}</th>`).join('')}${one.length ? `<th class="vcol" title="${esc(oneTip)}">points</th>` : ''}${targets.map(t => `<th style="width:${(100 / targets.length).toFixed(1)}%">${esc(tT(t))}</th>`).join('')}</tr>
     ${rows.map(row => { const of = Object.keys(row.r.have || {}).filter(Boolean); return `<tr><td><input type="checkbox" data-ptsel="${esc(row.slug)}" ${runPoints.has(row.slug) ? 'checked' : ''} title="Choose this point: the buttons above act on the points chosen" aria-label="choose ${esc(row.slug)}"></td>
       ${builds ? `<td class="vals">${esc(buildsT(builds.get(row.slug)))}</td>` : ''}${names.map(n => `<td class="vals mono">${esc(row.r.values[n] === undefined ? '' : valText(shownVal(n, row.r.values[n])))}</td>`).join('')}${one.length ? `<td class="meta" data-sort="${of.length || 1}" title="${esc(of.length ? oneTip + '\n' + of.join('\n') : row.slug)}" style="white-space:nowrap">${of.length || 1} × <span class="mono">${esc(one.join(', '))}</span></td>` : ''}
@@ -71,12 +64,20 @@ function pointCell(d, target, row) {
     <span class="rcnt">${runLink(x)} · ${count}${more}</span></td>`;
 }
 // all the runs of a point on a machine, a row each: the one its cell shows first, then the newest first, each with why it is not shown
-function olderHtml(d, target, row, b) {
+function olderHtml(d, target, row, b, meta = true) {  // (meta: its line above; not in a run's tab, its summary says it)
   const all = row.by[target].runs, x0 = shownOf(all), runs = [x0, ...all.filter(r => r !== x0)], several = runs.some(r => r.run.points);
-  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the one shown first, then the newest first ${fetchBtn(runs)}</div>
+  return `${meta ? `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, the one shown first, then the newest first ${fetchBtn(runs)}</div>` : ''}
     <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>why not shown</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
     ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
       <td>${runBadge(x.state, x)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td>${whyCell(r, x0)}<td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
+}
+// In a run's tab: the runs of its point on its machine (of one no longer in the study: those of its point there that are not
+// either), as its cell's others are, this one marked; each opens its own tab. None but it: nothing
+export function pointRunsHtml(d, r) {
+  const runs = r.gone ? (d.gone || []).filter(g => g.target === r.target && g.slug === r.slug).sort((a, b) => b.run.id - a.run.id)
+    : ((pointRows(d.runs).find(row => row.slug === pointOf(r)) || {by: {}}).by[r.target] || {runs: []}).runs;
+  if (runs.length < 2) return '';
+  return `<details class="sub ptruns" data-k="ptruns" open><summary class="meta" title="the one its cell shows first, then the newest first">Runs of this point on ${esc(whereShort(d, r.target))} (${runs.length})</summary><div class="ptwrap">${olderHtml(d, r.target, {slug: r.slug, by: {[r.target]: {runs}}}, null, false)}</div></details>`;
 }
 // why a run is not the one its point's cell shows (shown: that one, said so), what is behind it in its title
 function whyCell(r, shown) {

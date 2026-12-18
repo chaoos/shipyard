@@ -123,8 +123,8 @@ export async function loadRun(now) {
   if (app.runTab === 'verify' || app.runTab === 'overview') parts.push(part('verify', loadVerify(false, fresh.now && app.runTab === 'verify'), () => drawStudy(turn)));  // (built since, the job script changed: outdated; the Overview's line)
   if (app.runTab === 'overview') parts.push(part('attn', loadOvAttn(fresh.now), () => drawStudy(turn)));  // (Needs attention: when it changed)
   if (app.runTab === 'results') parts.push(part('results', loadResults(fresh.now), () => drawStudy(turn)));  // (of the runs chosen: Data)
-  if (app.runPick && app.runTab === 'runs' && outBusy !== app.runPick) {  // (not waited for: its machine may not answer)
-    const pick = outBusy = app.runPick, files = async () => { if (app.runPick === pick && app.runTab === 'runs' && app.runBr && app.runBr.run === pick) await brRefresh(); };
+  if (app.runPick && app.runTab === 'run' && outBusy !== app.runPick) {  // (the run tab shown: its output; not waited for: its machine may not answer)
+    const pick = outBusy = app.runPick, files = async () => { if (app.runPick === pick && app.runTab === 'run' && app.runBr && app.runBr.run === pick) await brRefresh(); };
     part('log', loadRunLog(plan).then(files), () => drawStudy(turn)).finally(() => { if (outBusy === pick) outBusy = null; });
   }
   await Promise.all(parts);

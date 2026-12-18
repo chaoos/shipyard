@@ -41,8 +41,8 @@ class FetchPageTest(PageTest):
     self.sb.add_study(name, STUDY.format(name, OUT))
     return ids
 
-  def page(self, hash_="/runs"):
-    return self.open(f"#/runs/{self.name}{hash_}", wait="#run-view td.rc")
+  def page(self, hash_="/runs"):  # (a run: its own tab)
+    return self.open(f"#/runs/{self.name}{hash_}", wait="#run-detail #run-head" if hash_.startswith("/run/") else "#run-view td.rc")
 
   def toast(self, pg):
     return pg.locator("#toasts .tmsg").last
@@ -81,6 +81,7 @@ class FetchPageTest(PageTest):
     expect(view.locator(".runnow")).to_have_text("current: as the study would run it now")
     expect(view.locator(".runhist")).to_have_text(re.compile(r" · fetched .*\d.* \(2 copied\)$"))
     expect(view.locator(".runvals")).to_have_text("values: t = 0.5")
+    pg.locator('[data-rtab="runs"]').click()
     pg.locator(f'#run-view td.rc[data-rid="{two}"] a.rclink').click()
     view.get_by_text("Files (").click()
     expect(view.locator("#br-list")).to_contain_text("stdout")
@@ -90,9 +91,10 @@ class FetchPageTest(PageTest):
     self.go(pg, "Fetch 1 file (10 B) of 1 run")
     expect(self.toast(pg)).to_have_text("1 run still misses some: log: not there")
     expect(view.locator(".runnow")).to_have_text("1 file missing the study copies back, not here: log: not there")
-    expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "1 file missing"])
     expect(view.locator("#br-list")).to_contain_text("out.json")
     expect(view.locator(FETCH1)).to_have_text("Fetch")  # (looked for again, if asked)
+    pg.locator('[data-rtab="runs"]').click()
+    expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "1 file missing"])
     expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (1 run)")  # (the Try's: not what is said not to be there)
 
   def test_b_of_those_shown(self):
@@ -132,8 +134,10 @@ class FetchPageTest(PageTest):
       self.go(pg)  # (looking takes no lock)
       expect(pg.locator("#run-detail .badge.pulse")).to_have_text("fetching")
       expect(pg.locator(f"#run-detail {FETCH1}")).to_have_class(re.compile("busy"))
+      expect(pg.locator(f'#run-detail .ptruns tr[data-rid="{one}"]')).to_contain_text(re.compile(r"\ds · fetching its missing files…"))  # (the runs of its point)
+      pg.locator('[data-rtab="runs"]').click()
       expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (2 runs)")
-      expect(pg.locator(f'#run-view tr.older tr[data-rid="{one}"]')).to_contain_text(re.compile(r"\ds · fetching its missing files…"))
+      pg.locator(f'[role=tab][data-rtab="run:{one}"]').click()
       pg.locator(f"#run-detail {FETCH1}").click()  # (nothing asked twice)
     expect(self.toast(pg)).to_have_text("1 run has all its files now")
     expect(pg.locator("#run-detail .badge.pulse")).to_have_count(0)
@@ -150,6 +154,7 @@ class FetchPageTest(PageTest):
     expect(miss).to_have_text("It still misses files that Fetch could copy back: gone with its directory then")
     dl.locator('button[value="no"]').click()
     expect(dl).to_have_count(0)
+    pg.locator('[data-rtab="runs"]').click()
     self.sb.post(f"/api/study/{self.name}/fetch", {"runs": [two]})
     self.sb.wait_for(lambda: not any(r["run"] and r["run"]["fetching"] for r in self.sb.get(f"/api/study/{self.name}")["runs"]), 30, msg="fetched")
     pg.locator('#run-view [data-run="delruns"]').click()
@@ -276,7 +281,8 @@ class FetchPageTest(PageTest):
     def setup(pg):
       pg.on("request", lambda r: r.method == "POST" and r.url.endswith("/fetch") and posted.append(1))
       pg.route(re.compile(rf"/api/study/{self.name}\?"), plan)
-    pg = self.open(f"#/runs/{self.name}/run/{one}", wait="#run-view td.rc", setup=setup)
+    pg = self.open(f"#/runs/{self.name}/run/{one}", wait="#run-detail #run-head", setup=setup)
+    pg.locator('[data-rtab="runs"]').click()
     pg.locator(f'#run-view td.rc[data-rid="{two}"] a.rclink').click()
     pg.locator(f"#run-detail {FETCH1}").click()
     self.go(pg, "Fetch 1 file (10 B) of 1 run")

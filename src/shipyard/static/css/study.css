@@ -65,6 +65,7 @@ button[data-run=run] { min-width: 5em; }
 .runs tr.older > td { padding: 4px 8px 10px 30px; background: color-mix(in srgb, var(--code) 45%, transparent); }  /* (the runs of a point on a machine, opened below its row) */
 .runs tr.older .runs { width: auto; margin-top: 2px; } .runs tr.older .runs th { position: static; background: none; }
 .runs tr.older .runs .why, .runs tr.older .runs .bad { display: inline-block; vertical-align: bottom; }
+.ptruns { margin: 8px 0 2px; } .ptruns > summary { cursor: pointer; } .ptruns .ptwrap { overflow-x: auto; } .ptruns .runs { width: auto; margin-top: 4px; } .ptruns .runs th { position: static; background: none; }  /* (a run's tab: the runs of its point there) */
 .runs .num { text-align: right; font-variant-numeric: tabular-nums; }
 .runs .vals { white-space: nowrap; }
 .runs th.vcol { width: 1px; white-space: nowrap; }  /* (as narrow as its values: the machines have the rest, each as much) */
@@ -84,7 +85,31 @@ button[data-run=run] { min-width: 5em; }
 .detail.sv { padding-top: 0; }
 .svhead { position: sticky; top: var(--hdr, 52px); z-index: 4; background: var(--panel); margin: 0 -14px; padding: 12px 14px 0; border-radius: 10px 10px 0 0; border-bottom: 1px solid var(--line); }
 .svhead .tabs { margin: 10px 0 0; }
-.svhead .tabs button[role=tab] { border-radius: 6px 6px 0 0; }
+.svhead .tabs button[role=tab] { border-radius: 6px 6px 0 0; white-space: nowrap; }
+/* the run tabs, after the fixed ones and a divider: each its state's dot, its label cut (whole in its title), its ✕; those that
+   do not fit in the line in 'N more ▾' (runs/runtabs.js) */
+.svhead .tabbar { position: relative; }
+.svhead .tabs { align-items: center; gap: 2px; }
+.svhead .tabs .tsep { width: 1px; align-self: stretch; background: var(--line); margin: 4px 6px; }
+:is(.tabs, .rtmenu) .runtab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+:is(.tabs, .rtmenu) .runtab .rtl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs .runtab { max-width: 19ch; }  /* (its label cut: in full in its title) */
+.tabs .runtab + .brx { margin-left: -6px; padding: 4px 3px; }
+.svhead .tabs [hidden] { display: none; }
+.rdot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: var(--line); }
+.rdot[class*=" s-"] { background: currentColor; }  /* (its state's colour: the badge's text) */
+.rdot.mixed { background: linear-gradient(90deg, var(--err) 50%, var(--ok) 50%); }
+.rdot.s-gone { background: transparent; border: 1px dashed var(--muted); }
+:is(.tabs, .rtmenu) .runtab.gone .rtl { text-decoration: line-through; color: var(--muted); }
+.tabs .runtab.gone { outline: 1px dashed var(--line); outline-offset: -3px; }
+.svhead .tabs button.tmore { border: 0; background: none; color: var(--muted); font-size: 12.5px; padding: 5px 8px; white-space: nowrap; }
+.rtmenu { position: absolute; right: 0; top: 100%; z-index: 6; min-width: 260px; max-width: 420px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+.rtmenu[hidden], .rtmenu .rtmi[hidden] { display: none; }
+.rtmenu .rtmi { display: flex; align-items: center; gap: 2px; }
+.rtmenu .rtmi .runtab { flex: 1; border: 0; background: none; padding: 4px 6px; border-radius: 6px; text-align: left; }
+.rtmenu .rtmi .runtab.on { background: var(--code); font-weight: 600; }
+.rtmenu .brx { border: 0; background: none; color: var(--muted); padding: 4px 6px; } .rtmenu .brx:hover { color: var(--err); }
+.rtmenu .rtmacts { display: flex; gap: 6px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 .held { visibility: hidden; pointer-events: none; cursor: default; }  /* (Try… and Run… on Runs: its bar has them, these keep their place) */
 .chips.counts a.badge { text-decoration: none; } .chips.counts a.badge:hover { text-decoration: underline; }  /* (the head's: to Runs) */
 /* the commands above Runs' and Builds' tables: what they act on, the buttons right */

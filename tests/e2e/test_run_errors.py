@@ -156,7 +156,7 @@ class RunErrorsPageTest(Runs, PageTest):
     pg.evaluate("shipyard.loadRun(true)")  # (drawn anew: still open)
     pg.wait_for_timeout(500)
     expect(box).to_have_attribute("open", "")
-    pg.locator('#run-detail [data-run="closelog"]').click()
+    pg.locator(f'#run-view .svhead [role=tablist] [data-rtclose="{self.rid}"]').click()  # (its tab closed)
     pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]').click()  # (opened again: as it was left)
     expect(box).to_have_attribute("open", "")
     head.click()  # (closed)

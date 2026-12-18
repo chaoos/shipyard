@@ -3,7 +3,6 @@
 // known (h: headNow), the buttons off: nothing moves then
 import {app} from '../app.js';
 import {errHtml} from '../form/fields.js';
-import {tabsHtml} from '../lib/keys.js';
 import {tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {esc, ico, itemsHtml} from '../lib/util.js';
@@ -11,9 +10,10 @@ import {DONE_CHIP, buildMark, countChips} from './chips.js';
 import {deletable} from './delete.js';
 import {buildsOf, studyRuns, toRun} from './facts.js';
 import {workingHtml} from './parts.js';
+import {studyTabsHtml} from './runtabs.js';
 import {UNDER_WAY, bOn, bselKey, needsBuild, runBuildSel, runBusy, runIn, runPoints} from './study.js';
 import {verifyTabLabel} from './verify.js';
-// the study's tabs, always there, in this order (the browser tab's title says the one shown)
+// the study's tabs, always there, in this order, then the run tabs open (runs/runtabs.js; the browser tab's title says the one shown)
 export const RUN_TAB_LABELS = {overview: 'Overview', runs: 'Runs', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
 // (Copy… needs nothing of the plan: on at once)
 const COPY = '<button data-scopy title="A new study of this one\'s settings as saved (study.toml and the files it names) and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button>';
@@ -36,7 +36,7 @@ export function headHtml(h, d, {done = false, failed = false} = {}) {
   return `<div class="svhead"><div class="row"><h3>${ico('study')}${esc(h.title)}</h3>${h.title !== h.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(h.name)}</span>` : ''}${done ? DONE_CHIP : ''}${h.counts ? countChips(h.counts, {done, href: runsHref}) : '<span class="chips counts"><span class="meta" title="its runs are being worked out">…</span></span>'}${workingHtml()}
       <span style="margin-left:auto" class="row">
         ${[...acts, COPY, d ? btn('poll', '⟳', 'Ask the machines now how the jobs are', false) : off('poll', '⟳')].join('\n        ')}</span></div>
-    <div class="tabbar">${tabsHtml(Object.entries(RUN_TAB_LABELS).map(([k, l]) => [k, k === 'builds' && d ? `Builds (${d.builds.length})` : k === 'verify' ? verifyTabLabel() : l]), app.runTab, 'rtab', {label: 'The study'})}</div></div>
+    <div class="tabbar">${studyTabsHtml(Object.entries(RUN_TAB_LABELS).map(([k, l]) => [k, k === 'builds' && d ? `Builds (${d.builds.length})` : k === 'verify' ? verifyTabLabel() : l]), d)}</div></div>
     ${d ? problemsHtml(d) : ''}`;
 }
 // what is wrong with the study, what to look at (Try and Run refuse while it has problems): on every tab

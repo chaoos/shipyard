@@ -39,9 +39,10 @@ import {wireBatches} from './runs/batches.js';
 import {wireStudyCopy} from './runs/copy.js';
 import {loadDataTab, wireData} from './runs/data.js';
 import {wireErrors} from './runs/errors.js';
-import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
+import {wireFormFocus, wireRunView} from './runs/events.js';
 import {wireFetch} from './runs/fetch.js';
 import {wirePost} from './runs/post.js';
+import {wireRunTabs} from './runs/runtabs.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {loadRunLog, renderRun, wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
@@ -68,7 +69,7 @@ shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#c
 wireFormKeys();  // (Mod+s: the study form's Save, the TOML's, Post-process's, Plot's)
 // Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from
 shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => closeCmd());
-shortcut('Escape', () => view === 'run' && !inEditor() && app.runPick != null && app.runTab === 'runs', () => closeRun());  // (shown: on Runs only)
+wireRunTabs();  // (Escape: the menu of run tabs closed, else the run tab shown)
 shortcut('Escape', () => view === 'builds' && !inEditor() && !!app.sel, () => { if (!closeCell()) $('#mq').focus({preventScroll: true}); });
 // (on the heading of what an item of a list opened: back on the item)
 for (const [v, pane, list] of [['run', 'run-view', '#run-list'], ['config', 'cfg-editor', '#cfg-list']])

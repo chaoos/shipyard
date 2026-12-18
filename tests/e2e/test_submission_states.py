@@ -481,6 +481,9 @@ class SubmissionPageTest(Runs, PageTest):
   def cell(self, pg, run_id):
     return pg.locator(f'td.rc[data-rid="{run_id}"]')
 
+  def runs_tab(self, pg):  # (from a run's tab: the cells)
+    pg.locator('[data-rtab="runs"]').click()
+
   def test_submitting_shown_then_completed(self):
     """A run at sbatch: its cell says submitting and the step (with its time so far); its view a banner of it. Once
     it went in: completed, the banner gone."""
@@ -505,10 +508,11 @@ class SubmissionPageTest(Runs, PageTest):
     self.open_gate("sbatch")
     x = self.wait_final("psub", "n=1")
     self.assertEqual(x["state"], "completed", self.sb.server_log()[-3000:])
+    expect(banner).to_have_count(0, timeout=30000)
+    expect(pg.locator('button[data-run="cancel1"]')).to_be_disabled()
+    self.runs_tab(pg)
     expect(cell.locator(".badge")).to_have_text("completed", timeout=30000)
     expect(cell.locator("[data-since]")).to_have_count(0)
-    expect(banner).to_have_count(0)
-    expect(pg.locator('button[data-run="cancel1"]')).to_be_disabled()
 
   def test_running_cancelled_from_its_view(self):
     """A running run (hold) shows running on its node and its output so far; Cancel in its view (confirmed)
@@ -541,12 +545,13 @@ class SubmissionPageTest(Runs, PageTest):
     asked = []
     pg.once("dialog", lambda d: (asked.append(d.message), d.accept()))
     cancel.click()
-    expect(cell.locator(".badge")).to_have_text("cancelled", timeout=30000)
     expect(hist).to_contain_text(re.compile(r"running on fakenode.*cancel asked for by you.*cancelled", re.S), timeout=30000)
     self.assertTrue(asked and "n=2" in asked[0], asked)
     self.assertEqual(self.run_of("prun", "n=2")["state"], "cancelled")
     self.assertIn("CANCELLED", self.task_file("done", x["job"]))
     expect(cancel).to_be_disabled()
+    self.runs_tab(pg)
+    expect(cell.locator(".badge")).to_have_text("cancelled", timeout=30000)
 
   def test_running_at_its_step(self):
     """A run running (hold) of a job script of three sruns says at which step it is, as squeue -s says (the poll): in its
@@ -598,13 +603,14 @@ class SubmissionPageTest(Runs, PageTest):
     self.assertEqual(pg.errors, [])
     pg.once("dialog", lambda d: d.accept())
     cancel.click()
-    expect(self.cell(pg, x1["id"]).locator(".badge")).to_have_text("cancelled", timeout=30000)
-    expect(cancel).to_be_disabled()
+    expect(cancel).to_be_disabled(timeout=30000)
     self.assertEqual(self.run_of("ppend", "n=1")["state"], "cancelled")
     self.assertIn("CANCELLED", self.task_file("done", x1["job"]) or "")
     self.assertIsNone(self.task_file("run", x1["job"]), "out of the queue")
     self.assertEqual(self.run_of("ppend", "n=2")["state"], "pending", "only the run of that view")
     self.assertIsNotNone(self.task_file("run", x2["job"]))
+    self.runs_tab(pg)
+    expect(self.cell(pg, x1["id"]).locator(".badge")).to_have_text("cancelled", timeout=30000)
     expect(self.cell(pg, x2["id"]).locator(".badge")).to_have_text("pending")
 
   def test_waiting_for_the_warm_up_of_an_earlier_try(self):
@@ -628,7 +634,8 @@ class SubmissionPageTest(Runs, PageTest):
     expect(pg.locator(".banner.waits")).to_have_text(f"Waiting for the warm-up run #{w['id']} (submitting) of its point: it goes in after it.")
     pg.locator(".banner.waits a").click()
     expect(pg.locator(".banner.info", has_text="Submitting:")).to_be_visible()
-    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/pwarm/run/{w['id']}")
+    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/pwarm/run/{w['id']}?open={x['id']},{w['id']}")  # (a tab of its own beside)
+    self.runs_tab(pg)
 
     self.open_gate("sbatch")
     self.wait_run("pwarm", "n=1", lambda x: x["state"] == "pending" and x["reason"] == "Dependency", timeout=60, msg="pwarm: pending")

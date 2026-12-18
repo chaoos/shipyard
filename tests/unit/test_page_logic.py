@@ -280,6 +280,8 @@ class RouteTest(unittest.TestCase):
               "#/runs/demo/verify", "#/runs/demo/runs", "#/runs/demo/runs?batch=12", "#/runs/demo/run/7?batch=12", "#/runs/demo",
               "#/runs/demo/results?data=batches:12,14", "#/runs/demo/plot?data=latest%20where%20state%3Dcompleted%20n%3D%221%202%22",
               "#/runs/demo/process?data=before%20the%20fix",
+              "#/runs/demo/run/7?open=5,7", "#/runs/demo/run/7?batch=12&open=7,5", "#/runs/demo?open=5,7", "#/runs/demo/runs?batch=3&open=5",
+              "#/runs/demo/settings/script?open=9", "#/runs/demo/plot?data=all&open=9",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history", "#/config/machines/local/test",
               "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local"):
       with self.subTest(h=h):
@@ -295,12 +297,12 @@ class RouteTest(unittest.TestCase):
     self.assertEqual([self.parse(h)["view"] for h in ("#/builds", "#?q=quda", "#?st=failed", "#?m=local", "#/build/3", "#demo@local%25default")], ["builds"] * 6)
     self.assertEqual(self.parse("#?q=quda")["q"], "quda")
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None, "open": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
     self.assertEqual([(r["tab"], r["run"], r["batch"]) for r in map(self.parse, ("#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12"))],
-                     [("runs", None, 12), ("runs", 7, 12)])
+                     [("runs", None, 12), ("run", 7, 12)])
     # (a study opens on its Overview; its runs: /runs; a batch's link of before, /runs/S?batch=: Runs, that batch)
     self.assertEqual([(r["tab"], r["batch"]) for r in map(self.parse, ("#/runs/demo", "#/runs/demo/overview", "#/runs/demo/runs", "#/runs/demo/runs?batch=3", "#/runs/demo/verify?batch=3"))],
                      [("overview", None), ("overview", None), ("runs", None), ("runs", 3), ("verify", None)])
@@ -323,6 +325,17 @@ class RouteTest(unittest.TestCase):
     self.assertEqual(r["alts"], [["q", "daint%gnu:12", ""], ["q", "daint%gnu", "12"]])
     self.assertEqual(r["cell"], {"code": "q", "machine": "daint%gnu:12", "variant": "default"})
 
+  def test_run_tabs(self):
+    """A run's own tab (#/runs/S/run/ID); the run tabs open (?open=, in their order) on every tab of the study; written back so."""
+    self.assertEqual([(r["tab"], r["run"], r["open"]) for r in map(self.parse, ("#/runs/demo/run/7", "#/runs/demo/run/7?open=5,7", "#/runs/demo/run/7?open=7,5",
+                                                                              "#/runs/demo?open=5,7", "#/runs/demo/verify?open=7", "#/runs/demo/runs?open=x"))],
+                     [("run", 7, None), ("run", 7, [5, 7]), ("run", 7, [7, 5]), ("overview", None, [5, 7]), ("verify", None, [7]), ("runs", None, None)])
+    fmt = lambda r: run_js("lib/route.js", f"m.formatRoute({r})")
+    self.assertEqual([fmt(r) for r in ("{view: 'runs', study: 'demo', tab: 'run', run: 7, open: [7]}", "{view: 'runs', study: 'demo', tab: 'run', run: 7, open: [3, 7]}",
+                                      "{view: 'runs', study: 'demo', tab: 'overview', open: [3, 7]}", "{view: 'runs', study: 'demo', tab: 'runs', open: []}",
+                                      "{view: 'runs', study: 'demo', tab: 'settings', step: 'script', open: [3]}")],
+                     ["#/runs/demo/run/7", "#/runs/demo/run/7?open=3,7", "#/runs/demo?open=3,7", "#/runs/demo/runs", "#/runs/demo/settings/script?open=3"])
+
   def test_canonical(self):
     """What is so anyway is not written; a value not of the route's left out; a segment more: its base."""
     for h, want in (("#/runs/demo/settings/where", "#/runs/demo/settings"), ("#/config/codes/demo/code", "#/config/codes/demo"),
@@ -332,7 +345,10 @@ class RouteTest(unittest.TestCase):
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
                     # (links of before one pool of runs: the study)
                     ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7"),
-                    ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"), ("#/runs/demo?batch=x", "#/runs/demo"), ("#/runs/demo?batch=12", "#/runs/demo/runs?batch=12"),
+                    ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"),
+                    # (the run tabs open: the run shown alone not written; each once; not ids left out; the run shown open too)
+                    ("#/runs/demo/run/7?open=7", "#/runs/demo/run/7"), ("#/runs/demo?open=5,x,5,6", "#/runs/demo?open=5,6"), ("#/runs/demo?open=", "#/runs/demo"),
+                    ("#/runs/demo/run/7?open=5", "#/runs/demo/run/7?open=5,7"), ("#/runs/demo?batch=x", "#/runs/demo"), ("#/runs/demo?batch=12", "#/runs/demo/runs?batch=12"),
                     ("#/runs/demo?data=all", "#/runs/demo"), ("#/run/demo", "#/runs/demo"),
                     ("#/runs/demo/settings/patch", "#/runs/demo/settings/build"),  # (the tab Patch of before: in Build)
                     ("#/config/codes/demo/test", "#/config/codes/demo"),  # (a machine's tab: a code has none)

@@ -11,6 +11,7 @@ import {accBadge} from './accept.js';
 import {batchLabel} from './chips.js';
 import {dataNow, isCurrent} from './data.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, batchText, fetching, outdatedOf, repSay, setAside} from './facts.js';
+import {closeRuns} from './runtabs.js';
 import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints, studyTitle, warmBadge} from './study.js';
 import {copyingBack} from './table.js';
 import {renderRun, runBadge} from './view.js';
@@ -113,13 +114,14 @@ export async function deleteRuns(act, rows, {what, b = null} = {}, busy) {
   const head = what || (b ? `${esc(batchText(b))} of ${esc(d.title || d.name)}` : `runs of ${esc(d.title || d.name)}`);
   const c = await askDelete(d, rows, head, what || b ? rows.filter(r => !keptNow(r.run)).map(r => r.run.id) : []);
   if (!c || !c.ids.length) return;
-  if (!(one && what) && !confirm(`Delete ${c.ids.length} run${c.ids.length > 1 ? 's' : ''} of ${studyTitle()}${c.there ? ', with their directories on the machines' : ''}? It cannot be undone.`)) return;
+  const tabs = c.ids.filter(id => app.runOpen.includes(id)).length;  // (their tabs close)
+  if (!(one && what) && !confirm(`Delete ${c.ids.length} run${c.ids.length > 1 ? 's' : ''} of ${studyTitle()}${c.there ? ', with their directories on the machines' : ''}? It cannot be undone.${tabs ? ` ${tabs > 1 ? `Their ${tabs} tabs close` : c.ids.length > 1 ? 'The tab of one of them closes' : 'Its tab closes'}.` : ''}`)) return;
   busy.add(act); renderRun();
   try {
     const r = await api(`/api/study/${encodeURIComponent(name)}/runs`, {delete: c.ids, there: c.there, runs: []}), bad = (r.machines || []).filter(m => m.error);
     toast(`${r.deleted} run${r.deleted !== 1 ? 's' : ''} deleted${c.there ? '' : '; on the machines their directories stay'}${bad.length ? `; ${bad.map(m => `${tT(m.machine)}: ${m.error}`).join('; ')}` : ''}`, bad.length ? 10000 : 3000);
     if (app.runSel === name) {
-      if (c.ids.includes(app.runPick)) { app.runPick = null; app.runLog = null; app.runLogTab = null; }
+      if (tabs) closeRuns(c.ids);
       if (b && c.ids.length === rows.length && !(d.gone || []).concat(d.runs).some(x => x.run && x.run.batch === b.id && !c.ids.includes(x.run.id))) app.runBatch = null;  // (it is gone)
       syncRoute(); resultsAnew();
     }

@@ -382,6 +382,7 @@ class RunsListTest(PageTest):
     pg.route("**/api/study/list-24**", lambda r: r.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Not found: No study 'list-24'"})))
     patched(pg, "**/api/studies?*", lambda d: d.update(studies=[s for s in d["studies"] if s["name"] != "list-24"]))
     expect(pg.locator("#run-view")).to_contain_text("No study list-24 here", timeout=15000)
+    expect(pg.locator('#run-items a.item[href="#/runs/list-24"]')).to_have_count(0)  # (the list's answer in too: none in its handler when unrouted)
     pg.unroute("**/api/study/list-24**")
     pg.unroute("**/api/studies?*")
     expect(pg.locator("#study-form")).to_have_count(1, timeout=15000)
@@ -588,7 +589,7 @@ class RunsPageTest(Runs, PageTest):
     self.assertEqual(pg.evaluate("document.activeElement.id"), "run-head")
 
   def test_close_returns_focus(self):
-    """Escape, or the ✕, closes the run: the focus back on its cell."""
+    """Escape, or its tab's ✕, closes the run: the focus back on its cell."""
     pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     rid = self.run_id("n=2", 2)
     self.open_run(pg, rid)
@@ -596,8 +597,8 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-detail")).to_have_count(0)
     self.assertTrue(self.focus_in_cell(pg, rid))
     self.open_run(pg, rid)
-    close = pg.locator('#run-detail [data-run="closelog"]')
-    expect(close).to_have_attribute("aria-label", "Close the run")
+    close = pg.locator(f'#run-view .svhead [role=tablist] [data-rtclose="{rid}"]')
+    expect(close).to_have_attribute("aria-label", f"Close run {rid}")
     close.click()
     expect(pg.locator("#run-detail")).to_have_count(0)
     self.assertTrue(self.focus_in_cell(pg, rid))
@@ -664,6 +665,7 @@ class RunsPageTest(Runs, PageTest):
     expect(meta).to_contain_text("ended")
     self.assertIn("finished:", meta.locator("span[title*='finished:']").get_attribute("title"))
     expect(pg.locator("#run-detail .runvals")).to_contain_text("time = 0.5")
+    pg.locator('[data-rtab="runs"]').click()
     self.assertIn("time = 0.5", pg.locator(f'#run-view td.rc[data-rid="{rid}"] .why.mono').get_attribute("title"))
 
   def test_history(self):
@@ -688,6 +690,7 @@ class RunsPageTest(Runs, PageTest):
     self.assertRegex(said[-1], r"^copied back: \d+ files?")
     expect(caret).to_have_attribute("aria-expanded", "true")
     self.assertEqual(pg.errors, [])
+    pg.locator('[data-rtab="runs"]').click()
     pg.locator(f'#run-view td.rc[data-rid="{other}"]').click()  # (open for the next one: its own)
     expect(pg.locator("#run-head")).to_contain_text("n=2")
     expect(pg.locator("#run-detail .runtl tr").first).to_contain_text("asked for by you")
@@ -727,7 +730,7 @@ class RunsPageTest(Runs, PageTest):
     box.locator("> summary").click()  # (closed: its line)
     expect(box.locator("> summary")).to_have_text(re.compile(r"^completed \(exit 0\) · 1 of 3 steps failed · \d+ error messages?$"))
     expect(box.locator(".errstep")).to_be_hidden()
-    pg.locator('#run-detail [data-run="closelog"]').click()
+    pg.locator(f'#run-view .svhead [role=tablist] [data-rtclose="{x["id"]}"]').click()
     b.click()  # (the badge of its cell: the run, its errors open)
     expect(box.locator(".errstep")).to_contain_text("step 1 · false · exit 1")
     expect(box.locator(".errstep")).to_be_visible()
@@ -818,7 +821,7 @@ class RunsPageTest(Runs, PageTest):
     self.assertNotIn("values not taken", det.inner_text())
     expect(det.locator(".banner.err a[href='#/build/7']")).to_have_count(1)
     self.assertEqual(logs, [])
-    pg.locator('#run-detail [data-run="closelog"]').click()
+    pg.locator(f'#run-view .svhead [role=tablist] [data-rtclose="{rid}"]').click()
     expect(det).to_have_count(0)
     pg.evaluate("document.addEventListener('click', () => { window.pickAtClick = shipyard.app.runPick; })")  # (after the page's own)
     pg.locator(f'#run-view td.rc[data-rid="{other}"] a[href="#/build/7"]').click()

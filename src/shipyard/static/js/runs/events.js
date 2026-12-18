@@ -23,11 +23,11 @@ import {batchShown} from './batches.js';
 import {loadDataTab} from './data.js';
 import {deletable, deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
-import {showErrors} from './errors.js';
 import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
 import {askNever} from './never.js';
 import {loadOvAttn, ovAttnItem} from './overview.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
+import {leaveTab, showRun} from './runtabs.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
@@ -61,13 +61,14 @@ export function wireFormFocus() {
     if (now) now.click();
   }, true);
 }
-// Another tab of the study (a click, Verify first): its changes not saved asked first (false: refused, it stays), then
-// in the URL, its data loaded
+// Another tab of the study (a click, Verify first; run:ID a run's tab): its changes not saved asked first (false: refused, it
+// stays), then in the URL, its data loaded; Runs as it was scrolled when left
 export async function showRunTab(tab) {
   if (app.runTab === 'settings' && tab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) { tabBack('rtab'); return false; }
   if (app.runTab === 'settings' && tab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
   if (['process', 'plot'].includes(app.runTab) && !['process', 'plot'].includes(tab) && !leavePost()) { tabBack('rtab'); return false; }
-  app.runTab = tab; syncRoute();
+  if (tab.startsWith('run:')) { await showRun(+tab.slice(4)); return true; }
+  leaveTab(); app.runTab = tab; app.runMore = false; syncRoute();
   if (tab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
   if (tab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); await loadPost(); return true; }
   if (tab === 'plot') {
@@ -76,20 +77,12 @@ export async function showRunTab(tab) {
     renderRun(); await (there ? loadPlotData() : loadPost());
     return true;
   }
-  if (tab === 'runs' && app.runPick) { renderRun(); await loadRunLog(); }  // (the run opened there: as it is now)
+  if (tab === 'runs') { renderRun(); if (app.tabScroll.runs != null) window.scrollTo(0, app.tabScroll.runs); return true; }
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
   if (tab === 'overview') { renderRun(); await Promise.all([loadVerify(false), loadOvAttn()]); renderRun(); return true; }  // (its Verify line, Needs attention: as they are now)
   renderRun();
   if (tab === 'process' || tab === 'results') await loadDataTab();  // (the runs chosen meanwhile, in another tab)
   return true;
-}
-// The run detail closed (✕, Escape): the focus back on its cell
-export function closeRun() {
-  const id = app.runPick, was = $('#run-view .rc.sel'), at = was ? was.dataset.rid : id;  // (its cell, or its row in the runs opened below)
-  app.runPick = null; app.runLog = null; app.runLogTab = null; app.runReveal = false; syncRoute(); renderRun();
-  const td = $(`#run-view .rc[data-rid="${id}"]`) || $(`#run-view .rc[data-rid="${at}"]`), a = td && td.querySelector('a.rclink');
-  if (a) a.focus({preventScroll: true});
-  else if (td) { td.tabIndex = -1; td.focus({preventScroll: true}); }
 }
 // (what Try or Run submitted, said; seen among all the runs: one batch's shown no more)
 function queued(r) {
@@ -408,7 +401,10 @@ export function wireRunView() {
     const ol = t.closest('[data-older]');
     if (ol) { const k = ol.dataset.older; if (!app.runOlder.delete(k)) app.runOlder.add(k); return renderRun(); }  // (the older runs of a point, shown or hidden)
     if (rc && t.closest('a.rclink')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (another tab or window: the link's own)
-    if (rc) { app.runPick = +rc.dataset.rid; app.runLog = null; app.runLogTab = null; app.runReveal = true; showErrors(+rc.dataset.rid, !!t.closest('.stepsb')); syncRoute({push: true}); renderRun(); await loadRunLog(); return renderRun(); }  // (by its badge 'N steps failed': its errors shown, open)
+    if (rc) {  // (its tab; by its badge 'N steps failed': its errors shown, open)
+      const id = +rc.dataset.rid;
+      return showRun(id, {from: {tab: app.runTab === 'run' ? null : app.runTab, run: app.runTab === 'run' ? app.runPick : null, sel: `#run-view ${app.runTab === 'run' ? '#run-detail ' : ''}.rc[data-rid="${id}"]`}, errs: t.closest('.stepsb') ? true : null});
+    }
     const bw = t.closest('[data-brwhere]');
     if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
     const bd = t.closest('[data-brdir]');
@@ -446,7 +442,6 @@ export function wireRunView() {
     if (b.dataset.run === 'clearon') { ev.preventDefault(); app.runOn = ''; renderRun(); const s = $('#run-view [data-onfilter]'); if (s) s.focus({preventScroll: true}); return; }
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, points = [...runPoints], on = app.runOn ? [app.runOn] : null, onText = app.runOn ? ` on ${tT(app.runOn)}` : '';
-    if (act === 'closelog') return closeRun();
     if (act === 'cancel' && !confirm(`Cancel the runs under way${points.length ? ' of the chosen points' : ''}${onText} of ${studyTitle()}?`)) return;
     const one = ['again1', 'reset1', 'cancel1', 'count1'].includes(act) && (runById(app.runData, app.runPick) || null);
     const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';

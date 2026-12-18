@@ -26,6 +26,7 @@ import {RUN_TAB_LABELS} from './runs/head.js';
 import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
+import {leaveTab, routeTabs} from './runs/runtabs.js';
 import {renderRun, renderRunInnerKeep, renderRunList} from './runs/view.js';
 export let hashOpen = false;
 // (the page's own headings: the views, the sections of Builds)
@@ -144,7 +145,8 @@ function currentRoute() {
   if (view === 'run') {
     const st = app.runSel;
     return {view: 'runs', study: st, isNew: !st && app.runNew, tab: app.runTab, step: app.runTab === 'settings' ? app.runFormTab : null,
-            run: st && app.runTab === 'runs' ? app.runPick : null, batch: st && app.runTab === 'runs' ? app.runBatch : null, data: st && DATA_TABS.includes(app.runTab) ? app.dataOf[st] : null};
+            run: st && app.runTab === 'run' ? app.runPick : null, batch: st && ['runs', 'run'].includes(app.runTab) ? app.runBatch : null, data: st && DATA_TABS.includes(app.runTab) ? app.dataOf[st] : null,
+            open: st ? app.runOpen : null};
   }
   if (view === 'config') {
     const s = app.cfgSel;
@@ -224,7 +226,8 @@ function applyBuilds(r) {
 function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
     const was = app.runKept.get(r.study);  // (seen before: as it was then, till it is worked out anew)
-    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runOlderFor = null; app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    leaveTab();  // (its run tab shown: as it is, for when it is shown again)
+    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runOpen = []; app.runMore = false; app.tabScroll = {}; app.runBatch = null; runPoints.clear(); app.runOlder.clear(); app.runPtLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;
@@ -255,8 +258,9 @@ function applyRunId(r) {
     toastError(e); go({view: 'runs'}, {push: false});
   });
 }
-// What a route says is shown, set (the view's data then fetched, unless load is false: the caller does)
-function applyRoute(r, {load = true} = {}) {
+// What a route says is shown, set (the view's data then fetched, unless load is false: the caller does). exact: a URL as it is
+// (Back, Forward, typed in, loaded): the run tabs it names open, no others; else (a link, a command) those open stay
+function applyRoute(r, {load = true, exact = false} = {}) {
   if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'activity'}, {push: false, load}); }
   if (r.view === 'runid') return applyRunId(r);
   app.runIdWait = null; app.cfgFocus = null;  // (gone on since: the item's opened before takes no focus)
@@ -271,11 +275,10 @@ function applyRoute(r, {load = true} = {}) {
     switched = another = applyRuns(r);
     app.runNew = r.isNew;
     if (r.study) {
-      app.runTab = r.run !== null ? 'runs' : r.tab;
-      if (app.runTab === 'runs') app.runBatch = r.batch;
+      routeTabs(r, {exact, switched});
+      if (['runs', 'run'].includes(r.tab)) app.runBatch = r.batch;
       if (DATA_TABS.includes(app.runTab)) { if (r.data) app.dataOf[r.study] = r.data; else delete app.dataOf[r.study]; }
       if (r.tab === 'settings') app.runFormTab = r.step || 'where';
-      if (r.run !== app.runPick) { app.runPick = r.run; app.runLog = null; app.runLogTab = null; app.runReveal = r.run !== null; }
     }
   } else {
     view = 'config';
@@ -296,11 +299,15 @@ function applyRoute(r, {load = true} = {}) {
     reveal($('#run-view'), {block: 'start'});
   if (view === 'config' && app.cfgPage === 'cleanup') cleanOpen();  // (Clean up: as it is now, the machines not looked at yet looked at)
   if (view === 'activity') renderActivity();  // (with what is known; asked anew below)
+  if (view === 'run' && app.runSel && !app.runNew) {  // (the run tabs open, written; a run closed since: Runs)
+    const tabs = {tab: app.runTab, run: app.runTab === 'run' ? app.runPick : null, open: app.runOpen};
+    if (formatRoute({...r, ...tabs}) !== formatRoute(r)) go(tabs, {push: false, merge: true, apply: false});
+  }
   if (state) renderNav(); else setTitle();
   if (!load) return;
   if (view === 'config') loadConfig(); else if (view === 'run') loadRun('open'); else refresh();
 }
-export const fromHash = () => applyRoute(parseRoute(location.hash), {load: false});
+export const fromHash = () => applyRoute(parseRoute(location.hash), {load: false, exact: true});
 
 // What is open, for the browser tab's title: the cell (and its build, another than the one it opens on), the study (and
 // its run), the machine or code, by their titles; called when one of these changes or its title comes, not only by a poll
@@ -316,7 +323,7 @@ export function setTitle() {
     : view === 'builds' ? app.sel && cellWhat()
     : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat()
     : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage === 'cleanup' ? 'Clean up' + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
-  const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'runs' && app.runPick !== null ? `#${app.runPick}` : RUN_TAB_LABELS[app.runTab]) : '';
+  const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'run' && app.runPick !== null ? `#${app.runPick}` : RUN_TAB_LABELS[app.runTab]) : '';
   const t = pageTitle({view, what: what || '', tab, running: titleRunning, failed: titleFailed});
   if (document.title !== t) document.title = t;
 }
@@ -350,7 +357,7 @@ function onNavigate() {
     return;
   }
   app.histN = n; app.lastHash = location.hash; app.cfgDirty = false;  // (discarded: not asked again before it is drawn anew)
-  applyRoute(parseRoute(location.hash));
+  applyRoute(parseRoute(location.hash), {exact: true});
 }
 // A link to a route (href="#…") clicked as it is (no new tab or window asked for): through go(), so its entry is
 // numbered and leaving is asked before

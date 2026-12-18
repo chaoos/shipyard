@@ -33,9 +33,10 @@ import {guideHtml} from './guide.js';
 import {buildsBarHtml, headHtml, runsBarHtml} from './head.js';
 import {studyOverviewHtml} from './overview.js';
 import {headNow, planOld} from './parts.js';
+import {fitRunTabs, missingRunHtml} from './runtabs.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
-import {copyingBack, runWhen, runsTable, stepsBadge, submitStep, submitTick, waitsHtml} from './table.js';
+import {copyingBack, pointRunsHtml, runWhen, runsTable, stepsBadge, submitStep, submitTick, waitsHtml} from './table.js';
 import {historyHtml} from './timeline.js';
 import {verifyHtml} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)
@@ -52,6 +53,7 @@ function runLogTabOf(x, L) {  // (the tabs: stdout, stderr, job.sh, the files op
 // answer a moment ago, Retry now)
 export async function loadRunLog(plan = null, now = false) {
   const pick = app.runPick, runOf = () => (runById(app.runData, pick) || {}).run, here = () => app.runPick === pick;  // (another opened meanwhile: that one's)
+  if (app.runData && !isFailed(app.runData) && !planOld() && !runOf()) return;  // (not the study's: deleted, or none of it)
   if (neverRan(runOf())) { app.runLog = {never: true}; return; }  // (nothing on the machine to ask for)
   const url = f => `/api/run/${pick}/log${logFileQ(f)}${now ? (logFileQ(f) ? '&' : '?') + 'now=1' : ''}`;
   const opts = {onwait: w => { if (!here()) return; app.runLogWait = {...w, pick}; renderRunInnerKeep({poll: true}); }};
@@ -109,6 +111,7 @@ export function renderRunAround() {
   if (formCfg !== cfgKey() && !formDirty()) return false;  // (a code or machine added, renamed …: there to choose)
   if (!app.runNew && !paintAround(v, runInnerHtml(() => '<i data-slot></i>'), form)) return false;  // (a new one: nothing around it)
   svhWatch(document.documentElement, v.querySelector('.svhead'));  // (drawn anew around it)
+  fitRunTabs();
   const step = form.querySelector('.stabs [data-sftab].on');
   if (step && step.dataset.sftab !== app.runFormTab) showFormTab(form.querySelector(`.stabs [data-sftab="${app.runFormTab}"]`) ? app.runFormTab : 'where');  // (a route to another of its tabs)
   return true;
@@ -179,7 +182,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   formOf = formKey(); formSt = studyKey(); formCfg = cfgKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   svhWatch(document.documentElement, v.querySelector('.svhead'));  // (the study's head and tabs: --svh)
-  logsTo(v, logs); logFollow(v); errorsAfter(v);
+  logsTo(v, logs); logFollow(v); errorsAfter(v); fitRunTabs();
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
   // place of the log's end: loaded too), the focus on its heading; a poll's paint keeps it there)
   const det = $('#run-detail'), sk = shownKey(), sf = sk && app.runBr && app.runBr.run === app.runPick && app.runBr.files[sk];
@@ -209,7 +212,8 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   let body = null;  // (Settings: the form)
   if (app.runTab === 'overview') body = (failed ? failedHtml(failed, 'studies') : '') + studyOverviewHtml(h, d, !!failed);  // (what is known of it, the error above)
   else if (failed && app.runTab !== 'settings') body = failedHtml(failed, 'studies');
-  else if (!d && app.runTab !== 'settings' && !(app.runTab === 'verify' && h.codes)) body = loadingHtml({runs: app.runPick !== null ? `run ${app.runPick}` : 'the runs', builds: 'the builds', verify: ''}[app.runTab] ?? 'the values');  // (one sign: said once)
+  else if (!d && app.runTab !== 'settings' && !(app.runTab === 'verify' && h.codes)) body = loadingHtml({runs: 'the runs', run: `run ${app.runPick}`, builds: 'the builds', verify: ''}[app.runTab] ?? 'the values');  // (one sign: said once)
+  else if (app.runTab === 'run') body = runById(d, app.runPick) ? runLogHtml(d) : planOld() ? loadingHtml(`run ${app.runPick}`) : missingRunHtml(app.runPick);  // (the last known has it not: the one being worked out may)
   else if (app.runTab === 'runs') body = runsTable(d);
   else if (app.runTab === 'builds') body = (multiB => `${buildsBarHtml(d)}<table class="runs blist"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th>${multiB ? '<th>code</th>' : ''}<th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
@@ -223,8 +227,8 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   const done = h.done || Array.isArray(runList) && runList.some(x => x.name === h.name && x.done);
   return `<div class="detail sv">
     ${headHtml(h, d, {done, failed: !!failed})}
-    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : `${app.runTab === 'runs' ? batchBarHtml(d) + runsBarHtml(d) : ''}<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
-    ${d && app.runPick && app.runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
+    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : app.runTab === 'run' && d ? body : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : `${app.runTab === 'runs' ? batchBarHtml(d) + runsBarHtml(d) : ''}<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    </div>`;
 }
 export function wireRunList() {
   $('#run-h4').innerHTML = `${ico('study')}Studies <button class="small" data-rnew title="Create a study: a directory with a study.toml">+ New</button>`;
@@ -347,17 +351,16 @@ function countBtn(r, b) {
     : off ? `Count it again: a repeat of its point when it is current, in the results.${old}` : 'It stays, but is no repeat of its point and not in the results: Run… then runs what is missing';
   return `<button class="small" data-run="count1" title="${esc(why)}">${off ? 'Count' : 'Don\'t count'}</button>`;
 }
+// a run's tab: its head and its commands, its history, what it is now, its values, its environment, its errors, the runs of its
+// point there (each opens its own tab), its output and files
 function runLogHtml(d) {
-  const r = runById(d, app.runPick);
-  if (!r) return planOld() ? loadingHtml(`run ${app.runPick}`) : '';  // (the last known has it not: the one being worked out may)
-  const x = r.run, L = app.runLog || {}, never = neverRan(x), b = batchOf(d, x);  // (never: its build failed: no output, files or directory to show)
+  const r = runById(d, app.runPick), x = r.run, L = app.runLog || {}, never = neverRan(x), b = batchOf(d, x);  // (never: its build failed: no output, files or directory to show)
   return `<div id="run-detail" style="margin-top:12px"><div class="row"><b id="run-head" tabindex="-1">${esc(tT(r.target))} · ${esc(r.slug)} · ${repSay(r)}</b>${warmBadge(r)}${runBadge(x.state, x, `${asBtn()} data-mixed aria-expanded="${errorsOpen(x)}"`)}${stepsBadge(x, x.state === 'completed' ? `${asBtn()} aria-expanded="${!!app.runErrShow}"` : '')}${copyingBack(x) ? ` <span class="badge ${cls('running')} pulse" title="it ended: its files are being copied back (its values are taken then)">copying back</span>` : ''}${fetching(x) ? ` <span class="badge ${cls('running')} pulse" title="its missing files are being copied from the machine (its values are taken then)">fetching</span>` : ''}
       <span class="meta">run ${x.id}${x.attempt > 1 ? ` (attempt ${x.attempt})` : ''}${b ? ` · ${batchLink(d, b)}` : ''}${x.job ? ` · job ${esc(x.job)}` : ''}${x.nodelist ? ` · ${esc(x.nodelist)}` : ''}${x.nnodes ? ` · ${x.nnodes} node${x.nnodes > 1 ? 's' : ''}` : ''}${x.exit_code != null ? ` · exit ${esc(String(x.exit_code).split(":")[0])}` : ''}${x.elapsed ? ` · ${fmtSecs(x.elapsed)}` : ''}${x.settings && d.versions && d.versions.ids[x.settings] ? ` · ${versionRef({kind: 'studies', key: d.name, shown: d.name, n: d.versions.ids[x.settings], now: d.versions.now, name: (d.versions.names || {})[d.versions.ids[x.settings]]}, 'study')}` : ''}${x.error && !RUN_FAILED.includes(x.state) ? ' · ' + esc(x.error) : ''}${(([t, tip]) => t ? ` · <span title="${esc(tip)}">${t}</span>` : '')(runWhen(x))}${stepText(x) ? ` · <span class="stepat" title="${esc(stepTip(x))}">${esc(stepText(x))}</span>` : ''}</span>
       <span style="margin-left:auto" class="row">${(busy => `${r.gone ? `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run' : 'It is not under way'}">Cancel</button>` : `<button class="small" data-run="cancel1" ${UNDER_WAY.includes(x.state) ? '' : 'disabled'} title="${UNDER_WAY.includes(x.state) ? 'Cancel this run (scancel; the shell launcher: skips it)' : 'It is not under way'}">Cancel</button>
         <button class="small" data-run="again1" ${busy || r.problem || r.never ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : r.problem ? `It cannot run: ${esc(msgT(r.problem))}` : r.never ? `Its point is never run on ${esc(tT(r.target))}: ${esc(r.never)} (a rule of the study: Settings → What runs where)` : 'One new run of its point (of its points the study has), with the study as it is now; this one stays as it ran'}">${b && b.kind === 'try' ? 'Try' : 'Run'} again</button>`}
         ${fetchBtn1(x)}${acceptBtn1(r)}${countBtn(r, b)}${r.gone ? '' : `<button class="small" data-run="never1" title="${r.never ? `Its point is never run on ${esc(tT(r.target))}: ${esc(r.never)} (a rule of the study: Settings → What runs where)` : `Never run its point on ${esc(tT(r.target))} (e.g. sbatch refuses it): a rule of the study that catches it, shown first, to widen there; Try and Run leave it out`}" ${r.never ? 'disabled' : ''}>Never run…</button>`}
-        <button class="small danger" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its files copied back, its row in the results and its state go, and its directory on the machine if ticked (asks first); the other runs of its point stay'}">Delete…</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}
-        ${closeBtn('data-run="closelog"', 'Close the run', 'small', 'Close (Esc)')}</span></div>
+        <button class="small danger" data-run="reset1" ${busy ? 'disabled' : ''} title="${busy ? (copyingBack(x) ? 'Its files are being copied back: a moment' : 'It is under way: Cancel it first') : 'Delete this run: its files copied back, its row in the results and its state go, and its directory on the machine if ticked (asks first); the other runs of its point stay; its tab closes'}">Delete…</button>`)(UNDER_WAY.includes(x.state) || copyingBack(x))}</span></div>
     ${historyHtml(x)}${givenLine(r)}${nowLine(r)}${placesLine(r)}${runValsHtml(x)}
     ${copyingBack(x) ? `<div class="banner info" style="margin:6px 0">It ended ${agoT(x.finished || x.copying)}: its files are being copied back (since ${fmtSecs(Date.now() / 1000 - x.copying)}), its values taken then. Until they are here: as they are on the machine.</div>` : ''}
     ${r.gone ? `<div class="banner warn" style="margin:4px 0">No longer in the study: ${esc(r.gone)}. It stays as it ran (its output, its files) until Delete; it cannot be run again as it is${x.lacks ? ', unless it is given what it had (above)' : ''}.</div>` : ''}
@@ -367,6 +370,7 @@ function runLogHtml(d) {
     ${never ? '' : runSourceHtml(r, L.source, L)}
     ${errorsHtml(x, r.never)}
     ${!never && RUN_FAILED.includes(x.state) && (x.problems || []).length ? `<div class="meta">values not taken (it failed): ${esc(x.problems.join('; '))}</div>` : ''}
+    ${pointRunsHtml(d, r)}
     ${never ? '<p class="meta">It never ran: nothing on the machine.</p>' : `${logAskHtml(x)}${L.error ? noAnswerHtml(L.failed || new Error(L.error), 'runlog') : app.runLog ? runLogFilesHtml(x, L) : app.runLogWait ? '' : '<p class="meta pulse">loading…</p>'}`}</div>`;
 }
 // its output being asked of its machine (for a while), or what that said, above the output as last seen
