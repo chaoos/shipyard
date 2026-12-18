@@ -152,10 +152,13 @@ export function fitRunTabs() {
   if (!more) return;
   const tabs = [...strip.querySelectorAll('.runtab')], pair = t => [t, t.nextElementSibling];
   for (const t of tabs) for (const e of pair(t)) e.hidden = false;
-  more.hidden = false;
+  more.hidden = false; strip.classList.remove('rtline');
   const w = e => e.getBoundingClientRect().width, gap = parseFloat(getComputedStyle(strip).columnGap) || 0;
-  const own = new Set(tabs.flatMap(pair).concat(more)), room = strip.clientWidth - [...strip.children].filter(e => !own.has(e)).reduce((a, e) => a + w(e) + gap, 0);
-  const shown = new Set(fitTabs(tabs.map(t => w(t) + w(t.nextElementSibling) + 2 * gap), room, w(more) + gap, tabs.findIndex(t => t.classList.contains('on'))));
+  const own = new Set(tabs.flatMap(pair).concat(more)), ws = tabs.map(t => w(t) + w(t.nextElementSibling) + 2 * gap), on = tabs.findIndex(t => t.classList.contains('on'));
+  let room = strip.clientWidth - [...strip.children].filter(e => !own.has(e)).reduce((a, e) => a + w(e) + gap, 0);
+  // (not even the one shown and 'N more' fit beside the fixed tabs, a narrow page: the run tabs in a line of their own below them)
+  if (ws.reduce((a, x) => a + x, 0) > room && ws[Math.max(0, on)] + w(more) + gap > room) { strip.classList.add('rtline'); room = strip.clientWidth; }
+  const shown = new Set(fitTabs(ws, room, w(more) + gap, on));
   tabs.forEach((t, i) => { for (const e of pair(t)) e.hidden = !shown.has(i); });
   const n = tabs.length - shown.size;
   more.hidden = !n;

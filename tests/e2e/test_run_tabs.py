@@ -202,11 +202,17 @@ class RunTabsTest(PageTest):
 
   def test_more_than_fit(self):
     """Those that do not fit in the line: 'N more ▾', a menu of them, the latest first, each with its ✕; the one shown always
-    in the line; Close others, Close all runs."""
+    in the line; Close others, Close all runs. A page too narrow for even one beside the fixed tabs: the run tabs in a line of
+    their own below them, as many as fit there."""
     ids = [self.old, *self.ids.values()]
     pg = self.open(f"#/runs/{NAME}/run/{ids[-1]}?open={','.join(map(str, ids))}", wait="#run-detail #run-head")
+    strip, more = pg.locator("#run-view .svhead [role=tablist]"), pg.locator("#run-view [data-rtmore]")
     pg.set_viewport_size({"width": 1000, "height": 800})
-    more = pg.locator("#run-view [data-rtmore]")
+    expect(strip).to_have_class(re.compile(r"\brtline\b"))
+    expect(pg.locator("#run-view .svhead [role=tablist] .runtab:not([hidden])")).to_have_count(len(ids))
+    expect(more).to_be_hidden()
+    pg.set_viewport_size({"width": 1280, "height": 800})
+    expect(strip).not_to_have_class(re.compile(r"\brtline\b"))
     expect(more).to_be_visible()
     expect(self.tab(pg, ids[-1])).to_be_visible()
     more.click()
