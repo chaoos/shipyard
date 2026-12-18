@@ -20,7 +20,7 @@ from .jobs import Jobs
 from .kept import Kept
 from .looks import Looks
 from .machines import Machine
-from .machinetest import MachineTest
+from .machinetest import TESTS_AT_ONCE, MachineTest
 from .names import base_of
 from .params import base_variant, split_instance
 from .remotes import Remotes
@@ -61,6 +61,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self._readers = queue.LifoQueue(8)  # (connections that only read: reading)
     self.cleanups_lock = threading.RLock()
     self.tests_lock, self._tests = threading.RLock(), {}  # (machinetest.py: the tests in the background, by key)
+    self.tests_gate, self._tests_all = threading.BoundedSemaphore(TESTS_AT_ONCE), None  # (Test all: so many at a time; its last)
     self.kept_init()
     self.asks_init()
     self.looks_init()

@@ -110,10 +110,10 @@ class OpenersTest(PageTest):
 
 
 # What is clicked besides a control that does the same: the cell of a link (or of a badge that opens what changed), the row
-# of a ▸, a job script's name beside its caret, a plot's summary beside its ▸, the ▾ of a field with a list; and a value
-# that is only shown
+# of a ▸, a job script's name beside its caret, a plot's summary beside its ▸, the ▾ of a field with a list; a machine's
+# last test in the list (its Test tab: the item, then the tab); and a value that is only shown
 CLICK_DUP = ("td:has(a.cl), :is(td, tr).rc:has(a.rclink), .recent td, .row:has(> .subtog), .pphead:has(.subtog), b.jtitle, .plsum, "
-             ".combo-btn, .phc.part:not([data-ph]), tr[tabindex] td")
+             ".combo-btn, .phc.part:not([data-ph]), tr[tabindex] td, #cfg-list a.tmark")
 # The elements with a pointer over them (the outermost), seen, that Tab does not reach; and the links without href
 NOT_REACHED = """dup => [...document.querySelectorAll('body *')].filter(e => e.checkVisibility() && (
     e.matches('a:not([href]):not([tabindex])') || (getComputedStyle(e).cursor === 'pointer' && getComputedStyle(e.parentElement).cursor !== 'pointer'

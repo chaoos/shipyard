@@ -2,6 +2,7 @@
 background on the server (followed by its state), its result kept as the machine's when it is of the saved settings."""
 
 from __future__ import annotations
+import contextlib
 import hashlib
 import json
 import re
@@ -18,6 +19,7 @@ from .names import env_of
 
 HEAD, REQUIRES = "ssh, the root and git", "variables the codes require"  # (the steps of a test: HEAD, each environment, REQUIRES)
 NEW_KEY = re.compile(r"_new~[\w-]{1,64}")  # (a new machine's test: its key, TOKEN the page's)
+TESTS_AT_ONCE = 4  # (Test all: so many machines tested at a time)
 
 
 class TestCancelled(Exception):
@@ -46,6 +48,18 @@ def env_result(e, body: str) -> dict:
 def test_ok(result: dict) -> bool:
   """A test's result is ✓: every environment loaded, every variable the codes require set (an error: not)."""
   return "error" not in result and all(e["ok"] for e in result["envs"]) and all(r["ok"] for r in result["requires"])
+
+
+def test_problem(result: dict) -> str | None:
+  """The first thing a test's result found wrong (None: none): its error, an environment that did not load, a variable
+  the codes require not set."""
+  if result.get("error"):
+    return result["error"]
+  e = next((e for e in result.get("envs", []) if not e["ok"]), None)
+  if e:
+    return f"environment {e['env']}: {e['problem']}"
+  r = next((r for r in result.get("requires", []) if not r["ok"]), None)
+  return r and f"{r['what']}: " + (f"NOT SET: {', '.join(r['missing'])}" if r["missing"] else (r["lines"] or ["does not render"])[0])
 
 
 def copied(st):
@@ -227,14 +241,24 @@ rm -rf "$d"
     with self.tests_lock:
       for k in [k for k, s in self._tests.items() if k.startswith("_new~") and s["state"] != "testing" and time.time() - s["started"] > 86400]:
         del self._tests[k]
-      if (st := self._tests.get(key)) and st["state"] == "testing":
-        return copied(st)
-    t = self.test_setup(None if new else name, form, raw, renames)  # (a draft Save refuses: its error, at once)
+    st, work = self.test_job(key, lambda: self.test_setup(None if new else name, form, raw, renames))
+    if work:
+      threading.Thread(target=work, daemon=True, name=f"test-{key}").start()
+    return copied(st)
+
+  def test_job(self, key, setup, gate=None):
+    """A test under key (test_start's): (its state, the work that tests: None, one under way for the key, its state).
+    setup(): test_setup's t (a draft Save refuses: its error, at once). gate: the work waits for it (Test all's 4 at a
+    time: waiting meanwhile)."""
     with self.tests_lock:
       if (st := self._tests.get(key)) and st["state"] == "testing":
-        return copied(st)
+        return st, None
+    t = setup()
+    with self.tests_lock:
+      if (st := self._tests.get(key)) and st["state"] == "testing":
+        return st, None
       st = self._tests[key] = {"state": "testing", "started": time.time(), "ended": None, "as_edited": t["as_edited"], "id": t["m"].name,
-                               "steps": [], "fingerprint": t["fingerprint"], "result": None, "error": None}
+                               "steps": [], "fingerprint": t["fingerprint"], "result": None, "error": None, "waiting": gate is not None}
 
     def step(ended, what):
       with self.tests_lock:
@@ -252,16 +276,20 @@ rm -rf "$d"
       self.changed()
 
     def work():
-      try:
-        end("done", result=self.test_kept(t, lambda: self.test_run(t, step, lambda: st.get("cancel"))))
-      except TestCancelled:
-        end("cancelled")
-      except Disconnected:
-        end("error", error=f"{t['m'].name} is disconnected: connect it first")
-      except Exception as e:  # noqa: BLE001
-        end("error", error=str(e))
-    threading.Thread(target=work, daemon=True, name=f"test-{key}").start()
-    return copied(st)
+      with gate or contextlib.nullcontext():
+        with self.tests_lock:
+          st.update(waiting=False, started=time.time())
+        try:
+          if st.get("cancel"):
+            raise TestCancelled()
+          end("done", result=self.test_kept(t, lambda: self.test_run(t, step, lambda: st.get("cancel"))))
+        except TestCancelled:
+          end("cancelled")
+        except Disconnected:
+          end("error", error=f"{t['m'].name} is disconnected: connect it first")
+        except Exception as e:  # noqa: BLE001
+          end("error", error=str(e))
+    return st, work
 
   def test_state(self, name, key=None) -> dict:
     """The Test of machine name: {now: the test of its saved settings under way or ended (test_start's state; none since
@@ -289,3 +317,53 @@ rm -rf "$d"
         if (st := self._tests.get(k)) and st["state"] == "testing":
           st["cancel"] = True
     return self.test_state(name, key)
+
+  # Test all (the machines' list, shipyard machine test)
+  def test_all(self, names=None) -> dict:
+    """Tests machines with their saved settings (names; None: all), TESTS_AT_ONCE at a time in the background, each under
+    its key as test_start's (one under way: that one). One not connected now is not tested, nor connected: skipped,
+    its kept result stays. tests_all's answer."""
+    cfg = self.config()
+    names = list(dict.fromkeys(names)) if names else list(cfg.machines)
+    if missing := [n for n in names if n not in cfg.machines]:
+      raise ValueError(f"No machine {', '.join(missing)}")
+    skipped = {}
+    for n in names:
+      if why := self.not_connected(self.machine(n)):
+        skipped[n] = why
+        continue
+      _, work = self.test_job(n, lambda n=n: self.test_setup(n), self.tests_gate)
+      if work:
+        threading.Thread(target=work, daemon=True, name=f"test-{n}").start()
+    with self.tests_lock:
+      self._tests_all = {"since": time.time(), "names": names, "skipped": skipped}
+    self.changed()
+    return self.tests_all()
+
+  def tests_all(self) -> dict:
+    """Each machine's test as the list shows it: {machines: {NAME: {state (testing, done, error, cancelled: its test of the
+    saved settings since shipyard was started; offline: skipped by the last Test all and not tested since; null), waiting
+    (for its turn), started, ok, at, current, problem (of its kept test: its status; ok null: never tested), offline (not
+    connected now: disconnected or closed, as last looked at; null: connected), hint}}, since, n, done (of the last Test
+    all: when, how many it tests, how many of them ended), skipped {NAME: why}}. No machine is asked."""
+    try:
+      machines = self.config().machines
+    except ValueError:
+      machines = {}
+    conns = self.connections()
+    kept = {r["machine"]: r for r in self.q("SELECT machine, at, ok, fingerprint, result FROM machine_tests")}
+    with self.tests_lock:
+      now = {n: copied(self._tests.get(n)) for n in machines}
+      last = dict(self._tests_all or {})
+    out = {}
+    for n, mc in machines.items():
+      st, k, c = now[n], kept.get(n), conns.get(n) or {}
+      if not st and n in last.get("skipped", {}) or st and n in last.get("skipped", {}) and st["started"] < last["since"]:
+        st = {"state": "offline", "started": None}
+      out[n] = {"state": st and st["state"], "waiting": bool(st and st.get("waiting")), "started": st and st["started"],
+                "ok": bool(k["ok"]) if k else None, "at": k and k["at"], "current": k["fingerprint"] == machine_fingerprint(mc) if k else None,
+                "problem": test_problem(json.loads(k["result"] or "{}")) if k else None,
+                "offline": c["state"] if c.get("state") in ("disconnected", "closed") else None, "hint": c.get("hint")}
+    tested = [n for n in last.get("names", []) if n not in last.get("skipped", {}) and n in out]
+    return {"machines": out, "since": last.get("since"), "n": len(tested), "skipped": last.get("skipped", {}),
+            "done": sum(out[n]["state"] != "testing" for n in tested)}

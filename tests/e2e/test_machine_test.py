@@ -1,9 +1,13 @@
 """A machine's Test, a tab of its editor (Form · TOML · Test · History; a new one: Form · TOML · Test): the settings as
 they are here tested (saved or not), on the server in the background (leaving the page or reloading it loses nothing),
 each check ✓/✗ with its output and time; the tab's title says how it went; a result of other settings: from before
-your changes; the header's Test goes to the tab and starts it; nothing of it below the form."""
+your changes; the header's Test goes to the tab and starts it; nothing of it below the form. In the list: each machine's
+last test beside it, Test all."""
 
 import re
+import sqlite3
+import time
+from contextlib import closing
 
 from tests.e2e.base import PageTest, expect
 from tests.e2e.cfghelp import EDITOR, ON, ConfigHelpers
@@ -243,3 +247,76 @@ class MachineTestTabTest(ConfigHelpers, PageTest):
 if __name__ == "__main__":
   import unittest
   unittest.main()
+
+
+class MachineTestListTest(ConfigHelpers, PageTest):
+  """Each machine's last test beside it in the list (✓ 2 h, ✗, – never, ✓? of older settings, … while tested), a link to
+  its Test tab; Test all: the saved settings of every machine, on the server; one not connected not tested, said so with
+  Connect."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    for name in ("la", "lb"):
+      sb.write(f"machines/{name}.toml", f"""\
+        [machines.{name}]
+        root = "{sb.tmp / (name + '-root')}"
+        [machines.{name}.envs.default]
+        """)
+    sb.write("machines/lbad.toml", f"""\
+      [machines.lbad]
+      root = "{sb.tmp / 'lbad-root'}"
+      [machines.lbad.envs.default]
+      env = "return 3"
+      """)
+    sb.write("machines/lfar.toml", """\
+      [machines.lfar]
+      host = "far.invalid"
+      root = "/x"
+      [machines.lfar.envs.default]
+      """)
+
+  def mark(self, pg, name):
+    return pg.locator(f'#cfg-list a.tmark[data-m="{name}"]')
+
+  def test_marks_test_all_and_a_click(self):
+    with closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db, db:
+      db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('disconnected:lfar', '1')")
+      db.execute("INSERT OR REPLACE INTO machine_tests (machine, at, ok, fingerprint, result) VALUES ('lb', ?, 1, 'older', ?)",
+                 (time.time() - 7200, '{"envs": [], "requires": []}'))
+    pg = self.edit("#/config/machines/la")
+    expect(self.mark(pg, "la")).to_have_text("–")
+    expect(self.mark(pg, "la")).to_have_attribute("title", re.compile("never tested"))
+    expect(self.mark(pg, "lb")).to_have_text("✓? 2 h")
+    expect(self.mark(pg, "lb")).to_have_attribute("title", re.compile("of older settings: they were changed since"))
+    expect(self.mark(pg, "lb")).to_have_attribute("href", "#/config/machines/lb/test")
+    far = pg.locator('#cfg-list .irow:has(a.tmark[data-m="lfar"]) .tconn')
+    expect(far).to_have_text("disconnected: Connect")
+    pg.locator("#cfg-list [data-tall]").click()
+    expect(pg.locator(".toast")).to_contain_text("Not tested, not connected: lfar")
+    expect(pg.locator("#cfg-list [data-tall]")).to_have_text("Test all", timeout=LONG)
+    for name in ("la", "lb", "local"):
+      expect(self.mark(pg, name)).to_have_text(re.compile(r"^✓ \d+ s$"))
+    expect(self.mark(pg, "lbad")).to_have_text(re.compile(r"^✗ \d+ s$"))
+    expect(self.mark(pg, "lbad")).to_have_attribute("title", re.compile("environment default: env: loading failed"))
+    expect(self.mark(pg, "lfar")).to_have_text("–")
+    expect(self.mark(pg, "lfar")).to_have_attribute("title", re.compile("not tested by Test all: not connected"))
+    expect(pg.locator(TAB)).to_have_text("Test ✓")  # (the one shown: its tab follows)
+    self.mark(pg, "lbad").click()
+    expect(pg.locator(f"{EDITOR} h3")).to_contain_text("lbad")
+    expect(pg.locator(TAB)).to_have_class(ON)
+    expect(pg.locator(TAB)).to_have_text("Test ✗")
+    expect(pg.locator('#cfg-test .mtest tr[data-env="default"]')).to_contain_text("loading failed")
+    self.assertNoPageErrors(pg)
+
+  def test_mark_of_the_one_shown_keeps_what_is_typed(self):
+    """Its own mark: its Test tab, what is typed still there (nothing asked)."""
+    pg = self.edit("#/config/machines/la")
+    expect(self.mark(pg, "la")).to_be_visible()
+    title = self.field(pg, "machine", "title")
+    title.fill("Typed")
+    pg.on("dialog", lambda d: self.fail(f"asked: {d.message}"))
+    self.mark(pg, "la").click()
+    expect(pg.locator(TAB)).to_have_class(ON)
+    self.tab(pg, "form")
+    expect(self.field(pg, "machine", "title")).to_have_value("Typed")

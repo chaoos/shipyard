@@ -393,7 +393,11 @@ is kept while the page refreshes, and in the browser.
   (saved or not; a new one's before *Add*): on the server, in the background (the page may go elsewhere meanwhile, or be
   reloaded; *Cancel*), each check ✓ or ✗ as it comes, with its output and time. The tab's title says how it went (*Test …*,
   *Test ✓*, *Test ✗*); a result of other settings than those shown says so (*From before your changes*, *Test again*).
-  The last test of the saved settings is kept as the machine's status (a restart too).
+  The last test of the saved settings is kept as the machine's status (a restart too): beside each machine in the list
+  (`✓ 2 h`, `✗ 1 d`, `–` never, `✓?` of older settings, `…` while tested; a click: its *Test* tab), and *disconnected:
+  Connect* for one not connected. *Test all* there tests every machine with its saved settings, on the server, 4 at a
+  time; one not connected is not tested (nor connected). The same from a terminal: `shipyard machine test NAME…` or
+  `--all`, a block per machine as it ends (exit 1: one failed or was not tested).
 - **History:** each save of a machine, code or study is a version of it, kept in shipyard's
   database (`versions`, the texts in `blobs`, each once): a machine's or code's TOML; a study's
   study.toml, job scripts and the files it names (not its results). Whenever shipyard reads them

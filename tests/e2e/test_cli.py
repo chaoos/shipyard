@@ -202,6 +202,34 @@ class CliStudyCopyTest(unittest.TestCase):
     self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^x\s+Mine: demo on local%default")
 
 
+class CliMachineTestTest(unittest.TestCase):
+  """shipyard machine test: the machines named (or --all) with their saved settings, a block each as it ends; one not
+  connected not tested; exit 1 when one failed or was not tested; neither names nor --all: exit 2."""
+
+  def setUp(self):
+    self.sb = Sandbox()
+    self.addCleanup(self.sb.close)
+
+  def test_machine_test(self):
+    r = self.sb.cli("machine", "test", check=False)
+    self.assertEqual(r.returncode, 2)
+    self.assertIn("Name them (their ids or titles), or --all", r.stderr)
+    out = self.sb.cli("machine", "test", "local").stdout
+    self.assertRegex(out, r"^local  ✓ \(\d+s\)\n  ✓ ssh, the root and git: root /")
+    self.assertIn("\n  ✓ environment default\n", out)
+    self.sb.write("machines/bad.toml", f'[machines.bad]\ntitle = "Bad one"\nroot = "{self.sb.tmp / "bad"}"\n[machines.bad.envs.e]\nenv = "return 3"\n')
+    self.sb.write("machines/far.toml", '[machines.far]\nhost = "far.invalid"\nroot = "/x"\n[machines.far.envs.e]\n')
+    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db, db:
+      db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('disconnected:far', '1')")
+    r = self.sb.cli("machine", "test", "--all", check=False)
+    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+    self.assertRegex(r.stdout, r"(?m)^far  not tested: not connected: far is disconnected")
+    self.assertRegex(r.stdout, r"(?m)^Bad one \[bad\]  ✗ \(\d+s\)\n  ✓ ssh, the root and git: .*\n  ✗ environment e: env: loading failed \(exit code 3\)\n(?!      )")
+    self.assertRegex(r.stdout, r"(?m)^local  ✓")
+    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db:
+      self.assertEqual(sorted(db.execute("SELECT machine, ok FROM machine_tests")), [("bad", 0), ("local", 1)])  # (kept: the page's status)
+
+
 class CliBuildTest(unittest.TestCase):
   """One update of demo@local, and what status, builds, log, show and explain say before and after it."""
 

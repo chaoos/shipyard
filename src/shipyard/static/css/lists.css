@@ -73,6 +73,14 @@ nav > a:hover { text-decoration: none; background: var(--code); }
 .list a.item.on { background: var(--code); font-weight: 600; }
 .list a.item .meta { font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list .sep { height: 12px; }
+.list h4 button + button { margin-left: 4px; }
+/* a machine and its last test at its right (a link of its own: its Test tab); not connected: Connect under both */
+.list .irow { display: flex; flex-wrap: wrap; align-items: flex-start; border-radius: 6px; }
+.list .irow > a.item { flex: 1; min-width: 0; }
+.list .irow:has(> a.item.on) { background: var(--code); }
+.list .irow a.tmark { padding: 5px 8px 5px 4px; font-size: 12px; white-space: nowrap; color: var(--muted); border-radius: 6px; }
+.list .irow a.tmark:hover { background: var(--code); text-decoration: none; }
+.list .irow .tconn { flex-basis: 100%; padding: 0 8px 4px 26px; font-size: 12px; }
 .list a.item .ttl { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list a.item .ttl .meta { display: inline; }  /* (a study's name beside its title) */
 .list a.item .chips.counts { display: flex; margin-top: 1px; }  /* (a study's counts: all of them, on as many lines as they need) */

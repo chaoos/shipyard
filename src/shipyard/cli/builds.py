@@ -1,4 +1,4 @@
-"""The build commands: status, update and the stages, show, explain, logs, warnings, prune, connect."""
+"""The build commands: status, update and the stages, show, explain, logs, warnings, prune, connect, machine test."""
 
 from __future__ import annotations
 import json
@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 from ..hub import SSH_BASE
 from ..common import ACTIVE, HUB_DIR, JOB_KINDS, KIND_LABEL, POLL_SECONDS
 from ..logs import LOG_PARTS, PhaseFilter, tests_text
+from ..machinetest import test_ok
 from ..names import env_of, on_branch, parse_spec, sh_path, spec_splits
-from .text import (first_line, paint, gb, ago, remote_text, STATUS_FILTERS, like, t_ok, status_text, explain_text, label, spec_text,
+from .text import (first_line, paint, gb, ago, fmt_s, remote_text, STATUS_FILTERS, like, t_ok, status_text, explain_text, label, spec_text,
                    target_word)
 
 if TYPE_CHECKING:
@@ -482,3 +483,65 @@ def cmd_connect(y: Yard, args):
     print(f"{name}: connected")
   y.set_setting(f"disconnected:{m.name}", "0")
   return 0
+
+
+def cmd_machine_test(y: Yard, args):
+  """Machines tested with their saved settings, 4 at a time (Test all of the page), a block each as it ends; one not
+  connected is not tested (nor connected). Exit 1: one failed or was not tested."""
+  if not args.machines and not args.all:
+    raise ValueError("Which machines? Name them (their ids or titles), or --all for every one")
+  cfg = y.config()
+  titles, names = cfg.titles(), None if args.all else [cfg.resolve("machines", n) for n in args.machines]
+  r = y.test_all(names)
+  bad = len(r["skipped"])
+  for n, why in r["skipped"].items():
+    print(f"{label(titles, 'machines', n)}  {paint('not tested', 'failed')}: {why}")
+  todo = [n for n in dict.fromkeys(names or cfg.machines) if n not in r["skipped"]]
+  try:
+    while todo:
+      for n in list(todo):
+        st = y.test_state(n)["now"]
+        if st and st["state"] != "testing":
+          todo.remove(n)
+          bad += st["state"] != "done" or not test_ok(st["result"])
+          print(machine_test_text(titles, n, st), flush=True)
+      time.sleep(0.3 if todo else 0)
+  except KeyboardInterrupt:
+    for n in todo:
+      y.test_cancel(n)
+    for _ in range(100):  # (their scripts stopped, there too)
+      if all((y.test_state(n)["now"] or {}).get("state") != "testing" for n in todo):
+        break
+      time.sleep(0.1)
+    print(f"Cancelled: {', '.join(label(titles, 'machines', n) for n in todo)}", file=sys.stderr)
+    return 130
+  return 1 if bad else 0
+
+
+def machine_test_text(titles, name, st) -> str:
+  """A machine's test as it ended: ✓ or ✗ and how long it took, then each check, what failed with its problem."""
+  took = fmt_s((st["ended"] or time.time()) - st["started"])
+  head = label(titles, "machines", name)
+  if st["state"] == "cancelled":
+    return f"{head}  {paint('cancelled', 'cancelled')}"
+  if st["state"] == "error":
+    return f"{head}  {paint('✗', 'failed')} ({took}): {st['error']}"
+  res, out = st["result"], []
+  envs = {e["env"]: e for e in res["envs"]}
+  for s in st["steps"]:
+    ok = s["state"] == "ok"
+    env = envs.get(s["what"].removeprefix("environment ")) if s["what"].startswith("environment ") else None
+    line = f"  {paint('✓', 'done') if ok else paint('✗', 'failed')} {s['what']}"
+    if s["what"] == "ssh, the root and git":
+      line += f": root {res['root']}"
+    if env and env["problem"]:
+      line += f": {env['problem']}"
+    out.append(line)
+    if not ok and s.get("output") and not env and not s["what"].startswith("variables"):  # (an environment's: its problem)
+      out += [f"      {l}" for l in s["output"].splitlines()[:8]]
+  for q in res["requires"]:
+    if not q["ok"]:
+      out.append(f"      {q['what']}: " + (f"NOT SET: {', '.join(q['missing'])}" if q["missing"] else (q["lines"] or ["does not render"])[0]))
+  if not res["envs"]:
+    out.append("  no environment yet: nothing is built there until it has one")
+  return f"{head}  {paint('✓', 'done') if test_ok(res) else paint('✗', 'failed')} ({took})\n" + "\n".join(out)

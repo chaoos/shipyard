@@ -16,7 +16,7 @@ from shipyard.common import FieldError
 from shipyard.forms import to_form
 from shipyard.hub import Disconnected
 from shipyard.machines import Machine
-from shipyard.machinetest import HEAD, REQUIRES, machine_fingerprint
+from shipyard.machinetest import HEAD, REQUIRES, TESTS_AT_ONCE, machine_fingerprint, test_problem
 
 
 class MachineTestTest(YardCase):
@@ -236,6 +236,93 @@ class BackgroundTest(YardCase):
     self.assertEqual(set(r), {"output", "root", "of", "as_edited", "envs", "requires"})
 
 
+class TestAllTest(YardCase):
+  """test_all, tests_all: the saved settings of every machine (or those named), TESTS_AT_ONCE at a time; one not
+  connected not tested, its kept result left; the list's view of each."""
+
+  def prepare(self, sb):
+    for i in range(1, 6):
+      sb.write(f"machines/m{i}.toml", f'[machines.m{i}]\nroot = "{sb.tmp / f"m{i}"}"\n[machines.m{i}.envs.a]\n')
+
+  def wait_all(self):
+    for _ in range(600):
+      a = self.y.tests_all()
+      if a["done"] == a["n"]:
+        return a
+      time.sleep(0.05)
+    self.fail(f"still testing: {a}")
+
+  def test_four_at_a_time(self):
+    lock, now, most = threading.Lock(), [0], [0]
+    real = Machine.sh_lines
+
+    def counted(m, *a, **kw):
+      with lock:
+        now[0] += 1
+        most[0] = max(most[0], now[0])
+      time.sleep(0.3)
+      try:
+        return real(m, *a, **kw)
+      finally:
+        with lock:
+          now[0] -= 1
+    with mock.patch.object(Machine, "sh_lines", counted):
+      a = self.y.test_all()
+      self.assertEqual((a["n"], a["skipped"]), (6, {}))
+      self.assertTrue(all(m["state"] == "testing" for m in a["machines"].values()))
+      self.assertGreaterEqual(sum(m["waiting"] for m in a["machines"].values()), 6 - TESTS_AT_ONCE)  # (for their turn)
+      a = self.wait_all()
+    self.assertEqual(most[0], TESTS_AT_ONCE)
+    self.assertEqual({n: (m["state"], m["ok"], m["current"], m["problem"]) for n, m in a["machines"].items()},
+                     {n: ("done", True, True, None) for n in ["local", "m1", "m2", "m3", "m4", "m5"]})
+    self.assertEqual(len(self.y.q("SELECT * FROM machine_tests")), 6)  # (each kept: of its saved settings)
+    self.assertFalse(self.y.test_state("m1")["now"]["as_edited"])
+
+  def test_not_connected_skipped_and_kept(self):
+    self.sb.write("machines/far.toml", '[machines.far]\nhost = "far.invalid"\nroot = "/x"\n[machines.far.envs.a]\n')
+    self.reload()
+    self.y.set_setting("disconnected:far", "1")
+    self.y.x("INSERT INTO machine_tests (machine, at, ok, fingerprint, result) VALUES ('far', 5, 0, 'old', ?)",
+             ('{"error": "far: Connection closed"}',))
+    tested = []
+    real = Machine.sh_lines
+    with mock.patch.object(Machine, "sh_lines", lambda m, *a, **kw: tested.append(m.name) or real(m, *a, **kw)):
+      a = self.y.test_all(["far", "m1"])
+      self.assertIn("far is disconnected", a["skipped"]["far"])
+      self.assertEqual(a["n"], 1)
+      a = self.wait_all()
+    self.assertEqual(tested, ["m1"])
+    far = a["machines"]["far"]
+    self.assertEqual((far["state"], far["offline"], far["ok"], far["at"], far["current"], far["problem"]),
+                     ("offline", "disconnected", False, 5, False, "far: Connection closed"))
+    self.assertEqual(a["machines"]["m1"]["state"], "done")
+    self.assertIsNone(a["machines"]["m2"]["state"])  # (not named: not tested)
+    self.assertIsNone(a["machines"]["m2"]["ok"])  # (never)
+    self.assertEqual(self.y.q("SELECT at FROM machine_tests WHERE machine='far'")[0]["at"], 5)
+
+  def test_names_and_unknown(self):
+    with self.assertRaises(ValueError):
+      self.y.test_all(["nope"])
+    self.y.test_all(["m2", "m2"])
+    a = self.wait_all()
+    self.assertEqual(a["n"], 1)
+    self.assertEqual([n for n, m in a["machines"].items() if m["state"]], ["m2"])
+
+  def test_one_under_way_is_that_one(self):
+    st = self.y.test_start("m3")
+    self.y.test_all(["m3"])
+    self.wait_all()
+    self.assertEqual(self.y.test_state("m3")["now"]["started"], st["started"])
+
+  def test_problem(self):
+    self.assertIsNone(test_problem({"envs": [{"env": "a", "ok": True}], "requires": []}))
+    self.assertEqual(test_problem({"error": "no answer"}), "no answer")
+    self.assertEqual(test_problem({"envs": [{"env": "a", "ok": True}, {"env": "b", "ok": False, "problem": "env: loading failed (exit code 3)"}],
+                                   "requires": [{"what": "x", "ok": False, "missing": ["Y"], "lines": []}]}), "environment b: env: loading failed (exit code 3)")
+    self.assertEqual(test_problem({"envs": [], "requires": [{"what": "demo@local:default", "ok": False, "missing": ["Y", "Z"], "lines": []}]}),
+                     "demo@local:default: NOT SET: Y, Z")
+
+
 class RoutesTest(unittest.TestCase):
   """Over HTTP: POST …/test with background, GET …/test, POST …/test/cancel; without background: answered as before."""
 
@@ -253,3 +340,7 @@ class RoutesTest(unittest.TestCase):
       got = sb.wait_for(lambda: (g := sb.get("/api/machine/local/test"))["edited"]["state"] != "testing" and g, timeout=20)
       self.assertEqual(got["edited"]["state"], "cancelled")
       self.assertEqual(set(sb.post("/api/machine/local/test")), {"output", "root", "of", "as_edited", "envs", "requires"})
+      a = sb.post("/api/machines/test", {"names": ["local"]})
+      self.assertEqual((a["n"], a["machines"]["local"]["state"]), (1, "testing"))
+      a = sb.wait_for(lambda: (g := sb.get("/api/machines/test"))["done"] == 1 and g, timeout=60)
+      self.assertEqual((a["machines"]["local"]["state"], a["machines"]["local"]["ok"]), ("done", True))

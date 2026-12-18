@@ -8,7 +8,7 @@ import {buildMsgT} from '../lib/names.js';
 import {$, agoT, api, asBtn, esc, fmtSecs, pulse} from '../lib/util.js';
 import {view} from '../nav.js';
 import {cfgChanged, cfgEditing, gatherForm} from './editor.js';
-import {cfgData} from './list.js';
+import {cfgData, loadTests} from './list.js';
 
 export const TEST_TIP = 'ssh, the root, git and each environment there, of the settings as they are here (saved or not)';
 // The server's test_state of each machine shown ({now, edited, kept, fingerprint}), by its id, a new one's by _new~TOKEN
@@ -63,15 +63,18 @@ export async function testLoad() {
   clearTimeout(testTimer);
   const s = shownSel();
   if (!s) return;
+  let ended = false;  // (one ended: the list's mark too, kept as the machine's maybe)
   await Promise.all(keysOf(s).map(async k => {
     let d;
     try { d = await api(urlOf(k)); } catch { return; }
     const was = testSt[k];
     for (const w of ['now', 'edited']) if (testing(was && was[w]) && !d[w]) lost.add(k);
+    if (['now', 'edited'].some(w => testing(was && was[w]) && !testing(d[w]))) ended = true;
     testSt[k] = d;
     const e = !isNewKey(k) && (cfgData && cfgData.machines || {})[k], r = d.kept && d.kept.current && d.kept.result;
     if (e && r && r.of && sameRoot(r.of, savedRoot(e))) e.root_resolved = r.root;  // (the root there, as the last Test of it found it)
   }));
+  if (ended) loadTests();
   if (shownSel() !== s) return;
   cfgTestMark(); cfgRootIs();
   if (testsOf(s).some(testing)) testTimer = setTimeout(testLoad, 1000);
@@ -123,6 +126,7 @@ export async function cfgTest() {
     testSt[k] = {now: null, edited: null, kept: null, fingerprint: null, ...testSt[k], [edited ? 'edited' : 'now']: st};
   } catch (e) { testErr = {sel: s, msg: e.message}; }
   if (shownSel() === s) { cfgTestMark(); testLoad(); }
+  if (name) loadTests();  // (its mark: … while tested)
 }
 export async function cfgTestCancel() {
   const s = shownSel(), t = shownTest(s);
@@ -137,7 +141,7 @@ const tookS = t => t.started ? fmtSecs(Math.max(0, (t.ended || Date.now() / 1000
 function testHtml(s, t, here) {
   const edited = !s.name || cfgChanged(), run = testing(t), may = canTest(s);
   const lead = `<p class="help">Tests the settings ${edited ? 'as they are here (not saved)' : 'as saved'}: ssh, the root, git and each environment there (with the machine's env and wrapper), then the variables the codes built there require. On the server: you may go elsewhere meanwhile, it goes on.</p>`;
-  const when = !t ? keysOf(s).some(k => k in testSt) ? 'not tested yet' : '<span class="pulse">loading…</span>' : run ? `testing… ${tookS(t)}` : t.state === 'cancelled' ? `cancelled ${agoT(t.ended)}` : `tested ${agoT(t.ended)}${t.kept ? '' : `, took ${tookS(t)}`}`;
+  const when = !t ? keysOf(s).some(k => k in testSt) ? 'not tested yet' : '<span class="pulse">loading…</span>' : run ? t.waiting ? 'waiting for its turn (Test all: 4 machines at a time)' : `testing… ${tookS(t)}` : t.state === 'cancelled' ? `cancelled ${agoT(t.ended)}` : `tested ${agoT(t.ended)}${t.kept ? '' : `, took ${tookS(t)}`}`;
   const row = `<div class="row"><button class="primary" data-test="run"${run || !may ? ' disabled' : ''}${may ? '' : ' title="Give it a title first"'}>${t && !run ? 'Test again' : 'Run test'}</button>
     ${run ? '<button data-test="cancel" title="Stop the test">Cancel</button>' : ''}<span class="meta">${when}</span></div>`;
   const ks = keysOf(s), gone = !run && ks.some(k => lost.has(k)) ? '<div class="banner warn" style="margin:8px 0">Not tested: shipyard was started again while it tested.</div>' : '';

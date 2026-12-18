@@ -49,7 +49,7 @@ from .text import (COLORS, first_line, said, paint, gb, ago, remote_text, STATUS
 from .builds import (cmd_status, cmd_remote, cmd_show, cmd_explain, follow, start_engine, cmd_update, cmd_stage,
                      run_jobs, drive_in_background, cmd_drive, waits_for, resolve_build, part_source, cmd_log,
                      cmd_builds, cmd_cancel, cmd_check, cmd_test, cmd_warnings, cmd_build_type, cmd_prune, cmd_renamed,
-                     cmd_connect)
+                     cmd_connect, cmd_machine_test)
 from .study import (cmd_study_list, cmd_study_plan, cmd_study_submit, cmd_study_try, wait_submitted, cmd_study_build,
                     study_in_background, cmd_study_drive, cmd_study_status, cmd_study_results,
                     cmd_study_cancel, find_run, cmd_study_log, cmd_study_reset, cmd_study_moved, add_study_parser)
@@ -173,6 +173,14 @@ def main() -> int:
   p = sub.add_parser("connect", help="Open the shared ssh connection to a machine (its id or title) here (password, MFA).")
   p.add_argument("machine")
   p.set_defaults(fn=cmd_connect)
+  p = sub.add_parser("machine", help="A machine's own commands: test.")
+  msub = p.add_subparsers(dest="machine_cmd", required=True)
+  p = msub.add_parser("test", help="Test machines (ids or titles; --all: every one) with their saved settings, as the page's Test: "
+                      "ssh, the root, git, each environment, the variables the codes built there require; 4 at a time, each "
+                      "as it ends. One not connected is not tested (shipyard connect it first). Exit 1: one failed or was not tested.")
+  p.add_argument("machines", nargs="*")
+  p.add_argument("--all", action="store_true", help="Every machine.")
+  p.set_defaults(fn=cmd_machine_test)
   p = sub.add_parser("drive")  # (internal: --detach)
   p.add_argument("ids", nargs="+", type=int)
   p.set_defaults(fn=cmd_drive)

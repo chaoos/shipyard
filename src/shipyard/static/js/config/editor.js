@@ -18,7 +18,7 @@ import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {keepOf, keepTyped, typedSince} from './keep.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
-import {KINDS, cfgAsks, cfgData, cleanAct, cleanLoad, cleanShow, cleanStart, envChecks, loadConfig, machineChecks, renamedHide} from './list.js';
+import {KINDS, cfgAsks, cfgData, cleanAct, cleanLoad, cleanShow, cleanStart, envChecks, loadConfig, machineChecks, renamedHide, testAll, testConnect} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
 import {staleNote} from './summary.js';
 import {TEST_TIP, cfgRootIs, cfgTest, cfgTestCancel, cfgTestMark, testLoad} from './test.js';
@@ -462,6 +462,11 @@ export function wireConfigEditor() {
     }
     if (li && !leaveCfg()) { ev.preventDefault(); return; }
     if (lr && s && s.name && lr.kind === s.kind && plainClick(ev)) { ev.preventDefault(); if (go({...lr, step: app.cfgStep})) focusPicked(li, ev); return; }  // (another machine, another code: on the same step)
+    const tm = t.closest('#cfg-list a.tmark');  // (the one shown: its Test tab, what is typed kept)
+    if (tm && s && s.kind === 'machines' && s.name === tm.dataset.m && plainClick(ev)) { ev.preventDefault(); cfgSwitchTab('test'); return; }
+    if (t.closest('#cfg-list [data-tall]')) { testAll(); return; }
+    const tc = t.closest('#cfg-list [data-tconnect]');
+    if (tc) { testConnect(tc.dataset.tconnect); return; }
     const rh = t.closest('[data-renamed-hide]');
     if (rh) { renamedHide(rh.dataset.renamedHide); return; }
     const first = t.closest('#cfg-editor [data-cfg-first]');
