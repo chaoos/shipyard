@@ -109,6 +109,8 @@ function vhistRender() {  // (in the view it is of: the configuration's editor s
   if (help) help.innerHTML = h.data.deleted ? `Its versions until it was removed. <b>Restore…</b> loads one into a new ${what}, not saved: creating it makes it again (its history goes on).`
     : `Its versions, each save one. <b>Open in History</b> goes to the ${what}'s History, where one can be restored.`;
 }
+// whether the History in hand is of this one (not: another's was opened meanwhile, a machine's)
+export const vhistOf = (kind, name) => !!vhist && vhist.kind === kind && vhist.name === name;
 // a version's note; a copy's names the version it was copied from: a link to it
 const vNoteHtml = v => v.source && v.origin === 'copied' ? `copied from ${versionRef(v.source)}` : esc(v.note);
 export function vhistHtml(kind, name) {

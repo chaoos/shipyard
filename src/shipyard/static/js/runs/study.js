@@ -9,7 +9,7 @@ import {takeOnlyCode} from '../form/model.js';
 import {resetKnown} from '../form/phcheck.js';
 import {schedulePreview} from '../form/preview.js';
 import {formChanges, formDirty, normForm, readStudyForm} from '../form/read.js';
-import {vhistHtml, vhistLoad} from '../history.js';
+import {vhistHtml, vhistLoad, vhistOf} from '../history.js';
 import {buildT, msgT, setTitles, tT} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {belowHead} from '../lib/reveal.js';
@@ -237,6 +237,9 @@ function studyMeanwhile() {
   app.runConflict = MEANWHILE; const b = $('#sf-conflict'); if (b) b.innerHTML = conflictHtml(app.runConflict);
 }
 export function studyHistHtml() {
+  if (!vhistOf('studies', app.runSel)) setTimeout(() => {  // (another's History opened meanwhile, a machine's: it said loading… until reloaded)
+    if (runToml && runToml.hist && runToml.name === app.runSel && !vhistOf('studies', app.runSel) && !$('#vhist-dlg[open]')) vhistLoad('studies', app.runSel);
+  });
   return `<div class="editor" id="study-hist" style="margin-top:8px">
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
       <span style="margin-left:auto" class="row"><button data-scopy title="A new study of its settings as saved and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button><button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button></span></div>

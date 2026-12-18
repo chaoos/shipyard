@@ -88,6 +88,16 @@ class HistoryPageTest(PageTest):
     self.assertEqual(len(self.rows(pg)), 5)
     self.assertNoPageErrors(pg)
 
+  def test_back_from_a_machines_history(self):
+    """The study's History left open, a machine's opened, the study again: its History is there (it said loading…)."""
+    pg = self.history()
+    pg.evaluate("location.hash = '#/config/machines/local/history'")
+    expect(pg.locator(f'#cfg-editor tr[data-he="{self.ev["try"]}"]')).to_be_visible()
+    pg.evaluate("location.hash = '#/runs/demo/settings'")
+    expect(pg.locator(f'#run-view tr[data-he="{self.ev["run"]}"]')).to_be_visible()
+    expect(pg.locator("#run-view .vhist")).not_to_contain_text("loading")
+    self.assertNoPageErrors(pg)
+
   def test_restore_still_works(self):
     pg = self.history()
     pg.locator('#run-view tr[data-hv="1"]').click()
