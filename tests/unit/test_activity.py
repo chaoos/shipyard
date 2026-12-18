@@ -156,5 +156,22 @@ class StateTest(unittest.TestCase):
       self.assertEqual(sb.get("/api/state?light=1")["events"]["left_off"], e)
 
 
+class SinceTest(unittest.TestCase):
+  """shipyard activity --since: where you left off, a time ago, a date (local time); else an error that says what it takes."""
+
+  def test_since(self):
+    from shipyard.cli.activity import since_of
+    now = 1_800_000_000.0
+    self.assertEqual(since_of("last", 42, now), 42)
+    for text, ago in (("2h", 7200), ("1d", 86400), ("30m", 1800), ("30min", 1800), ("1w", 604800), ("1.5d", 129600)):
+      self.assertEqual(since_of(text, 0, now), now - ago, text)
+    self.assertEqual(since_of("2026-12-16", 0), time.mktime((2026, 12, 16, 0, 0, 0, 0, 0, -1)))
+    for text in ("2026-12-16 14:00", "2026-12-16T14:00", " 2026-12-16 14:00:00"):
+      self.assertEqual(since_of(text, 0), time.mktime((2026, 12, 16, 14, 0, 0, 0, 0, -1)), text)
+    for bad in ("yesterday", "2h ago", "", "16.12.2026", "-1d", "2026-13-01"):
+      with self.assertRaisesRegex(ValueError, r"^--since .*: last \(where you left off\), 2h, 1d"):
+        since_of(bad, 0)
+
+
 if __name__ == "__main__":
   unittest.main()

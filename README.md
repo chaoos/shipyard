@@ -31,6 +31,8 @@ shipyard study verify strong-daint # its job scripts on the machines: run env lo
 shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--again, --point)
 shipyard study status strong-daint # each point's run that counts, else its newest (pending, failed, outdated …), how many count; results: the table
 shipyard study batches strong-daint # its Tries and Runs: which values, where, how their runs are now, their notes
+shipyard activity --since last     # what happened since you last looked (--study, --machine, --code; --outcomes; --seen)
+shipyard attention                 # what needs you, numbered, each with its command (--dismiss N)
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
 ```
 
@@ -365,6 +367,13 @@ just did something to: its runs outdated by your save). More than three at once 
 opens what it is about. What was there when the page came is no news, and another tab or a reload does not say it again. A tab in the
 background says it with its counts, up to a minute late. The browser allows them on localhost or https only: shipyard on
 another computer through a tunnel, `ssh -L 8766:localhost:8766 HOST`, then `http://localhost:8766`.
+From a terminal: `shipyard activity` is the log, newest last, a line each (when, who, what it is about, what happened), the
+newest 50 (`-n`); `--since last` (after where you left off, your own too), `2h`, `1d`, `2026-12-16`, `"2026-12-16 14:00"`;
+`--study`, `--machine`, `--code` (an id or title); `--changes`, `--actions`, `--outcomes` (none: all); a line where you left
+off; `--seen` moves it to now, the same the page has (alone: nothing shown). `shipyard attention` is *Needs attention*,
+numbered, each with the command that deals with it (`shipyard study status 2 --batch 82`, `shipyard connect beverin`,
+`shipyard machine test beverin`), outdated data points, files to fetch and Verify worked out there and then (a second or so);
+`--dismiss 2 3` hides those of the list it printed last, also when it changed since.
 *Builds*: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
 A cell opens its live log, scripts, fingerprint, warnings and history. A cell where a build finished since you last
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).

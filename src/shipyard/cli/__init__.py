@@ -22,6 +22,7 @@ compares the fingerprint with the machine now (e.g. after maintenance changed de
   shipyard show openqcd@mi300:debug     the env.sh and build.sh it would run
   shipyard study try NAME …             one run of some points of a study, to see that it works; study submit: the rest
   shipyard study status NAME            how its runs are (shipyard study -h: plan, verify, batches, results, fetch …)
+  shipyard activity --since last        what happened since you last looked; shipyard attention: what needs you
   shipyard serve                        the same as a web page, http://localhost:8766
 
 Builds run detached on the machine (setsid) and report through files, like plot_hub's jobs: they
@@ -50,6 +51,7 @@ from .builds import (cmd_status, cmd_remote, cmd_show, cmd_explain, follow, star
                      run_jobs, drive_in_background, cmd_drive, waits_for, resolve_build, part_source, cmd_log,
                      cmd_builds, cmd_cancel, cmd_check, cmd_test, cmd_warnings, cmd_build_type, cmd_prune, cmd_renamed,
                      cmd_connect, cmd_machine_test)
+from .activity import cmd_activity, cmd_attention, add_activity_parser
 from .study import (cmd_study_list, cmd_study_plan, cmd_study_submit, cmd_study_try, wait_submitted, cmd_study_build,
                     study_in_background, cmd_study_drive, cmd_study_status, cmd_study_results,
                     cmd_study_cancel, find_run, cmd_study_log, cmd_study_reset, cmd_study_moved, add_study_parser)
@@ -124,6 +126,7 @@ def main() -> int:
   p.add_argument("-p", "--phase", choices=["prep", "configure", "build", "install", "test"],
                  help="Only this part: prep (checkout, clean, environment), configure, build, install or test.")
   p.set_defaults(fn=cmd_log)
+  add_activity_parser(sub)
   p = sub.add_parser("builds", help="The latest builds.")
   p.add_argument("-n", type=int, default=20)
   p.set_defaults(fn=cmd_builds)

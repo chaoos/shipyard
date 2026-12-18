@@ -68,6 +68,15 @@ class Attention:
   def attention_anew(self):
     self.__dict__.pop("_attn", None)
 
+  def attention_here(self, dismissed=False) -> dict:
+    """attention, for the command line (no worker, nothing kept from before): the studies' summaries worked out here, in one
+    look (written down: Verify's units too, as the worker's)."""
+    self.attention_anew()
+    with self.one_answer(record=True):
+      self._one.until = self.kept_clock() + self.GOOD  # (as make_answer's)
+      out = self.attention_now("here")
+    return out if dismissed else {**out, "items": [x for x in out["items"] if not x["dismissed"]]}
+
   def attention_now(self, ask=True) -> dict:
     from .studies import Study
     began = self.setting("events_began")
@@ -265,19 +274,23 @@ class Attention:
 
   def attn_studies(self, items, unknown, ask=True):
     """outdated:S, fetch:S, verify:S: of what the study's last summary found (ask: asked for anew, not waited for; none known
-    yet: unknown)."""
-    cache = self.__dict__.get("_summary", {})
+    yet: unknown; "here": worked out here, attention_here)."""
     for name in self._attn_studies:
       try:
-        a, _ = self.answer(f"summary:{name}", lambda n=name: self.study_summary(self.study(n)), wait=0) if ask else self.known(f"summary:{name}")
+        if ask == "here":
+          self.study_summary(self.study(name))
+          a = error = None
+        else:
+          a, _ = self.answer(f"summary:{name}", lambda n=name: self.study_summary(self.study(n)), wait=0) if ask else self.known(f"summary:{name}")
+          error = a and a.error
       except Exception as e:  # (it could not be worked out: no items of it)
         log.debug(f"attention: study {name}: {e}")
         continue
-      got = cache.get(name)
-      if a is None or got is None or len(got) < 3:
+      got = self.__dict__.get("_summary", {}).get(name)  # (study_summary's: made by the first one)
+      if (a is None and ask != "here") or got is None or len(got) < 3 or ask == "here" and got[2] is None:  # (here: it could not be)
         unknown.append(name)
         continue
-      if a.error is not None or got[2] is None:
+      if error is not None or got[2] is None:
         continue
       out, about, title, of = got[1], got[2], self.title_now("study", name), self.attn_of(("study", name))
       base = {"title": title, "of": of, "study": name, "at": None}  # (since when: not known)
@@ -368,14 +381,14 @@ class Attention:
       self.changed()
     return {"batches": len(bs), "builds": len(ds)}
 
-  def dismiss(self, item, sig) -> dict:
-    """An item hidden while its sig is that."""
+  def dismiss(self, item, sig, answer=True) -> dict | None:
+    """An item hidden while its sig is that; answer: attention as it is then."""
     if not item or sig is None:
       raise ValueError("dismiss: {item, sig} of an item of Needs attention")
     self.x("INSERT OR REPLACE INTO dismissed (item, sig, at) VALUES (?, ?, ?)", (str(item), str(sig), time.time()))
     self.attention_anew()
     self.changed()
-    return self.attention()
+    return self.attention() if answer else None
 
   def undismiss(self, item=None) -> dict:
     """Shown again: one item, or (none) all."""

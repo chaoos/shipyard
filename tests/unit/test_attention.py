@@ -194,6 +194,21 @@ class StudiesTest(AttentionCase):
     self.assertEqual((x["kind"], x["sig"], x["acts"][0]["act"]), ("outdated", "1", "plan"))
     self.assertEqual(len(x["runs"]), 1)
 
+  def test_worked_out_here(self):
+    """The command line's (no worker): the study's summary worked out there and then, nothing asked of the answers' thread; one
+    that cannot be: said so."""
+    self.study()
+    self.run_(finished=time.time())
+    p = self.sb.studies / self.name / "job.sh"
+    p.write_text(p.read_text() + "\necho changed\n")
+    with mock.patch.object(type(self.y), "answers", side_effect=AssertionError("the answers' thread asked")):
+      a = self.y.attention_here()
+      x = {i["item"]: i for i in a["items"]}[f"outdated:{self.name}"]
+      self.assertEqual((x["sig"], x["cmd"]), ("1", f"shipyard study plan {self.name}"))
+      self.assertNotIn(self.name, a["unknown"])
+      with mock.patch.object(type(self.y), "runs_of", side_effect=ValueError("no plan")):
+        self.assertIn(self.name, self.y.attention_here()["unknown"])
+
   def test_about_fetch_and_verify(self):
     self.study()
     s = self.y.study(self.name)
