@@ -584,6 +584,22 @@ def cmd_study_history(y: Yard, args):
     print(f"{when(e['at'])}  {rpaint(e['say'], 'mixed' if e is end else e['what'])}{late}")  # (its end, of a run some of whose steps failed, not all)
 
 
+def cmd_study_copy(y: Yard, args):
+  """A new study of a study's settings and pinned commits (no runs, results, history)."""
+  src = args.study
+  if src not in y.studies():  # (by its title)
+    src = next((k for k, s in y.studies().items() if getattr(s, "title", None) == args.study), src)
+  r = y.copy_study(src, args.id, args.title, args.location)
+  f = r["from"]
+  print(f"{f['name']}" + (f" ({f['title']})" if f["title"] != f["name"] else "") + f" copied to {r['name']}: {sh_path(r['dir'])}")
+  n = len(r["files"]) - 1
+  print(f"  settings of v{f['n']}: {r['files'][0]}" + (f" and {n} file{'s' if n != 1 else ''}" if n else ""))
+  if r["pins"]:
+    print("  pinned: " + ", ".join(f"{k} {sha[:12]}" for k, sha in r["pins"].items()))
+  for x in r["notes"]:
+    print(paint(f"  {x}", "stale"))
+
+
 def cmd_study_errors(y: Yard, args):
   r = find_run(y, args.study, args.point, args.target, args.rep)
   x = y.run_failures(r["id"])
@@ -791,6 +807,14 @@ def add_study_parser(sub):
   q.add_argument("--rep", type=int, help="Which of its runs that count: 1, 2 … (if there are several).")
   q.add_argument("--trial", action=NoTrial)
   q.set_defaults(fn=cmd_study_reset)
+  q = ss.add_parser("copy", help="A new study of its settings as saved (study.toml, its title changed, and the files it names) and "
+                    "its pinned commits, nothing else: no runs, Tries, results, selections; its history starts anew (copied from "
+                    "it). Prints the new id and the commits it took.")
+  q.add_argument("study", help="The study to copy, its id or title.")
+  q.add_argument("--id", help="The new study's id (default: the next number).")
+  q.add_argument("--title", help="Its title (default: \"… (copy)\").")
+  q.add_argument("--location", help="Where it goes: a directory of the studies globs, or the glob (default: the original's).")
+  q.set_defaults(fn=cmd_study_copy)
   q = ss.add_parser("drive")  # (internal: submit -d)
   q.add_argument("study")
   q.set_defaults(fn=cmd_study_drive)

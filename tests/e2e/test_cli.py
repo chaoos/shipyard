@@ -4,11 +4,13 @@ try, status, results, log, cancel, reset), the errors (exit 2) of unknown codes,
 machines and codes by their titles."""
 
 from __future__ import annotations
+import contextlib
 import csv
 import io
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import time
 import unittest
@@ -173,6 +175,31 @@ class CliErrorsTest(unittest.TestCase):
     err = self.fails("study", "log", "demo", "n=9")
     self.assertIn("no run n=9", err)
     self.assertIn("no run n=1", self.fails("study", "reset", "demo", "n=1"))
+
+
+class CliStudyCopyTest(unittest.TestCase):
+  """shipyard study copy: the new id, what it took; by the original's title; an id taken: exit 2, nothing written."""
+
+  def setUp(self):
+    self.sb = Sandbox()
+    self.addCleanup(self.sb.close)
+
+  def test_copy(self):
+    toml = self.sb.studies / "demo" / "study.toml"
+    toml.write_text(toml.read_text().replace('code = "demo"', 'title = "Demo"\ncommit = "pin"\ncode = "demo"'))
+    out = self.sb.cli("study", "copy", "demo").stdout
+    self.assertEqual(out.splitlines()[:2], [f"demo (Demo) copied to 1: {self.sb.studies / '1'}", "  settings of v1: study.toml and 1 file"])
+    self.assertNotIn("pinned:", out)  # (not submitted yet: none)
+    self.assertIn('title = "Demo (copy)"', (self.sb.studies / "1" / "study.toml").read_text())
+    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db, db:
+      db.execute("INSERT INTO studies (name, pins) VALUES ('demo', ?)", ('{"demo:default": "%s"}' % ("a" * 40),))
+    out = self.sb.cli("study", "copy", "Demo", "--id", "x", "--title", "Mine").stdout
+    self.assertTrue(out.startswith("demo (Demo) copied to x: "), out)
+    self.assertIn("\n  pinned: demo:default aaaaaaaaaaaa\n", out)
+    r = self.sb.cli("study", "copy", "demo", "--id", "x", check=False)
+    self.assertEqual((r.returncode, r.stderr.strip()), (2, "shipyard: id x is taken: a study has it"))
+    self.assertEqual(sorted(p.name for p in self.sb.studies.iterdir()), ["1", "demo", "x"])
+    self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^x\s+Mine: demo on local%default")
 
 
 class CliBuildTest(unittest.TestCase):

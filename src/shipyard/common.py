@@ -210,6 +210,7 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("builds", "install_sh", "TEXT"), ("builds", "test_sh", "TEXT"),
            ("builds", "target", "TEXT"),  # a Build of some targets only (build_target): them, separated by spaces
            ("versions", "path", "TEXT"),  # the file it was in (a study: its study.toml): one removed outside shipyard is gone
+           ("versions", "source", "INTEGER"),  # the version it was copied from (a study's copy: its first)
            # the versions (history) it was made from: a build's JSON {code, machine: id, needs: {code: id}}; a run's
            # (as submitted) its study's version id
            ("builds", "settings", "TEXT"), ("runs", "settings", "INTEGER"),

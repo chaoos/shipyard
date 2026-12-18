@@ -554,6 +554,12 @@ class Handler(BaseHandler):
   def post_study_delete(self, arg, name):
     self.send_json(self.hub.delete_study(name))
 
+  def get_study_copy(self, arg, name):  # (what Copy… would copy, the next id of each location)
+    self.send_json(self.hub.copy_look(name))
+
+  def post_study_copy(self, arg, name):  # (a new study of its settings and pinned commits: {id?, title?, location?})
+    self.send_json(self.hub.copy_study(name, arg.get("id") or None, arg.get("title") or None, arg.get("location") or None))
+
   def get_study_head(self, arg, name):  # (what it is and what is known of its runs: at once, its plan may take a while)
     with self.hub.one_answer():
       out = self.hub.study_head(name)
@@ -831,6 +837,8 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/form", Handler.post_study_form),
   ("POST", r"/api/study/([\w.-]+)/toml", Handler.post_study_toml),
   ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
+  ("GET", r"/api/study/([\w.-]+)/copy", Handler.get_study_copy),
+  ("POST", r"/api/study/([\w.-]+)/copy", Handler.post_study_copy),
   ("POST", r"/api/study/([\w.-]+)/submit", Handler.post_study_submit),
   ("POST", r"/api/study/([\w.-]+)/shared", Handler.post_study_shared),
   ("POST", r"/api/study/([\w.-]+)/never", Handler.post_study_never),

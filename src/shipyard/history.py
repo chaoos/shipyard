@@ -30,7 +30,7 @@ KINDS = ("machines", "codes", "studies")
 # origin: how a version came about (shown as such)
 ORIGINS = {"found": "as found", "outside": "changed outside shipyard", "form": "form", "TOML": "TOML",
            "created": "created", "restore": "restored", "build type": "build type", "post-process": "Post-process",
-           "plots": "Plot", "deleted": "deleted", "rename": "rename"}
+           "plots": "Plot", "deleted": "deleted", "rename": "rename", "copied": "copied"}
 TOML_KEY = "TOML"  # (a machine's or code's file in a version)
 
 
@@ -266,9 +266,10 @@ class History:
     return {k: texts.get(h, "") for k, h in hashes.items()}
 
   def history_record(self, kind, name, files: dict[str, str], origin: str, note: str | None = None,
-                     path: str | None = None) -> int | None:
+                     path: str | None = None, source: int | None = None) -> int | None:
     """A new version of it (files as they are now; not if they are those of its last version, unless deleted):
-    its number. path: the file it is in (a study: its study.toml; default: where it is now)."""
+    its number. path: the file it is in (a study: its study.toml; default: where it is now); source: the id of the
+    version it was copied from (a study's copy)."""
     hashes = {k: blob_hash(t) for k, t in files.items()}
     with self.lock:
       last = self.history_last(kind, name)
@@ -283,9 +284,9 @@ class History:
         self.db.execute("INSERT OR IGNORE INTO blobs (hash, text) VALUES (?, ?)", (hashes[k], t))
       n = (last["n"] if last else 0) + 1
       try:
-        self.db.execute("INSERT INTO versions (kind, name, n, at, origin, note, as_name, files, path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        self.db.execute("INSERT INTO versions (kind, name, n, at, origin, note, as_name, files, path, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (kind, name, n, time.time(), origin, note, name.split("~")[0], json.dumps(hashes),
-                         path or (last or {}).get("path") if origin == "deleted" else path or self.history_where(kind, name)))
+                         path or (last or {}).get("path") if origin == "deleted" else path or self.history_where(kind, name), source))
         self.db.commit()
       except sqlite3.IntegrityError:  # (another shipyard, e.g. the CLI, kept it just now)
         self.db.rollback()
@@ -433,6 +434,7 @@ class History:
       first = not out or out[-1]["origin"] == "deleted"
       out.append({"n": v["n"], "name": named.get(v["id"]), "at": v["at"], "origin": v["origin"], "how": ORIGINS.get(v["origin"], v["origin"]),
                   "note": v["note"], "as_name": v["as_name"], "files": list(files),
+                  **({"source": self.history_ref(v["source"])} if v.get("source") else {}),  # (a copy: the version it was copied from)
                   "changes": [] if first or v["origin"] == "deleted" else changes(
                     kind, prev, files, f"{prev_name} → {v['as_name']}" if prev_name and prev_name != v["as_name"] else None)})
       prev, prev_name = files, v["as_name"]
