@@ -424,8 +424,9 @@ class History:
 
   # the page
   def history(self, kind, name) -> dict:
-    """{versions: [{n, name (a study's, given one), at, origin, how, note, as_name, files [names], changes [lines: from the one before]}], newest
-    first}. What is there now is kept first if the history does not have it yet."""
+    """{versions: [{id, n, name (a study's, given one), at, origin, how, note, as_name, files [names], changes [lines: from the one before],
+    ran (a study's: {batches, runs} of its runs made of it)}], newest first}. What is there now is kept first if the history does
+    not have it yet."""
     if kind not in KINDS:
       raise NotFound(f"No such kind: {kind} (machines, codes, studies)")
     there = "~" not in name and self.history_now(kind, name) is not None
@@ -435,10 +436,13 @@ class History:
     if not rows:
       raise NotFound(f"No {kind[:-1]} {name}")
     out, prev, prev_name, named = [], {}, None, self.version_names(name) if kind == "studies" else {}
+    ran = {r["v"]: {"batches": r["b"], "runs": r["n"]} for r in self.q(  # (by the version's id: not another study's of that name)
+      "SELECT settings AS v, COUNT(*) AS n, COUNT(DISTINCT batch) AS b FROM runs WHERE study=? GROUP BY settings",
+      (name.split("~")[0],))} if kind == "studies" else {}
     for v in rows:
       files = self.history_files(v)
       first = not out or out[-1]["origin"] == "deleted"
-      out.append({"n": v["n"], "name": named.get(v["id"]), "at": v["at"], "origin": v["origin"], "how": ORIGINS.get(v["origin"], v["origin"]),
+      out.append({"id": v["id"], "n": v["n"], "name": named.get(v["id"]), **({"ran": ran[v["id"]]} if v["id"] in ran else {}), "at": v["at"], "origin": v["origin"], "how": ORIGINS.get(v["origin"], v["origin"]),
                   "note": v["note"], "as_name": v["as_name"], "files": list(files),
                   **({"source": self.history_ref(v["source"])} if v.get("source") else {}),  # (a copy: the version it was copied from)
                   "changes": [] if first or v["origin"] == "deleted" else changes(

@@ -9,6 +9,12 @@
 .vhlist td.vhsum { color: var(--muted); }
 .vhlist td:not(.vhsum) { width: 1%; white-space: nowrap; }
 .vhlist td.vn:not(.vhsum) { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }  /* (a long name: cut, whole in its tip) */
+.vhlist td.vhevs { color: inherit; }  /* (an event between the versions: its line) */
+.vhlist .evmark { display: inline-block; width: 2ch; text-align: center; color: var(--muted); }
+.vhlist tr.ev-outcome .evmark { color: var(--accent); }
+.vhlist .vhran { color: var(--fg); }
+.vhlist tr.vhmore td { cursor: default; text-align: center; }
+.vhshow, .vhshow .chips { display: flex; gap: 5px 8px; flex-wrap: wrap; align-items: center; }
 .vhist input[data-hname] { width: 200px; }
 .vhist select[data-hagainst-n] { width: auto; max-width: 30ch; padding: 3px 6px; }
 .vhnote { display: inline-block; max-width: 44ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }  /* (a note up to 200 characters: whole in its tip) */
@@ -185,9 +191,9 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 .mbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 .mbar input { width: 280px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
 .mbar .chips { display: inline-flex; gap: 5px; flex-wrap: wrap; }
-.mbar .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
-.mbar .chip:hover { text-decoration: none; color: var(--fg); }
-.mbar .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+:is(.mbar, .vhshow) .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
+:is(.mbar, .vhshow) .chip:hover { text-decoration: none; color: var(--fg); }
+:is(.mbar, .vhshow) .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .mbar .chip.zero:not(.on) { border-style: dashed; }
 .mbar.mfilt { flex-direction: column; align-items: stretch; gap: 5px; }
 .mbar .mflabel { font-size: 12px; color: var(--muted); min-width: 82px; display: inline-flex; align-items: center; }

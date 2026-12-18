@@ -240,7 +240,7 @@ export function studyHistHtml() {
   return `<div class="editor" id="study-hist" style="margin-top:8px">
     <div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('history')}
       <span style="margin-left:auto" class="row"><button data-scopy title="A new study of its settings as saved and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button><button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button></span></div>
-    <p class="help">Each save of the study is a version: its study.toml, job script and the files it names (from the form, the TOML, Post-process, Plot, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the form (or the TOML, if only study.toml differs: its comments stay), not saved: <b>Save</b> makes it the current one.</p>
+    <p class="help">Each save of the study is a version: its study.toml, job script and the files it names (from the form, the TOML, Post-process, Plot, a restore); a change made outside shipyard is kept as one when shipyard next looks; between them what was done (Run, Try, Cancel, Delete, …) and what came of it, each version with what ran with it. <b>Restore</b> loads a version into the form (or the TOML, if only study.toml differs: its comments stay), not saved: <b>Save</b> makes it the current one.</p>
     <div class="vhist">${vhistHtml('studies', app.runSel)}</div></div>`;
 }
 export function studyTomlHtml() {

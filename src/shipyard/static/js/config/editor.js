@@ -61,7 +61,7 @@ export function renderCfgEditor() {
   const comments = e && /(^|\n)\s*#|\s#/.test(e.raw);
   let body;
   if (tab === 'history') {
-    body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
+    body = `<p class="help">Each save of the ${kind.slice(0, -1)} is a version (from the form, the TOML, a restore); a change made outside shipyard is kept as one when shipyard next looks; between them what was done (Build, Test, Connect, Clean up, …, of it or of a study on it) and what came of it. <b>Restore</b> loads a version into the TOML tab, not saved: <b>Save</b> there makes it the current one (checked as a whole first).</p>
       <div class="vhist">${vhistHtml(kind, name)}</div>`;
   } else if (tab === 'toml') {
     const raw = app.cfgRestore ? app.cfgRestore.raw : carry ? carry.raw : e ? e.raw : (kind === 'machines' ? `[machines.${id}]\ntitle = ""         # the name shown\nhost = ""          # ssh host; empty: this computer\nroot = "~/shipyard"\n\n[machines.${id}.envs.default]  # (every machine needs an environment)\nenv = \'\'\'\n\'\'\'\n`

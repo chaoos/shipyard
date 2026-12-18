@@ -225,6 +225,17 @@ class FiltersTest(Base):
       y.events_of(group="nothing")
 
 
+  def test_gone(self):
+    """What an event's refs name and is deleted since: gone (the page links to the study instead)."""
+    y = self.y
+    y.x("INSERT INTO batches (id, study, kind, created) VALUES (5, 'demo', 'run', 1)")
+    run = self.sb.add_run(y, "demo", "n=1", batch=5)
+    y.event("run", "study", "demo", "Run…", {"batch": 5, "runs": [run, run + 1], "builds": [9999]})
+    y.event("delete", "study", "demo", "deleted #6", {"batch": 6})
+    y.event("connect", "machine", "local", "connected")
+    self.assertEqual([e["gone"] for e in self.log()[:3]], [{}, {"batch": True}, {"runs": [run + 1], "builds": [9999]}])
+
+
 class PastTest(Base):
   def test_the_past_once_with_two_yards_at_once(self):
     y = self.y
@@ -404,6 +415,8 @@ class ActionsTest(Case):
     e = self.last()
     self.assertEqual((e["refs"], e["detail"]["kb"]), ({"runs": [a, c], "batch": b}, 4))
     self.assertEqual(e["of"], {"code": ["demo"], "machine": ["local"], "study": [self.name]})
+    self.assertEqual(e["gone"], {"batch": True, "runs": [a, c]})  # (its links: to the study)
+    self.assertEqual([x["gone"] for x in self.y.events_of(since=self.since, group="action")["events"]][-1], {"runs": [a]})
 
   def test_delete_a_run_its_directory_there(self):
     self.study()

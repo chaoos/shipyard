@@ -614,6 +614,32 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(h["shown"], "demo")
     self.assertFalse(self.y.history("studies", "demo")["deleted"])
 
+  def test_what_ran_with_each_version(self):
+    """A study's versions each say what ran with it: its batches and runs (by the version's id: a study removed and made
+    again under that id counts its own); one without runs says nothing; a machine's has none."""
+    self.y.studies()
+    v1 = self.versions("studies", "demo")[0]["id"]
+    self.y.x("INSERT INTO batches (id, study, kind, created) VALUES (7, 'demo', 'try', 1), (8, 'demo', 'run', 2)")
+    for b in (7, 7, 8):
+      self.sb.add_run(self.y, "demo", "n=1", settings=v1, batch=b)
+    self.sb.add_run(self.y, "demo", "n=2", settings=v1)  # (one of before batches: counted, no batch)
+    p = self.sb.studies / "demo" / "job.sh"
+    p.write_text(p.read_text() + "# again\n")
+    bump(p)
+    self.y.studies()
+    vs = self.y.history("studies", "demo")["versions"]
+    self.assertEqual([(v["n"], v.get("ran")) for v in vs], [(2, None), (1, {"batches": 2, "runs": 4})])
+    self.assertEqual(vs[1]["id"], v1)
+    self.assertNotIn("ran", self.y.history("machines", "local")["versions"][0])
+    self.y.delete_study("demo")
+    self.sb.add_study("demo")
+    self.y.studies()
+    again = self.versions("studies", "demo")[0]["id"]
+    self.sb.add_run(self.y, "demo", "n=1", settings=again)
+    key = self.y.history_deleted(("studies",))[0]["key"]
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", key)["versions"]], [None, None, None])  # (its runs went with it)
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", "demo")["versions"]], [{"batches": 0, "runs": 1}])
+
   def test_study_removed_outside_only_when_its_file_is_gone(self):
     self.y.studies()
     self.sb.config.write_text('studies = ["elsewhere/*/study.toml"]\n')  # (no longer in the globs)

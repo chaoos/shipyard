@@ -423,6 +423,14 @@ is kept while the page refreshes, and in the browser.
   v9), machine qbig18 v3*); a run (as it is submitted) its study's (the run's details: *study v5
   (now v7)*). A click shows that version against now, *Open in History* goes there. A study's version
   can be given a name (*added Q*, in its History), shown wherever its runs say which they ran with.
+  The History tab is the log of that study, machine or code: between its versions what was done (*Actions*: *Try… → #5:
+  2 runs on local (with v14 added Q)*, Cancel, Delete, Build, Test, Connect, Clean up, …) and what came of it (*Outcomes*:
+  *#5 done: 10 ✓, 2 failed*), newest first, each Run under the version it ran with; a study's version says what ran
+  with it (*2 batches · 64 runs*). The toggles *Changes · Actions · Outcomes* on top choose what is shown (all on,
+  kept in the browser; only *Changes*: the versions alone). A machine's or code's History has the actions of the
+  studies on it too, said whose (*study 2: Run… → #82*). A click on one shows its detail (counts, what was deleted,
+  its runs and builds); its link goes to its batch (the study's Runs of that Try or Run), build, run or version, to
+  the study once that is deleted; *older actions and outcomes…* the ones before. The arrows go over all of them.
 - **Renaming** a variant or environment takes its builds along; the next build of a renamed variant
   starts in the new directories. An environment takes its runs along too, and the codes and studies
   that name it (`daint%gnu`, `envs = ["gnu"]`) are rewritten in the same Save, their comments kept

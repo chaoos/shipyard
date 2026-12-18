@@ -305,9 +305,25 @@ class Events:
       log.warning(f"events: {e}")
     self.rows_anew()
 
+  def events_gone(self, events):
+    """Each event's gone: {batch: true, builds: [ids], runs: [ids]} of what its refs name and is deleted since (a link
+    to it goes to its study then); one query each."""
+    want = {k: {i for e in events for i in ([e["refs"].get(k)] if k == "batch" else e["refs"].get(k) or ()) if i is not None}
+            for k in ("batch", "builds", "runs")}
+    there = {k: {r["id"] for r in self.q(f"SELECT id FROM {t} WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(want[k])),))}
+             if want[k] else set() for k, t in (("batch", "batches"), ("builds", "builds"), ("runs", "runs"))}
+    for e in events:
+      r, g = e["refs"], {}
+      if r.get("batch") is not None and r["batch"] not in there["batch"]:
+        g["batch"] = True
+      for k in ("builds", "runs"):
+        if gone := [i for i in r.get(k) or () if i not in there[k]]:
+          g[k] = gone
+      e["gone"] = g
+
   def events_of(self, since=None, before=None, kind=None, subject=None, who=None, group=None, limit=100) -> dict:
     """{events: [{id, at, who, what, group, kind, subject, summary, detail, refs, attention, of: {study: [ids], machine,
-    code}}] newest first, more (older ones there), newest (the log's newest id), left_off (events_seen: what was seen
+    code}, gone (events_gone)}] newest first, more (older ones there), newest (the log's newest id), left_off (events_seen: what was seen
     up to)}. since, before: an id, or a time (a number over 10^9); kind (study, machine, code) and subject: of it;
     who, group (change, action, outcome): one, or several (a list, or separated by commas)."""
     where, args = [], []
@@ -347,5 +363,6 @@ class Events:
     events = [{"id": r["id"], "at": r["at"], "who": r["who"], "what": r["what"], "group": group_of(r["what"], r["who"]),
                "kind": r["kind"], "subject": r["subject"], "summary": r["summary"], "detail": json.loads(r["detail"] or "null"),
                "refs": json.loads(r["refs"] or "{}"), "attention": bool(r["attention"]), "of": of.get(r["id"], {})} for r in rows]
+    self.events_gone(events)
     newest = self.q("SELECT MAX(id) AS n FROM events")[0]["n"] or 0
     return {"events": events, "more": more, "newest": newest, "left_off": int(self.setting("events_seen") or 0)}

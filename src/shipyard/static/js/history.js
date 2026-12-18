@@ -3,11 +3,12 @@ import {app} from './app.js';
 import {leaveCfg, renderCfgEditor} from './config/editor.js';
 import {STUDY_DEFAULTS, startNewStudy} from './form/model.js';
 import {schedulePreview} from './form/preview.js';
+import {eventAbout, eventIcon, eventLink} from './lib/eventline.js';
 import {lnOptsHtml, logOpt} from './lib/log.js';
-import {cT, reasonText, tT} from './lib/names.js';
+import {cT, mT, reasonText, tT} from './lib/names.js';
 import {paint} from './lib/paint.js';
 import {toast, toastError} from './lib/toast.js';
-import {$, ROW_TAB, agoT, agoTip, api, asBtn, badge, closeBtn, cls, esc, fmtWhen, ico, pulse, q} from './lib/util.js';
+import {$, ROW_TAB, agoT, agoTip, api, asBtn, badge, closeBtn, cls, esc, fmtMem, fmtWhen, ico, pulse, q} from './lib/util.js';
 import {openDialog} from './lib/widgets.js';
 import {canLeave, go, syncRoute, view} from './nav.js';
 import {openOutdated} from './runs/accept.js';
@@ -28,9 +29,16 @@ export function wireOutdatedBadges() {
 export const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
   ? `<span class="badge ${cls('stale')} staleb"${asBtn()} data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);
 export const oldBadge = (id, why) => `<span class="badge s-stale oldb"${asBtn()} data-outdated="${id}" title="${esc('Not as it would run now: ' + why.join('; '))} (click: what changed)">outdated</span>`;
-// --- History: the versions of a machine, code or study (a save each), what each changed, restoring one ----------------
-// vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now; n: version n against it), diff, err}
+// --- History: the versions of a machine, code or study (a save each), what each changed, restoring one; in its tab (not
+// the dialog's) its log too: what was done and what came of it between them (GET /api/activity), by the toggles shown
+// vhist: {kind, name, data ({versions}), sel (a version's n), against (prev: what it changed; now: it against now; n: version n against it), diff, err,
+//   log (the tab's: with the events), ev ({events, more}: of it, newest first), evErr, pick (an event's id: its detail shown, not a version's)}
 let vhist = null;
+const EV_KIND = {studies: 'study', machines: 'machine', codes: 'code'};
+const SHOWS = [['change', 'Changes', 'Each save: a version, what it changed'], ['action', 'Actions', 'What was done: Run, Try, Cancel, Delete, Fetch, Verify, Build, …'],
+  ['outcome', 'Outcomes', 'What came of it: a batch done, a build, Fetch, Verify, the connection, …']];
+let shows = {change: true, action: true, outcome: true};  // (kept in the browser)
+try { shows = {...shows, ...JSON.parse(localStorage.getItem('shipyard.histshow') || '{}')}; } catch { }
 // from the dialog to its History tab (the version shown there too)
 function vhistGoto() {
   const h = vhist, dl = $('#vhist-dlg');
@@ -53,11 +61,15 @@ function vhistGoto() {
 export async function vhistLoad(kind, name, box) {
   const was = vhist && vhist.kind === kind && vhist.name === name ? vhist : null;
   const h = vhist = {kind, name, box: box || (kind === 'studies' ? '#run-view .vhist' : '#cfg-editor .vhist'), data: was ? was.data : null,
-    sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null, typed: was ? was.typed : null};
+    sel: was ? was.sel : null, against: was ? was.against : 'prev', diff: was ? was.diff : null, err: null, typed: was ? was.typed : null,
+    log: !box, ev: was ? was.ev : null, evErr: null, pick: was ? was.pick : null};
   vhistRender();
+  const evs = h.log ? api('/api/activity?' + q({kind: EV_KIND[kind], subject: name, group: 'action,outcome'})).catch(e => ({error: e.message})) : null;  // (at once)
   try { h.data = await api(`/api/history/${kind}/${encodeURIComponent(name)}`); }
   catch (e) { h.err = e.message; }
+  const ev = evs && await evs;
   if (vhist !== h) return;
+  if (ev) { h.ev = ev.error ? null : {events: ev.events, more: ev.more}; h.evErr = ev.error || null; }
   const vs = h.data ? h.data.versions : [];
   if (!vs.some(v => v.n === h.sel)) h.sel = vs.length ? vs[h.data.deleted && vs.length > 1 ? 1 : 0].n : null;  // (a removed one: the version before)
   vhistRender();
@@ -68,6 +80,17 @@ function vhistAgainst(h) {
   const vs = h.data ? h.data.versions : [];
   if (h.against === 'now') return h.data && (h.data.deleted || (vs.length && vs[0].n === h.sel)) ? 'prev' : 'now';
   return h.against !== 'prev' && +h.against !== h.sel && vs.some(v => v.n === +h.against) ? h.against : 'prev';
+}
+async function vhistOlder() {  // (the events before the oldest shown)
+  const h = vhist, evs = h && h.ev && h.ev.events;
+  if (!evs || !evs.length || h.ev.busy) return;
+  h.ev.busy = true;
+  let r;
+  try { r = await api('/api/activity?' + q({kind: EV_KIND[h.kind], subject: h.name, group: 'action,outcome', before: evs[evs.length - 1].id})); }
+  catch (e) { h.ev.busy = false; return toastError(e); }
+  if (vhist !== h) return;
+  h.ev = {events: [...evs, ...r.events], more: r.more};
+  vhistRender();
 }
 async function vhistDiff() {
   const h = vhist, against = vhistAgainst(h), want = `${h.sel}/${against}`;
@@ -94,12 +117,20 @@ export function vhistHtml(kind, name) {
   if (h.err) return `<div class="err-inline">${esc(h.err)}</div>`;
   if (!h.data) return '<p class="meta pulse">loading…</p>';
   const vs = h.data.versions, newest = vs.length ? vs[0].n : 0, gone = h.data.deleted;
+  const evs = h.log && h.ev ? h.ev.events.filter(e => shows[e.group]) : [], pe = h.pick && evs.find(e => e.id === h.pick);  // (an event chosen, shown)
   const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
-  const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr${ROW_TAB} data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
+  const vRow = v => `<tr${ROW_TAB} data-hv="${v.n}" class="${v.n === h.sel && !pe ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
     <td class="vn">${vhistN(v)}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
-    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta vhnote" title="${esc(v.note)}">· ${vNoteHtml(v)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
+    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta vhnote" title="${esc(v.note)}">· ${vNoteHtml(v)}</span>` : ''}</td><td class="vhsum">${v.ran ? `<span class="vhran" title="What ran with this version">${ranText(v.ran)}</span>${v.changes.length || v.origin === 'deleted' ? ' · ' : ''}` : ''}${sum(v)}</td></tr>`;
+  const items = [...(!h.log || shows.change ? vs.map(v => ({at: v.at, v})) : []), ...evs.map(e => ({at: e.at, e}))].sort((a, b) => b.at - a.at);
+  const last = evs.length && h.ev.more ? items.findLastIndex(x => x.e) : -1;  // (older events: after the oldest shown)
+  const rows = items.map((x, i) => (x.v ? vRow(x.v) : evRow(h, x.e)) + (i === last ? `<tr class="vhmore"><td colspan="4"><a${asBtn()} data-hmore title="The actions and outcomes before these">older actions and outcomes…</a></td></tr>` : '')).join('');
+  const toggles = !h.log ? '' : `<div class="vhshow"><span class="chips" role="group" aria-label="shown in the History">${SHOWS.map(([k, label, tip]) =>
+    `<a${asBtn(shows[k])} class="chip${shows[k] ? ' on' : ''}" data-hshow="${k}" title="${esc(tip)} (shown or not)">${label}</a>`).join('')}</span>${h.evErr ? `<span class="err-inline">What was done not known: ${esc(h.evErr)}</span>` : ''}</div>`;
+  const list = toggles + (items.length ? `<div class="vhbox"><table class="vhlist" data-roving="tr[tabindex]">${rows}</table></div>` : `<p class="meta">Nothing shown: turn on Changes, Actions or Outcomes.</p>`);
+  if (pe) return list + evDetail(h, pe);
   const v = vs.find(x => x.n === h.sel);
-  if (!v) return list;
+  if (!v || (h.log && !shows.change)) return list;
   const against = vhistAgainst(h), isNow = v.n === newest && !gone, others = vs.filter(x => x.n !== v.n && x.origin !== 'deleted');  // (the removal: no files)
   const label = f => f === 'TOML' ? `${v.as_name || h.data.shown}.toml` : f;
   const d = h.diff;
@@ -113,12 +144,44 @@ export function vhistHtml(kind, name) {
       + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
   }
   const first = d && d.a === 'nothing';
-  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b>${h.kind === 'studies' && !gone ? `<input type="text" data-hname value="${esc(h.typed && h.typed.n === v.n ? h.typed.text : v.name || '')}" placeholder="a name, e.g. added Q" aria-label="name of version ${v.n}" title="A name for this version, shown where its runs say which they ran with (saved as you leave the field or press Enter; Escape: as it was; empty: none)">` : v.name ? `<b>${esc(v.name)}</b>` : ''}<span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + vNoteHtml(v) : ''}</span>
+  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b>${h.kind === 'studies' && !gone ? `<input type="text" data-hname value="${esc(h.typed && h.typed.n === v.n ? h.typed.text : v.name || '')}" placeholder="a name, e.g. added Q" aria-label="name of version ${v.n}" title="A name for this version, shown where its runs say which they ran with (saved as you leave the field or press Enter; Escape: as it was; empty: none)">` : v.name ? `<b>${esc(v.name)}</b>` : ''}<span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + vNoteHtml(v) : ''}${v.ran ? ` · ran with it: ${ranText(v.ran)}` : ''}</span>
       <span class="segs" style="margin:0"><a${asBtn(against === 'prev')} class="${against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && against === 'prev' ? 'Its files' : 'What it changed'}</a>${gone || isNow ? '' : `<a${asBtn(against === 'now')} class="${against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a>`}</span>
       ${others.length ? `<select data-hagainst-n aria-label="against version" title="Against another version: what this one has that it did not"><option value="">against v…</option>${others.map(x => `<option value="${x.n}" ${String(x.n) === against ? 'selected' : ''}>against v${x.n}${x.name ? ' ' + esc(x.name) : ''}${x.n === newest && !gone ? ' (now)' : ''}</option>`).join('')}</select>` : ''}
       <span style="margin-left:auto">${h.box.startsWith('#vhist-dlg') && !gone ? `<button data-hgoto title="The ${h.kind === 'studies' ? 'study' : h.kind.slice(0, -1)}'s History, this version shown">Open in History →</button>` : isNow ? ''
         : `<button data-hrestore="${v.n}" ${v.origin === 'deleted' ? 'disabled title="The removal: restore the one before it"' : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button>`}</span></div>
     ${body}</div>`;
+}
+const ranText = r => [r.batches ? `${r.batches} batch${r.batches > 1 ? 'es' : ''}` : '', `${r.runs} run${r.runs > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+const WHO = {you: 'by you', shipyard: 'by shipyard', outside: 'noticed (outside shipyard)'};
+// an event's link: where it goes (lib/eventline.js); a version of this one: that row chosen; of another thing: 'open'
+function evGo(h, e, about) {
+  const [href, label] = eventLink(e), v = e.refs && e.refs.version != null && !about && h.data.versions.find(x => x.id === e.refs.version);
+  if (v) return `<a${asBtn()} data-hvgo="${v.n}" title="Version ${v.n}: what it changed">v${v.n}</a>`;
+  return href && (label || about) ? `<a href="${esc(href)}" title="Open it">${esc(label || 'open')} →</a>` : '';
+}
+// an event between the versions: its mark, time, line (who it is about first, if not this one), link
+function evRow(h, e) {
+  const about = eventAbout(e, EV_KIND[h.kind], h.name);
+  return `<tr${ROW_TAB} data-he="${e.id}" class="vhev ev-${e.group}${e.id === h.pick ? ' on' : ''}" title="${esc(`${e.group === 'action' ? 'Action' : 'Outcome'} ${WHO[e.who] || ''}`)}">
+    <td class="vn"><span class="evmark" aria-hidden="true">${esc(eventIcon(e))}</span></td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(e.at))}</td>
+    <td class="vhsum vhevs" colspan="2">${esc(about + e.summary)} ${evGo(h, e, about)}</td></tr>`;
+}
+// what the line does not say (its detail, its refs): an event chosen
+const DETAIL = {kb: 'size here', runs: 'runs', batches: 'batches', machines: 'directories removed, by machine', stay: 'kept on (not reached)', skipped: 'skipped (there already)',
+  never: 'never run', repinned: 'commits pinned anew', error: 'error', ok: '✓', failed: '✗', offline: 'not reached', cancelled: 'cancelled', items: 'items', remote: 'remote',
+  variant: 'variant', copy: 'the copy', title: 'its title', n: 'version', origin: 'how', changes: 'what changed'};
+const detailVal = (k, x) => k === 'kb' ? fmtMem(x) : Array.isArray(x) ? x.join(', ') : x && typeof x === 'object' ? Object.entries(x).map(([a, b]) => `${k === 'machines' ? mT(a) : a}: ${b}`).join(', ') : String(x);
+function evDetail(h, e) {
+  const about = eventAbout(e, EV_KIND[h.kind], h.name), r = e.refs || {}, g = e.gone || {}, d = e.detail || {};
+  const ids = (k, path) => (r[k] || []).map(i => (g[k] || []).includes(i) ? `${i} <span class="meta">(deleted)</span>` : `<a href="#/${path}/${i}">${i}</a>`).join(', ');
+  const rows = [...Object.entries(d).filter(([k, x]) => k !== 'backfilled' && x != null && x !== '' && x !== 0 && !(typeof x === 'object' && !Object.keys(x).length)).map(([k, x]) => [DETAIL[k] || k, esc(detailVal(k, x))]),
+    ...(r.batch != null ? [['batch', `#${r.batch}${g.batch ? ' <span class="meta">(deleted)</span>' : ''}`]] : []),
+    ...((r.builds || []).length ? [[r.builds.length > 1 ? 'builds' : 'build', ids('builds', 'build')]] : []),
+    ...((r.runs || []).length > 1 && r.runs.length <= 20 ? [['its runs', ids('runs', 'run')]] : (r.runs || []).length === 1 ? [['run', ids('runs', 'run')]] : [])];
+  return `<div class="vhevd"><div class="row" style="flex-wrap:wrap;gap:8px"><b>${esc(about + e.summary)}</b>
+      <span class="meta">${e.group === 'action' ? 'action' : 'outcome'} ${esc(WHO[e.who] || '')}, ${esc(fmtWhen(e.at))} (${agoT(e.at)})${d.backfilled ? ' · written when the log began' : ''}</span>
+      <span style="margin-left:auto">${evGo(h, e, about)}</span></div>
+    ${rows.length ? `<table class="kv">${rows.map(([k, x]) => `<tr><th>${esc(k)}</th><td>${x}</td></tr>`).join('')}</table>` : ''}</div>`;
 }
 async function vhistName() {  // (the name typed, left or Enter: once)
   const h = vhist, t = h && h.typed;
@@ -298,8 +361,16 @@ export function wireHistory() {
     if (hg && vhist) return vhistGoto();
     if (t.closest('#vhist-dlg [data-hclose]')) return $('#vhist-dlg').close();
     if (!vhist || !t.closest('.vhist')) return;
+    const sh = t.closest('[data-hshow]');
+    if (sh) { shows = {...shows, [sh.dataset.hshow]: !shows[sh.dataset.hshow]}; try { localStorage.setItem('shipyard.histshow', JSON.stringify(shows)); } catch { } return vhistRender(); }
+    if (t.closest('[data-hmore]')) return vhistOlder();
+    const go = t.closest('[data-hvgo]');
+    if (go) { vhist.pick = null; vhist.sel = +go.dataset.hvgo; vhistRender(); return vhistDiff(); }
+    if (t.closest('a[href]')) return;  // (an event's link: there)
+    const er = t.closest('[data-he]');
+    if (er) { vhist.pick = +er.dataset.he; return vhistRender(); }
     const row = t.closest('[data-hv]');
-    if (row) { vhist.sel = +row.dataset.hv; return vhistDiff(); }
+    if (row) { const was = vhist.pick; vhist.pick = null; vhist.sel = +row.dataset.hv; if (was) vhistRender(); return vhistDiff(); }
     const ag = t.closest('[data-hagainst]');
     if (ag) { vhist.against = ag.dataset.hagainst; return vhistDiff(); }
     const rs = t.closest('[data-hrestore]');

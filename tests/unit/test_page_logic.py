@@ -2,7 +2,7 @@
 Builds filter (lib/filter.js), a selection of runs as text (lib/selection.js, as the server), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
-form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js), the browser tab's title (lib/title.js), values that vary together (lib/paired.js)."""
+form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js), the browser tab's title (lib/title.js), values that vary together (lib/paired.js), a line of the event log (lib/eventline.js)."""
 
 import json
 import re
@@ -1006,6 +1006,47 @@ class AgoTest(unittest.TestCase):
     self.assertEqual(tip, f"{a} ({st})")
     self.assertEqual(a, "3d ago")
     self.assertRegex(st, r"\d\d:\d\d:\d\d")  # (the seconds: a build matched to a Slurm job)
+
+
+class EventLineTest(unittest.TestCase):
+  """A line of the event log (lib/eventline.js): where it links to (its batch, build, run, version, else what it is about;
+  one deleted since: its study), its mark, who it is about when that is not the thing whose History it is in."""
+
+  def setUp(self):
+    need_node(self)
+
+  def links(self, *events):
+    return run_js("lib/eventline.js", f"{json.dumps(events)}.map(m.eventLink)")
+
+  def test_where_it_links(self):
+    S = {"kind": "study", "subject": "2"}
+    got = self.links(
+      {**S, "refs": {"batch": 82, "runs": [1, 2], "builds": [5]}},
+      {**S, "refs": {"batch": 82, "runs": [1, 2]}, "gone": {"batch": True, "runs": [1, 2]}},
+      {"kind": "code", "subject": "demo", "refs": {"builds": [521]}},
+      {**S, "refs": {"runs": [12]}},
+      {**S, "refs": {"runs": [12]}, "gone": {"runs": [12]}},
+      {**S, "refs": {"builds": [5, 6]}},
+      {"kind": "code", "subject": "demo", "refs": {"version": 40}, "detail": {"n": 3}},
+      {**S, "refs": {"version": 41}},
+      {"kind": "machine", "subject": "local", "refs": {}},
+      {"kind": "machine", "subject": None, "refs": {}},
+      {"kind": "study", "subject": "a b", "refs": {}},
+      {"kind": "machine", "subject": "local", "refs": {"batch": 3}, "of": {"study": ["7"]}})
+    self.assertEqual(got, [
+      ["#/runs/2?batch=82", "#82"], ["#/runs/2", ""], ["#/build/521", "build 521"], ["#/run/12", "run 12"], ["#/runs/2", ""],
+      ["#/runs/2/builds", "2 builds"], ["#/config/codes/demo/history", "v3"], ["#/runs/2/settings", "its version"],
+      ["#/config/machines/local", ""], ["", ""], ["#/runs/a%20b", ""], ["#/runs/7?batch=3", "#3"]])
+
+  def test_mark_and_about(self):
+    got = run_js("lib/eventline.js", """[['run', 'action'], ['batch_done', 'outcome'], ['odd', 'action'], ['odd', 'outcome'], ['odd', 'change']]
+      .map(([what, group]) => m.eventIcon({what, group}))""")
+    self.assertEqual(got, ["▶", "●", "•", "●", "✎"])
+    got = run_js("lib/eventline.js", f"""(await import({json.dumps((JS / 'lib/names.js').as_uri())})).setTitles({{machines: {{'3': 'Daint'}}, codes: {{q: 'Quda'}}}}) || [
+      m.eventAbout({{kind: 'study', subject: '2'}}, 'study', '2'), m.eventAbout({{kind: 'study', subject: '2'}}, 'machine', '3'),
+      m.eventAbout({{kind: 'machine', subject: '3'}}, 'machine', 'local'), m.eventAbout({{kind: 'code', subject: 'q'}}, 'study', '2'),
+      m.eventAbout({{kind: 'machine', subject: null}}, 'machine', '3')]""")
+    self.assertEqual(got, ["", "study 2: ", "machine Daint: ", "code Quda: ", ""])
 
 
 class LogLineTest(unittest.TestCase):
