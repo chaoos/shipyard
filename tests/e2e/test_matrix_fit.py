@@ -108,18 +108,27 @@ class MatrixFitTest(PageTest):
     expect(pg.locator("#run-view .mband").first.locator("input[data-ptsel]").first).to_be_checked()
 
   def test_d_others_wrap(self):
-    """At 1280 (columns of 111px) a cell's '3 others (3 under way) ▸' wraps within it, not over the next cell."""
+    """At 1280 (columns of 111px) a cell's '3 others (2 under way) ▸' wraps within it, not over the next cell; opened at
+    1024, its runs wrap within their band."""
     def more(d):
       eight(d)
       first = d["runs"][0]
       d["runs"][1:1] = [dict(json.loads(json.dumps(first)), run=dict(first["run"], id=9100 + i, rep=i + 2)) for i in range(3)]
+      d["runs"][1]["run"].update(state="completed", metrics={f"metric_{k}": 1.2345 for k in range(10)})  # (its values: long)
     self.viewport = {"width": 1280, "height": 900}
     pg = self.open(f"#/runs/{self.name}/runs", wait="#run-view table.runs.fit th.eh",
                    setup=lambda p: patched(p, re.compile(rf"/api/study/{self.name}(\?|$)"), more))
     b = pg.locator("#run-view td [data-older]").first
-    expect(b).to_contain_text("3 others (3 under way)")
+    expect(b).to_contain_text("3 others (2 under way)")
     self.assertTrue(b.evaluate("""b => { const td = b.closest('td'), r = b.getBoundingClientRect();
       return r.right <= td.getBoundingClientRect().right + 0.5 && td.scrollWidth <= td.clientWidth && b.getClientRects().length >= 1 && r.height > 20; }"""))
+    # (opened at 1024, in beverin's band: its runs wrap within the band, nothing sideways)
+    pg.set_viewport_size({"width": 1024, "height": 900})
+    expect(pg.locator("#run-view .mband table.fit")).to_have_count(2)
+    pg.locator("#run-view td [data-older]").first.click()
+    band = pg.locator("#run-view .mband:has(tr.older)")
+    expect(band.locator('tr.older tr[data-rid="9100"]')).to_contain_text("metric_9=1.2345")
+    self.assertTrue(band.evaluate("b => b.scrollWidth <= b.clientWidth"), band.evaluate("b => [b.scrollWidth, b.clientWidth]"))
 
   def test_e_gone_wraps(self):
     """At 1024 the runs no longer in the study wrap within the page too: their box does not scroll sideways."""
