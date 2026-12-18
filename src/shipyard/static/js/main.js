@@ -25,7 +25,7 @@ import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
 import {wireHeader} from './lib/reveal.js';
 import {$, wireCopy} from './lib/util.js';
-import {wireCombo, wireEditors, wireHelpFold, wireMdFields} from './lib/widgets.js';
+import {wireCombo, wireDrops, wireEditors, wireHelpFold, wireMdFields} from './lib/widgets.js';
 import {refresh, startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons, wireTheme} from './nav.js';
 import {wirePlot} from './plot/tab.js';
@@ -98,6 +98,7 @@ wireRunView();
 wireErrors();
 wireBatches();
 wireData();
+wireDrops();  // (dropdowns of boxes: the Data selector's, a plot's series)
 wireAssume();
 wireFetch();
 wireAccept();

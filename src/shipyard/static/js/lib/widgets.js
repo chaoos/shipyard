@@ -1,4 +1,4 @@
-// Widgets of every view: the combo box, Markdown fields, code editors and views (highlighted), sortable tables
+// Widgets of every view: the combo box, dropdowns of boxes, Markdown fields, code editors and views (highlighted), sortable tables
 import {TAB_EDITORS, tabOn, tabsHtml} from './keys.js';
 import {lnOptsHtml, logOpt} from './log.js';
 import {mdHtml} from './md.js';
@@ -442,6 +442,19 @@ export function openDialog(html, {id = '', cls = 'ask'} = {}) {
   document.body.append(dl);
   dl.showModal();
   return dl;
+}
+// A dropdown of boxes: [[value, shown, ticked, how many runs]]; each box attr="id" (data-dv: the Data selector's); pre: of the
+// details' id (data-d-ID); more: after it. Closed by a click outside it or Escape (wireDrops)
+export const dropHtml = (id, label, title, items, {attr = 'data-dv', more = '', pre = 'data-d-'} = {}) => `<span class="ddrop"><details class="mval" id="${esc(pre + id)}"><summary title="${esc(title)}">${esc(label)}</summary><div class="mval-list" role="group" aria-label="${esc(title)}">${items.map(([v, l, on, n]) =>
+  `<label><input type="checkbox" ${attr}="${esc(id)}" value="${esc(v)}" ${on ? 'checked' : ''}> ${esc(l)}${n === undefined ? '' : ` <span class="meta">${n} run${n === 1 ? '' : 's'}</span>`}</label>`).join('')}</div></details>${more}</span>`;
+export function wireDrops() {
+  document.addEventListener('click', ev => {  // (a dropdown closes on a click outside it)
+    document.querySelectorAll('.ddrop details[open]').forEach(x => { if (!x.contains(ev.target)) x.open = false; });
+  }, true);
+  document.addEventListener('keydown', ev => {  // (and on Escape: nothing else)
+    const x = ev.key === 'Escape' && ev.target.closest && ev.target.closest('.ddrop details[open]');
+    if (x) { ev.stopPropagation(); ev.preventDefault(); x.open = false; x.querySelector('summary').focus(); }
+  }, true);
 }
 // Long help: its first sentence (lead), the rest folded (more…); the ones opened stay open (key, in this browser)
 const HELP_KEY = 'shipyard.helpOpen';

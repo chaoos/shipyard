@@ -2,17 +2,21 @@
 import {app} from '../app.js';
 import {toast} from '../lib/toast.js';
 import {studyTitle} from '../runs/study.js';
-import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotFns, plotLook, plotNum, plotTitle, plotXText, plotYText} from './data.js';
+import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotFns, plotLook, plotNames, plotNum, plotTitle, plotXText, plotYText} from './data.js';
 import {plotAll, plotColor, plotDims, plotFigSvg, plotScale} from './svg.js';
 // --- downloads: made here (light) ---
 function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
 const PLOT_CSV = ['series', 'y', 'value', 'low', 'high', 'repeats', 'ideal'];
-const plotPanelCol = p => PLOT_CSV.includes(p.panels) ? 'plot' : p.panels;  // (a plot series: the column of each plot's value)
+// a plot series: the column of each of its names' value, as the name (one called like another column: plot, a second such plot_NAME)
+function plotPanelCols(p) {
+  const used = new Set([...PLOT_CSV, p.x]);
+  return plotNames(p.panels).map(k => { const c = !used.has(k) ? k : !used.has('plot') ? 'plot' : `plot_${k}`; used.add(c); return c; });
+}
 function plotCsv(p, P) {
   const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v), f = v => plotNum(v) ? String(+v.toPrecision(10)) : '';
-  const rows = [[...(P.panels ? [plotPanelCol(p)] : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
-  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...(P.panels ? [pq.v] : []), l.data ?? l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
+  const pan = P.panels ? plotNames(p.panels) : [], rows = [[...(P.panels ? plotPanelCols(p) : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal']];
+  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...pan.map(k => pq.v[k]), l.data ?? l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '']));
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
 function plotPy(p, P) {
@@ -23,7 +27,7 @@ function plotPy(p, P) {
   const has = o => !!o && Object.keys(o).length > 0, ind = t => t.replace(/^(?=.)/gm, '    ');
   const py = v => JSON.stringify(v), name = plotFile(p);
   const loc = {'top right': 'upper right', 'top left': 'upper left', 'bottom right': 'lower right', 'bottom left': 'lower left'}[p.legend || 'top right'];
-  const ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
+  const pan = plotNames(p.panels), cols = plotPanelCols(p), ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
   const colors = {}, marks = {}, styles = {};
   for (const q of P.list) q.d.lines.forEach((l, li) => {  // (a line: the same colour, line and marker in each plot)
     const j = P.idx ? P.idx.get(l.label) ?? li : li, lk = plotLook(p, l, j);
@@ -40,12 +44,12 @@ draw(ax, ROWS)
 ax.set_xlabel(XLABEL)
 ax.set_ylabel(YLABEL)
 ax.set_title(${py(title)}, loc="left")
-${legend ? `ax.legend(*ordered(*ax.get_legend_handles_labels()), loc=${py(loc)})\n` : ''}` : `PLOTS = ${py(P.list.filter(q => !q.d.none).map(q => [String(q.v), q.title]))}  # (each plot: its ${p.panels}, its title)
+${legend ? `ax.legend(*ordered(*ax.get_legend_handles_labels()), loc=${py(loc)})\n` : ''}` : `PLOTS = ${py(P.list.filter(q => !q.d.none).map(q => [pan.length > 1 ? pan.map(k => String(q.v[k])) : String(q.v[pan[0]]), q.title]))}  # (each plot: its ${pan.join(', ')}, its title)
 ${(({pw, ph}) => `COLUMNS = ${P.cols}
 fig, axes = plt.subplots(${P.rows}, COLUMNS, figsize=(${pw / 100 * P.cols}, ${ph / 100 * P.rows + (title ? .4 : 0)}), sharex=${p.share_x ? 'True' : 'False'}, sharey=${p.share_y ? 'True' : 'False'}, squeeze=False)`)(plotDims(p, P))}
 for k, (key, title) in enumerate(PLOTS):
     ax = axes[k // COLUMNS][k % COLUMNS]
-    draw(ax, [r for r in ROWS if r[${py(plotPanelCol(p))}] == key])
+    draw(ax, [r for r in ROWS if ${pan.length > 1 ? `[${cols.map(c => `r[${py(c)}]`).join(', ')}]` : `r[${py(cols[0])}]`} == key])
     ax.set_title(title, loc="left", fontsize=11)
     if ${p.share_x ? 'k + COLUMNS >= len(PLOTS)' : 'True'}:  # (shared x: under the bottom row only)
         ax.set_xlabel(XLABEL)
@@ -62,7 +66,7 @@ axes[0][0].legend(*ordered(list(handles.values()), list(handles.keys())), loc=${
 ` : ''}${title ? `fig.suptitle(${py(title)}, x=0.01, ha="left", fontweight="bold")\n` : ''}`;
   return `#!/usr/bin/env python3
 """${title.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}: study ${studyTitle()}, as shipyard's tab Plot drew it. python3 ${name}.py writes ${name}.pdf and ${name}.png.
-The points: ${PLOT_ERR.find(e => e[0] === (p.error || 'std'))[1]} error bars, ${p.stat || 'mean'} of the repeats (the data below: also the plot's "data" download)${P.panels ? `; a plot per ${p.panels}` : ''}."""
+The points: ${PLOT_ERR.find(e => e[0] === (p.error || 'std'))[1]} error bars, ${p.stat || 'mean'} of the repeats (the data below: also the plot's "data" download)${P.panels ? `; a plot per ${pan.join(', ')}` : ''}."""
 import csv
 import io
 

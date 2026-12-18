@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,9 +19,10 @@ from tests.support import Sandbox
 from shipyard.config import Config
 from shipyard.hub import NotFound
 from shipyard.runs import program_paths, view_of
-from shipyard.studies import (ONE_BUILD_PH, Study, axis_values, calc, computed_order, counts_of, kept_of, merge_options,
-                              option_values, parse_list, ph_tokens, profile_command, profile_form, profile_from_form, range_values,
-                              resources_of, runs_dropped, sbatch_options, shell_runner, split_key, time_hours, zip_groups)
+from shipyard.studies import (ONE_BUILD_PH, Study, axis_values, calc, check_plots, computed_order, counts_of, kept_of, merge_options,
+                              option_values, parse_list, ph_tokens, plot_names, plots_from_form, profile_command, profile_form, profile_from_form,
+                              range_values, resources_of, runs_dropped, sbatch_options, shell_runner, split_key, study_toml, time_hours,
+                              zip_groups)
 
 HEAD = 'code = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n'
 # a job script with its environment and launch (no problem of its own), {n} the value, {extra} more of it
@@ -191,6 +193,39 @@ class HelperTest(unittest.TestCase):
     for bad in (0, "x2", "2xx2", "a"):
       with self.subTest(bad=bad), self.assertRaises(ValueError):
         counts_of(bad, "w")
+
+
+class PlotNamesTest(unittest.TestCase):
+  """A plot's series and plot series: one name a text (as before), several a list in the order ticked."""
+  P = {"name": "p", "x": "n", "y": ["t"]}
+
+  def test_checked(self):
+    for k in ("series", "panels"):
+      with self.subTest(k):
+        self.assertEqual(check_plots([{**self.P, k: "code"}], "s")[0][k], "code")
+        self.assertEqual(check_plots([{**self.P, k: ["code", "P"]}], "s")[0][k], ["code", "P"])
+        each = "a line" if k == "series" else "a plot"
+        for bad in (["code", "code"], ["code", ""], ["code", 1], 3, {"a": 1}):
+          with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, rf"{k} = the value \(or \[values\]\) {each} each"):
+            check_plots([{**self.P, k: bad}], "s")
+    for p in ({"panels": ["code", "n"]}, {"panels": ["code", "P"], "series": ["m", "P"]}, {"panels": "P", "series": ["m", "P"]}):
+      with self.subTest(p=p), self.assertRaisesRegex(ValueError, "panels = a value that is not x or series"):
+        check_plots([{**self.P, **p}], "s")
+    self.assertEqual(check_plots([{**self.P, "series": ["n", "code"]}], "s")[0]["series"], ["n", "code"])  # (x in the series: a line a point, as with one)
+    self.assertEqual((plot_names("a"), plot_names(["a", "b"]), plot_names(""), plot_names(None)), (["a"], ["a", "b"], [], []))
+
+  def test_from_the_page(self):
+    got = plots_from_form([{**self.P, "series": [" code ", "P", "", "code"], "panels": ["machine"], "panel_title": "{machine}"},
+                           {**self.P, "name": "q", "series": [], "panels": ["", " "], "columns": 2}])
+    self.assertEqual((got[0]["series"], got[0]["panels"], got[0]["panel_title"]), (["code", "P"], "machine", "{machine}"))
+    self.assertEqual({k for k in ("series", "panels", "columns") if k in got[1]}, set())  # (none: no key, nor what a plot series has)
+    self.assertEqual(plots_from_form([{**self.P, "series": "code"}])[0]["series"], "code")
+    with self.assertRaisesRegex(ValueError, "panels = a value that is not x or series"):
+      plots_from_form([{**self.P, "series": ["code", "P"], "panels": ["P"]}])
+    text = study_toml({"name": "s", "plot": got})
+    self.assertIn('series = ["code", "P"]', text)
+    self.assertIn('panels = "machine"', text)  # (one: a text, an older shipyard reads it)
+    self.assertEqual(tomllib.loads(text)["plot"], got)
 
 
 # --- a study as its files define it ---------------------------------------------------------------------

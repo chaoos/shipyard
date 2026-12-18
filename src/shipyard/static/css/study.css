@@ -190,7 +190,7 @@ mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outl
 .plotcard:not(.closed) .plsum { display: none; }
 .plotcard .plsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .plotctl { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 6px 0; font-size: 12.5px; }
-.plotctl label { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); }
+.plotctl label, .plotctl .plnames { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); }  /* (plnames: of boxes, no label around them) */
 .plotctl select, .plotctl input[type=text] { padding: 3px 6px; }
 .plotctl.plines { display: grid; gap: 6px; }  /* (a row per line, its label to the end; a grid: a flex column measures a row
    before its width is known, and its label wrapped: twice as high) */
@@ -368,14 +368,14 @@ details.inh { font-size: 12px; }
 .runerrs .errat { margin-left: 6px; white-space: nowrap; font-size: 12px; }
 .runerrs .errplaces { margin: 2px 0; }
 #run-detail > .row .stepsb[role=button] { cursor: pointer; }
-/* the Data selector (Results, Post-process, Plot): a batchbar with dropdowns of boxes */
+/* the Data selector (Results, Post-process, Plot): a batchbar with dropdowns of boxes (.ddrop: also a plot's series) */
 #databar code { max-width: 100%; overflow-wrap: anywhere; }
-#databar .ddrop { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
-#databar .mval { max-width: 100%; }
-#databar .mval > summary { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#databar .mval-list { width: max-content; max-height: 46vh; overflow: auto; max-width: min(620px, calc(100vw - 48px)); }
-#databar .mval-list label { display: block; max-width: none; white-space: normal; }
-@media (max-width: 600px) { #databar .mval-list { position: static; width: auto; max-width: 100%; } #databar .ddrop { flex-wrap: wrap; align-items: flex-start; } }
+.ddrop { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.ddrop .mval { max-width: 100%; }
+.ddrop .mval > summary { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ddrop .mval-list { width: max-content; max-height: 46vh; overflow: auto; max-width: min(620px, calc(100vw - 48px)); }
+.ddrop .mval-list label { display: block; max-width: none; white-space: normal; }
+@media (max-width: 600px) { .ddrop .mval-list { position: static; width: auto; max-width: 100%; } .ddrop { flex-wrap: wrap; align-items: flex-start; } }
 /* Delete…: the runs by Try or Run */
 dialog.ask .dkinds { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin: 4px 0 8px; }
 dialog.ask .drun label { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; cursor: pointer; }

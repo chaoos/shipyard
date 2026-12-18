@@ -1,17 +1,18 @@
 // The Plot tab: its plots' cards and figures, the data loaded for them, editing them
 import {app} from '../app.js';
 import {shownNames, valueTitle} from '../lib/names.js';
-import {paint, unpressed} from '../lib/paint.js';
+import {focusKey, paint, refocus, unpressed} from '../lib/paint.js';
 import {fixPaired, pairImplied, pairSame} from '../lib/paired.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml} from '../lib/util.js';
+import {dropHtml} from '../lib/widgets.js';
 import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
 import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
 import {plotDownload} from './export.js';
-import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
+import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotPanelTitle, plotScale, unitOf} from './svg.js';
 // --- the tab ---
 const plotAsRun = (runs, k, v) => plotDistinct(runs, k).find(x => pairSame(x, v)) ?? v;  // (a value of study.toml as the runs have it: 1, not "1")
 function plotDefaults(tpl) {  // (new plots from a template: what the study's runs suggest)
@@ -66,7 +67,8 @@ function plotScaleCtl(p, ax, cat = false) {
 const plotOpen = i => (app.runPlot.open || [])[i] ?? i === 0;
 function plotOpenSplice(i, del, ...add) { const o = app.runPlot.plots.map((_, j) => plotOpen(j)); o.splice(i, del, ...add); app.runPlot.open = o; }
 function plotCardHtml(p, i) {
-  const open = plotOpen(i), what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${p.series ? `, a line per ${p.series}` : ''}${p.panels ? `, a plot per ${p.panels}` : ''}${p.data ? `; data: ${p.data}` : ''}`;
+  const ser = plotNames(p.series), pan = plotNames(p.panels), open = plotOpen(i);
+  const what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${ser.length ? `, a line per ${ser.join(', ')}` : ''}${pan.length ? `, a plot per ${pan.join(', ')}` : ''}${p.data ? `; data: ${p.data}` : ''}`;
   const head = `<div class="row"><a${foldBtn(open, p.name)} class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
       <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
       <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
@@ -81,11 +83,16 @@ function plotCardHtml(p, i) {
   const chk = (k, l, title, def = false) => `<label title="${esc(title)}"><input type="checkbox" data-pk="${k}" ${(p[k] ?? def) ? 'checked' : ''}> ${l}</label>`;
   const txt = (k, ph, w, title) => `<input type="text" data-pk="${k}" value="${esc(p[k] || '')}" placeholder="${esc(ph)}" style="width:${w}" spellcheck="false" title="${esc(title)}">`;
   const xs = [...new Set([...values, ...numbers, 'machine', ...more])].map(v => [v, valueTitle(v)]);
+  const names = (k, on, other, title) => {  // (the series, the plot series: boxes, those ticked first in their order; not x, not what the other has)
+    const all = [...more.map(v => [v, v]), ...values.map(v => [v, valueTitle(v)])], offer = all.filter(([v]) => v !== p.x && !other.includes(v));
+    const items = [...on.map(v => [v, (all.find(o => o[0] === v) || [, `${v} (not in the runs)`])[1], true]), ...offer.filter(([v]) => !on.includes(v)).map(([v, l]) => [v, l, false])];
+    return dropHtml(k, on.map(valueTitle).join(', ') || 'none', title, items, {attr: 'data-pser', pre: `pl${i}-`});
+  };
   const as = p.as || 'value';
   const P = plotAll(p), d = P.d;
   app.runPlot.cache[i] = P;
-  const pairs = plotPairs(), fixed = p.fixed || {}, decided = plotDecided(runs, pairs, [p.x, p.series, p.panels]);  // (one x, the series or the plot series decides: not offered)
-  const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && !decided.has(a) && plotDistinct(runs, a).length > 1), ...Object.keys(fixed).filter(a => a !== p.panels)])];
+  const pairs = plotPairs(), fixed = p.fixed || {}, by = [p.x, ...ser, ...pan], decided = plotDecided(runs, pairs, by);  // (one x, the series or the plot series decides: not offered)
+  const others = [...new Set([...axes.filter(a => !by.includes(a) && !decided.has(a) && plotDistinct(runs, a).length > 1), ...Object.keys(fixed).filter(a => !pan.includes(a))])];
   const fixedHtml = others.map(a => {
     const imp = fixed[a] === undefined ? pairImplied(fixed, pairs, a) : null;  // (paired with one fixed: what goes with it)
     const tip = imp ? `goes with ${imp.by.map(b => `${valueTitle(b)} = ${plotShown(b, fixed[b])}`).join(', ')} (they vary together)` : `only the runs with this ${valueTitle(a)} (all: they are mixed into the points)`;
@@ -105,9 +112,9 @@ function plotCardHtml(p, i) {
       <span class="meta" title="its x range (empty: the plot's points')">x</span><input type="text" data-fk="from" value="${esc(f.from ?? '')}" placeholder="from" style="width:52px" title="from this x (empty: the smallest x of the points)"><span class="meta">–</span><input type="text" data-fk="to" value="${esc(f.to ?? '')}" placeholder="to" style="width:52px" title="to this x (empty: the largest x of the points)">
       ${closeBtn(`data-pfnrm="${j}"`, 'Remove this function')}</span>`;
   }).join('');
-  const vars = d.vars || {}, perLine = [...(p.series ? [p.series] : []), ...('y' in vars ? [] : ['y'])];
-  const chips = [...Object.keys(vars).filter(n => n !== p.series && n !== p.panels).map(n => [n, n === 'nruns' && !plotFields(runs).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
-    ...(p.panels ? [[p.panels, `${p.panels}: each plot's (of the plot series: in its title, its lines' labels)`]] : [])];
+  const vars = d.vars || {}, perLine = [...ser, ...('y' in vars ? [] : ['y'])];
+  const chips = [...Object.keys(vars).filter(n => !ser.includes(n) && !pan.includes(n)).map(n => [n, n === 'nruns' && !plotFields(runs).values.includes(n) ? `the number of runs in the plot (${vars[n]}; in a line's label: of the line)` : `${n} = ${vars[n]}`]), ...perLine.map(n => [n, `${n}: each line's`]),
+    ...pan.map(n => [n, `${n}: each plot's (of the plot series: in its title, its lines' labels)`])];
   const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a${asBtn()} class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
   const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
@@ -120,11 +127,11 @@ function plotCardHtml(p, i) {
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
       ${as !== 'value' && as !== 'per_x' || p.ideal ? `<label>scaling ${sel('scaling', p.scaling || 'strong', [['strong', 'strong'], ['weak', 'weak']], 'strong: the same problem on more (ideal: t₀·x₀/x); weak: the problem grows with x (ideal: t₀)')}</label>` : ''}
       ${chk('ideal', 'ideal line', 'the ideal of each line, from its first point (dashed)')}</div>
-    <div class="plotctl"><label title="a plot per value of this, side by side (columns of them in a row); in each the lines of the series">plot series ${sel('panels', p.panels || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.series).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.series).map(v => [v, valueTitle(v)])], 'a plot per value of this, side by side (a plot series)')}</label>
-      ${p.panels ? `<label title="the plots in a row; then the next row (empty: ${Math.min(P.list.length || 1, 3)})">columns <input type="number" data-pk="columns" value="${esc(p.columns ?? '')}" placeholder="${Math.min(P.list.length || 1, 3)}" min="1" step="1" style="width:56px"></label>
+    <div class="plotctl"><span class="plnames" title="a plot per value of these (of several: per combination of theirs there is), side by side (columns of them in a row); in each the lines of the series">plot series ${names('panels', pan, ser, 'a plot per value of these, side by side (a plot series); of several a plot per combination there is')}</span>
+      ${pan.length ? `<label title="the plots in a row; then the next row (empty: ${Math.min(P.list.length || 1, 3)})">columns <input type="number" data-pk="columns" value="${esc(p.columns ?? '')}" placeholder="${Math.min(P.list.length || 1, 3)}" min="1" step="1" style="width:56px"></label>
         ${chk('share_x', 'shared x', 'one x-axis range in all the plots (its numbers under the bottom row only)')}${chk('share_y', 'shared y', 'one y-axis range in all the plots (its numbers in the left column only)')}
-        <label>plot title ${txt('panel_title', `${p.panels} = {${p.panels}}`, '150px', 'the title of each plot: {NAME} of its value filled in; the figure\'s title (title, below) above them all')}</label>` : ''}</div>
-    <div class="plotctl"><label>series ${sel('series', p.series || '', [['', 'none'], ...more.filter(v => v !== p.x && v !== p.panels).map(v => [v, v]), ...values.filter(v => v !== p.x && v !== p.panels).map(v => [v, valueTitle(v)])], 'a line (and colour) per value of this')}</label>
+        <label>plot title ${txt('panel_title', plotPanelTitle(pan), '150px', 'the title of each plot: {NAME} of its value filled in; the figure\'s title (title, below) above them all')}</label>` : ''}</div>
+    <div class="plotctl"><span class="plnames">series ${names('series', ser, pan, 'a line (and colour) per value of these; of several a line per combination there is')}</span>
       ${fixedHtml ? `<span class="meta">fixed:</span>${fixedHtml}` : ''}</div>
     <div class="plotctl"><label>point ${sel('stat', p.stat || 'mean', [['mean', 'mean'], ['median', 'median'], ['min', 'minimum']], 'how the repeats of a point make the point')}</label>
       <label>error bars ${sel('error', p.error || 'std', PLOT_ERR, 'the spread of the repeats: standard deviation; standard error of the mean (σ/√n); 95% confidence interval of the mean (t-distribution); their minimum and maximum; derived (speedup, efficiency): the relative errors of t₀ and t combined')}</label>
@@ -158,10 +165,12 @@ function rerenderPlotCard(i) {
 function plotCardAnew(i) {
   const c = document.querySelector(`.plotcard[data-plot="${i}"]`);
   if (!c) return rerenderPlot();
-  const ae = document.activeElement, k = ae && c.contains(ae) ? ae.dataset.pk || null : null;
+  const ae = document.activeElement, k = ae && c.contains(ae) ? focusKey(ae, c) : null, open = [...c.querySelectorAll('details[open][id]')].map(x => x.id);
   c.outerHTML = plotCardHtml(app.runPlot.plots[i], i);
   updatePlotHead();
-  if (k) { const e = document.querySelector(`.plotcard[data-plot="${i}"] [data-pk="${k}"]`); if (e) e.focus(); }
+  const n = document.querySelector(`.plotcard[data-plot="${i}"]`);  // (a dropdown open as it was, the focus where it was: a box by its value, they move)
+  for (const id of open) { const x = document.getElementById(id); if (x) x.open = true; }
+  if (n && k) refocus(n, k, ae.dataset.pser !== undefined ? n.querySelector(`[data-pser="${ae.dataset.pser}"][value="${CSS.escape(ae.value)}"]`) : undefined);
 }
 function updatePlotHead() {
   const sv = $('[data-plsave]'), rv = $('[data-plrevert]'), dirty = plotDirty();
@@ -194,17 +203,24 @@ export function leavePost() {
   return true;
 }
 // --- editing ---
+// a plot's series or plot series: one name a text (as it always was), several a list, none no key; a name no longer of the plot
+// series: a title that names it gone (of the plot series before)
+function plotNamesSet(p, k, ns) {
+  if (k === 'panels' && plotNames(p.panels).some(n => !ns.includes(n) && String(p.panel_title || '').includes(`{${n}`))) delete p.panel_title;
+  if (ns.length > 1) p[k] = ns; else if (ns.length) p[k] = ns[0]; else delete p[k];
+}
 function plotSet(i, k, v) {
-  const p = app.runPlot.plots[i], old = p[k];
-  if (k === 'panels' && old && v !== old && String(p.panel_title || '').includes(`{${old}`)) delete p.panel_title;  // (its title: of the plot series before)
+  const p = app.runPlot.plots[i];
+  if (k === 'series' || k === 'panels') { plotNamesSet(p, k, plotNames(v)); v = p[k]; }
   if (/^[xy]_(base|linthresh)$/.test(k) && v !== '' && v !== undefined) v = +v > 0 ? +v : '';
   if (v === '' || v === undefined) delete p[k]; else p[k] = v;
   if (/^[xy]_scale$/.test(k) && v === 'linear') delete p[k];
   if (k === 'columns' && p.columns !== undefined) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
-  if ((k === 'x' || k === 'series') && p.panels === v) delete p.panels;  // (x, series: not also a plot each)
-  if (k === 'x' || k === 'series' || k === 'panels') {  // (what is x, series or a plot each is no longer fixed, nor what it alone decided with it)
+  if (k === 'x' || k === 'series' || k === 'panels') {  // (a name is x, a series or a plot series: the last one chosen; what is one of them is no longer fixed, nor what it alone decided with it)
+    const now = k === 'x' ? [p.x] : plotNames(p[k]);
+    for (const o of ['series', 'panels']) if (o !== k && plotNames(p[o]).some(n => now.includes(n))) plotNamesSet(p, o, plotNames(p[o]).filter(n => !now.includes(n)));
     let f = {...(p.fixed || {})};
-    for (const n of [p.x, p.series, p.panels]) if (n) f = fixPaired(f, plotPairs(), n, undefined);
+    for (const n of [p.x, ...plotNames(p.series), ...plotNames(p.panels)]) if (n) f = fixPaired(f, plotPairs(), n, undefined);
     p.fixed = f;
   }
 }
@@ -265,10 +281,14 @@ export function wirePlot() {
     const i = +c.dataset.plot, p = app.runPlot.plots[i];
     if (t.matches('input[type=text], input[data-poff]')) return;
     if (t.matches('[data-pk]')) plotSet(i, t.dataset.pk, t.type === 'checkbox' ? t.checked : t.value);
+    else if (t.matches('[data-pser]')) {  // (a name ticked: after those ticked before, in the order ticked)
+      const k = t.dataset.pser, was = plotNames(p[k]);
+      plotSet(i, k, t.checked ? [...was.filter(n => n !== t.value), t.value] : was.filter(n => n !== t.value));
+    }
     else if (t.matches('[data-py]')) p.y[+t.dataset.py] = t.value;
     else if (t.matches('[data-pfix]')) {  // (values that vary together with it: fixed with it, or freed)
       const a = t.dataset.pfix, runs = plotRuns(p), was = p.fixed || {}, v = t.value === '' ? undefined : plotDistinct(runs, a).find(x => String(x) === t.value) ?? t.value;
-      const f = fixPaired(was, plotPairs(), a, v, [p.x, p.series, p.panels]);
+      const f = fixPaired(was, plotPairs(), a, v, [p.x, ...plotNames(p.series), ...plotNames(p.panels)]);
       for (const k of Object.keys(f)) if (k !== a && f[k] !== was[k]) f[k] = plotAsRun(runs, k, f[k]);
       p.fixed = f;
     }

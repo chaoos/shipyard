@@ -1320,14 +1320,16 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   (log of 0 or less, logit outside 0 to 1) is drawn linear, a series (a line and
   colour per value, or per machine, `commit` (of the run's build), `version` (the study's it ran
   with, vN of History or its name) or `batch` (its Try or Run), those when they differ between the runs: e.g. the
-  runs of before and after a change side by side, with *Data* All) and the other values fixed to one each (a warning when a point would mix runs that
-  differ in a value). Values that vary together (paired in `[zip]`, a code with its variants) are fixed together:
-  one fixed fixes the others to what goes with it, *all* frees them too; one that x, the series or the plot series decides is not offered. A plot series (`panels = "NAME"`) draws a plot per value of NAME,
+  runs of before and after a change side by side, with *Data* All); a series of several (ticked in its dropdown, `series = ["code", "P"]`;
+  one is written as before, `series = "P"`) draws a line per combination of their values there is in the runs, labelled
+  `code=kronos · P=1` in the order ticked; the other values are fixed to one each (a warning when a point would mix runs that
+  differ in a value, and when there are more than 20 lines). Values that vary together (paired in `[zip]`, a code with its variants) are fixed together:
+  one fixed fixes the others to what goes with it, *all* frees them too; one that x, the series or the plot series decides is not offered. A plot series (`panels = "NAME"`, or several: `panels = ["machine", "P"]`, a plot per combination there is) draws a plot per value of NAME,
   side by side, `columns` of them in a row (none: up to 3), each with the series' lines (one colour and
   marker per line in all of them; the legend in the first), titled `panel_title` (none: `NAME = {NAME}`)
   under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
   label once (under the bottom row, in the left column), as matplotlib's `sharex`, `sharey`; the
-  downloads have them all (the data a column NAME, the script `plt.subplots`). Each point is the mean, median or minimum of its repeats,
+  downloads have them all (the data a column per NAME, the script `plt.subplots`). A name is x, a series or a plot series, never two: the last one chosen. Each point is the mean, median or minimum of its repeats,
   and its error bar is their standard deviation, standard error, 95% confidence interval
   (t-distribution) or min–max. A plot shows the value, the speedup `t₀/t`, the parallel efficiency
   (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; `t₀`, `x₀` are the smallest x of each line; the relative

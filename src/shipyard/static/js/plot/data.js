@@ -161,6 +161,21 @@ export function plotFields(runs) {  // ({values: of the points, numbers: what ca
   if (!vals.has('nodes') && runs.some(r => plotNum(r.nnodes))) vals.add('nodes');
   return {values: [...vals], numbers: [...nums]};
 }
+// the names of a plot's series or plot series: one (a text) or several (a list); none: []
+export const plotNames = v => Array.isArray(v) ? v : v ? [v] : [];
+// the combinations of the values of names ks there are in the runs, [{k: value}], each once, sorted name by name; a run without
+// one of them: in none. tupleKey: a combination as a key (of one name: the value as a text)
+const tupleKey = (ks, t) => ks.map(k => String(t[k])).join('\u0000');
+export function plotTuples(runs, ks) {
+  const at = new Map();
+  for (const r of runs) {
+    const t = {};
+    if (!ks.every(k => { const v = plotField(r, k); t[k] = v; return v !== undefined && v !== null; })) continue;
+    const key = tupleKey(ks, t);
+    if (!at.has(key)) at.set(key, t);
+  }
+  return [...at.values()].sort((a, b) => { for (const k of ks) { const c = plotCmp(a[k], b[k]); if (c) return c; } return 0; });
+}
 export const plotDistinct = (runs, k) => [...new Set(runs.map(r => plotField(r, k)).filter(v => v !== undefined && v !== null).map(v => JSON.stringify(v)))].map(v => JSON.parse(v)).sort(plotCmp);
 // t for a two-sided 95% interval, df degrees of freedom
 const T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042];
@@ -177,7 +192,7 @@ function plotStat(ys, stat, err) {  // a point of its repeats: {y, lo, hi, n, sd
 // What a plot shows: {lines: [{label, y, key, pts: [{x, y, lo, hi, n, runs}], ideal: [[x, y]]}], cat (x not numbers),
 // cats, warn: [why it may mislead], mixed: [values mixed into a point], none (why there is nothing)}
 export function plotData(p) {
-  const all = plotRuns(p), fixed = p.fixed || {}, ser = p.series || '', as = p.as || 'value', scaling = p.scaling || 'strong';
+  const all = plotRuns(p), fixed = p.fixed || {}, ser = plotNames(p.series), as = p.as || 'value', scaling = p.scaling || 'strong';
   const runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
@@ -192,11 +207,11 @@ export function plotData(p) {
   out.cat = xs.some(v => !plotNum(v));
   out.cats = out.cat ? plotDistinct(runs, p.x).map(String) : [];
   out.vars = plotVars(runs, all);
-  const mixed = new Set(), keys = ser ? plotDistinct(runs, ser).map(String) : [''];
-  for (const y of p.y || []) for (const sk of keys) {
-    const groups = new Map();
-    for (const r of runs) {
-      if (ser && String(plotField(r, ser)) !== sk) continue;
+  const mixed = new Set(), tuples = ser.length ? plotTuples(runs, ser) : [{}], of = new Map(tuples.map(t => [tupleKey(ser, t), []]));
+  for (const r of runs) { const k = ser.length ? tupleKey(ser, Object.fromEntries(ser.map(n => [n, plotField(r, n)]))) : ''; if (of.has(k)) of.get(k).push(r); }  // (the runs of each line, once)
+  for (const y of p.y || []) for (const tu of tuples) {
+    const groups = new Map(), sk = tupleKey(ser, tu);
+    for (const r of of.get(sk)) {
       const xv = plotField(r, p.x), yv = plotField(r, y);
       if (xv === undefined || xv === null || !plotNum(yv) || (JOB_WIDE.includes(y) && r.state !== 'completed')) continue;  // (missing: not drawn)
       const k = String(xv);
@@ -204,14 +219,15 @@ export function plotData(p) {
       groups.get(k).rs.push({r, y: yv});
     }
     let pts = [...groups.values()].sort((a, b) => plotCmp(a.x, b.x)).map(g => {
-      for (const a of axes) if (a !== 'batch' && a !== p.x && a !== ser && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
+      for (const a of axes) if (a !== 'batch' && a !== p.x && !ser.includes(a) && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mixed.add(a);
       return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state}))};
     });
-    const name = v => [p.y.length > 1 ? y : '', ser ? (ser === 'machine' ? v : `${ser}=${v}`) : ''].filter(Boolean).join(' · ') || y, label = name(sk);
-    const vars = {y, ...out.vars, ...(ser ? {[ser]: (plotDistinct(runs, ser).find(v => String(v) === sk) ?? sk)} : {})};
+    // (its key: y if several, then each name's value, k=value, the machine's alone; of one name as it always was: colours, labels … of saved plots go on)
+    const name = show => [p.y.length > 1 ? y : '', ...ser.map(k => (v => k === 'machine' ? v : `${k}=${v}`)(show ? plotShown(k, tu[k]) : String(tu[k])))].filter(Boolean).join(' · ') || y, label = name(false);
+    const vars = {y, ...out.vars, ...tu};
     if (!('nruns' in out.vars)) vars.nruns = plotNruns(pts);  // (in a line's label: the runs of the line)
     const own = (p.labels || {})[label], set = own !== undefined && own !== '' ? own : p.label;
-    const shown = name(plotShown(ser, sk)), text = plotFill(set || shown, shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)
+    const shown = name(true), text = plotFill(set || shown, shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)
     const line = {label, shown, text, data, y, key: sk, pts, ideal: []};
     const numeric = !out.cat && pts.length && pts.every(q => q.x > 0);
     if (as !== 'value' || p.ideal) {
@@ -236,7 +252,7 @@ export function plotData(p) {
   }
   if (!('nruns' in out.vars)) out.vars.nruns = plotNruns(out.lines.flatMap(l => l.pts));  // (the runs in the plot's points)
   const one = (app.runData && app.runData.one_run) || [], jobWide = (p.y || []).filter(y => ['elapsed_s', 'node_hours'].includes(y));
-  if (jobWide.length && [p.x, ser].some(k => one.includes(k))) out.warn.push(`${jobWide.map(y => `<code>${y}</code>`).join(', ')} ${jobWide.length > 1 ? 'are' : 'is'} the whole run's, and ${one.filter(k => [p.x, ser].includes(k)).map(k => `<code>${esc(k)}</code>`).join(', ')} varies within a run (in one run): each of its points shows the same`);
+  if (jobWide.length && [p.x, ...ser].some(k => one.includes(k))) out.warn.push(`${jobWide.map(y => `<code>${y}</code>`).join(', ')} ${jobWide.length > 1 ? 'are' : 'is'} the whole run's, and ${one.filter(k => [p.x, ...ser].includes(k)).map(k => `<code>${esc(k)}</code>`).join(', ')} varies within a run (in one run): each of its points shows the same`);
   const ofFailed = new Set(out.lines.flatMap(l => l.pts.flatMap(q => q.runs.filter(r => r.state !== 'completed').map(r => r.id ?? r.name))));
   if (ofFailed.size) out.note = `${ofFailed.size} run${ofFailed.size > 1 ? 's' : ''} that did not complete (failed, timeout …): ${ofFailed.size > 1 ? 'their' : 'its'} points with numbers are shown, the others not`;
   out.mixed = [...mixed];
@@ -318,4 +334,6 @@ export function plotFill(text, vars) {  // ({name}, {name[0]}, {prod(lattice)}: 
 export const plotTitle = (p, d) => plotFill(p.title !== undefined && p.title !== '' ? p.title : p.name, shownVars(d.vars || {}));
 export const plotXText = (p, d) => plotFill(p.xlabel || withUnit(valueTitle(p.x), unitOf(p.x)), shownVars(d.vars || {}));
 export const plotYText = (p, d) => plotFill(plotLabelY(p), shownVars(d.vars || {}));
-export const plotLineLabel = p => [(p.y || []).length > 1 ? '{y}' : '', p.series ? (p.series === 'machine' ? '{machine}' : `${p.series}={${p.series}}`) : ''].filter(Boolean).join(' · ') || '{y}';
+export const plotLineLabel = p => [(p.y || []).length > 1 ? '{y}' : '', ...plotNames(p.series).map(k => k === 'machine' ? '{machine}' : `${k}={${k}}`)].filter(Boolean).join(' · ') || '{y}';
+// more lines than a legend and 8 colours tell apart: said (n: the lines)
+export const plotMany = n => n > 20 ? [`${n} lines: fix some values, or use them as plot series`] : [];

@@ -25,8 +25,8 @@ from .exprs import (DERIVE_FUNCS, GRID_FULL, GRID_LIT, REDUCE_FUNCS, PART_FUNCS,
 from .when import When, WhenError, when_env, run_res
 from .patches import source_path, PATCH_PH, patch_lines, patch_names, fill_patch, patch_file, study_sources
 from .selection import CURRENT, is_spec, parse_selection, selection_text, clean as clean_selection
-from .plots import (PLOT_SCALES, PLOT_NUMS, PLOT_CHOICES, PLOT_TEXT, PLOT_FLAGS, PLOT_PANEL, PLOT_KEYS, LINE_STYLES,
-                    MARKER_STYLES, FUNC_KEYS, PLOT_FUNCS, SHOW_REPEATS, plot_expr, check_plots, plot_form,
+from .plots import (PLOT_SCALES, PLOT_NUMS, PLOT_CHOICES, PLOT_TEXT, PLOT_NAMES, PLOT_FLAGS, PLOT_PANEL, PLOT_KEYS, LINE_STYLES,
+                    MARKER_STYLES, FUNC_KEYS, PLOT_FUNCS, SHOW_REPEATS, plot_expr, plot_names, check_plots, plot_form,
                     plots_from_form)
 from .script import (BLOCK_FOR, BLOCK_END, OWN_NAME, outside_blocks_of, script_blocks, block_names, SKIP_LINE, drop_skipped,
                      ph_names, script_header_end, sbatch_options, sbatch_templates, option_values, merge_options,

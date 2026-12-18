@@ -18,11 +18,12 @@ PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("
                 "legend": ("top right", "top left", "bottom right", "bottom left", "none"),
                 "template": ("strong", "weak", "throughput", "free"),
                 "x_scale": PLOT_SCALES, "y_scale": PLOT_SCALES}
-PLOT_TEXT = ("name", "x", "series", "title", "xlabel", "ylabel", "label", "panels", "panel_title", "data")  # (title, labels: {NAME} of the values filled in)
+PLOT_TEXT = ("name", "x", "title", "xlabel", "ylabel", "label", "panel_title", "data")  # (title, labels: {NAME} of the values filled in)
+PLOT_NAMES = ("series", "panels")  # (a line, a plot per value of a name; of several names: per combination of theirs there is)
 # data: the runs it takes: a selection (selection.py), or the name of a saved one; none: current
 PLOT_FLAGS = ("ideal", "lines", "markers", "share_x", "share_y")
 PLOT_PANEL = ("columns", "share_x", "share_y", "panel_title")  # (a plot series: a plot per value of panels, side by side; columns per row)
-PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns",
+PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_NAMES) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns",
                                                                                  "line_styles", "marker_styles", "functions"}
 # line_styles, marker_styles: {line: style}: how a line is drawn (over lines, markers of the plot); functions: lines
 # y = f(x) drawn into the plot, each [[plot.functions]] {expr, label, color, line_style, marker, from, to (its x range)}
@@ -72,6 +73,11 @@ def plot_expr(text) -> str:
   return py
 
 
+def plot_names(v) -> list[str]:
+  """The names of a plot's series or panels: a text (one) or a list of them; none: []."""
+  return [v] if isinstance(v, str) and v.strip() else [x for x in v if isinstance(x, str)] if isinstance(v, list) else []
+
+
 def check_plots(rows, where: str) -> list[dict]:
   """[[plot]]: the study's plots (tab Plot): a name, x, y (one or more), and how they look (PLOT_KEYS); a plot written
   by the page, kept as it is (only what would not draw is wrong)."""
@@ -98,6 +104,10 @@ def check_plots(rows, where: str) -> list[dict]:
     for k in PLOT_TEXT:
       if k in p and not isinstance(p[k], str):
         raise ValueError(f"{w}: {k} = a text")
+    for k, each in (("series", "a line"), ("panels", "a plot")):
+      v = p.get(k)
+      if k in p and not (isinstance(v, str) or (isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v) and len(set(v)) == len(v))):
+        raise ValueError(f"{w}: {k} = the value (or [values]) {each} each")
     for k in PLOT_FLAGS:
       if k in p and not isinstance(p[k], bool):
         raise ValueError(f"{w}: {k} = true or false")
@@ -118,7 +128,7 @@ def check_plots(rows, where: str) -> list[dict]:
         raise ValueError(f"{w}: data = {e}") from None
     if not str(p.get("x") or "").strip():
       raise ValueError(f"{w}: x = the value along the x-axis")
-    if p.get("panels") and p["panels"] in (p.get("x"), p.get("series")):
+    if set(plot_names(p.get("panels"))) & {p.get("x"), *plot_names(p.get("series"))}:
       raise ValueError(f"{w}: panels = a value that is not x or series (a plot per value of it)")
     y = p.get("y")
     if not isinstance(y, list) or not y or not all(isinstance(v, str) and v.strip() for v in y):
@@ -175,6 +185,15 @@ def plots_from_form(rows) -> list[dict]:
       if k in d:
         d[k] = str(d[k] or "").strip()
         if not d[k] and k != "name":
+          del d[k]
+    for k in PLOT_NAMES:  # (one name: a text, as before; several: a list, in their order)
+      if k in d:
+        ns = list(dict.fromkeys(str(v).strip() for v in (d[k] if isinstance(d[k], list) else [d[k]]) if v is not None and str(v).strip()))
+        if len(ns) > 1:
+          d[k] = ns
+        elif ns:
+          d[k] = ns[0]
+        else:
           del d[k]
     for k in PLOT_FLAGS:
       if k in d:

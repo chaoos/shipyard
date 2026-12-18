@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {esc} from '../lib/util.js';
 import {colKeys, ppPost, showUnit} from '../runs/post.js';
-import {PLOT_INK, PLOT_MARKS, PLOT_PAL, plotDashAttr, plotData, plotDistinct, plotField, plotFill, plotFns, plotLook, plotNum, plotRuns, plotShown, plotTitle, plotXText, plotYText} from './data.js';
+import {PLOT_INK, PLOT_MARKS, PLOT_PAL, plotDashAttr, plotData, plotField, plotFill, plotFns, plotLook, plotMany, plotNames, plotNum, plotRuns, plotShown, plotTuples, plotTitle, plotXText, plotYText} from './data.js';
 // --- drawing: an SVG (its own colours: on the page as the theme, in a download light) ---
 function plotTicks(a, b, n = 6) {  // (nice ticks over [a, b])
   const span = b - a || Math.abs(a) || 1, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0)), f = s0 / mag;
@@ -194,24 +194,26 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   }
   return svg + '</svg>';
 }
-// A plot, or a plot series (panels: a plot per value of p.panels, side by side, columns of them in a row): {d (the plot of
-// all its runs: its title, the values of its texts), list: [{v, d, title}] (one: the plot), lines (each label once: its
-// colour, its marker in every plot), idx (label → its index in lines), cols, rows, warn, none, panels}
+// A plot, or a plot series (panels: a plot per value of p.panels, of several names per combination of theirs there is, side
+// by side, columns of them in a row): {d (the plot of all its runs: its title, the values of its texts), list: [{v ({name:
+// value} of the plot), d, title}] (one: the plot), lines (each label once: its colour, its marker in every plot), idx (label →
+// its index in lines), cols, rows, warn, none, panels}
+export const plotPanelTitle = pan => pan.map(k => `${k} = {${k}}`).join(' · ');
 export function plotAll(p) {
-  const pan = p.panels || '';
-  if (!pan) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, idx: null, cols: 1, rows: 1, warn: d.warn, note: d.note, none: d.none, panels: false}; }
-  const fixed = {...(p.fixed || {})}; delete fixed[pan];
+  const pan = plotNames(p.panels);
+  if (!pan.length) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, idx: null, cols: 1, rows: 1, warn: [...d.warn, ...plotMany(d.lines.length)], note: d.note, none: d.none, panels: false}; }
+  const fixed = {...(p.fixed || {})}; for (const k of pan) delete fixed[k];
   const d = plotData({...p, fixed}), runs = plotRuns(p).filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
-  const list = d.none ? [] : plotDistinct(runs, pan).map(v => {
-    const pd = plotData({...p, fixed: {...fixed, [pan]: v}});
-    return {v, d: pd, title: plotFill(p.panel_title || `${pan} = {${pan}}`, {...(pd.vars || d.vars || {}), [pan]: plotShown(pan, v)})};
+  const list = d.none ? [] : plotTuples(runs, pan).map(v => {
+    const pd = plotData({...p, fixed: {...fixed, ...v}});
+    return {v, d: pd, title: plotFill(p.panel_title || plotPanelTitle(pan), {...(pd.vars || d.vars || {}), ...Object.fromEntries(pan.map(k => [k, plotShown(k, v[k])]))})};
   });
   const seen = new Map();
   for (const l of [...d.lines, ...list.flatMap(q => q.d.lines)]) if (!seen.has(l.label)) seen.set(l.label, l);
   const lines = [...seen.values()], n = list.length, cols = Math.max(1, Math.min(Math.round(+p.columns) || Math.min(n, 3), n || 1));
-  const none = d.none || (!n ? `No run has a value of <code>${esc(pan)}</code>.` : list.every(q => q.d.none) ? list[0].d.none : null);
+  const none = d.none || (!n ? `No run has a value of ${pan.length > 1 ? 'each of ' : ''}${pan.map(k => `<code>${esc(k)}</code>`).join(', ')}.` : list.every(q => q.d.none) ? list[0].d.none : null);
   return {d, list, lines, idx: new Map(lines.map((l, j) => [l.label, j])), cols, rows: Math.ceil(n / cols), panels: true, none, note: d.note,
-    warn: [...new Set(list.flatMap(q => q.d.warn))]};
+    warn: [...new Set(list.flatMap(q => q.d.warn)), ...plotMany(lines.length)]};
 }
 // the size of the figure: a plot 760 × 440; a plot series: each plot smaller the more in a row, a title on top
 export function plotDims(p, P) {

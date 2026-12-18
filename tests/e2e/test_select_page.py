@@ -1,6 +1,6 @@
 """The results of a selection of runs: downloaded (a table, a ZIP with the files), saved selections; a plot that takes
 runs of its own (data); the Data selector of Results, Post-process and Plot; a name for a study's version; warm-up runs
-Results does not show; values that vary together fixed together in Plot."""
+Results does not show; values that vary together fixed together in Plot; a plot's series and plot series of several values."""
 
 import csv
 import io
@@ -283,7 +283,8 @@ class SelectPageTest(PageTest):
     usual = pg.locator('#pl [data-plot="2"]')
     usual.locator(".subtog").click()
     expect(usual.locator(".banner.warn")).to_have_count(0)  # (a point of several Tries and Runs: as its repeats are)
-    usual.locator('[data-pk="series"]').select_option("batch")
+    usual.locator("#pl2-series summary").click()
+    usual.locator('[data-pser="series"][value="batch"]').check()
     expect(usual.locator(".plotfig svg")).to_contain_text(re.compile(rf"batch=Run #{self.run_}.*batch=Try #{self.tri}"))
     usual.locator("[data-pt]").first.click()
     expect(usual.locator(".plotpick td.num")).to_have_text(["2"])
@@ -303,6 +304,8 @@ class SelectPageTest(PageTest):
     self.assertEqual(pg.evaluate("""data => { const f = {axes: [], script: '', plots: data.map(d => ({name: 'p', x: 'n', y: ['t'], data: d}))};
       shipyard.renameValue(f, 'n', 'size'); return f.plots.map(p => p.data); }""", data),
                      ["all where size=1|2 state=n m=n", "latest where state=completed size=1", "nn where n=1", "batches:1"])
+    self.assertEqual(pg.evaluate("""() => { const f = {axes: [], script: '', plots: [{name: 'p', x: 'm', y: ['t'], series: ['m2', 'n'], panels: 'n'}]};
+      shipyard.renameValue(f, 'n', 'size'); return [f.plots[0].series, f.plots[0].panels]; }"""), [["m2", "size"], "size"])  # (series of several too)
 
   def test_a_version_named(self):
     """In History as the field is left or with Enter, Escape: as it was; shown in a run's view."""
@@ -431,6 +434,123 @@ class PairedPlotTest(PageTest):
     expect(w.locator("option:checked")).to_have_text("1 (with kind)")
     self.assertIn("goes with kind = weak", w.locator("xpath=..").get_attribute("title"))
     expect(pg.locator("#pl [data-plsave]")).to_be_disabled()  # (looking changes nothing)
+    self.assertEqual(pg.errors, [])
+
+
+SEVERAL = '''name = "ms"
+code = "demo"
+targets = ["local%default"]
+script = "job.sh"
+
+[axes]
+n = [1, 2]
+a = [1, 2]
+b = ["x", "y"]
+
+[[extract]]
+name = "t"
+regex = "t (\\\\d+)"
+
+[[plot]]
+name = "one"
+x = "n"
+y = ["t"]
+series = "a"
+fixed = {b = "x"}
+colors = {"a=2" = "#123456"}
+
+[[plot]]
+name = "free"
+x = "n"
+y = ["t"]
+'''
+
+
+class SeveralNamesPlotTest(PageTest):
+  """ms: n, a, b, a run of each point but those of a = 2, b = y. A line, a plot per combination there is of the names ticked;
+  one name as it always was."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("ms", SEVERAL)
+    y = sb.yard()
+    try:
+      s = y.study("ms")
+      for i, r in enumerate(r for r in y.runs_of(s)[0] if (r["point"]["values"]["a"], r["point"]["values"]["b"]) != (2, "y")):
+        d = y.local_run_dir(s, y.one("SELECT * FROM runs WHERE id=?", (sb.add_run(y, "ms", r["point"]["slug"], queued=DAY + i),)))
+        d.mkdir(parents=True)
+        (d / "stdout").write_text(f"t {i + 1}\n")
+      y.write_results(s, again=True)
+    finally:
+      y.db.close()
+
+  def test_lines_of_several(self):
+    pg = self.open("#/runs/ms/plot", wait="#pl .plotcard svg [data-pt]")
+    page_modules(pg)
+    keys = """p => shipyard.plotData(p).lines.map(l => [l.label, l.key, l.shown])"""
+    one = {"name": "x", "x": "n", "y": ["t"]}
+    self.assertEqual(pg.evaluate(keys, {**one, "series": "a"}), [["a=1", "1", "a=1"], ["a=2", "2", "a=2"]])
+    self.assertEqual(pg.evaluate(keys, {**one, "series": ["a"]}), pg.evaluate(keys, {**one, "series": "a"}))  # (a list of one: the same keys)
+    self.assertEqual([x[0] for x in pg.evaluate(keys, {**one, "series": ["a", "b"]})], ["a=1 · b=x", "a=1 · b=y", "a=2 · b=x"])  # (those there are)
+    self.assertEqual([x[0] for x in pg.evaluate(keys, {**one, "series": ["b", "a"]})], ["b=x · a=1", "b=x · a=2", "b=y · a=1"])  # (in the order ticked)
+    self.assertEqual(pg.evaluate("p => shipyard.plotLineLabel(p)", {**one, "series": ["machine", "a"]}), "{machine} · a={a}")
+    card = pg.locator('#pl [data-plot="0"]')
+    expect(card.locator('[data-pcol="a=2"]')).to_have_value("#123456")  # (a saved plot's colours, as they were)
+    expect(card.locator("#pl0-series summary")).to_have_text("a")
+    self.assertEqual(pg.errors, [])
+
+  def test_ticked_and_saved(self):
+    """Two boxes one after the other, the dropdown open; saved as a list, one as a text; the others leave what x takes."""
+    pg = self.open("#/runs/ms/plot", wait="#pl .plotcard")
+    card = pg.locator('#pl [data-plot="1"]')
+    card.locator(".subtog").click()
+    card.locator("#pl1-series summary").click()
+    card.locator('[data-pser="series"][value="b"]').check()
+    expect(card.locator("#pl1-series")).to_have_attribute("open", "")
+    expect(card.locator('[data-pser="series"][value="b"]')).to_be_focused()
+    card.locator('[data-pser="series"][value="a"]').check()
+    expect(card.locator("#pl1-series summary")).to_have_text("b, a")
+    expect(card.locator('[data-pser="series"]:checked')).to_have_count(2)
+    expect(card.locator('[data-pser="panels"]')).to_have_count(0)  # (n is x, a and b the series: none of them)
+    expect(card.locator(".plotfig svg")).to_contain_text("b=y · a=1")
+    expect(card.locator(".plsum")).to_have_text(re.compile("a line per b, a"))
+    pg.keyboard.press("Escape")
+    expect(card.locator("#pl1-series")).not_to_have_attribute("open", "")
+    pg.locator("#pl [data-plsave]").click()
+    expect(pg.locator("#pl")).to_contain_text("as saved")
+    toml = lambda: tomllib.loads((self.sb.studies / "ms" / "study.toml").read_text())["plot"][1]  # noqa: E731
+    self.assertEqual(toml()["series"], ["b", "a"])
+    card.locator('[data-pk="x"]').select_option("a")  # (x: no longer of the series)
+    expect(card.locator("#pl1-series summary")).to_have_text("b")
+    pg.locator("#pl [data-plsave]").click()
+    expect(pg.locator("#pl")).to_contain_text("as saved")
+    self.assertEqual((toml()["x"], toml()["series"]), ("a", "b"))
+    self.assertEqual(pg.errors, [])
+
+  def test_plot_series_of_two(self):
+    """A plot per combination there is: their titles, a column each in the data, the script compiles (one name too)."""
+    pg = self.open("#/runs/ms/plot", wait="#pl .plotcard")
+    card = pg.locator('#pl [data-plot="1"]')
+    card.locator(".subtog").click()
+    card.locator("#pl1-panels summary").click()
+    card.locator('[data-pser="panels"][value="a"]').check()
+    card.locator('[data-pser="panels"][value="b"]').check()
+    expect(card.locator(".plotfig svg > svg > text:first-of-type")).to_have_text(["a = 1 · b = x", "a = 1 · b = y", "a = 2 · b = x"])
+    expect(card.locator('[data-pk="panel_title"]')).to_have_attribute("placeholder", "a = {a} · b = {b}")
+    pg.evaluate("() => { URL.createObjectURL = b => { window.dlBlob = b; return '#'; }; HTMLAnchorElement.prototype.click = () => {}; }")  # (a download: what it would save)
+    got = lambda kind: (card.locator(f'[data-pldl="{kind}"]').click(), pg.evaluate("window.dlBlob.text()"))[1]  # noqa: E731
+    rows = list(csv.DictReader(io.StringIO(got("csv"))))
+    self.assertEqual(list(rows[0])[:3], ["a", "b", "series"])
+    self.assertEqual(sorted({(r["a"], r["b"]) for r in rows}), [("1", "x"), ("1", "y"), ("2", "x")])
+    for panels in (["a", "b"], ["a"]):
+      with self.subTest(panels=panels):
+        if panels == ["a"]:
+          card.locator("#pl1-panels summary").click()  # (closed by the click on a download)
+          card.locator('[data-pser="panels"][value="b"]').uncheck()
+          expect(card.locator(".plotfig svg > svg > text:first-of-type")).to_have_text(["a = 1", "a = 2"])
+        script = got("py")
+        compile(script, "plot.py", "exec")
+        self.assertIn('[r["a"], r["b"]] == key' if len(panels) > 1 else 'r["a"] == key', script)
     self.assertEqual(pg.errors, [])
 
 

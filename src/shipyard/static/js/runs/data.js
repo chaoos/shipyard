@@ -8,7 +8,7 @@ import {paint} from '../lib/paint.js';
 import {isSpec, parseSel, rangesOf, selText} from '../lib/selection.js';
 import {toastError} from '../lib/toast.js';
 import {$, api, apiKept, closeBtn, esc, itemsHtml} from '../lib/util.js';
-import {openDialog} from '../lib/widgets.js';
+import {dropHtml, openDialog} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {plotChosen} from '../plot/data.js';
 import {loadPlotData} from '../plot/tab.js';
@@ -47,9 +47,6 @@ function valuesNow(d) {
 const verText = (d, n) => `v${n}${(d.versions.names || {})[n] ? ` “${d.versions.names[n]}”` : ''}${n === d.versions.now ? ' (now)' : ''}`;
 const valueText = (d, k, v) => k in FILTERS && v in SAID && k !== 'warmup' ? SAID[v] : k === 'machine' ? tT(v) : k === 'batch' && v ? batchLabel((d.batches || []).find(b => String(b.id) === v) || {id: v, counts: true})
   : k === 'version' && v && d.versions ? verText(d, +v) : v === '' ? '(none)' : v;
-// a dropdown of boxes: [[value, shown, ticked, how many runs]]
-const dropHtml = (id, label, title, items, more = '') => `<span class="ddrop"><details class="mval" id="data-d-${esc(id)}"><summary title="${esc(title)}">${esc(label)}</summary><div class="mval-list" role="group" aria-label="${esc(title)}">${items.map(([v, l, on, n]) =>
-  `<label><input type="checkbox" data-dv="${esc(id)}" value="${esc(v)}" ${on ? 'checked' : ''}> ${esc(l)}${n === undefined ? '' : ` <span class="meta">${n} run${n === 1 ? '' : 's'}</span>`}</label>`).join('')}</div></details>${more}</span>`;
 // what of the choice is not there, as the tab's answer says
 function saidNow() {
   const out = app.runTab === 'results' ? app.runRes && app.runRes.name === app.runSel && app.runRes.out : app.runTab === 'process' ? ((app.runPost || {}).out || {}).data : plotChosen();
@@ -69,7 +66,7 @@ export function dataBarHtml(d) {
     ${use === 'versions' ? dropHtml('versions', selText({use, versions: sel.versions}).replace('versions:', 'v').replace(/,/g, ', v'), 'the versions of the study whose runs are taken', vers.map(n => [n, verText(d, n), inV(n), ((vals.version || new Map()).get(String(n)) || {size: 0}).size])) : ''}
     ${names.map(k => { const on = where[k] || [], all = [...new Set([...(vals[k] || new Map()).keys(), ...on])].sort((a, b) => byValue.compare(a, b) * (['batch', 'version', 'at'].includes(k) ? -1 : 1)), l = FILTERS[k] || k;
       return dropHtml('w-' + k, `${l}: ${on.map(v => k === 'batch' && v ? '#' + v.replace('#', '') : k === 'version' && v ? 'v' + v.replace('v', '') : valueText(d, k, v)).join(', ') || 'choose…'}`, `only the runs with one of these: ${l}`, all.map(v => [v, valueText(d, k, v), on.includes(v), k === 'batch' ? undefined : ((vals[k] || new Map()).get(v) || {size: 0}).size]),
-        closeBtn(`data-dwrm="${esc(k)}"`, `Any ${l} again`)); }).join('')}
+        {more: closeBtn(`data-dwrm="${esc(k)}"`, `Any ${l} again`)}); }).join('')}
     ${isCurrent() && d.left && d.left.outdated ? `<span class="meta" title="points with completed runs, none of which is as it would run now">${d.left.outdated} outdated data point${d.left.outdated > 1 ? 's' : ''}</span><button class="small" data-dlatest title="Data: Latest per point: the newest completed run of each point, also where an older one counts">Show</button>` : ''}
     ${sel && more.length ? `<select id="data-add" aria-label="add a condition" title="Only the runs with some values: of a column of the results, or of a value of the study"><option value="">+ Filter…</option>${more.map(k => `<option value="${esc(k)}">${esc(FILTERS[k] || k)}</option>`).join('')}</select>` : ''}
     ${sel && !(isCurrent()) ? `<button class="small" data-dsave title="Save this choice under a name: it is then in this list, and a plot can take it whatever the others show (its data)">Save as…</button>` : ''}
@@ -190,11 +187,4 @@ export function wireData() {
       if (confirm(`Delete the saved choice “${name}” of ${d.title || d.name}? Its runs stay${(app.runPlot && app.runPlot.name === d.name && app.runPlot.plots.some(p => p.data === name)) ? '; a plot names it: it takes the current ones then, and says so' : ''}.`)) await saveData(d, {delete: name}, selText(sel));
     }
   });
-  document.addEventListener('click', ev => {  // (a dropdown closes on a click outside it)
-    document.querySelectorAll('#databar details[open]').forEach(x => { if (!x.contains(ev.target)) x.open = false; });
-  }, true);
-  document.addEventListener('keydown', ev => {  // (and on Escape: nothing else)
-    const x = ev.key === 'Escape' && ev.target.closest && ev.target.closest('#databar details[open]');
-    if (x) { ev.stopPropagation(); ev.preventDefault(); x.open = false; x.querySelector('summary').focus(); }
-  }, true);
 }
