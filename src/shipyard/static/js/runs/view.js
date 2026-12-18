@@ -24,6 +24,7 @@ import {plotTabHtml} from '../plot/tab.js';
 import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
 import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink} from './batches.js';
+import {copyingBack, pointRunsHtml, runWhen, stepsBadge, submitStep, submitTick, waitsHtml} from './cell.js';
 import {DONE_MARK, countChips} from './chips.js';
 import {dataBarHtml, isCurrent, resultRows} from './data.js';
 import {errorsAfter, errorsHtml, errorsOpen} from './errors.js';
@@ -31,12 +32,12 @@ import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching
 import {fetchBtn1, missBadge} from './fetch.js';
 import {guideHtml} from './guide.js';
 import {buildsBarHtml, headHtml, runsBarHtml} from './head.js';
+import {runsTable} from './matrix.js';
 import {studyOverviewHtml} from './overview.js';
 import {headNow, planOld} from './parts.js';
 import {fitRunTabs, missingRunHtml} from './runtabs.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
-import {copyingBack, pointRunsHtml, runWhen, runsTable, stepsBadge, submitStep, submitTick, waitsHtml} from './table.js';
 import {historyHtml} from './timeline.js';
 import {verifyHtml} from './verify.js';
 // a run's output: stdout, stderr and the other text files it wrote, one at a time (a failed run: where its reason is)

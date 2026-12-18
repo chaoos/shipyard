@@ -64,7 +64,7 @@ export const app = {
   runFetchAsk: null,  // (Activity's Fetch…: {study, ids, at}, its dialog opened once the study's plan is in; runs/fetch.js fetchAsked)
   batchNote: null,  // (its note being typed, not saved yet: {study, id, was (its note as it is), text, busy})
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
-  runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/table.js)
+  runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/cell.js)
   runPtLast: null,  // (the point whose box was clicked last: a shift-click chooses the boxes from it)
   runReps: null,  // (as ticked, not saved yet; null: as saved)
   dataOf: {},  // (which runs Results, Post-process and Plot take, by study: a selection's text or the name of a saved one; none: the current ones. runs/data.js)

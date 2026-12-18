@@ -231,12 +231,13 @@ function cedKey(ta) {
   const r = ta.getAttribute('data-r') || '';
   return `r=${r}#${[...document.querySelectorAll(`textarea[data-r="${CSS.escape(r)}"]`)].indexOf(ta)}`;
 }
-const cedObserver = new ResizeObserver(es => {
+let cedObs = null;  // (made once an editor is: none in node)
+const cedObserver = () => cedObs || (cedObs = new ResizeObserver(es => {
   for (const e of es) {
     const w = e.target, ta = w.querySelector('.ced-ta');
     if (ta && w.classList.contains('sized') && w.style.height && w.isConnected) cedSizes.set(cedKey(ta), w.style.height);
   }
-});
+}));
 export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data-lang]: a view
   for (const ta of root.querySelectorAll('textarea[data-lang]:not(.ced-ta)')) {
     const w = document.createElement('div'), inner = document.createElement('div'), hl = document.createElement('pre');
@@ -248,7 +249,7 @@ export function codeEnhance(root) {  // textarea[data-lang]: an editor; pre[data
     cedPaint(ta);
     const h = cedSizes.get(cedKey(ta));
     if (h) { w.classList.add('sized'); w.style.height = h; }
-    cedObserver.observe(w);
+    cedObserver().observe(w);
   }
   for (const pre of root.querySelectorAll('pre[data-lang]:not(.cview)')) {
     pre.classList.add('cview');

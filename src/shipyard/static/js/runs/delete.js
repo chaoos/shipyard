@@ -8,12 +8,12 @@ import {api, esc, fmtBytes, fmtMem, fmtWhen, itemsHtml} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
 import {accBadge} from './accept.js';
+import {copyingBack} from './cell.js';
 import {batchLabel} from './chips.js';
 import {dataNow, isCurrent} from './data.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, batchText, fetching, outdatedOf, repSay, setAside} from './facts.js';
 import {closeRuns} from './runtabs.js';
 import {UNDER_WAY, loadRun, resultsAnew, runIn, runPoints, studyTitle, warmBadge} from './study.js';
-import {copyingBack} from './table.js';
 import {renderRun, runBadge} from './view.js';
 export const kbText = k => k == null ? '' : k >= 1e6 ? fmtMem(k) : fmtBytes(k * 1024);
 const DAYS = 30;  // (batches older than: at first)
