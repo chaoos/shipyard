@@ -265,10 +265,11 @@ class FramesTest(PageTest):
         expect(pg.locator(top).first).to_be_visible()
         self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 5, every=0)
         pg.wait_for_timeout(300)  # (the state is in)
-        was = pg.locator(top).first.bounding_box()["y"]
+        y = f"document.querySelector({top!r}).getBoundingClientRect().y"  # (read in one go: the list is drawn again as each machine's last test comes in)
+        was = pg.evaluate(y)
         go()
         expect(pg.locator(done).first).to_be_visible()
-        self.assertEqual(pg.locator(top).first.bounding_box()["y"], was)
+        self.assertEqual(pg.evaluate(y), was)
 
   def test_cell_from_the_matrix(self):
     """A cell clicked, its answer held: its title, state and buttons as the matrix has them, each part's sign; seen before:
