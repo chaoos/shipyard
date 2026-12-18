@@ -142,6 +142,7 @@ table.runs.fit > tbody > tr > td > .bad { display: block; }
 table.runs.fit > tbody > tr > td > .badge { max-width: 100%; white-space: normal; }
 table.runs.fit > tbody > tr > td > .badge.mixed { flex-wrap: wrap; }
 table.runs.fit > tbody > tr > td > .rcnt button { white-space: normal; text-align: left; }  /* ('9 others (4 under way) ▸': wrapping too, not over the next cell) */
+table.runs.gone .rc { white-space: normal; } table.runs.gone td.mono { overflow-wrap: anywhere; }  /* (the runs no longer in the study: wrapping too, never sideways) */
 table.runs.fit > tbody > tr > td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }  /* (gone to by Shift+Tab: below the head and the bar) */
 /* the Overview: its description, then two columns (what needs you, what is under way | the rest); one under 900px */
 #ov .sdesc .md { font-size: 13.5px; }

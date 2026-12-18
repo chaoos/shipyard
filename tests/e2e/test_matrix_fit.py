@@ -121,6 +121,19 @@ class MatrixFitTest(PageTest):
     self.assertTrue(b.evaluate("""b => { const td = b.closest('td'), r = b.getBoundingClientRect();
       return r.right <= td.getBoundingClientRect().right + 0.5 && td.scrollWidth <= td.clientWidth && b.getClientRects().length >= 1 && r.height > 20; }"""))
 
+  def test_e_gone_wraps(self):
+    """At 1024 the runs no longer in the study wrap within the page too: their box does not scroll sideways."""
+    def gone(d):
+      eight(d)
+      d["gone"] = [dict(json.loads(json.dumps(d["runs"][2])), run=dict(d["runs"][2]["run"] or {}, id=9200, state="completed"),
+                        gone="its point is not one of the study's now (what varies, or how its runs are made, changed)")]
+    self.viewport = {"width": 1024, "height": 900}
+    pg = self.open(f"#/runs/{self.name}/runs", wait="#run-view table.runs.gone",
+                   setup=lambda p: patched(p, re.compile(rf"/api/study/{self.name}(\?|$)"), gone))
+    box = pg.locator("#run-view .mband:has(table.gone)")
+    expect(box.locator('tr[data-rid="9200"]')).to_contain_text("its point is not one of the study's now")
+    self.assertTrue(box.evaluate("b => b.scrollWidth <= b.clientWidth"), box.evaluate("b => [b.scrollWidth, b.clientWidth]"))
+
 
 if __name__ == "__main__":
   unittest.main()
