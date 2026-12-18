@@ -431,13 +431,22 @@ is kept while the page refreshes, and in the browser.
   renaming by hand in the TOML (a code's or machine's id too, and every file that names it):
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,
   `renamed @daint @daint%gnu`.
-- **Cleaning up:** directories a machine no longer builds stay until *Clean up…* or
-  `shipyard prune MACHINE` lists them with sizes and file counts and removes the chosen ones. On the
-  page it runs in the background: looking (the sizes take a while) and removing go on while the page
-  shows something else, and the machine shows it as it is when you come back (what was found stays
-  until *✕ Close*). Removing shows a bar, the files and directories removed of those found (and
-  about how much of the size), and the path it is at; *Cancel* stops it (what is removed by then is
-  gone, the rest stays: *Look again* for the sizes now).
+- **Cleaning up:** directories a machine no longer builds stay until you remove them. *Configuration* →
+  *Clean up* (beside Machines and Codes) is one page for all machines: a table grouped by machine of what
+  is there (codes and variants renamed, removed or not on it any more, study builds, snapshots), its paths,
+  size, files and last build, the totals per machine and overall. Opening it looks at every connected
+  machine not looked at yet, side by side, on the server in the background (the page may show something
+  else meanwhile); one not connected says *disconnected: Connect* and is not looked at; *Look again* per
+  machine or for all. **Nothing is ticked**: tick what goes, or *Select all of beverin*; *Remove selected
+  (4, 41 GB on 2 machines)…* lists them by machine first. A machine where builds are queued or running
+  refuses (said in its group, the others go on). Removing shows a bar, the files and directories removed
+  of those found (and about how much of the size), and the path it is at; *Cancel* stops it (what is
+  removed by then is gone, the rest stays: *Look again* for the sizes now). A machine's *Clean up…* opens
+  the page for that machine only (`#/config/cleanup?machine=NAME`). From a terminal: `shipyard prune
+  MACHINE` lists them and removes all of them (asked first, or `-y`); `shipyard prune --all` lists every
+  connected machine's, each with the name to give (`beverin:kronos:v12`, `beverin:kronos` the whole code,
+  `beverin:b312` a snapshot, `beverin%gpu:kronos:v12` in an environment), and removes only what
+  `--only NAME…` names or what is typed at its question (`-y --all` only with `--only`).
 - **Remotes:** *⟳ Check remotes* (`shipyard remote`) asks each code's remote with `git ls-remote`,
   on demand: commits on the remote (↓), not pushed (↑), local changes (✎). While it runs, each code's
   badge says *checking…* until its remote has answered (a few codes at once; *checking remotes: 2 of
@@ -1398,7 +1407,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   its directory here, with the results and the outputs copied back (the runs' directories on the machines stay, and
   what Verify left there, `verify/`;
   not while runs are under way). Every change is checked as a whole before it is saved.
-- **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the study builds and
+- **Cleaning up:** `shipyard prune M --days 30` (and *Clean up*) also lists the study builds and
   snapshots no study has used for that many days, and snapshots cut short or replaced
   (`b<id>.tmp…`, `b<id>.old…`) that nothing is making now.
 

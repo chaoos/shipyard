@@ -156,9 +156,14 @@ def main() -> int:
   g.add_argument("--variant", dest="scope", action="store_const", const="variant", help="For the variant.")
   p.set_defaults(fn=cmd_build_type)
   p = sub.add_parser("prune", help="Remove the directories on a machine (its id or title) of codes and variants no longer built there "
-                     "(renamed, removed, or not on it any more), after showing them.")
-  p.add_argument("machine")
-  p.add_argument("-y", "--yes", action="store_true", help="Without asking.")
+                     "(renamed, removed, or not on it any more), and study builds and snapshots no study used for days, after "
+                     "showing them, each with its name. --all: on every connected machine; only what --only names, or what is "
+                     "typed at the question, is removed. Names: beverin:kronos:v12, beverin:kronos (the whole code), "
+                     "beverin:b312 (a snapshot); in an environment beverin%%gpu:kronos:v12.")
+  p.add_argument("machine", nargs="?")
+  p.add_argument("--all", action="store_true", help="Every machine connected (one not connected is not looked at, nor connected).")
+  p.add_argument("--only", nargs="+", metavar="NAME", help="Remove only these (the names listed).")
+  p.add_argument("-y", "--yes", action="store_true", help="Without asking (with --all: only what --only names).")
   p.add_argument("--days", type=int, default=30, help="Study builds and snapshots no study used for this long "
                  "(default 30) go too.")
   p.set_defaults(fn=cmd_prune)

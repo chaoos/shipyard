@@ -90,6 +90,8 @@ h2 button { font-size: 13px; font-weight: 400; }
 button:hover { border-color: var(--muted); }
 button.lnk { border: 0; padding: 0; border-radius: 2px; background: none; color: var(--accent); font: inherit; text-align: left; white-space: inherit; }  /* (a link that does something) */
 button.lnk:hover { text-decoration: underline; }
+a.btn { display: inline-block; font: inherit; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); white-space: nowrap; }  /* (a link that looks like a button: it goes somewhere) */
+a.btn:hover { border-color: var(--muted); text-decoration: none; }
 /* a tab, a choice in a strip, a chip: as plain as a text; their own styles come with .tabs, .segs, .seg and .chip */
 button:is([role="tab"], .chip) { border: 0; border-radius: 0; background: none; white-space: normal; text-align: left; }
 /* where the keyboard is (not after a click of the mouse); inside of a box that cuts off what is over its edge */

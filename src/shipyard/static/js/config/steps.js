@@ -288,7 +288,7 @@ export function wireSteps() {
   });
   for (const evn of ['input', 'change', 'click']) document.addEventListener(evn, ev => {  // (a click: a block added or removed, a build system's setting)
     const t = ev.target;
-    if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-clean, #cfg-test, #cfg-ph, #cmdpanel, .inh')) return;
+    if (!t.closest || !t.closest('#cfg-editor') || t.closest('#cfg-cleanup, #cfg-test, #cfg-ph, #cmdpanel, .inh')) return;
     if (evn !== 'click') cfgStepMarks();
     cfgMarksLater(); cfgDraft.kick();  // (the form or TOML as it is now, checked once the typing pauses)
   });

@@ -1119,8 +1119,8 @@ class ConfigPageTest(ConfigHelpers, PageTest):
     pg.reload()
     code = pg.locator("#cfg-list .help code").first
     expect(code).to_have_text(f"/tmp/{name}/cfg")
-    self.assertLessEqual(*code.evaluate("""e => [Math.max(...[...e.querySelectorAll('*')].map(x => x.getBoundingClientRect().right)),
-      e.closest('#cfg-list').getBoundingClientRect().right]"""))
+    self.assertLessEqual(*pg.evaluate("""() => { const e = document.querySelector('#cfg-list .help code');  // (as it is now: the list may be drawn anew meanwhile, each machine's last test in)
+      return [Math.max(...[...e.querySelectorAll('*')].map(x => x.getBoundingClientRect().right)), e.closest('#cfg-list').getBoundingClientRect().right]; }"""))
 
   # deleting
   def test_delete_machine_and_restore_it_from_the_deleted(self):

@@ -1,14 +1,17 @@
 """Snapshots of builds (what a run's job runs) and the clean-up of a machine, through the server: a Try makes
 <root>/snapshots/b<id> once and later ones use it; one missing a program the build has is made again; a program the
 build does not have fails the run. Clean up lists what is left (snapshots cut short or replaced, ones no study used for
-days), removes what is chosen; the CLI's prune and the machine's page do the same."""
+days), removes what is chosen; the CLI's prune and the page Clean up do the same."""
 
 import json
 import os
+import re
 import shutil
+import sqlite3
 import subprocess
 import time
 import unittest
+from contextlib import closing
 
 from tests.e2e.base import PageTest, ServerTest, expect
 
@@ -351,7 +354,9 @@ class SnapshotTest(CleanupMixin, ServerTest):
 
 
 class CleanupPageTest(CleanupMixin, PageTest):
-  """The machine's Clean up… on the page: incomplete snapshots and an unused one listed, the chosen removed."""
+  """Configuration, Clean up: one page for all machines, grouped by machine: looked at when opened (not one not connected),
+  nothing ticked, Select all of a machine, ticks kept over a poll, Remove selected on two machines at once (asked first,
+  by machine; one refused where a build is queued, the other goes on); a machine's Clean up… opens it for that machine."""
   study = False
 
   @classmethod
@@ -360,44 +365,128 @@ class CleanupPageTest(CleanupMixin, PageTest):
     make_dir(snaps / "b7.tmp.Ab12Cd")
     make_dir(snaps / "b7.old.Qw34Er", ("s/prefix/bin/demo",))
     make_dir(snaps / "b99", ("prefix/bin/demo", "manifest.json"))  # (complete, of a build no run used)
+    sb.write("machines/lsecond.toml", f"""\
+      [machines.lsecond]
+      root = "{sb.tmp / 'lsecond-root'}"
+      [machines.lsecond.envs.default]
+      """)
+    make_dir(sb.tmp / "lsecond-root" / "snapshots" / "b55", ("prefix/bin/demo", "manifest.json"))
+    sb.write("machines/lfar.toml", """\
+      [machines.lfar]
+      host = "far.invalid"
+      root = "/x"
+      [machines.lfar.envs.default]
+      """)
 
-  def test_clean_up_on_the_page(self):
-    snaps = self.sb.root / "snapshots"
-    pg = self.open("#/config/machines/local")
-    self.addCleanup(self.close_cleanup)
-    pg.locator("[data-cfg=orphans]").click()
-    clean = pg.locator("#cfg-clean")
-    rows = clean.locator("table.orphans tr:has([data-orphan])")
-    expect(rows).to_have_count(3, timeout=30000)
-    expect(rows.filter(has_text="incomplete")).to_have_count(2)
+  def db(self, sql, args=()):
+    with closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db, db:
+      return db.execute(sql, args).lastrowid
+
+  def close_all(self):
+    for m in ("local", "lsecond"):
+      self.sb.wait_for(lambda: self.sb.get(f"/api/machine/{m}/cleanup")["state"] not in ("looking", "removing"), 60, every=0.1)
+      self.sb.post(f"/api/machine/{m}/cleanup/close")
+
+  def group(self, pg, m):
+    return pg.locator(f'#cfg-cleanup tbody[data-cgroup="{m}"]')
+
+  def rows(self, pg, m):
+    return self.group(pg, m).locator("tr:has([data-orphan])")
+
+  def test_all_machines_on_one_page(self):
+    snaps, second = self.sb.root / "snapshots", self.sb.tmp / "lsecond-root" / "snapshots"
+    self.db("INSERT OR REPLACE INTO settings (key, value) VALUES ('disconnected:lfar', '1')")
+    self.addCleanup(self.close_all)
+    pg = self.open("#/config/machines/local", wait="#cfg-editor .editor h3")
+    expect(pg.locator("#cfg-editor [data-cfg=orphans], #cfg-clean")).to_have_count(0)  # (nothing of it below the form)
+    pg.locator("#cfg-list a.item[href='#/config/cleanup']").click()
+    self.assertEqual(pg.evaluate("location.hash"), "#/config/cleanup")
+    expect(self.rows(pg, "local")).to_have_count(3, timeout=30000)
+    expect(self.rows(pg, "lsecond")).to_have_count(1, timeout=30000)
+    expect(self.rows(pg, "lsecond")).to_contain_text("snapshots/b55")
+    expect(self.rows(pg, "local").filter(has_text="incomplete")).to_have_count(2)
+    far = self.group(pg, "lfar")
+    expect(far).to_contain_text("disconnected: Connect")
+    expect(far.locator("[data-orphan]")).to_have_count(0)
+    self.assertEqual(self.sb.get("/api/machine/lfar/cleanup"), {"state": "none"}, "not looked at, not connected")
+    # nothing ticked
+    boxes = pg.locator("#cfg-cleanup [data-orphan]")
+    expect(boxes).to_have_count(4)
+    for n in range(4):
+      expect(boxes.nth(n)).not_to_be_checked()
+    remove = pg.locator("#cfg-cleanup [data-clean=remove]")
+    expect(remove).to_be_disabled()
+    # ticked: all of lsecond, one of local; kept over a poll (local looked at again: its own are not ticked then)
+    self.group(pg, "lsecond").locator("[data-csel]").click()
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()
+    self.rows(pg, "local").filter(has_text="b99").locator("[data-orphan]").check()
+    expect(remove).to_have_text(re.compile(r"^Remove selected \(2, .* on 2 machines\)…$"))
+    self.group(pg, "local").locator("[data-clook]").click()
+    expect(self.rows(pg, "local")).to_have_count(3, timeout=30000)
+    expect(self.group(pg, "local").locator("[data-clook]")).to_be_enabled(timeout=30000)
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()
+    expect(self.rows(pg, "local").filter(has_text="b99").locator("[data-orphan]")).not_to_be_checked()
+    # and over the page drawn anew (another view and back)
+    pg.locator("#cfg-list a.item[href='#/config/machines/local']").click()
+    expect(pg.locator("#cfg-editor .editor h3")).to_contain_text("local")
+    pg.go_back()
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()
+    # removed on both: lsecond refuses (a build queued there), local goes on
+    bid = self.db("INSERT INTO builds (code, machine, variant, state, after, queued) VALUES ('demo', 'lsecond%default', 'default', 'queued', '[999999]', ?)",
+                  (time.time(),))
+    self.addCleanup(self.db, "DELETE FROM builds WHERE id=?", (bid,))
     for name in ("b7.tmp.Ab12Cd", "b7.old.Qw34Er"):
-      row = rows.filter(has_text=f"snapshots/{name}")
-      expect(row).to_contain_text("of build 7")
-      expect(row).to_contain_text("incomplete")
-    full = rows.filter(has_text="snapshots/b99")
-    expect(full).to_contain_text("of build 99")
-    expect(full).not_to_contain_text("incomplete")
-    # all ticked at first: untick the complete one, remove the rest
-    boxes = clean.locator("[data-orphan]")
-    for n in range(3):
-      expect(boxes.nth(n)).to_be_checked()
-    full.locator("[data-orphan]").uncheck()
+      self.rows(pg, "local").filter(has_text=f"snapshots/{name}").locator("[data-orphan]").check()
+    expect(remove).to_have_text(re.compile(r"^Remove selected \(3, .* on 2 machines\)…$"))
+    remove.click()
+    dlg = pg.locator("dialog#clean-dlg")
+    expect(dlg.locator("h4")).to_contain_text("these 3")
+    expect(dlg).to_contain_text("lsecond")
+    expect(dlg.locator("ul.cask li")).to_have_count(3)
+    expect(dlg).not_to_contain_text("build 99")
+    dlg.locator("button[value=ok]").click()
+    expect(self.group(pg, "local").locator(".banner.info")).to_contain_text("Removed incomplete snapshot of build 7", timeout=30000)
+    expect(self.group(pg, "lsecond").locator(".clean-err")).to_contain_text("Builds are queued or running on lsecond")
+    pg.errors[:] = [e for e in pg.errors if not re.search(r"status of 400\b", e)]  # (the refusal)
+    self.assertFalse((snaps / "b7.tmp.Ab12Cd").exists() or (snaps / "b7.old.Qw34Er").exists())
+    self.assertTrue((snaps / "b99").is_dir() and (second / "b55").is_dir(), "not ticked, or refused: still there")
+    expect(self.rows(pg, "local")).to_have_count(1)
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()  # (refused: still ticked)
+    # a machine's Clean up…: the page for it only
+    pg.locator("#cfg-list a.item[href='#/config/machines/lsecond']").click()
+    pg.locator("#cfg-editor a.btn", has_text="Clean up…").click()
+    self.assertEqual(pg.evaluate("location.hash"), "#/config/cleanup?machine=lsecond")
+    expect(pg.locator("#cfg-cleanup tbody[data-cgroup]")).to_have_count(1)
+    expect(self.rows(pg, "lsecond")).to_have_count(1)
+    expect(pg.locator("#cfg-cleanup .ehead")).to_contain_text("only lsecond")
+    self.assertNoPageErrors(pg)
+
+  def test_cancel(self):
+    """Removing: its bar and Cancel (asked first), then cancelling…"""
+    st = {"state": "removing", "removing_since": time.time(), "chosen": [[None, "snapshots/b99", None]], "cancel": False,
+          "items": [{"code": None, "dir": "snapshots/b99", "env": None, "variant": None, "whole": False, "kind": "snapshot", "build": 99,
+                     "paths": ["snapshots/b99"], "kb": 1024, "files": 40, "last": None}],
+          "progress": {"files": 40, "done": 10, "kb": 1024, "current": "snapshots/b99/prefix"}, "offline": None, "skipped": None}
     asked = []
-    pg.on("dialog", lambda d: (asked.append(d.message), d.accept()))
-    clean.locator("[data-clean=remove]").click()
-    expect(clean.locator(".banner.info")).to_contain_text("Removed incomplete snapshot of build 7", timeout=30000)
-    self.assertEqual(len(asked), 1, asked)
-    self.assertEqual(asked[0].count("incomplete snapshot of build 7"), 2, asked)
-    self.assertNotIn("build 99", asked[0])
-    self.assertFalse((snaps / "b7.tmp.Ab12Cd").exists())
-    self.assertFalse((snaps / "b7.old.Qw34Er").exists())
-    self.assertTrue((snaps / "b99").is_dir(), "not ticked: stays")
-    expect(rows).to_have_count(1)
-    expect(rows).to_contain_text("snapshots/b99")
-    # close: nothing shown, the server forgets it
-    clean.locator("[data-clean=close]").click()
-    expect(clean.locator("table.orphans")).to_have_count(0)
-    self.assertEqual(self.cleanup(), {"state": "none"})
+
+    def all_(route):
+      route.fulfill(json={"local": st, "lsecond": {"state": "found", "items": [], "offline": None, "skipped": None},
+                          "lfar": {"state": "none", "offline": None, "skipped": None}})
+
+    def cancel(route):
+      asked.append(route.request.url)
+      st["cancel"] = True
+      route.fulfill(json=st)
+    pg = self.open("#/config/cleanup", wait="#cfg-cleanup", setup=lambda p: (p.route("**/api/cleanup", all_), p.route("**/api/cleanup/look", all_),
+                                                                              p.route("**/api/machine/local/cleanup/cancel", cancel)))
+    g = self.group(pg, "local")
+    expect(g).to_contain_text("10 of 40 files and directories (25%)")
+    expect(g.locator("[data-orphan]")).to_be_disabled()
+    pg.once("dialog", lambda d: d.accept())
+    g.locator("[data-clean=cancel]").click()
+    expect(g).to_contain_text("cancelling…")
+    expect(g.locator("[data-clean=cancel]")).to_be_disabled()
+    self.assertEqual(len(asked), 1)
 
 
 if __name__ == "__main__":

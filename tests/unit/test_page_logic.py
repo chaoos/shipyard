@@ -280,7 +280,7 @@ class RouteTest(unittest.TestCase):
               "#/runs/demo/results?data=batches:12,14", "#/runs/demo/plot?data=latest%20where%20state%3Dcompleted%20n%3D%221%202%22",
               "#/runs/demo/process?data=before%20the%20fix",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history", "#/config/machines/local/test",
-              "#/config/machines/_new/test"):
+              "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local"):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
         self.assertTrue(run_js("lib/route.js", f"(r => JSON.stringify(m.parseRoute(m.formatRoute(r))) === JSON.stringify(r))(m.parseRoute({h!r}))"))
@@ -299,6 +299,11 @@ class RouteTest(unittest.TestCase):
                                                             "step": None})
     self.assertEqual([self.parse(h)["tab"] for h in ("#/config/machines/local/test", "#/config/codes/demo/test")], ["test", "form"])
     self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'config', kind: 'codes', name: 'demo', tab: 'test'})"), "#/config/codes/demo")
+    # (Clean up: of all machines, or of one; no name)
+    self.assertEqual(self.parse("#/config/cleanup?machine=local"), {"view": "config", "kind": "cleanup", "name": None, "isNew": False, "tab": "form",
+                                                                    "step": None, "machine": "local"})
+    self.assertEqual([self.parse(h)["machine"] for h in ("#/config/cleanup", "#/config/cleanup?machine=", "#/config/cleanup?machine=a%20b")], [None, None, None])
+    self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'config', kind: 'cleanup', machine: 'beverin'})"), "#/config/cleanup?machine=beverin")
     # (an older link code@machine:variant: each reading, the first as its cell)
     r = self.parse("#q@daint%25gnu:12")
     self.assertEqual(r["alts"], [["q", "daint%gnu:12", ""], ["q", "daint%gnu", "12"]])
@@ -314,7 +319,8 @@ class RouteTest(unittest.TestCase):
                     ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7"),
                     ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"), ("#/runs/demo?batch=x", "#/runs/demo"),
                     ("#/runs/demo/settings/patch", "#/runs/demo/settings/build"),  # (the tab Patch of before: in Build)
-                    ("#/config/codes/demo/test", "#/config/codes/demo")):  # (a machine's tab: a code has none)
+                    ("#/config/codes/demo/test", "#/config/codes/demo"),  # (a machine's tab: a code has none)
+                    ("#/config/cleanup/x?machine=local&q=1", "#/config/cleanup?machine=local")):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), want)
     self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'builds', cell: null, q: 'a b', st: 'all'})"), "#?q=a%20b")

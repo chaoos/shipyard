@@ -4,6 +4,7 @@ import {closeCell, wireActions} from './builds/actions.js';
 import {pollLog, wireDiagFlags, wireTargetFields} from './builds/detail.js';
 import {wireFilter, wireMatrix} from './builds/matrix.js';
 import {wireBuildSys} from './config/buildsys.js';
+import {wireCleanup} from './config/cleanup.js';
 import {closeCmd, wireCommands} from './config/commands.js';
 import {wireConfigEditor} from './config/editor.js';
 import {wireExplain} from './config/explain.js';
@@ -81,6 +82,7 @@ wireBuildSys();
 wireLayers();
 wireSteps();
 wireConfigEditor();
+wireCleanup();  // (Configuration: Clean up)
 wireStudy();
 wireHistory();
 wirePost();

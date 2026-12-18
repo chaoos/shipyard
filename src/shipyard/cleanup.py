@@ -104,6 +104,45 @@ class Cleanup:
       getattr(self, "_cleanups", {}).pop(name, None)
     return {"state": "none"}
 
+  # the clean-up of all machines (the page Clean up; one per machine as above, side by side)
+  def cleanups(self) -> dict:
+    """{machine: its clean-up as cleanup_state has it, and offline (not connected now: disconnected or closed, as last
+    looked at; None: connected, or this computer), hint (how to connect it), skipped (why the last Look passed it by: not
+    connected; None)}: every machine configured, in order. No machine is asked."""
+    try:
+      machines = self.config().machines
+    except ValueError:
+      machines = {}
+    conns = self.connections()
+    with self.cleanups_lock:
+      skipped = dict(getattr(self, "_cleanup_skipped", {}))
+      out = {}
+      for n in machines:
+        c = conns.get(n) or {}
+        out[n] = {**self.cleanup_state(n), "offline": c["state"] if c.get("state") in ("disconnected", "closed") else None,
+                  "hint": c.get("hint"), "skipped": skipped.get(n)}
+    return out
+
+  def cleanup_look_all(self, names=None, days=30) -> dict:
+    """Looks at machines (names; None: all) in the background, each in its own thread (cleanup_look: one busy goes on). One
+    not connected now is not looked at, nor connected: skipped, what was found there before stays. cleanups' answer."""
+    cfg = self.config()
+    names = list(dict.fromkeys(names)) if names else list(cfg.machines)
+    if missing := [n for n in names if n not in cfg.machines]:
+      raise ValueError(f"No machine {', '.join(missing)}")
+    for n in names:
+      why = self.not_connected(self.machine(n))
+      with self.cleanups_lock:
+        if not hasattr(self, "_cleanup_skipped"):
+          self._cleanup_skipped = {}
+        if why:
+          self._cleanup_skipped[n] = why
+        else:
+          self._cleanup_skipped.pop(n, None)
+      if not why:
+        self.cleanup_look(n, days)
+    return self.cleanups()
+
   # directories on a machine of codes and variants it no longer builds
   def orphans(self, name, days=30, sizes=True) -> list[dict]:
     """What is left on machine name of codes and variants no longer built there (renamed, removed, no longer

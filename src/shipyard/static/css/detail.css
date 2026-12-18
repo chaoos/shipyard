@@ -145,6 +145,10 @@ details.bsys[open] > summary::before, details.bs-shared[open] > summary::before 
 .orphans { border-collapse: collapse; margin: 8px 0; font-size: 13px; width: auto; }
 .orphans td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }
 .orphans td.num { text-align: right; white-space: nowrap; }
+.orphans.cleanup { width: 100%; } .orphans.cleanup th { text-align: left; font-weight: 400; } .orphans.cleanup th.num { text-align: right; }
+.orphans .cgroup th { padding: 14px 8px 4px; border-bottom: 1px solid var(--line); } .orphans .cgroup .row { flex-wrap: wrap; gap: 4px 10px; }
+.orphans tr.cgoing td { opacity: .6; } .orphans tr.ctotal td { border-bottom: 0; }
+dialog.ask ul.cask { margin: 0; padding-left: 20px; } dialog.ask ul.cask li { margin: 2px 0; }
 .mtest { border-collapse: collapse; margin: 6px 0; font-size: 13px; width: auto; }  /* (a machine's Test: each environment) */
 .mtest th { text-align: left; font-weight: 550; color: var(--muted); font-size: 12px; padding: 3px 8px; border-bottom: 1px solid var(--line); }
 .mtest td { padding: 4px 8px; vertical-align: top; border-bottom: 1px solid var(--line); }

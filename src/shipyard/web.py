@@ -425,6 +425,12 @@ class Handler(BaseHandler):
   def get_machines_test(self, arg):  # (each machine's test as the list shows it; no machine asked)
     self.send_json(self.hub.tests_all())
 
+  def get_cleanups(self, arg):  # (every machine's clean-up, in one; no machine asked)
+    self.send_json(self.hub.cleanups())
+
+  def post_cleanup_look(self, arg):  # (Look: {names} or all, in the background; not those not connected)
+    self.send_json(self.hub.cleanup_look_all(arg.get("names") or None, int(arg.get("days", 30))))
+
   def post_orphans(self, arg, name):  # (the clean-up: in the background; its state, as get_cleanup)
     self.send_json(self.hub.cleanup_look(name, int(arg.get("days", 30))))
 
@@ -829,6 +835,8 @@ Handler.ROUTES = [
   ("POST", r"/api/machine/([^/]+)/test/cancel", Handler.post_machine_test_cancel),
   ("POST", r"/api/machines/test", Handler.post_machines_test),
   ("GET", r"/api/machines/test", Handler.get_machines_test),
+  ("GET", r"/api/cleanup", Handler.get_cleanups),
+  ("POST", r"/api/cleanup/look", Handler.post_cleanup_look),
   ("POST", r"/api/machine/([^/]+)/orphans", Handler.post_orphans),
   ("POST", r"/api/machine/([^/]+)/prune", Handler.post_prune),
   ("GET", r"/api/machine/([^/]+)/cleanup", Handler.get_cleanup),

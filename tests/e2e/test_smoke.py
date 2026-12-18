@@ -146,6 +146,7 @@ class SmokeTest(PageTest):
                for t in ("where", "env", "build", "tunnel", "by", "on", "variants", "run", "summary")]
     routes += [(f"#/config/{k}/{t}", f'#cfg-editor [data-ctab="{t}"].on') for k in ("machines/local", "codes/demo") for t in ("toml", "history")]
     routes += [("#/config/machines/local/test", '#cfg-editor [data-ctab="test"].on')]
+    routes += [("#/config/cleanup", "#cfg-cleanup"), ("#/config/cleanup?machine=local", "#cfg-cleanup")]
     routes += [("#/config/machines/_new", '#cfg-editor [data-cstep="machine"].on')]  # (a new study: test_study_form, its preview refused)
     for h, shown in routes:
       with self.subTest(route=h):

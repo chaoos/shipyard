@@ -18,7 +18,8 @@ import {cmdOpen, cmdPanelHtml, cmdRefresh, subToggle} from './commands.js';
 import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {keepOf, keepTyped, typedSince} from './keep.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
-import {KINDS, cfgAsks, cfgData, cleanAct, cleanLoad, cleanShow, cleanStart, envChecks, loadConfig, machineChecks, renamedHide, testAll, testConnect} from './list.js';
+import {cleanRender} from './cleanup.js';
+import {KINDS, cfgAsks, cfgData, envChecks, loadConfig, machineChecks, renamedHide, testAll, testConnect} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
 import {staleNote} from './summary.js';
 import {TEST_TIP, cfgRootIs, cfgTest, cfgTestCancel, cfgTestMark, testLoad} from './test.js';
@@ -31,6 +32,7 @@ export function renderCfgEditor() {
   if (app.cfgTab === 'form' || app.cfgTab === 'toml') app.cfgEditTab = app.cfgTab;
   const ed = $('#cfg-editor');
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
+  if (app.cfgPage === 'cleanup') { app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return cleanRender(); }  // (Clean up: config/cleanup.js)
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? noneHtml() : app.cfgSel ? frameHtml(app.cfgSel) : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   const {kind, name} = app.cfgSel, isNew = !name, e = name ? cfgData[kind][name] : null;
   if (name && !e) { ed.innerHTML = `<div class="editor">No ${kind.slice(0, -1)} ${esc(name)}.</div>`; app.cfgShown = null; cfgDraftReset(); return; }  // (there again: drawn)
@@ -50,7 +52,6 @@ export function renderCfgEditor() {
       <div class="banner info">A code is built on machines, and there is none yet: <a href="#/config/machines/_new">add one</a> first (one without a host is this computer).</div></div>`;
     eheadWatch(ed); app.cfgOrig = ''; app.cfgPrefill = null; app.cfgShown = null; return;  // (drawn again: a machine added meanwhile, the form)
   }
-  if (kind === 'machines' && name) setTimeout(() => cleanLoad(name), 0);  // (its clean-up: going on, or shown, as left)
   if (kind === 'machines') setTimeout(testLoad, 0);  // (its Test: going on, its last; the tab's mark)
   const f = carry ? carry.form : e ? e.form : (kind === 'machines' ? {host: '', root: '', description: '', env: '', wrapper: '', jobs: '', max_builds: '', vars: '', envs: {}}
     : {path: '', description: '', branch: '', current: false, machines: [], on: {}, variants: {}, ...EMPTY_LAYER});
@@ -123,17 +124,16 @@ export function renderCfgEditor() {
       <span class="chg unsaved" id="cfg-unsaved" hidden title="the form or TOML differs from the saved one">• not saved</span>
       <span style="margin-left:auto" class="row">
         ${isNew ? '' : e.named_in && e.named_in.length ? `<button class="danger" data-cfg="delete" aria-disabled="true" title="named in ${esc(namedIn(e))}: change those first">Delete</button>` : '<button class="danger" data-cfg="delete">Delete</button>'}
-        ${kind === 'machines' && !isNew ? '<button class="danger" data-cfg="orphans" title="directories there of codes and variants it no longer builds (renamed, removed)">Clean up…</button>' : ''}
+        ${kind === 'machines' && !isNew ? `<a class="btn" href="${formatRoute({view: 'config', kind: 'cleanup', machine: name})}" title="Clean up: directories there of codes and variants it no longer builds (renamed, removed), snapshots no study used for days">Clean up…</a>` : ''}
         ${kind === 'machines' ? `<button data-cfg="test" title="${TEST_TIP}">Test</button>` : ''}
         ${kind === 'codes' && app.cfgTab !== 'history' ? `<button data-cmd-open class="${cmdOpen ? 'on' : ''}" title="How the commands of a build of this code come about with the settings as they are here (also before saving): every part of them, the layer it comes from, and why">Commands</button>` : ''}
         ${app.cfgTab === 'history' ? '' : `<button class="primary" data-cfg="save" title="${isNew ? 'Add' : 'Save'} (Ctrl+S)">${isNew ? 'Add' : 'Save'}</button>`}</span></div>
     ${file}<div id="cfg-out" role="alert"></div></div>
     ${tabsHtml(cfgTabs(kind, isNew), app.cfgTab, 'ctab', {label: `The ${what}`})}
     ${kind === 'machines' ? `<div class="cedit"${test ? ' hidden' : ''}>${edit}</div><div id="cfg-test" role="tabpanel" aria-label="Test"${test ? '' : ' hidden'}></div>` : edit}
-    <div id="cfg-clean"></div>${withCmd ? cmdPanelHtml() : ''}</div>`;
+    ${withCmd ? cmdPanelHtml() : ''}</div>`;
   tabBack('ctab', was);
   eheadWatch(ed);
-  if (kind === 'machines' && name) cleanShow(name);
   ed.querySelectorAll('.fields').forEach(syncSource);
   if (carry && carry.renames && tab === 'form') {  // (renamed in the form before: still renamed, its builds go along)
     const back = Object.fromEntries(Object.entries(carry.renames).map(([o, n]) => [n, o]));
@@ -441,9 +441,9 @@ export function wireConfigEditor() {
     if (oj && ev.target.matches('[data-j="profile.command"]')) oj.innerHTML = profIsHtml((readStudyForm().jobs[k - 1] || {}).profile || {});
   });
 
-  document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true; });
+  document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-cleanup')) app.cfgDirty = true; });
   document.addEventListener('change', ev => {
-    if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-clean')) app.cfgDirty = true;  // (what to clean up: no setting)
+    if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-cleanup')) app.cfgDirty = true;  // (what to clean up: no setting)
   });
   // a textarea tabbed to under the editor's sticky head (the scroll to its caret sees no scroll-margin): below it
   document.addEventListener('focusin', ev => {
@@ -490,13 +490,10 @@ export function wireConfigEditor() {
     if (cf && cf.dataset.conflict === 'load') { if (leaveCfg()) { app.cfgRestore = null; app.cfgCarry = null; app.cfgShown = null; loadConfig(); } return; }
     if (cf) { if (!cf.classList.contains('busy')) { pulse(cf, true); cfgSave(true).finally(() => pulse(cf, false)); } return; }
     const c = t.closest('[data-cfg]');
-    if (c && c.dataset.cfg === 'orphans') { if (!c.classList.contains('busy')) cleanStart(app.cfgSel.name); return; }  // (in the background: cleanLoad follows it)
     if (c && c.dataset.cfg === 'test') { if (!c.classList.contains('busy')) cfgSwitchTab('test').then(() => { if (app.cfgTab === 'test') cfgTest(); }); return; }  // (to its tab, and started)
     if (c) { if (c.classList.contains('busy')) return; pulse(c, true); (c.dataset.cfg === 'save' ? cfgSave() : cfgAction(c.dataset.cfg)).finally(() => pulse(c, false)); return; }
     const tb = t.closest('#cfg-test [data-test]');
     if (tb) { if (!tb.disabled) (tb.dataset.test === 'cancel' ? cfgTestCancel : cfgTest)(); return; }
-    const cl = t.closest('[data-clean]');
-    if (cl && !cl.disabled) { cleanAct(cl.dataset.clean, app.cfgSel && app.cfgSel.name); return; }
     const add = t.closest('[data-cfg-add]');
     if (add) {
       app.cfgDirty = true;

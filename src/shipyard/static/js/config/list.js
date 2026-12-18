@@ -1,15 +1,14 @@
 // Configuration: the lists of machines and codes (each machine's last test beside it, Test all), their environments and
-// checks; a machine's clean-up
+// checks; Clean up below them (config/cleanup.js)
 import {app} from '../app.js';
-import {progBar} from '../builds/detail.js';
 import {deletedHtml} from '../history.js';
 import {failedHtml, isFailed, loadingHtml} from '../lib/load.js';
-import {cT, inOrder, mT, nameHtml, setTitles, specWord, titleOf} from '../lib/names.js';
+import {inOrder, mT, nameHtml, setTitles, specWord} from '../lib/names.js';
 import {isTextEntry, paint} from '../lib/paint.js';
 import {listReveal} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {mdLine, mdPlain} from '../lib/md.js';
-import {$, ago, agoT, agoTip, api, asBtn, closeBtn, esc, fileHtml, fmtMem, ico, nfmt, setHome, shortPath} from '../lib/util.js';
+import {$, ago, agoTip, api, asBtn, closeBtn, esc, fileHtml, ico, setHome, shortPath} from '../lib/util.js';
 import {connLost, outage} from '../live.js';
 import {go, pickShown, view} from '../nav.js';
 import {cfgChanged, renderCfgEditor} from './editor.js';
@@ -68,7 +67,8 @@ function renderCfgList(poll) {
   const tipOf = (kind, n, f) => [`id ${n}`, ...kind === 'machines' ? [f.host, nEnvs(f)] : [f.path], kind === 'machines' ? mdPlain(f.description) : mdLine(f.description)].filter(Boolean).join('\n');
   // (where Tab stops in the list, the arrows from there: the one chosen, else the first; lib/keys.js)
   const s = app.cfgSel, ms = inOrder(d.machines, d.order.machines), cs = inOrder(d.codes, d.order.codes), isOn = (kind, n) => !!s && s.kind === kind && s.name === n;
-  const all = [...ms.map(([n]) => ['machines', n]), ...cs.map(([n]) => ['codes', n])], [sk, sn] = all.find(x => isOn(...x)) || all[0] || [];
+  const all = [...ms.map(([n]) => ['machines', n]), ...cs.map(([n]) => ['codes', n])], [sk, sn] = app.cfgPage ? [] : all.find(x => isOn(...x)) || all[0] || [];
+  const cleanOn = app.cfgPage === 'cleanup';
   const link = (kind, n, e) => `<a class="item ${isOn(kind, n) ? 'on' : ''}"${isOn(kind, n) ? ' aria-current="page"' : ''} tabindex="${kind === sk && n === sn ? 0 : -1}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(metaOf(kind, e.form))}</span></a>`;
   const item = (kind, n, e) => kind === 'machines' ? `<div class="irow">${link(kind, n, e)}${testMarkHtml(n)}</div>` : link(kind, n, e);
@@ -80,8 +80,11 @@ function renderCfgList(poll) {
     ${cs.map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
+    <a class="item ${cleanOn ? 'on' : ''}"${cleanOn ? ' aria-current="page"' : ''} tabindex="${cleanOn ? 0 : -1}" href="#/config/cleanup" title="What the machines no longer build: directories of codes and variants renamed or removed, snapshots no study used for days; every machine on one page">${ico('clean')}Clean up
+      <span class="meta">what the machines no longer build</span></a>
+    <div class="sep"></div>
     <div class="help">Files in ${fileHtml(d.dir)}: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History. <code>shipyard.toml</code> there: where studies go, forges, include (by hand).</div>`, {poll, again: () => renderCfgList()});
-  const list = $('#cfg-list'), key = app.cfgSel && app.cfgSel.name ? `${app.cfgSel.kind}/${app.cfgSel.name}` : null;
+  const list = $('#cfg-list'), key = app.cfgSel && app.cfgSel.name ? `${app.cfgSel.kind}/${app.cfgSel.name}` : app.cfgPage;
   if (key !== listKey && list.offsetParent) { listKey = key; listReveal(list); }
 }
 
@@ -155,94 +158,3 @@ export const machineChecks = (key, chosen) => `<div class="checks" data-f="${key
 export const envChecks = (chosen, inherit) => allEnvs().length ? fld('environments', 'envs', '', {html: `<details class="envnames"${(chosen || []).length ? ' open' : ''}><summary>by environment name, on every machine that has it</summary><div class="checks" data-f="envs" data-multi>${allEnvs().map(e =>
   `<label title="${esc(e)}: ${esc(machineIds().filter(m => envsOf(m).includes(e)).map(mT).join(', '))}"><input type="checkbox" value="${esc(e)}" ${(chosen || []).includes(e) ? 'checked' : ''}>${esc(e)}</label>`).join('')}</div></details>`,
   hint: `on machines with environments, built in these; none checked: ${inherit ? 'as for the code' : 'in all of them'}`}) : '';
-
-// --- a machine's clean-up (Clean up…): on the server, in the background; shown as it is whenever the machine is, its
-// state followed while it looks or removes (the page may show something else meanwhile and come back)
-const cleanSt = {};  // {machine: its state (the server's cleanup_state)}
-const cleanErr = {};  // {machine: why Remove selected was refused (beside it, until it is pressed again or the list changes)}
-let cleanTimer = null;
-const cleanBusy = st => st && (st.state === 'looking' || st.state === 'removing');
-const cleanShown = name => view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name === name;
-export async function cleanLoad(name) {
-  clearTimeout(cleanTimer);
-  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/cleanup`); } catch (e) {
-    if (cleanShown(name) && !(name in cleanSt) && $('#cfg-clean')) $('#cfg-clean').innerHTML = '';  // (its sign: not for ever)
-    return;
-  }
-  if (!cleanShown(name)) return;
-  cleanRender(name);
-  if (cleanBusy(cleanSt[name])) cleanTimer = setTimeout(() => cleanShown(name) && cleanLoad(name), 1000);
-}
-// its clean-up in the editor just drawn: as last known, else a sign (seen only when it takes a while) till it is
-export function cleanShow(name) {
-  const el = $('#cfg-clean');
-  if (el && name in cleanSt) cleanRender(name); else if (el) el.innerHTML = '<p class="meta pulse late">loading its clean-up…</p>';
-}
-function cleanRender(name) {
-  const el = $('#cfg-clean'), st = cleanSt[name] || {state: 'none'}, b = $('[data-cfg=orphans]');
-  if (b) { b.classList.toggle('busy', cleanBusy(st)); b.disabled = cleanBusy(st); }
-  if (!el) return;
-  const h = cleanHtml(name, st);
-  if (el.dataset.h === h) return;  // (unchanged: left alone, its boxes as ticked)
-  const key = i => JSON.stringify([i.code, i.dir, i.env]), was = {};  // (the same items again: as they were ticked)
-  el.querySelectorAll('[data-orphan]').forEach(c => { const i = (el._items || [])[+c.dataset.orphan]; if (i) was[key(i)] = c.checked; });
-  el.dataset.h = h; el.innerHTML = h; el._items = st.items || [];
-  el.querySelectorAll('[data-orphan]').forEach(c => { const k = key(el._items[+c.dataset.orphan]); if (k in was) c.checked = was[k]; });
-}
-export async function cleanStart(name) {
-  try { cleanSt[name] = await api(`/api/machine/${encodeURIComponent(name)}/orphans`, {}); } catch (e) { return toastError(e); }
-  cleanLoad(name);
-}
-export async function cleanAct(what, name) {
-  if (!name) return;
-  const st = cleanSt[name] || {}, url = `/api/machine/${encodeURIComponent(name)}`;
-  try {
-    if (what === 'remove') {
-      const items = [...document.querySelectorAll('#cfg-clean [data-orphan]')].filter(c => c.checked).map(c => st.items[+c.dataset.orphan]);
-      if (!items.length) return toast('Nothing ticked');
-      const kb = items.reduce((a, i) => a + (i.kb || 0), 0);
-      if (!confirm(`Remove on ${titleOf('machines', name)} (${fmtMem(kb)}): ${items.map(cleanName).join(', ')}?`)) return;
-      delete cleanErr[name];
-      try { cleanSt[name] = await api(`${url}/prune`, {items: items.map(i => ({code: i.code, dir: i.dir, env: i.env}))}); }
-      catch (e) { cleanErr[name] = e.message; return cleanRender(name); }
-      return cleanLoad(name);
-    } else if (what === 'cancel') {
-      if (!confirm(`Stop removing on ${titleOf('machines', name)}? What is removed by then stays removed; the rest stays.`)) return;
-      cleanSt[name] = await api(`${url}/cleanup/cancel`, {});
-    }
-    delete cleanErr[name];
-    if (what === 'close') cleanSt[name] = await api(`${url}/cleanup/close`, {});
-    else if (what === 'again') return cleanStart(name);
-  } catch (e) { toastError(e); }
-  cleanLoad(name);
-}
-const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${cT(i.code)} (the whole code)` : `${cT(i.code)}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;  // (a code by title while configured)
-function cleanHtml(name, st) {
-  if (!st || st.state === 'none') return '';
-  const close = cleanBusy(st) ? '' : '<button class="small" data-clean="close" title="Close: forget what was found (Clean up… looks again)">✕ Close</button>';
-  const head = (text, extra = '') => `<div class="row" style="margin-top:10px"><b>Clean up ${nameHtml('machines', name)}</b><span class="meta">${text}</span><span style="margin-left:auto" class="row">${extra}${close}</span></div>`;
-  const since = t => t ? `${Math.max(0, Math.round(Date.now() / 1000 - t))} s` : '';
-  if (st.state === 'looking') return head(`looking… (${since(st.started)}: the sizes of its directories; you may go elsewhere meanwhile, it goes on)`) + '<div class="pbar busy"><div></div></div>';
-  if (st.state === 'error' && !(st.items || []).length) return head('') + `<div class="err-inline">${esc(st.error || 'failed')}</div>`;
-  if (st.state === 'removing') {
-    const p = st.progress || {}, pct = p.files ? Math.min(100, Math.round(100 * p.done / p.files)) : undefined;
-    const what = (st.items || []).filter(i => (st.chosen || []).some(([c, d, e]) => c === i.code && d === i.dir && e === i.env));
-    return head(st.cancel ? 'cancelling…' : `removing… (${since(st.removing_since)}; you may go elsewhere meanwhile, it goes on)`,
-        `<button class="small" data-clean="cancel" ${st.cancel ? 'disabled' : ''} title="Stop removing: what is removed by then stays removed">Cancel</button>`)
-      + progBar({pct}) + `<div class="meta">${p.files ? `${nfmt(p.done)} of ${nfmt(p.files)} files and directories (${pct}%) · about ${fmtMem(p.kb * Math.min(1, p.done / p.files))} of ${fmtMem(p.kb)}` : `${nfmt(p.done)} files and directories`}: ${what.map(i => esc(cleanName(i))).join(', ')}</div>`
-      + (p.current ? `<div class="meta mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p.current)}">${esc(p.current)}</div>` : '');
-  }
-  const items = st.items || [], total = items.reduce((a, i) => a + (i.kb || 0), 0);
-  const note = st.state === 'removed' ? `<div class="banner info" style="margin:6px 0">Removed ${(st.removed || []).map(i => esc(cleanName(i))).join(', ')} (${fmtMem((st.removed || []).reduce((a, i) => a + (i.kb || 0), 0))}).</div>`
-    : st.state === 'error' ? `<div class="err-inline" style="margin:6px 0">Removing failed: ${esc(st.error || 'failed')}. Some of it may be gone: <a${asBtn()} data-clean="again">look again</a>.</div>`
-    : st.state === 'cancelled' ? `<div class="banner warn" style="margin:6px 0">Cancelled after ${nfmt((st.progress || {}).done)} of ${nfmt((st.progress || {}).files)} files and directories: what was removed by then is gone, the rest is still there. The sizes below are from before: <a${asBtn()} data-clean="again">look again</a>.</div>` : '';
-  if (!items.length) return head('') + note + `<p class="help">Nothing ${st.state === 'found' ? '' : 'more '}to clean up on ${nameHtml('machines', name)}: every directory there belongs to a code and variant built there.</p>`;
-  return head(st.looked ? `looked ${agoT(st.looked)}` : '', `<button class="small" data-clean="again" title="Look again (the sizes now)">Look again</button>`) + note
-    + `<p class="help">On ${nameHtml('machines', name)}, of codes and variants it no longer builds (renamed, removed, or not on it any more). Their builds stay in the history.</p>
-    <table class="orphans"><tr><th></th><th>code, variant</th><th class="num">size</th><th class="num">files</th><th>last build</th></tr>${items.map((i, n) => `<tr><td><input type="checkbox" checked data-orphan="${n}"></td>
-      <td><b>${i.code ? nameHtml('codes', i.code) : 'snapshot'}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>` : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '')}
-        <div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
-      <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${agoT(i.last.finished)}` : ''}</td></tr>`).join('')}
-      <tfoot><tr><td></td><td class="meta">total</td><td class="num">${fmtMem(total)}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot></table>
-    <div class="row"><button class="primary danger" data-clean="remove">Remove selected</button>${cleanErr[name] ? `<span class="clean-err">${esc(cleanErr[name])}</span>` : ''}</div>`;
-}

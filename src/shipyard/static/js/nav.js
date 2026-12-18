@@ -4,7 +4,8 @@ import {cellKey} from './builds/actions.js';
 import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
 import {endedOf, mv, readSeen, renderMatrix, setFilter, syncSeen, unseen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
-import {KINDS, cleanLoad, loadConfig, showConfig} from './config/list.js';
+import {cleanOpen} from './config/cleanup.js';
+import {KINDS, loadConfig, showConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
@@ -127,7 +128,8 @@ function currentRoute() {
   }
   if (view === 'config') {
     const s = app.cfgSel;
-    return s ? {view: 'config', kind: s.kind, name: s.name, isNew: !s.name, tab: app.cfgTab, step: app.cfgTab === 'form' ? app.cfgStep : null} : {view: 'config'};
+    return s ? {view: 'config', kind: s.kind, name: s.name, isNew: !s.name, tab: app.cfgTab, step: app.cfgTab === 'form' ? app.cfgStep : null}
+      : app.cfgPage === 'cleanup' ? {view: 'config', kind: 'cleanup', machine: app.cleanFilter} : {view: 'config'};
   }
   return {view: 'builds', cell: app.sel, build: routeBuild(), tab: app.tab, q: '', st: '', m: '', c: '', ...filterQuery(mv)};
 }
@@ -255,7 +257,8 @@ function applyRoute(r, {load = true} = {}) {
     }
   } else {
     view = 'config';
-    app.cfgSel = r.kind && (r.name || r.isNew) ? {kind: r.kind, name: r.name} : null;
+    app.cfgSel = r.kind && r.kind !== 'cleanup' && (r.name || r.isNew) ? {kind: r.kind, name: r.name} : null;
+    app.cfgPage = r.kind === 'cleanup' ? 'cleanup' : null; app.cleanFilter = r.kind === 'cleanup' ? r.machine : null;
     app.cfgTab = r.tab; app.cfgCarry = null;  // (what was carried over: discarded, as leaving)
     if (app.cfgSel) app.cfgStep = r.step || '';  // ('': its first)
   }
@@ -269,7 +272,7 @@ function applyRoute(r, {load = true} = {}) {
   // (another study, its top scrolled away above: brought in under the header, not left off-screen)
   if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
     reveal($('#run-view'), {block: 'start'});
-  if (view === 'config' && app.cfgSel && app.cfgSel.kind === 'machines' && app.cfgSel.name) cleanLoad(app.cfgSel.name);  // (back: its clean-up as it is now)
+  if (view === 'config' && app.cfgPage === 'cleanup') cleanOpen();  // (Clean up: as it is now, the machines not looked at yet looked at)
   if (state) renderNav(); else setTitle();
   if (!load) return;
   if (view === 'config') loadConfig(); else if (view === 'run') loadRun('open'); else refresh();
@@ -287,7 +290,7 @@ export function setTitle() {
   const s = app.cfgSel, kind = s && KINDS[s.kind].toLowerCase();
   const what = view === 'builds' ? app.sel && cellWhat()
     : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat() + (app.runTab === 'runs' && app.runPick !== null ? ` run ${app.runPick}` : '')
-    : s && (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`);
+    : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage === 'cleanup' ? 'Clean up' + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
   const t = pageTitle({view, what: what || '', running: titleRunning, failed: titleFailed});
   if (document.title !== t) document.title = t;
 }

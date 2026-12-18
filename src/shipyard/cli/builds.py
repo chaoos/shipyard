@@ -410,17 +410,23 @@ def cmd_build_type(y: Yard, args):
           + ("" if r["kept_comments"] else ", written anew") + "; the next build configures with it")
 
 
-def cmd_prune(y: Yard, args):
-  cfg = y.config()
-  machine, titles = cfg.resolve("machines", args.machine), cfg.titles()
+def prune_name(machine, i) -> str:
+  """What shipyard prune names an item it found by (--only takes it): MACHINE[%ENV]:CODE:VARIANT, MACHINE:CODE (the whole
+  code), MACHINE[%ENV]:CODE:VARIANT/p-HASH (a study build), MACHINE:bID (a snapshot)."""
+  if i.get("kind") == "snapshot":
+    return f"{machine}:{i['dir'].rsplit('/', 1)[-1]}"
+  at = machine + (f"%{i['env']}" if i["env"] else "")
+  return f"{at}:{i['code']}" + ("" if i["whole"] else f":{i['dir'] if i.get('kind') == 'params' else i['variant'] or i['dir']}")
+
+
+def orphans_text(titles, machine, items, days) -> str:
+  """What shipyard prune found on a machine: each with its name, what it is, its size, its last build, its paths."""
   on = label(titles, "machines", machine)
-  items = y.orphans(machine, args.days)
   if not items:
-    print(f"Nothing to clean up on {on}: every directory there belongs to a code and variant built there "
-          f"(and study builds and snapshots were used in the last {args.days} days).")
-    return
-  print(f"On {on}, of codes and variants it no longer builds (renamed, removed, or not on it any more), and "
-        f"study builds and snapshots no study used for {args.days} days:")
+    return (f"Nothing to clean up on {on}: every directory there belongs to a code and variant built there "
+            f"(and study builds and snapshots were used in the last {days} days).")
+  out = [f"On {on}, of codes and variants it no longer builds (renamed, removed, or not on it any more), and "
+         f"study builds and snapshots no study used for {days} days:"]
   for i in items:
     kind = i.get("kind")
     what = (f"snapshot of build {i['build']}" if kind == "snapshot"
@@ -429,16 +435,81 @@ def cmd_prune(y: Yard, args):
             if kind == "params" else label(titles, "codes", i["code"]) + " (the whole code)" if i["whole"]
             else label(titles, "codes", i["code"], f":{i['variant']}") + (f" in {i['env']}" if i["env"] else ""))
     last = f", last build {i['last']['id']}, {ago(i['last']['finished'])}" if i["last"] else ""
-    print(f"  {what:32} {gb(i['kb']):>9}{last}")
-    for p in i["paths"]:
-      print(f"      {p}")
-  print(f"  {'total':32} {gb(sum(i['kb'] for i in items)):>9}")
-  if not args.yes:
-    if not sys.stdin.isatty() or input("Remove these? [y/N] ").strip().lower() not in ("y", "yes"):
+    out.append(f"  {prune_name(machine, i):28} {what:32} {gb(i['kb']):>9}{last}")
+    out += [f"      {p}" for p in i["paths"]]
+  out.append(f"  {'':28} {'total':32} {gb(sum(i['kb'] for i in items)):>9}")
+  return "\n".join(out)
+
+
+def cmd_prune(y: Yard, args):
+  """What a machine no longer builds, listed; removed: all of it (after a question, or -y), or only what --only names.
+  --all: every connected machine, side by side (4 at a time); only what --only names, or what is typed at the question,
+  is removed (shipyard removes nothing on its own). Exit 1: a machine could not be looked at, or refused."""
+  from concurrent.futures import ThreadPoolExecutor
+  if bool(args.machine) == bool(args.all):
+    raise ValueError("Which machine? Name one (its id or title), or --all for every connected one")
+  if args.all and args.yes and not args.only:
+    raise ValueError("-y with --all removes only what --only names (the names it lists): name them")
+  cfg = y.config()
+  titles = cfg.titles()
+  machines = list(cfg.machines) if args.all else [cfg.resolve("machines", args.machine)]
+
+  def look(n):  # (machine, what is found, why not)
+    if args.all and (why := y.not_connected(y.machine(n))):
+      return n, None, why
+    try:
+      return n, y.orphans(n, args.days), None
+    except Exception as e:  # noqa: BLE001
+      if not args.all:
+        raise
+      return n, None, str(e)
+  with ThreadPoolExecutor(min(4, len(machines) or 1)) as ex:
+    looked = list(ex.map(look, machines))
+  bad, named = 0, {}  # (name: (machine, item))
+  for n, items, why in looked:
+    if items is None:
+      bad += 1
+      print(f"{label(titles, 'machines', n)}: {paint('not looked at', 'failed')}: {why}")
+      continue
+    print(orphans_text(titles, n, items, args.days))
+    for i in items:
+      named.setdefault(prune_name(n, i), []).append((n, i))
+  if not named:
+    return 1 if bad else 0
+
+  def pick(names):
+    if unknown := [x for x in names if x not in named]:
+      raise ValueError(f"Not listed: {', '.join(unknown)} (the names are the first column above)")
+    if two := [x for x in names if len(named[x]) > 1]:
+      raise ValueError(f"Two of the same name: {', '.join(two)} (remove them on the page: Configuration, Clean up)")
+    return [named[x][0] for x in dict.fromkeys(names)]
+  if args.only:
+    chosen = pick(args.only)
+  elif not args.all:
+    chosen = [x for xs in named.values() for x in xs]
+  elif not sys.stdin.isatty():
+    print("Nothing removed: name what goes with --only (the names above), or ask in a terminal.")
+    return 1 if bad else 0
+  else:
+    chosen = pick(input("Remove which? Their names, separated by spaces (nothing: none): ").split())
+    if not chosen:
       print("Nothing removed.")
-      return
-  removed = y.prune(machine, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for i in items], args.days)
-  print(f"Removed {len(removed)}.")
+      return 1 if bad else 0
+  if not args.yes and (args.only or not args.all):
+    what = "these" if not args.only else ", ".join(dict.fromkeys(args.only))
+    if not sys.stdin.isatty() or input(f"Remove {what}? [y/N] ").strip().lower() not in ("y", "yes"):
+      print("Nothing removed." + ("" if sys.stdin.isatty() else " (-y: without asking)" if args.only else ""))
+      return 1 if bad else 0
+  for n in dict.fromkeys(m for m, _ in chosen):
+    on = label(titles, "machines", n)
+    try:
+      removed = y.prune(n, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for m, i in chosen if m == n], args.days)
+    except ValueError as e:  # (builds queued or running there: the others go on)
+      bad += 1
+      print(f"{on}: {paint('nothing removed', 'failed')}: {e}")
+      continue
+    print(f"Removed {len(removed)}." if not args.all else f"Removed {len(removed)} on {on}.")
+  return 1 if bad else 0
 
 
 def cmd_renamed(y: Yard, args):
