@@ -18,11 +18,11 @@ import {renderRun, runBadge} from './view.js';
 export const kbText = k => k == null ? '' : k >= 1e6 ? fmtMem(k) : fmtBytes(k * 1024);
 const DAYS = 30;  // (batches older than: at first)
 // why a run cannot be deleted now; ''
-const keptNow = x => UNDER_WAY.includes(x.state) ? 'It is under way: Cancel it first' : copyingBack(x) || fetching(x) ? 'Its files are being copied back: a moment' : '';
+export const keptNow = x => UNDER_WAY.includes(x.state) ? 'It is under way: Cancel it first' : copyingBack(x) || fetching(x) ? 'Its files are being copied back: a moment' : '';
 const isOld = r => !!r.gone || outdatedOf(r).length > 0;
-// rows: the runs offered (of the study's plan); what: whose they are, in the heading; on: ticked at first. {ids, there:
-// their directories on the machines too}, or null
-function askDelete(d, rows, what, on = []) {
+// rows: the runs offered (of the study's plan); what: whose they are, in the heading; on: ticked at first; mine: those chosen
+// on Runs (a quick pick of them first). {ids, there: their directories on the machines too}, or null
+function askDelete(d, rows, what, on = [], mine = null) {
   return new Promise(res => {
     const one = rows.length === 1, ticked = new Set(on), open = new Set();
     const can = rows.filter(r => !keptNow(r.run)), size = new Map();  // (size: {kb, remote_kb} by run, once looked up)
@@ -33,7 +33,8 @@ function askDelete(d, rows, what, on = []) {
     const sum = (rs, k) => rs.reduce((a, r) => a + ((size.get(r.run.id) || {})[k] || 0), 0), both = rs => sum(rs, 'kb') + sum(rs, 'remote_kb');
     const cell = (rs, k) => { const known = rs.some(r => (size.get(r.run.id) || {})[k] != null); return `<td class="num" data-sort="${known ? sum(rs, k) : -1}">${known ? kbText(sum(rs, k)) || '0' : answer ? '–' : '…'}</td>`; };
     const batchesOf = f => [...groups].filter(([k, rs]) => k !== '' && rs.some(r => !keptNow(r.run)) && f(batchOf(d, {batch: k}), rs)).flatMap(([, rs]) => rs);
-    const KINDS = [['oldb', 'outdated Tries and Runs', () => batchesOf((b, rs) => rs.some(isOld) && rs.every(r => isOld(r) || RUN_FAILED.includes(r.run.state))), 'those none of whose runs is as it would run now'],
+    const KINDS = [...mine ? [['chosen', 'the chosen', () => rows.filter(r => mine.has(r.run.id)), 'those chosen on Runs (their runs that are not under way)']] : [],
+      ['oldb', 'outdated Tries and Runs', () => batchesOf((b, rs) => rs.some(isOld) && rs.every(r => isOld(r) || RUN_FAILED.includes(r.run.state))), 'those none of whose runs is as it would run now'],
       ['days', null, () => batchesOf(b => b && b.created != null && b.created < Date.now() / 1000 - days * 86400), 'those submitted before'],
       ['data', isCurrent() ? '' : `the data chosen in Results (${dataNow()})`, () => rows.filter(r => chosen.includes(r.run.id)), 'the runs Results, Post-process and Plot show now, and the warm-up ones of them (a run of several points: if all of them are)'],
       ['outdated', 'outdated', () => rows.filter(r => !r.gone && outdatedOf(r).length), 'completed, but not as they would run now'], ['gone', 'no longer in the study', () => rows.filter(r => r.gone), 'of a point, a machine or a run group it no longer has'],
@@ -108,11 +109,12 @@ function askDelete(d, rows, what, on = []) {
 }
 // the runs Delete… of the study offers: those chosen (of the machine chosen), else all, also no longer in it
 export const deletable = d => app.runChosen.size ? [...d.runs, ...(d.gone || [])].filter(r => r.run && runIn(r)) : app.runOn ? d.runs.filter(r => r.run && runIn(r)) : [...d.runs, ...(d.gone || [])].filter(r => r.run);
-// asked, then deleted: runs (of the plan), or of one Try or Run b; ticked at first: the one, or b's
-export async function deleteRuns(act, rows, {what, b = null} = {}, busy) {
-  const d = app.runData, name = app.runSel, one = rows.length === 1;
-  const head = what || (b ? `${esc(batchText(b))} of ${esc(d.title || d.name)}` : `runs of ${esc(d.title || d.name)}`);
-  const c = await askDelete(d, rows, head, what || b ? rows.filter(r => !keptNow(r.run)).map(r => r.run.id) : []);
+// asked, then deleted: runs (of the plan), or of one Try or Run b, or those chosen on Runs ({ids: their runs Delete takes, n:
+// how many are chosen}); ticked at first: the one, b's, the chosen's
+export async function deleteRuns(act, rows, {what, b = null, chosen = null} = {}, busy) {
+  const d = app.runData, name = app.runSel, one = rows.length === 1 && !chosen;
+  const head = what || (b ? `${esc(batchText(b))} of ${esc(d.title || d.name)}` : `runs of ${esc(d.title || d.name)}${chosen ? `: the ${chosen.n} chosen` : ''}`);
+  const c = await askDelete(d, rows, head, chosen ? chosen.ids : what || b ? rows.filter(r => !keptNow(r.run)).map(r => r.run.id) : [], chosen && new Set(chosen.ids));
   if (!c || !c.ids.length) return;
   const tabs = c.ids.filter(id => app.runOpen.includes(id)).length;  // (their tabs close)
   if (!(one && what) && !confirm(`Delete ${c.ids.length} run${c.ids.length > 1 ? 's' : ''} of ${studyTitle()}${c.there ? ', with their directories on the machines' : ''}? It cannot be undone.${tabs ? ` ${tabs > 1 ? `Their ${tabs} tabs close` : c.ids.length > 1 ? 'The tab of one of them closes' : 'Its tab closes'}.` : ''}`)) return;

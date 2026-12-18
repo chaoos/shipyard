@@ -82,6 +82,15 @@ export async function showRun(id, {from = null, errs = null} = {}) {
   await runAnew();
   renderRun();
 }
+// Run tabs opened by the bar's Open in tabs (ids), after the others, none of them shown (a new entry of the history, as one
+// opened: Back closes them again); how many were not open
+export function openRuns(ids) {
+  const add = ids.filter(id => !app.runOpen.includes(id));
+  setOpen([...app.runOpen, ...add]);
+  for (const id of ids) app.runClosed.delete(id);
+  syncRoute({push: add.length > 0}); renderRun();
+  return add.length;
+}
 // Run tabs closed (ids; the one shown last: where it was opened from shown again, the focus on what opened it, else the run tab
 // on its left, else Runs), their states kept for when they are opened again; the history's entry replaced, Back never
 // reopens them

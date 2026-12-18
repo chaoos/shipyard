@@ -13,16 +13,10 @@ const COUNTS_TIP = 'it counts as the study is now; another change makes it outda
 // the badge of a run (id) whose change was accepted (a: {at, why}): click, what changed, and Undo
 export const accBadge = (id, a) => `<span class="badge accepted oldb"${asBtn()} data-outdated="${id}" title="${esc(`Accepted as current ${fmtWhen(a.at)}, though: ${a.why.join('; ')}: ${COUNTS_TIP} (click: what changed, Undo)`)}">accepted</span>`;
 // (one that failed or was cancelled does not count either way)
-const canAccept = r => outdatedOf(r).length > 0 && !isShort(r) && !RUN_FAILED.includes(r.run.state);
+export const canAccept = r => outdatedOf(r).length > 0 && !isShort(r) && !RUN_FAILED.includes(r.run.state);
 // in a run's view: the button of an outdated one
 export const acceptBtn1 = r => canAccept(r) ? `<button class="small" data-outdated="${r.run.id}" title="What changed since it ran, and to accept it if it does not matter: ${COUNTS_TIP}">Accept as current…</button>` : '';
 export const undoBtn1 = id => `<button class="small" data-unaccept="${id}" title="Not accepted any more: outdated again">Undo</button>`;
-// above the table: of the runs (rows) shown those outdated, and those accepted (to undo it); '' none
-export function acceptBtns(rows, of = '') {
-  const ids = ok => rows.filter(r => r.run && ok(r)).map(r => r.run.id), old = ids(canAccept), acc = ids(acceptedOf);
-  return (old.length ? `<button type="button" class="small" data-accept="${old.join(',')}" title="What changed since ${runsN(old.length)} ran, and to accept what does not matter (a comment, an echo): they count then as the study is now; any further change makes them outdated again">Accept${of} as current… (${runsN(old.length)})</button>` : '')
-    + (acc.length ? `<button type="button" class="small" data-accept="${acc.join(',')}" data-undo title="What was accepted of them, and Undo">Accepted… (${runsN(acc.length)})</button>` : '');
-}
 const dialog = title => openDialog(`<div class="row"><h4 style="margin:0" data-oldtitle>${esc(title)}</h4><span style="margin-left:auto">${closeBtn('data-oldclose', 'Close', '', 'Close (Esc)')}</span></div><div class="oldbody"><p class="meta pulse">loading…</p></div>`, {id: 'old-dlg', cls: 'ask wide'});
 const body = (dl, html) => { const b = dl.querySelector('.oldbody'); if (b) b.innerHTML = html; };
 // the changes ({run: the change as shown}) accepted, or (undo) those of the runs (ids) not any more; whether all were

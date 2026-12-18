@@ -11,9 +11,9 @@ import {machineBadge} from './chips.js';
 import {buildsByPoint, neverOf, neverSome, pointOf} from './facts.js';
 import {runIn} from './study.js';
 // --- Try and Run: the dialogs --------------------------------------------------------------------------------------
-// Try: one run of each of the points on each of the machines, asked each time (nothing chosen beforehand): null, or
-// {points, on, values}
-export function askTry(d) {
+// Try: one run of each of the points on each of the machines, asked each time (pre: {points, on} ticked at first, those of the
+// chosen; null: none): null, or {points, on, values}
+export function askTry(d, pre = null) {
   return new Promise(res => {
     const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {}), J = v => JSON.stringify(v);
     const oneRun = d.one_run || [], CVG = (d.run_groups || []).length ? ['code', 'variant'] : [];
@@ -34,9 +34,9 @@ export function askTry(d) {
       ${blocks.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
       <div class="tvals">${blocks.map(blockHtml).join('')}</div>` : ''}
       <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
-      <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(msgT(p.problem) || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span><span class="mono">${esc(valsText(p))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(p.slug)))}</span>` : ''}<span class="mono" data-tnp></span></span><span class="meta">${esc(msgT(p.problem) || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
+      <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(msgT(p.problem) || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : pre && pre.points.includes(p.slug) ? 'checked' : ''}><span><span class="mono">${esc(valsText(p))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(p.slug)))}</span>` : ''}<span class="mono" data-tnp></span></span><span class="meta">${esc(msgT(p.problem) || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
       <b>Machines</b>
-      <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(tT(t))}</span></label>`).join('')}</div>
+      <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}" ${pre && pre.on.includes(t) ? 'checked' : ''}><span>${esc(tT(t))}</span></label>`).join('')}</div>
       <p><b data-tsum></b> <span class="meta" data-tnever></span> <span class="meta" data-thours></span></p>
       <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`, {cls: 'ask wide'});
     const chosen = () => {  // ({name: [values ticked]} of the names not all ticked, {"NAME,NAME": [[a row]]} of paired ones; null: all)

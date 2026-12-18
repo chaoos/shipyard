@@ -24,16 +24,16 @@ export function chooseCells(sel, d, cells, on) {
 export const chooseRun = (sel, id, on) => on ? sel.set(runKey(id), {id}) : sel.delete(runKey(id));
 export const isRunChosen = (sel, id) => sel.has(runKey(id));
 // The chosen as they are in the plan d (shown: the cells as the table shows them, of the Try or Run shown): items [{k, r (the
-// run it stands for, or null), c (a cell's)}]; gone: the keys of those deleted or no longer in the study; newer: of the chosen
+// run it stands for, or null), c (a cell's), t, p (its target and point)}]; gone: the keys of those deleted or no longer in the study; newer: of the chosen
 // cells, those that show another run now than they were chosen with (a poll, a command)
 export function resolveChosen(sel, d, shown = d) {
   const runs = new Map([...d.runs, ...(d.gone || [])].filter(r => r.run).map(r => [r.run.id, r]));
   const cells = cellsOf(d), now = shown === d ? cells : cellsOf(shown), items = [], gone = [], newer = [];
   for (const [k, v] of sel) {
-    if (k.startsWith('r:')) { if (runs.has(v.id)) items.push({k, r: runs.get(v.id), c: null}); else gone.push(k); continue; }
+    if (k.startsWith('r:')) { const r = runs.get(v.id); if (r) items.push({k, r, c: null, t: r.target, p: pointOf(r)}); else gone.push(k); continue; }
     const c = cells.get(k);
     if (!c || (v.id != null && !runs.has(v.id))) { gone.push(k); continue; }
-    items.push({k, r: v.id != null ? runs.get(v.id) : null, c});
+    items.push({k, r: v.id != null ? runs.get(v.id) : null, c, t: v.t, p: v.p});
     const id = shownId(now.get(k));
     if (id != null && id !== v.id) newer.push(k);
   }

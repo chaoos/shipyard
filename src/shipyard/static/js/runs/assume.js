@@ -11,7 +11,7 @@ import {batchShown} from './batches.js';
 import {batchOf, batchText, isShort, ofBatch, repSay} from './facts.js';
 import {loadRun, resultsAnew, runIn} from './study.js';
 import {runBadge, runById} from './view.js';
-const lacksOf = r => (r.run && r.run.lacks) || {};
+export const lacksOf = r => (r.run && r.run.lacks) || {};
 const isGiven = r => Object.values(lacksOf(r)).some(v => v !== null);
 const givenText = r => Object.entries(lacksOf(r)).filter(([, v]) => v !== null).map(([n, v]) => `${n} = ${valText(v)}`).join(', ');
 // the button at the runs no longer in the study, if a value would make one of them a run of it; above the table (here): of
@@ -80,7 +80,8 @@ export function wireAssume() {
   $('#run-view').addEventListener('click', async ev => {
     const b = ev.target.closest('[data-assume]'), d = app.runData, name = app.runSel;
     if (!b || !d || d.name !== name) return;
-    const t = b.dataset.assume, one = t && t !== 'here' ? runById(d, +t) : null, of = ofBatch(d, batchShown(d)), rows = one ? [one] : t ? of.runs.filter(r => isShort(r) && runIn(r)) : of.gone || [];
+    const t = b.dataset.assume, ids = t.startsWith('ids:') ? t.slice(4).split(',').map(Number) : null, one = t && t !== 'here' && !ids ? runById(d, +t) : null, of = ofBatch(d, batchShown(d));
+    const rows = ids ? ids.map(id => runById(d, id)).filter(Boolean) : one ? [one] : t ? of.runs.filter(r => isShort(r) && runIn(r)) : of.gone || [];  // (ids: those chosen, of the bar)
     const c = await askAssume(d, rows, !!one);
     if (!c) return;
     try {

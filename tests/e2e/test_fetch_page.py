@@ -13,7 +13,8 @@ from tests.unit.test_states import ONE_RUN
 STUDY = 'name = "{}"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\nrepeats = 2\n\n[axes]\nn = [1, 2]\n{}'
 OUT = ('\n[[output]]\nname = "o"\npath = "out.json"\n\n[[output]]\nname = "log"\npath = "log.txt"\n\n'
        '[[extract]]\nname = "t"\nfile = "o"\nhow = "json"\nkey = "t"\n')
-FETCH1 = "[data-fetch]:not(.badge)"  # (a Fetch button; the badge 'N files missing' opens it too)
+FETCH1 = "[data-fetch]:not(.badge)"
+BAR = '#run-view .cmdbar [data-cmd="fetch"]'  # (the bar's: of the chosen, or of the Try or Run shown)  # (a Fetch button; the badge 'N files missing' opens it too)
 
 
 class FetchPageTest(PageTest):
@@ -95,24 +96,31 @@ class FetchPageTest(PageTest):
     expect(view.locator(FETCH1)).to_have_text("Fetch")  # (looked for again, if asked)
     pg.locator('[data-rtab="runs"]').click()
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "1 file missing"])
-    expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (1 run)")  # (the Try's: not what is said not to be there)
+    fetch = pg.locator(BAR)
+    pg.locator("#run-batch").select_option(str(self.batches[0]))
+    expect(fetch).to_be_disabled()  # (the Run's: not what is said not to be there)
+    expect(fetch).to_have_attribute("title", re.compile(r"^None of the runs of Run #\d+ misses files"))
+    pg.locator("#run-batch").select_option(str(self.batches[1]))
+    expect(fetch).to_have_text("Fetch…1")
 
   def test_b_of_those_shown(self):
     """Of the points chosen, of a Try, of a point's runs opened below its row: each only those."""
     one, two, tri = self.ran("fb")
     pg, asked = self.page(), []
     pg.on("request", lambda r: r.url.endswith("/fetch") and asked.append(r.post_data_json["runs"]))
-    bar = pg.locator(".batchbar [data-fetch]")
-    expect(bar).to_have_text("Fetch missing files (3 runs)")
+    bar = pg.locator(BAR)
+    expect(bar).to_be_disabled()  # (nothing chosen, every run shown: of the chosen, or of a Try or Run)
+    expect(bar).to_have_attribute("title", "Choose runs or cells first")
     pg.locator('#run-view input[data-ptsel="n=2"]').check()
-    expect(bar).to_have_text("Fetch missing files of the chosen (1 run)")
+    expect(bar).to_have_text("Fetch…1")
     bar.click()
     self.go(pg)
     expect(self.toast(pg)).to_contain_text("1 run still misses some: log: not there")
-    expect(bar).to_have_count(0)
+    expect(bar).to_be_disabled()
+    expect(bar).to_have_attribute("title", "The one chosen: misses no files")
     pg.locator('#run-view [data-run="clearsel"]').click()
     pg.locator("#run-batch").select_option(str(self.batches[1]))
-    expect(bar).to_have_text("Fetch missing files (1 run)")
+    expect(bar).to_have_text("Fetch…1")
     bar.click()
     self.go(pg)
     expect(self.toast(pg)).to_have_text("1 run has all its files now")
@@ -136,7 +144,8 @@ class FetchPageTest(PageTest):
       expect(pg.locator(f"#run-detail {FETCH1}")).to_have_class(re.compile("busy"))
       expect(pg.locator(f'#run-detail .ptruns tr[data-rid="{one}"]')).to_contain_text(re.compile(r"\ds · fetching its missing files…"))  # (the runs of its point)
       pg.locator('[data-rtab="runs"]').click()
-      expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (2 runs)")
+      pg.locator("#run-batch").select_option(str(self.batches[0]))
+      expect(pg.locator(BAR)).to_have_text("Fetch…1")  # (of the Run's two: the other)
       pg.locator(f'[role=tab][data-rtab="run:{one}"]').click()
       pg.locator(f"#run-detail {FETCH1}").click()  # (nothing asked twice)
     expect(self.toast(pg)).to_have_text("1 run has all its files now")
@@ -174,7 +183,12 @@ class FetchPageTest(PageTest):
     held, posts = [], []
     pg.route("**/fetch/look", lambda r: held.append(r))
     pg.on("request", lambda r: r.url.endswith("/fetch") and posts.append(r))
-    pg.locator(".batchbar [data-fetch]").click()
+    pg.locator("#run-view [data-older]").click()
+    pg.locator("#run-view input[data-ptsel-all]").click()
+    for tick in pg.locator("#run-view tr.older input[data-rsel]").all():
+      tick.check()  # (the run the cell shows twice: once)
+    expect(pg.locator(BAR)).to_have_text("Fetch…3")
+    pg.locator(BAR).click()
     dl = pg.locator("dialog.ask")
     expect(dl.locator("h4")).to_have_text("Fetch missing files of 3 runs")
     expect(dl.locator(".fmachine")).to_contain_text("looking…")
@@ -194,7 +208,7 @@ class FetchPageTest(PageTest):
     expect(lst.locator("tr")).to_have_text([re.compile(r"^out\.json10 B\S")])
     pg.keyboard.press("Escape")
     expect(dl).to_have_count(0)
-    expect(pg.locator(".batchbar [data-fetch]")).to_have_text("Fetch missing files (3 runs)")
+    expect(pg.locator(BAR)).to_have_text("Fetch…3")
     self.assertEqual(posts, [])
     self.sb.post(f"/api/study/{self.name}/fetch", {"runs": [one]})
     self.sb.wait_for(lambda: not any(r["run"] and r["run"]["fetching"] for r in self.sb.get(f"/api/study/{self.name}")["runs"]), 30, msg="fetched")

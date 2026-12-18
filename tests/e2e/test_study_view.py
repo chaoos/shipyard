@@ -82,7 +82,7 @@ class StudyViewTest(PageTest):
 
   def test_runs_has_the_buttons(self):
     """Try… and Run… in the head on every tab but Runs, where they are held in their place (nothing moves) and its bar has
-    them, with Cancel and Delete…; the bar says what they act on."""
+    them, with the other commands, always in the same places (⋯ the rest); the bar says what they act on."""
     pg = self.open(f"#/runs/{NAME}", wait='#run-view .svhead [data-run="run"]:enabled')
     head = pg.locator("#run-view .svhead")
     expect(head.locator('[data-run="try"]')).to_be_enabled()
@@ -96,12 +96,12 @@ class StudyViewTest(PageTest):
     self.assertEqual(head.locator("[data-scopy]").bounding_box(), copy)
     bar = pg.locator("#run-view .cmdbar")
     expect(bar).to_contain_text("Nothing chosen: tick cells or runs")
-    expect(bar.locator("button")).to_have_text(["Run 15…", "Try…", "Cancel", "Delete…"])
+    expect(bar.locator(".cmds > button")).to_have_text(["Run…15", "Try…", "Run again", "Cancel", "Count", "Don't count", "Accept…", "Fetch…", "Never run…", "Delete…"])
     expect(bar.locator('[data-run="cancel"]')).to_be_disabled()  # (none under way)
     expect(bar.locator('[data-run="delruns"]')).to_be_enabled()
     pg.locator('#run-view input[data-ptsel="n=1"]').click()
     expect(bar.locator(".said")).to_have_text("1 chosen: 1 completed · clear")
-    expect(bar.locator('[data-run="run"]')).to_have_text("Run 1…")
+    expect(bar.locator('[data-run="run"]')).to_have_text("Run…1")
     expect(bar.locator('[data-run="delruns"]')).to_have_attribute("title", re.compile(r"^Delete runs \(1 chosen\)"))
     bar.locator('[data-run="delruns"]').click()
     dl = pg.locator("dialog.ask")
@@ -112,7 +112,7 @@ class StudyViewTest(PageTest):
     self.assertEqual(head.locator("[data-scopy]").bounding_box(), copy)
 
   def test_build_in_builds(self):
-    """Build: in the bar of the tab Builds (what the runs need, else the builds ticked); in no other tab."""
+    """Build: in the bar of the tab Builds (what the runs need, else the builds ticked); in ⋯ of Runs' (what they need); in no other tab."""
     pg = self.open(f"#/runs/{NAME}/builds", wait='#run-view .cmdbar [data-run="build"]')
     bar = pg.locator("#run-view .cmdbar")
     expect(bar).to_contain_text("Build builds what the runs need: tick some for those only")
@@ -126,7 +126,8 @@ class StudyViewTest(PageTest):
     for k in ("overview", "runs", "verify", "settings"):
       with self.subTest(tab=k):
         self.tab(pg, k)
-        expect(pg.locator('#run-view [data-run="build"]')).to_have_count(0)
+        expect(pg.locator('#run-view [data-run="build"]')).to_have_count(1 if k == "runs" else 0)
+        expect(pg.locator('#run-view .cmenu [data-run="build"]')).to_have_count(1 if k == "runs" else 0)
 
   def test_head_stays_in_sight(self):
     """Scrolled down a long tab: the head and its tabs stay below the page's header (--svh their height), the form's own

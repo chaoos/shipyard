@@ -42,6 +42,14 @@ class AcceptPageTest(PageTest):
   def toast(self, pg):
     return pg.locator("#toasts .tmsg").last
 
+  def choose_all(self, pg):
+    """Every cell (the corner), and the runs of n=1 below its row: its 3 runs."""
+    pg.locator("#run-view [data-older]").click()
+    pg.locator("#run-view input[data-ptsel-all]").click()
+    for tick in pg.locator("#run-view tr.older input[data-rsel]").all():
+      tick.check()
+    expect(pg.locator("#run-view .cmdbar .said")).to_contain_text("3 chosen")
+
   def test_a_one_run(self):
     """From its view: what changed, accepted: its badge there and in its cell, the counts, when; undone from its line."""
     _, two, _ = self.ran("aa")
@@ -60,7 +68,7 @@ class AcceptPageTest(PageTest):
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "accepted"])
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .rcnt')).to_contain_text("r1 · 1/2")
     expect(pg.locator("#run-view .chips.counts").first).to_have_text(re.compile("1 completed.*1 outdated.*3 to run"))
-    expect(pg.locator('[data-run="run"]')).to_have_text("Run 3…")
+    expect(pg.locator('#run-view .cmdbar [data-cmd="run"]')).to_have_text("Run…3")
     pg.locator('[data-rtab="results"]').click()
     expect(pg.locator("#run-view table.runs .badge.accepted")).to_have_count(1)
     pg.locator("#run-view .badge.accepted").click()
@@ -73,32 +81,38 @@ class AcceptPageTest(PageTest):
     expect(pg.locator(f'#run-view td.rc[data-rid="{two}"] .badge')).to_have_text(["completed", "outdated"])
 
   def test_b_of_those_shown(self):
-    """All shown: each change with its runs, none ticked; a Try's, one change: ticked; a point's; undone of several."""
+    """All chosen: each change with its runs, none ticked; a point's; a Try's shown, one change: ticked; undone of several (⋯)."""
     self.ran("ab")
     pg, sent = self.page(), []
     pg.on("request", lambda r: r.url.endswith("/accept") and sent.append(r.post_data_json))
-    bar, dlg = pg.locator(".batchbar [data-accept]"), pg.locator("#old-dlg")
-    expect(bar).to_have_text("Accept as current… (3 runs)")
+    bar, dlg = pg.locator('#run-view .cmdbar [data-cmd="accept"]'), pg.locator("#old-dlg")
+    expect(bar).to_be_disabled()  # (nothing chosen, every run shown)
+    self.choose_all(pg)
+    expect(bar).to_have_text("Accept…3")
     bar.click()
     expect(dlg.locator(".chg > label")).to_have_text([re.compile("2 runs"), re.compile("1 run")])
     expect(dlg.locator(".chg").first.locator("summary")).to_contain_text("the others: the same change")
     expect(dlg.locator("[data-go]")).to_be_disabled()
     expect(dlg.locator("[data-gsum]")).to_have_text("tick a change")
     pg.keyboard.press("Escape")
+    pg.locator('#run-view [data-run="clearsel"]').click()
     pg.locator('#run-view input[data-ptsel="n=2"]').check()
-    expect(bar).to_have_text("Accept the chosen as current… (1 run)")
+    expect(bar).to_have_text("Accept…1")
     pg.locator('#run-view [data-run="clearsel"]').click()
     pg.locator("#run-batch").select_option(str(self.batches[1]))
-    expect(bar).to_have_text("Accept as current… (2 runs)")
+    expect(bar).to_have_text("Accept…2")
     bar.click()
     expect(dlg.locator("[data-gi]")).to_be_checked()
     dlg.locator("[data-go]").click()
     expect(self.toast(pg)).to_have_text("2 runs accepted as current")
     expect(pg.locator("#run-view td.rc .badge.accepted")).to_have_count(2)
     expect(pg.locator("#run-batch option:checked")).to_contain_text("2 runs ✓ (accepted)")
-    expect(bar).to_have_text("Accepted… (2 runs)")
-    expect(bar).to_be_focused()  # (what is in the place of its button)
-    bar.click()
+    expect(bar).to_be_disabled()
+    expect(bar).to_have_attribute("title", re.compile(r"^None of the runs of Try #\d+ is outdated"))
+    pg.locator("#run-view .cmore summary").click()
+    undo = pg.locator('#run-view .cmenu [data-cmd="unaccept"]')
+    expect(undo).to_have_text("Undo accepted…2")
+    undo.click()
     dlg.get_by_role("button", name="Undo").click()
     expect(self.toast(pg)).to_have_text("2 runs outdated again")
     expect(pg.locator("#run-view td.rc .badge.s-stale")).to_have_count(2)
@@ -122,7 +136,11 @@ class AcceptPageTest(PageTest):
     expect(view.get_by_role("button", name="Accept as current…")).to_have_count(0)
     expect(view.locator(".runnow", has_text="still where they were before")).to_contain_text("real/r1")
     pg.locator('[data-rtab="runs"]').click()
-    expect(pg.locator(".batchbar [data-accept]")).to_have_attribute("data-accept", re.compile(f"^({one},{three}|{three},{one})$"))
+    self.choose_all(pg)
+    acc = pg.locator('#run-view .cmdbar [data-cmd="accept"]')
+    expect(acc).to_have_attribute("data-accept", re.compile(f"^({one},{three}|{three},{one})$"))
+    expect(acc).to_have_attribute("title", re.compile(r"; left out: 1 of the 3 chosen: 1 failed or cancelled: does not count anyway$"))
+    pg.locator('#run-view [data-run="clearsel"]').click()
     pg.locator(f'[role=tab][data-rtab="run:{two}"]').click()
     view.locator("a[data-outdated]").click()
     expect(dlg.locator(".da")).to_contain_text("+echo now")

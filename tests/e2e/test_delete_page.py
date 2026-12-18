@@ -79,11 +79,14 @@ class DeletePageTest(PageTest):
     self.assertEqual(said, ["Delete 1 run of da? It cannot be undone."])
 
   def test_of_a_try_or_run(self):
-    """In its bar: all its runs, ticked; with their directories there, when asked; it goes with them."""
+    """It shown, nothing chosen, the bar's Delete…: all its runs, ticked; with their directories there, when asked; it goes with them."""
     self.ran("db")
     pg, said = self.open(f"#/runs/{self.name}?batch={self.old}", wait="#run-view td.rc"), []
     pg.on("dialog", lambda d: (said.append(d.message), d.accept()))
-    pg.locator('.batchbar [data-run="delbatch"]').click()
+    expect(pg.locator(".batchbar button")).to_have_count(0)  # (its commands: the bar's)
+    btn = pg.locator('#run-view .cmdbar [data-cmd="delete"]')
+    expect(btn).to_have_text("Delete…2")
+    btn.click()
     dl = pg.locator("dialog.ask")
     expect(dl.locator("h4")).to_have_text(f"Delete Run #{self.old} of db")
     self.assertEqual(self.ticked(pg), self.ids[:2])
