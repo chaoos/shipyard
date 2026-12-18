@@ -1,6 +1,7 @@
 // The Plot tab's model: its looks, the fields and values of the runs, the data of a plot, its titles and labels
 import {app} from '../app.js';
 import {cT, tT, valueTitle} from '../lib/names.js';
+import {pairedOf} from '../lib/paired.js';
 import {esc} from '../lib/util.js';
 import {isCurrent} from '../runs/data.js';
 import {batchText, leftOutText, outWhy} from '../runs/facts.js';
@@ -122,6 +123,17 @@ const versionShown = v => v === NO_VERSION ? 'no version' : (n => n ? `${v} “$
 const batchShownAs = v => batchText((runsOfStudy().batches || []).find(b => `#${b.id}` === v)) || v;
 const shownVars = vars => Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, plotShown(k, v)]));
 export const plotRunFields = runs => RUN_FIELDS.filter(k => new Set(runs.map(r => String(plotField(r, k)))).size > 1);
+// the values that vary together ([zip], code with its variants): fixed together (lib/paired.js)
+export const plotPairs = () => pairedOf(runsOfStudy(), true);
+// the names that x, the series or the plot series (by) decide: a partner of one with one value for each of its values in the runs
+export function plotDecided(runs, pairs, by) {
+  const out = new Set();
+  for (const b of by.filter(Boolean)) for (const o of pairs.filter(g => g.names.includes(b)).flatMap(g => g.names)) {
+    const one = new Map();
+    if (o !== b && runs.every(r => { const k = String(plotField(r, b)), v = String(plotField(r, o)); if (!one.has(k)) one.set(k, v); return one.get(k) === v; })) out.add(o);
+  }
+  return out;
+}
 // a plot's own data as the server read it (/process: sets): {data, name, said, runs: {id: [its points]}}; null: it has none
 export const plotOwn = p => (p && p.data && ((app.runPlot.out || {}).sets || {})[p.data]) || null;
 // the same of the runs chosen for all the plots (runs/data.js); null: the current ones
@@ -228,7 +240,14 @@ export function plotData(p) {
   const ofFailed = new Set(out.lines.flatMap(l => l.pts.flatMap(q => q.runs.filter(r => r.state !== 'completed').map(r => r.id ?? r.name))));
   if (ofFailed.size) out.note = `${ofFailed.size} run${ofFailed.size > 1 ? 's' : ''} that did not complete (failed, timeout …): ${ofFailed.size > 1 ? 'their' : 'its'} points with numbers are shown, the others not`;
   out.mixed = [...mixed];
-  if (out.mixed.length) out.warn.push(`a point mixes runs with different ${out.mixed.map(a => `<code>${esc(a)}</code>`).join(', ')}: fix ${out.mixed.length > 1 ? 'them' : 'it'} (below) or use ${out.mixed.length > 1 ? 'one' : 'it'} as series`);
+  const pairs = plotPairs(), said = new Set(), what = [];  // (paired ones once: kind (with w))
+  for (const a of out.mixed) {
+    if (said.has(a)) continue;
+    const w = [...new Set(pairs.filter(g => g.names.includes(a)).flatMap(g => g.names))].filter(o => o !== a && mixed.has(o));
+    w.forEach(o => said.add(o));
+    what.push(`<code>${esc(a)}</code>${w.length ? ` (with ${w.map(o => `<code>${esc(o)}</code>`).join(', ')})` : ''}`);
+  }
+  if (what.length) out.warn.push(`a point mixes runs with different ${what.join(', ')}: fix ${what.length > 1 ? 'them' : 'it'} (below) or use ${what.length > 1 ? 'one' : 'it'} as series`);
   const sp = app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {};
   for (const y of [p.x, ...(p.y || [])]) if (sp[y]) out.warn.push(`<code>${esc(y)}</code> is in ${Object.keys(sp[y]).length} units in the results, so ${Object.keys(sp[y]).length} columns: ${unitsText(y, sp[y])}. Plot one of them, or give <code>${esc(y)}</code> one unit in the results (Post-process)`);
   if ((p.functions || []).some(f => String(f.expr || '').trim())) {  // (a plot's functions: x as numbers; each a formula)

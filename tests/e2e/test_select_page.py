@@ -1,11 +1,12 @@
 """The results of a selection of runs: downloaded (a table, a ZIP with the files), saved selections; a plot that takes
 runs of its own (data); the Data selector of Results, Post-process and Plot; a name for a study's version; warm-up runs
-Results does not show."""
+Results does not show; values that vary together fixed together in Plot."""
 
 import csv
 import io
 import json
 import re
+import tomllib
 import unittest
 import urllib.error
 import urllib.request
@@ -348,6 +349,89 @@ class SelectPageTest(PageTest):
     pg.locator("#nav-builds").click()
     expect(pg.locator("#v-builds")).to_be_visible()
     self.assertEqual(asked, [])
+
+
+PAIRED = '''name = "pz"
+code = "demo"
+targets = ["local%default"]
+script = "job.sh"
+
+[axes]
+n = [1, 2]
+
+[zip]
+kind = ["strong", "weak"]
+w = [0, 1]
+
+[[extract]]
+name = "t"
+regex = "t (\\\\d+)"
+
+[[plot]]
+name = "free"
+x = "n"
+y = ["t"]
+
+[[plot]]
+name = "half"
+x = "n"
+y = ["t"]
+fixed = {kind = "weak"}
+'''
+
+
+class PairedPlotTest(PageTest):
+  """pz: kind and w paired ([zip]), a run of each point. One fixed fixes the other, all frees both; one x decides is not
+  offered; a saved plot with one of them fixed shows the other as going with it, unchanged."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("pz", PAIRED)
+    y = sb.yard()
+    try:
+      s = y.study("pz")
+      for i, slug in enumerate(r["point"]["slug"] for r in y.runs_of(s)[0]):
+        d = y.local_run_dir(s, y.one("SELECT * FROM runs WHERE id=?", (sb.add_run(y, "pz", slug, queued=DAY + i),)))
+        d.mkdir(parents=True)
+        (d / "stdout").write_text(f"t {i + 1}\n")
+      y.write_results(s, again=True)
+    finally:
+      y.db.close()
+
+  def test_fixed_together(self):
+    pg = self.open("#/runs/pz/plot", wait="#pl .plotcard svg [data-pt]")
+    card = pg.locator('#pl [data-plot="0"]')
+    kind, w = card.locator('[data-pfix="kind"]'), card.locator('[data-pfix="w"]')
+    expect(card.locator(".banner.warn")).to_contain_text("different kind (with w): fix it")  # (the pair named once)
+    kind.select_option("weak")
+    expect(w).to_have_value("1")
+    w.select_option("0")
+    expect(kind).to_have_value("strong")
+    kind.select_option("")
+    expect(w).to_have_value("")
+    expect(kind).to_have_value("")
+    w.select_option("1")
+    expect(kind).to_have_value("weak")
+    expect(card.locator(".banner.warn")).to_have_count(0)
+    pg.locator("#pl [data-plsave]").click()
+    expect(pg.locator("#pl [data-plsave]")).to_be_disabled()
+    self.assertEqual(tomllib.loads((self.sb.studies / "pz" / "study.toml").read_text())["plot"][0]["fixed"], {"kind": "weak", "w": 1})
+    card.locator('[data-pk="x"]').select_option("kind")  # (x decides w: neither is fixed, w is not offered)
+    expect(card.locator('[data-pfix="kind"]')).to_have_count(0)
+    expect(card.locator('[data-pfix="w"]')).to_have_count(0)
+    expect(card.locator('[data-pfix="n"]')).to_have_count(1)
+    self.assertEqual(pg.errors, [])
+
+  def test_saved_with_one_of_them(self):
+    pg = self.open("#/runs/pz/plot", wait="#pl .plotcard")
+    card = pg.locator('#pl [data-plot="1"]')
+    card.locator(".subtog").click()
+    w = card.locator('[data-pfix="w"]')
+    expect(w).to_have_value("")
+    expect(w.locator("option:checked")).to_have_text("1 (with kind)")
+    self.assertIn("goes with kind = weak", w.locator("xpath=..").get_attribute("title"))
+    expect(pg.locator("#pl [data-plsave]")).to_be_disabled()  # (looking changes nothing)
+    self.assertEqual(pg.errors, [])
 
 
 if __name__ == "__main__":

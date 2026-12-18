@@ -428,6 +428,39 @@ class ToRunPageTest(PageTest):
     self.assertEqual(self.sb.get("/api/study/demo")["counts"], {"new": 2})
 
 
+class TryPairedPageTest(TryMixin, PageTest):
+  """Try… of a study with paired values: one block of them, a box each pair (a value there twice: once); what is
+  submitted is the pairs ticked, rows, not a list of each."""
+  name = "tpair"
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study(cls.name, try_study(cls.name).replace("n = [1, 2]", 'n = [1]\n\n    [zip]\n    kind = ["strong", "weak", "weak"]\n    w = [0, 1, 2]'))
+
+  def test_pairs_ticked_together(self):
+    pg = self.open(f"#/runs/{self.name}")
+    pg.locator('button[data-run="try"]').click()
+    dl = pg.locator("dialog.ask")
+    block = dl.locator(".tvals > div")
+    expect(block).to_have_count(1)
+    expect(block.locator("b")).to_contain_text("kind, w")
+    expect(block.locator("b")).to_contain_text("(paired)")
+    expect(block.locator("label")).to_have_text(["strong, 0", "weak, 1", "weak, 2"])
+    block.locator('[data-ti="1"]').uncheck()
+    dl.locator("[data-tall='1']").click()
+    expect(dl.locator("[data-tpt]:visible")).to_have_count(2)
+    dl.locator(f'[data-ton="{TARGET}"]').check()
+    expect(dl.locator("[data-tsum]")).to_have_text("2 runs")
+    with pg.expect_request(lambda r: r.url.endswith("/submit") and r.method == "POST") as rq:
+      dl.locator("[data-tgo]").click()
+      pg.locator("dialog.ask", has_text="Not verified").locator('button[value="anyway"]').click()
+    self.assertEqual(rq.value.post_data_json["values"], {"kind,w": [["strong", 0], ["weak", 2]]})
+    self.sb.wait_for(lambda: self.tried("n=1_kind=weak_w=2"), 30, msg="the Try's runs")
+    self.assertTrue(self.tried("n=1_kind=strong_w=0"))
+    self.assertIsNone(self.tried("n=1_kind=weak_w=1"), "the pair not ticked")
+    self.assertEqual(pg.errors, [])
+
+
 class TryPageTest(TryMixin, PageTest):
   """The run view: Try… (its dialog), the run's cell, its Files tab; Cancel of a pending run."""
   name = "tpage"

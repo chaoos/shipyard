@@ -213,7 +213,7 @@ dialog.ask .agive { display: grid; grid-template-columns: max-content minmax(0, 
 dialog.ask .agive > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 dialog.ask .agive input[type=text] { width: 200px; max-width: 100%; }
 dialog.ask .picklist { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0 10px; }
-dialog.ask .picklist label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; }
+dialog.ask .picklist label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; } dialog.ask .picklist label[hidden] { display: none; }  /* (Try: a point without the values ticked) */
 dialog.ask .picklist label.off { opacity: .5; cursor: default; }
 dialog.ask .tvals { margin: 4px 0 10px; }
 dialog.ask .tvals > div { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; padding: 2px 0; }

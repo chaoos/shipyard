@@ -329,6 +329,17 @@ class NewRunsTest(Case):
     a = self.run_("m=6")
     self.assertEqual([x[:3] for x in self.new(ids={a})], [("m=6", ["n=1_m=6", "n=2_m=6"], 0)])
 
+  def test_try_of_paired_values(self):
+    """Paired values tried as rows: of own runs the points of those; in one run a run has those (not a value of
+    one row with one of another)."""
+    z = '[zip]\nkind = ["strong", "weak", "weak"]\nw = [0, 1, 2]'
+    self.study(axes="n = [1]", tail=z)
+    self.assertEqual([x[0] for x in self.new("try", values={("kind", "w"): [("weak", 2), ("strong", 0)]})], ["n=1_kind=strong_w=0", "n=1_kind=weak_w=2"])
+    self.assertEqual([x[0] for x in self.new("try", values={"kind": ["weak"]})], ["n=1_kind=weak_w=1", "n=1_kind=weak_w=2"])  # (a page of before)
+    self.study('one_run = ["kind"]', axes="n = [1]", tail=z, script=ONE_RUN.replace("for n", "for kind").replace("--n {n}", "--n {n} {kind} {w}"))
+    self.assertEqual([x[:2] for x in self.new("try", values={("kind", "w"): [("weak", 1), ("strong", 0)]})], [("n=1", ["n=1_kind=strong_w=0", "n=1_kind=weak_w=1"])])
+    self.assertEqual([x[:2] for x in self.new("try", values={"kind": ["weak"], "w": [0, 1]})], [("n=1", ["n=1_kind=weak_w=1"])])
+
 
 class SubmitTest(Case):
   def test_each_submission_a_batch(self):

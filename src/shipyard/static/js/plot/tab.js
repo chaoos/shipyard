@@ -2,25 +2,29 @@
 import {app} from '../app.js';
 import {shownNames, valueTitle} from '../lib/names.js';
 import {paint, unpressed} from '../lib/paint.js';
+import {fixPaired, pairImplied, pairSame} from '../lib/paired.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml} from '../lib/util.js';
 import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
 import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
 import {plotDownload} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotScale, unitOf} from './svg.js';
 // --- the tab ---
+const plotAsRun = (runs, k, v) => plotDistinct(runs, k).find(x => pairSame(x, v)) ?? v;  // (a value of study.toml as the runs have it: 1, not "1")
 function plotDefaults(tpl) {  // (new plots from a template: what the study's runs suggest)
   const runs = plotRuns(), o = app.runPlot.out || {}, axes = o.axes || [], nums = plotFields(o.runs || []).numbers;
   const vary = axes.filter(a => plotDistinct(runs, a).length > 1), numeric = a => runs.length && runs.every(r => plotNum(plotField(r, a)));
   let x = ['nodes', 'ntasks', 'ranks', 'gpus', 'threads'].find(a => vary.includes(a)) || vary.find(numeric) || vary[0] || (plotNum((runs[0] || {}).nnodes) ? 'nodes' : axes[0] || '');
   const time = nums.find(n => /time|elapsed|sec|dur|wall/i.test(n) && n !== 'elapsed_s') || nums.find(n => n !== 'node_hours' && n !== 'elapsed_s') || 'elapsed_s';
   const rate = nums.find(n => /flop|rate|throughput|per_s|bandwidth|gb|perf/i.test(n)) || time;
-  const rest = vary.filter(a => a !== x), multi = new Set(runs.map(r => r.target)).size > 1;
-  const series = multi ? 'machine' : rest[0] || '', fixed = {};
-  rest.filter(a => a !== series).forEach(a => { fixed[a] = plotDistinct(runs, a)[0]; });
+  const pairs = plotPairs(), rest = vary.filter(a => a !== x && !plotDecided(runs, pairs, [x]).has(a)), multi = new Set(runs.map(r => r.target)).size > 1;
+  const series = multi ? 'machine' : rest[0] || '', decided = plotDecided(runs, pairs, [series]);
+  let fixed = {};  // (each of the others its first value; what goes with it with it: values that vary together)
+  for (const a of rest) if (a !== series && !decided.has(a) && !(a in fixed) && !pairImplied(fixed, pairs, a)) fixed = fixPaired(fixed, pairs, a, plotDistinct(runs, a)[0], [x, series]);
+  fixed = Object.fromEntries(Object.entries(fixed).map(([k, v]) => [k, plotAsRun(runs, k, v)]));
   const names = new Set(app.runPlot.plots.map(p => p.name)), uniq = n => { let m = n, i = 2; while (names.has(m)) m = `${n}${i++}`; names.add(m); return m; };
   const base = {template: tpl, x, series, fixed, stat: 'mean', error: 'std', lines: true, markers: true, legend: 'top right'};
   if (tpl === 'strong') return [{...base, name: uniq('strong scaling'), y: [time], as: 'value', scaling: 'strong', x_scale: 'log', y_scale: 'log', ideal: true},
@@ -80,8 +84,13 @@ function plotCardHtml(p, i) {
   const as = p.as || 'value';
   const P = plotAll(p), d = P.d;
   app.runPlot.cache[i] = P;
-  const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && plotDistinct(runs, a).length > 1), ...Object.keys(p.fixed || {}).filter(a => a !== p.panels)])];
-  const fixedHtml = others.map(a => `<label title="only the runs with this ${esc(valueTitle(a))} (all: they are mixed into the points)">${esc(valueTitle(a))} <select data-pfix="${esc(a)}" style="width:auto">${opt('', (p.fixed || {})[a] ?? '', 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String((p.fixed || {})[a] ?? ''), String(plotShown(a, v)))).join('')}</select></label>`).join('');
+  const pairs = plotPairs(), fixed = p.fixed || {}, decided = plotDecided(runs, pairs, [p.x, p.series, p.panels]);  // (one x, the series or the plot series decides: not offered)
+  const others = [...new Set([...axes.filter(a => a !== p.x && a !== p.series && a !== p.panels && !decided.has(a) && plotDistinct(runs, a).length > 1), ...Object.keys(fixed).filter(a => a !== p.panels)])];
+  const fixedHtml = others.map(a => {
+    const imp = fixed[a] === undefined ? pairImplied(fixed, pairs, a) : null;  // (paired with one fixed: what goes with it)
+    const tip = imp ? `goes with ${imp.by.map(b => `${valueTitle(b)} = ${plotShown(b, fixed[b])}`).join(', ')} (they vary together)` : `only the runs with this ${valueTitle(a)} (all: they are mixed into the points)`;
+    return `<label title="${esc(tip)}">${esc(valueTitle(a))} <select data-pfix="${esc(a)}" style="width:auto">${opt('', fixed[a] ?? '', imp ? `${plotShown(a, imp.v)} (with ${imp.by.map(valueTitle).join(', ')})` : 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String(fixed[a] ?? ''), String(plotShown(a, v)))).join('')}</select></label>`;
+  }).join('');
   const yRows = (p.y || []).map((y, j) => `<span class="row" style="gap:2px">${`<select data-py="${j}" style="width:auto;max-width:200px" title="a number of the runs: a value taken, a derived column, elapsed_s, node_hours">${numbers.map(n => opt(n, y)).join('')}${numbers.includes(y) ? '' : opt(y, y, `${y} (${(sp => sp ? `in ${Object.keys(sp).length} units: choose one` : 'not in the runs')((app.runPost && app.runPost.form ? (pp => splitNames([...pp.extract, ...pp.derive]))(ppPost(app.runPost.form)) : {})[y])})`)}</select>`}${p.y.length > 1 ? closeBtn(`data-pyrm="${j}"`, 'Remove this y') : ''}</span>`).join('');
   const has = k => p[k] && Object.keys(p[k]).length;
   const mode = plotDark() ? 'dark' : 'light', selS = (attr, cur, opts, title, auto) => `<select ${attr} class="psel${cur ? ' on' : ''}" title="${esc(title)}">${auto ? `<option value="">${esc(auto)}</option>` : ''}${opts.map(([v, l]) => opt(v, cur || '', l)).join('')}</select>`;
@@ -193,8 +202,10 @@ function plotSet(i, k, v) {
   if (/^[xy]_scale$/.test(k) && v === 'linear') delete p[k];
   if (k === 'columns' && p.columns !== undefined) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
   if ((k === 'x' || k === 'series') && p.panels === v) delete p.panels;  // (x, series: not also a plot each)
-  if (k === 'x' || k === 'series' || k === 'panels') {  // (what is x, series or a plot each is no longer fixed)
-    const f = {...(p.fixed || {})}; delete f[p.x]; delete f[p.series]; delete f[p.panels]; p.fixed = f;
+  if (k === 'x' || k === 'series' || k === 'panels') {  // (what is x, series or a plot each is no longer fixed, nor what it alone decided with it)
+    let f = {...(p.fixed || {})};
+    for (const n of [p.x, p.series, p.panels]) if (n) f = fixPaired(f, plotPairs(), n, undefined);
+    p.fixed = f;
   }
 }
 export function wirePlot() {
@@ -255,7 +266,12 @@ export function wirePlot() {
     if (t.matches('input[type=text], input[data-poff]')) return;
     if (t.matches('[data-pk]')) plotSet(i, t.dataset.pk, t.type === 'checkbox' ? t.checked : t.value);
     else if (t.matches('[data-py]')) p.y[+t.dataset.py] = t.value;
-    else if (t.matches('[data-pfix]')) { const f = {...(p.fixed || {})}; if (t.value === '') delete f[t.dataset.pfix]; else { const v = plotDistinct(plotRuns(p), t.dataset.pfix).find(x => String(x) === t.value); f[t.dataset.pfix] = v ?? t.value; } p.fixed = f; }
+    else if (t.matches('[data-pfix]')) {  // (values that vary together with it: fixed with it, or freed)
+      const a = t.dataset.pfix, runs = plotRuns(p), was = p.fixed || {}, v = t.value === '' ? undefined : plotDistinct(runs, a).find(x => String(x) === t.value) ?? t.value;
+      const f = fixPaired(was, plotPairs(), a, v, [p.x, p.series, p.panels]);
+      for (const k of Object.keys(f)) if (k !== a && f[k] !== was[k]) f[k] = plotAsRun(runs, k, f[k]);
+      p.fixed = f;
+    }
     else if (t.matches('[data-pcol]')) p.colors = {...(p.colors || {}), [t.dataset.pcol]: t.value};
     else if (t.matches('[data-plsty], [data-pmk]')) {  // (a line's own line or marker; empty: the plot's)
       const k = t.dataset.plsty !== undefined ? 'line_styles' : 'marker_styles', l = t.dataset.plsty ?? t.dataset.pmk, o = {...(p[k] || {})};

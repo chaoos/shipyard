@@ -1,6 +1,7 @@
 // The dialogs of a study's runs: Try, Run, the builds' commits
 import {app} from '../app.js';
 import {buildT, buildsT, mT, msgT, shownVal, shownNames, tT, valueTitle} from '../lib/names.js';
+import {pairedOf} from '../lib/paired.js';
 import {toast} from '../lib/toast.js';
 import {api, esc, fmtH, shPath, valText} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
@@ -16,37 +17,47 @@ export function askTry(d) {
   return new Promise(res => {
     const pts = d.points || [], ts = d.all_targets || [], axes = Object.keys(d.axes || {}), J = v => JSON.stringify(v);
     const oneRun = d.one_run || [], CVG = (d.run_groups || []).length ? ['code', 'variant'] : [];
-    const vary = Object.entries(d.axes || {}).filter(([, vs]) => (vs || []).length > 1);  // (the values to choose of)
+    const pairs = pairedOf(d), inPair = new Set(pairs.flatMap(g => g.names));  // (paired values: a box per row of theirs)
+    const blocks = [...pairs.map(g => ({names: g.names, rows: g.rows.map(r => g.names.map(n => r[n])).filter((r, i, rs) => rs.findIndex(x => J(x) === J(r)) === i)})),
+      ...Object.entries(d.axes || {}).filter(([n]) => !inPair.has(n)).map(([n, vs]) => ({names: [n], rows: (vs || []).map(v => [v])}))].filter(b => b.rows.length > 1);  // (the values to choose of)
+    const blockHtml = ({names, rows}) => {  // (a value's boxes; of paired ones a box per pair)
+      const n = names.join(','), shown = names.map(valueTitle).join(', '), cvg = CVG.includes(n), one = names.some(x => oneRun.includes(x)), two = names.length > 1;
+      const tip = cvg ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : `${two ? 'paired: they go through their values together, a box each pair; ' : ''}${one ? 'in one run: each run has its values (those ticked)' : 'a run each'}`;
+      return `<div><b class="mono" title="${esc(tip)}">${esc(shown)}${[cvg && 'run groups', two && 'paired', one && 'in one run'].filter(Boolean).map(x => ` <span class="meta">(${x})</span>`).join('')}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(shown)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(shown)} (then tick the ones to try)">none</a>)</span>${rows.map((r, i) =>
+        `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" checked><span class="mono">${esc(r.map((v, j) => valText(shownVal(names[j], v))).join(', '))}</span></label>`).join('')}</div>`;
+    };
     const builds = buildsByPoint(d);
     const resText = r => !r ? '' : [r.nodes ? `${r.nodes} node${r.nodes > 1 ? 's' : ''}` : '', r.ntasks ? `${r.ntasks} task${r.ntasks > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
     const valsText = p => (axes.length ? axes : shownNames(Object.keys(p.values))).filter(n => !oneRun.includes(n)).map(n => `${valueTitle(n)}=${p.values[n] === undefined ? '' : valText(shownVal(n, p.values[n]))}`).join('  ');
     const dl = openDialog(`<form method="dialog"><h4>Try ${esc(d.title || d.name)}</h4>
       <p class="meta">One run of each, to check that the study runs and its values come back. They are runs of the study like any other${d.warmup ? ', the first of a point its warm-up' : ''}: <b>Run…</b> adds what is missing.</p>
-      ${vary.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
-      <div class="tvals">${vary.map(([n, vs]) => `<div><b class="mono" title="${CVG.includes(n) ? 'run groups: a run has the builds ticked (the blocks of the others not written: # shipyard: for CODE)' : oneRun.includes(n) ? 'in one run: each run has its values (those ticked)' : 'a run each'}">${esc(valueTitle(n))}${CVG.includes(n) ? ' <span class="meta">(run groups)</span>' : oneRun.includes(n) ? ' <span class="meta">(in one run)</span>' : ''}</b><span class="meta">(<a href="#" data-tvn="${esc(n)}" data-on="1" title="tick every value of ${esc(n)}">all</a> · <a href="#" data-tvn="${esc(n)}" data-on="" title="untick every value of ${esc(n)} (then tick the ones to try)">none</a>)</span>${vs.map((v, i) =>
-        `<label><input type="checkbox" data-tval="${esc(n)}" data-ti="${i}" checked><span class="mono">${esc(valText(shownVal(n, v)))}</span></label>`).join('')}</div>`).join('')}</div>` : ''}
+      ${blocks.length ? `<div class="row"><b>Values</b><span class="meta">tried: the points of those only; of values in one run, a run has only those ticked (<a href="#" data-tvall="1">all</a>)</span></div>
+      <div class="tvals">${blocks.map(blockHtml).join('')}</div>` : ''}
       <div class="row"><b>Points</b><span class="meta">(<a href="#" data-tall="1">all</a> · <a href="#" data-tall="">none</a>)</span></div>
       <div class="picklist">${pts.map(p => `<label class="${p.problem ? 'off' : ''}" title="${esc(msgT(p.problem) || p.slug)}"><input type="checkbox" data-tpt="${esc(p.slug)}" ${p.problem ? 'disabled' : ''}><span><span class="mono">${esc(valsText(p))}</span>${builds ? ` <span class="meta">${esc(buildsT(builds.get(p.slug)))}</span>` : ''}<span class="mono" data-tnp></span></span><span class="meta">${esc(msgT(p.problem) || resText(p.res))}</span></label>`).join('') || '<p class="meta">The study has no points.</p>'}<p class="meta" data-tnone hidden>No point has the values ticked.</p></div>
       <b>Machines</b>
       <div class="picklist">${ts.map(t => `<label><input type="checkbox" data-ton="${esc(t)}"><span>${esc(tT(t))}</span></label>`).join('')}</div>
       <p><b data-tsum></b> <span class="meta" data-tnever></span> <span class="meta" data-thours></span></p>
       <div class="row" style="justify-content:flex-end"><button value="no">Cancel</button><button value="ok" class="primary" data-tgo disabled>Try</button></div></form>`, {cls: 'ask wide'});
-    const chosen = () => {  // ({name: [values ticked]} of the names not all ticked; null: all)
+    const chosen = () => {  // ({name: [values ticked]} of the names not all ticked, {"NAME,NAME": [[a row]]} of paired ones; null: all)
       const out = {};
-      for (const [n, vs] of vary) {
-        const on = [...dl.querySelectorAll(`[data-tval="${CSS.escape(n)}"]`)].filter(x => x.checked).map(x => vs[+x.dataset.ti]);
-        if (on.length < vs.length) out[n] = on;
+      for (const {names, rows} of blocks) {
+        const n = names.join(','), on = [...dl.querySelectorAll(`[data-tval="${CSS.escape(n)}"]`)].filter(x => x.checked).map(x => rows[+x.dataset.ti]);
+        if (on.length < rows.length) out[n] = names.length > 1 ? on : on.map(r => r[0]);
       }
       return Object.keys(out).length ? out : null;
     };
-    const has = (sel, a) => Object.entries(sel || {}).every(([n, vs]) => !(n in a) || vs.some(v => J(v) === J(a[n])));
+    const has = (sel, a) => Object.entries(sel || {}).every(([n, vs]) => {  // (row by row of the names the point has)
+      const ns = n.split(','), at = ns.flatMap((x, i) => x in a ? [i] : []), rows = ns.length > 1 ? vs : vs.map(v => [v]);
+      return !at.length || rows.some(r => at.every(i => J(r[i]) === J(a[ns[i]])));
+    });
     const inPoint = (p, sel) => !has(sel, p.axes || {}) ? 0 : p.subs ? p.subs.filter(a => has(sel, a)).length : 1;  // (its points of the values ticked)
     const pick = () => {
       const P = [...dl.querySelectorAll('[data-tpt]:checked')].filter(x => !x.closest('label').hidden).map(x => x.dataset.tpt), T = [...dl.querySelectorAll('[data-ton]:checked')].map(x => x.dataset.ton);
       return {points: P, on: T, values: chosen()};
     };
     const upd = () => {
-      const sel = chosen(), empty = vary.find(([n]) => sel && sel[n] && !sel[n].length);
+      const sel = chosen(), empty = blocks.find(b => sel && sel[b.names.join(',')] && !sel[b.names.join(',')].length);
       let shown = 0;
       for (const p of pts) {
         const lab = dl.querySelector(`[data-tpt="${CSS.escape(p.slug)}"]`).closest('label'), k = empty ? 0 : inPoint(p, sel);
@@ -58,7 +69,7 @@ export function askTry(d) {
       if (none) none.hidden = !!shown || !pts.length;
       const x = pick(), nv = x.points.reduce((a, p) => a + x.on.filter(t => neverOf(d, t, p)).length, 0), n = x.points.length * x.on.length - nv;  // (never run: left out)
       const nh = x.points.reduce((a, p) => a + x.on.reduce((b, t) => b + (neverOf(d, t, p) ? 0 : (d.per_run || {})[t + ' ' + p] || 0), 0), 0);
-      const why = empty ? `${empty[0]}: tick at least one value` : !x.points.length ? 'choose the points' : !x.on.length ? 'choose the machines' : '';
+      const why = empty ? `${empty.names.join(', ')}: tick at least one value` : !x.points.length ? 'choose the points' : !x.on.length ? 'choose the machines' : '';
       dl.querySelector('[data-tsum]').textContent = why || `${n} run${n !== 1 ? 's' : ''}`;
       dl.querySelector('[data-tnever]').textContent = !why && nv ? `· ${nv} never run, left out (a rule of the study)` : '';
       dl.querySelector('[data-thours]').textContent = !why && nh && !sel ? `${fmtH(nh, 'about ')} node-hours (time limits)` : '';

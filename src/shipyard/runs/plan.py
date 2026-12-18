@@ -139,7 +139,14 @@ class Planning:
             continue
           add(e["run"], subs, r["warm"] == 2 or chill(e["run"], subs))
       return out
-    has = lambda axes: all(axes[n] in vs for n, vs in (values or {}).items() if n in axes)  # noqa: E731
+
+    def has(axes):  # (of the values tried; paired ones, (names): [rows], row by row of those names the point has)
+      for n, rows in (values or {}).items():
+        names, rows = ((n,), [(v,) for v in rows]) if isinstance(n, str) else (n, rows)
+        if (at := [i for i, x in enumerate(names) if x in axes]) and not any(all(axes[names[i]] == r[i] for i in at) for r in rows):
+          return False
+      return True
+
     more, want = int((batch or {}).get("runs") or s.repeats - s.warmup), int((batch or {}).get("warmup") or 0)
     for (t, key), run in slots.items():
       if only and run["point"]["slug"] not in only or not on_target(t, on) or mode is None:

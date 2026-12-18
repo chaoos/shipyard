@@ -2,7 +2,7 @@
 Builds filter (lib/filter.js), a selection of runs as text (lib/selection.js, as the server), the routes (lib/route.js), a run's facts (runs/facts.js: outdated, the order of the
 counts, the outdated runs counted, the studies' filter), a study's counts as chips (runs/chips.js), where a code is built and what its by tables are for (config/where.js), a path shortened
 and a time ago with the time itself (lib/util.js), the draft check's calls (lib/draft.js), where a problem is in the study's
-form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js), the browser tab's title (lib/title.js)."""
+form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values a text uses (form/phnames.js, as the server), the configuration editor's checks as typed (config/rules.js), the step of an error's TOML path (config/tomlpath.js), the browser tab's title (lib/title.js), values that vary together (lib/paired.js)."""
 
 import json
 import re
@@ -1563,3 +1563,34 @@ class BuildTabTest(unittest.TestCase):
     self.assertEqual(self.text(None, [["size"]], None), "size (…) → … builds")  # (the preview and the builds not in yet)
     self.assertEqual(self.text(pts, [["size"]], []), "size (2) → no builds")
 
+
+
+class PairedTest(unittest.TestCase):
+  """Values that vary together (lib/paired.js): one fixed fixes the others as far as it decides them; all frees those that
+  alone would still decide it; x and the series are never fixed by it."""
+
+  def setUp(self):
+    need_node(self)
+
+  def fix(self, zip_, cases, builds=False):
+    d = json.dumps(zip_)
+    return run_js("lib/paired.js", f"(g => {json.dumps(cases)}.map(([f, n, v, skip]) => m.fixPaired(f, g, n, v ?? undefined, skip || [])))(m.pairedOf({d}, {json.dumps(builds)}))")
+
+  def test_a_pair(self):
+    z = {"zip": {"z": {"kind": ["strong", "weak"], "w": [0, 1]}}}
+    self.assertEqual(self.fix(z, [[{}, "kind", "weak"], [{"kind": "strong", "w": 0, "P": 1}, "w", "1"], [{"kind": "strong", "w": 0}, "kind", None],
+                                  [{}, "kind", "weak", ["w"]], [{"w": 0}, "kind", "old"]]),
+                     [{"kind": "weak", "w": 1}, {"w": "1", "P": 1, "kind": "weak"}, {}, {"kind": "weak"}, {"w": 0, "kind": "old"}])
+    self.assertEqual(run_js("lib/paired.js", f"(g => [m.pairImplied({{kind: 'weak'}}, g, 'w'), m.pairImplied({{}}, g, 'w')])(m.pairedOf({json.dumps(z)}))"),
+                     [{"v": 1, "by": ["kind"]}, None])
+
+  def test_three_names_a_value_twice(self):
+    z = {"zip": {"z": {"a": [1, 1, 2], "b": ["x", "y", "y"], "c": [5, 6, 7]}}}
+    self.assertEqual(self.fix(z, [[{}, "a", 1], [{"a": 1}, "b", "y"], [{"a": 2, "b": "y", "c": 7}, "a", 1], [{"a": 1, "b": "y", "c": 6}, "b", None]]),
+                     [{"a": 1}, {"a": 1, "b": "y", "c": 6}, {"a": 1, "b": "y", "c": 6}, {"a": 1}])
+
+  def test_code_and_variant(self):
+    """In a plot: code with its variants, if both vary; of one [zip] name: no pair."""
+    d = {"axes": {"code": ["q", "k"], "variant": ["m", "n"]}, "variants_of": {"q": ["m"], "k": ["m", "n"]}}
+    self.assertEqual(self.fix(d, [[{"code": "k", "variant": "n"}, "code", "q"], [{}, "variant", "m"]], True), [{"code": "q", "variant": "m"}, {"variant": "m"}])
+    self.assertEqual(run_js("lib/paired.js", f"[m.pairedOf({json.dumps(d)}).length, m.pairedOf({{zip: {{'': {{a: [1, 2]}}}}}}).length, m.pairedOf(null).length]"), [0, 0, 0])

@@ -880,6 +880,18 @@ class StudyDefinitionTest(unittest.TestCase):
       with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, says):
         s.check_try_values(bad)
 
+  def test_try_paired_values(self):
+    """Names of one [zip] (in any order) with rows of theirs: {(names in the file's order): [rows]}; all rows: left out."""
+    s = self.load(HEAD + '[axes]\nn = [1, 2]\n[zip]\nkind = ["strong", "weak"]\nw = [0, 1]\n')
+    self.assertEqual(s.check_try_values({"kind,w": [["weak", 1]]}), {("kind", "w"): [("weak", 1)]})
+    self.assertEqual(s.check_try_values({"w, kind": [["0", "strong"]], "n": [1]}), {("kind", "w"): [("strong", 0)], "n": [1]})  # (as written)
+    self.assertIsNone(s.check_try_values({"kind,w": [["weak", 1], ["strong", 0]]}))
+    self.assertEqual(s.check_try_values({"kind": ["weak"]}), {"kind": ["weak"]})  # (a page of before)
+    for bad, says in (({"kind,w": [["strong", 1]]}, r"kind, w = strong, 1 do not go together \(strong, 0; weak, 1\)"), ({"kind,n": [["weak", 1]]}, "not paired"),
+                      ({"kind,kind": [["weak", "weak"]]}, "not paired"), ({"kind,w": [["weak"]]}, "a row of 2"), ({"kind,w": []}, "none")):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, says):
+        s.check_try_values(bad)
+
 
 # --- the plan: what submitting would do ------------------------------------------------------------------
 

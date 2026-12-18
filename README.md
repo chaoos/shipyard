@@ -1104,7 +1104,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   - **Try…** (`shipyard study try NAME --point P --on M`): one run of each of the points on the machines you
     choose, to see that the study runs and its values come back before it runs as a whole (e.g. overnight).
     Change the study and try again as often as needed: the tries before stay, to compare. *Values* narrow it
-    (`--values NAME=V,V`): the points of the values ticked only; of values in one run, and of a run group's
+    (`--values NAME=V,V`): the points of the values ticked only (paired values are ticked together, a box each
+    pair; a value paired with others takes them along); of values in one run, and of a run group's
     builds, a run has only those ticked (the `# shipyard: for CODE` blocks of the others are not written; a code whose
     placeholders the job script uses outside its block cannot be left out: said).
   - **Run…** (`shipyard study submit NAME`) adds what is missing: each point on each machine up to the study's
@@ -1320,7 +1321,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   colour per value, or per machine, `commit` (of the run's build), `version` (the study's it ran
   with, vN of History or its name) or `batch` (its Try or Run), those when they differ between the runs: e.g. the
   runs of before and after a change side by side, with *Data* All) and the other values fixed to one each (a warning when a point would mix runs that
-  differ in a value). A plot series (`panels = "NAME"`) draws a plot per value of NAME,
+  differ in a value). Values that vary together (paired in `[zip]`, a code with its variants) are fixed together:
+  one fixed fixes the others to what goes with it, *all* frees them too; one that x, the series or the plot series decides is not offered. A plot series (`panels = "NAME"`) draws a plot per value of NAME,
   side by side, `columns` of them in a row (none: up to 3), each with the series' lines (one colour and
   marker per line in all of them; the legend in the first), titled `panel_title` (none: `NAME = {NAME}`)
   under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
