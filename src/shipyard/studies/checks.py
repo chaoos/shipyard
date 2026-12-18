@@ -170,8 +170,9 @@ class StudyChecks:
 
   # the conditions of output files (when): of which points they are copied back
   def check_whens(self, cfg) -> dict:
-    """{an output's name: its condition (When)}; one that cannot be read, or names a code or machine the study has not: an
-    error. A code, machine or target by its id or title (a value of the study of that name: as it is)."""
+    """{an output's name: its condition (When)}; one that cannot be read: an error. A code, machine or target by its id or
+    title (a value of the study of that name: as it is); one the study has not (renamed in the configuration): an error
+    of its settings, not of its loading (when_gone: Try and Run refuse; the condition is of no run then)."""
     targets = list(dict.fromkeys(t for c in self.codes for ts in self.targets_of[c].values() for t in ts))
     machines = list(dict.fromkeys(t.partition("%")[0] for t in targets))
     names = [*self.value_names(), *self.computed]
@@ -179,11 +180,17 @@ class StudyChecks:
              "machine": ("machine", {**{cfg.title("machines", m): m for m in machines}, **{m: m for m in machines}}),
              "target": ("machine%environment", {**{cfg.target_title(t): t for t in targets}, **{t: t for t in targets}})}
     self.when_names, self.when_known = names, {k: v for k, v in known.items() if k not in set(names) - set(self.lead_values())}
-    return {o["name"]: self.make_when(o["when"], f"{self.name}: output file {o['name']}: when") for o in self.outputs if "when" in o}
+    out = {o["name"]: self.make_when(o["when"], f"{self.name}: output file {o['name']}: when", True) for o in self.outputs if "when" in o}
+    self.when_gone = [x for w in out.values() for x in w.gone]
+    return out
 
-  def make_when(self, text, where="when") -> When:
-    """A condition of an output file (When) of the names of the study's runs."""
-    return When(text, self.when_names, self.when_known, where)
+  def when_problems(self) -> list[str]:
+    """The conditions naming a code or machine the study has not, as its head and Try and Run say them."""
+    return [f"{x} Put it right in the settings (Try and Run refuse until then)." for x in self.when_gone]
+
+  def make_when(self, text, where="when", lax=False) -> When:
+    """A condition of an output file (When) of the names of the study's runs (lax: When's)."""
+    return When(text, self.when_names, self.when_known, where, lax)
 
   def plan_when_env(self, r, k=None) -> dict:
     """The names a condition reads (when_env) of a run of the plan (runs_of), of its point k (values in one run) or its own."""

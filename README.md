@@ -991,7 +991,10 @@ examples:
    of the placeholders (`prod(lattice) == 256`, `lattice[0] * 2 > 8`; `/` as usual), of the names: the
    study's values (and computed ones), `code`, `variant`, `branch`, `machine`, `target` (`daint%gpu`),
    `env`, `nodes`, `ntasks` (of the job; a run of before: of its sbatch options) and `repeat`; a value of
-   the study of one of these names is that value. A code or machine by its id or title; a word that is no
+   the study of one of these names is that value. A code or machine by its id or title (one that is not
+   there, renamed in the configuration: an error of the study's settings, not of its loading: its head says
+   to put it right, with a link to the field, red there and in the Summary; Try and Run refuse until then,
+   and nothing is worked out of the condition: expected of each run, never missing); a word that is no
    name is a text opposite a name (`code == kronos`, `code in [kronos, tmlqcd]`), in quotes where it has
    `-`, `/`, `:`, `%` or spaces (`env == "prgenv-gnu/25.07"`). Numbers compare as numbers, grids whole
    (`lattice == 8x8x8x8`), the rest as texts; `<` of a text or a grid is an error. A name a run has not

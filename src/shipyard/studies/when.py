@@ -61,10 +61,12 @@ class When:
   in [1, 2], not in (…); on each side the arithmetic of the placeholders (/ as usual); {nodes}: the name. A word that is
   no name: a text, only as a whole side of =, != or in a list, opposite a name. names: those there are; known: {name:
   (what it is, {its word (an id or title): its id})} of those whose texts must be one of them (code, machine, target).
-  test(env) -> True, False or None (a name not known of that run); WhenError: it cannot be worked out there."""
+  test(env) -> True, False or None (a name not known of that run); WhenError: it cannot be worked out there. lax: one of
+  those that is none of them (renamed in the configuration) is no ValueError but said in gone, and test() is None then
+  (nothing worked out of it)."""
 
-  def __init__(self, text: str, names, known: dict | None = None, where="when"):
-    self.text, self.where, self.known = str(text).strip(), where, known or {}
+  def __init__(self, text: str, names, known: dict | None = None, where="when", lax=False):
+    self.text, self.where, self.known, self.lax, self.gone = str(text).strip(), where, known or {}, lax, []
     self.all = set(names) | set(OWN)
     if not self.text:
       raise self.bad(f"a condition ({EXAMPLE})")
@@ -182,7 +184,11 @@ class When:
     what, ids = self.known[name]
     hit = ids.get(word) or next((i for w, i in ids.items() if w.casefold() == word.casefold()), None)
     if hit is None:
-      raise self.bad(f"{word} is no {what} of the study ({', '.join(dict.fromkeys(ids.values()))})")
+      e = self.bad(f"{what} {word!r} is not one of the study's ({', '.join(dict.fromkeys(ids.values()))}): renamed?")
+      if not self.lax:
+        raise e
+      self.gone.append(str(e))
+      return word
     return hit
 
   def unknown(self, w) -> ValueError:
@@ -191,8 +197,9 @@ class When:
 
   # of a point
   def test(self, env: dict) -> bool | None:
-    """Whether a point (its names: when_env) has the file: True, False, None (not known of that run)."""
-    return self.ev(self.tree.body, env)
+    """Whether a point (its names: when_env) has the file: True, False, None (not known of that run; a code or machine
+    named that is not there: of none)."""
+    return None if self.gone else self.ev(self.tree.body, env)
 
   def ev(self, n, env):
     if isinstance(n, ast.BoolOp):

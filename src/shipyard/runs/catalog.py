@@ -237,6 +237,8 @@ class Catalog:
       (check / f.name).write_text(f"name = {json.dumps(new)}\n" + (text if "name" not in data else text.split("\n", 1)[1]))
       try:
         s = Study(check / f.name, self.config())
+        if s.when_gone:  # (a code or machine its condition names that is not there: Save refuses it)
+          raise ValueError(s.when_gone[0])
       except ValueError as e:  # (an output file's condition, a rule of points never run: at its field)
         if (x := when_field(e, draft.get("outputs"))) is e and (x := never_field(e)) is e:
           raise
@@ -311,6 +313,8 @@ class Catalog:
     try:
       check.write_text(raw)
       s = Study(check, self.config())
+      if s.when_gone:
+        raise ValueError(s.when_gone[0])
       if s.name != name:
         raise ValueError(f"name = {s.name!r}: the study's id is {name!r} (its runs, its directories on the machines): "
                          f"it stays (the title shown: title = \"…\")")

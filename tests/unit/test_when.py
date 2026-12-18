@@ -44,10 +44,20 @@ class WhenTest(unittest.TestCase):
     self.assertIs(holds("code == 'Kronos LQCD'"), True)
     self.assertIs(holds("code == 'kronos lqcd'"), True)  # (as the configuration finds them: case aside)
     self.assertIs(holds("machine in [Daint, beverin]"), True)
-    with self.assertRaisesRegex(ValueError, r"kronso is no code of the study \(kronos, tmlqcd\)"):
+    with self.assertRaisesRegex(ValueError, r"code 'kronso' is not one of the study's \(kronos, tmlqcd\): renamed\?"):
       holds("code == kronso")
-    with self.assertRaisesRegex(ValueError, "no machine of the study"):
+    with self.assertRaisesRegex(ValueError, "machine 'todi' is not one of the study's"):
       holds("machine == todi")
+
+  def test_a_code_or_machine_not_there_lax(self):
+    """lax (an output's condition): one not there (renamed in the configuration) is said, not raised; of no point then."""
+    w = When("code == kronso and P == 5 or machine == todi", NAMES, KNOWN, "s: output file a: when", lax=True)
+    self.assertEqual(w.gone, ["s: output file a: when = 'code == kronso and P == 5 or machine == todi': code 'kronso' is not one of the study's (kronos, tmlqcd): renamed?",
+                              "s: output file a: when = 'code == kronso and P == 5 or machine == todi': machine 'todi' is not one of the study's (daint, beverin): renamed?"])
+    self.assertIsNone(w.test(ENV))
+    self.assertEqual(When("code == kronos", NAMES, KNOWN, lax=True).gone, [])
+    with self.assertRaisesRegex(ValueError, "x: no name"):  # (what is wrong otherwise: as before)
+      When("x > 1", NAMES, KNOWN, lax=True)
 
   def test_grids_and_lists(self):
     for text, want in [("lattice == 8x8x4x4", True), ("lattice == 8x8x8x8", False), ("lattice != 8x8x8x8", True), ("lattice[0] * 2 == 16", True),
@@ -75,7 +85,7 @@ class WhenTest(unittest.TestCase):
 
   def test_what_is_wrong(self):
     for text, why in [("nodes", "nodes is no yes or no"), ("P + 1", "is no yes or no"), ("", "a condition"),
-                      ("code == kronso", "kronso is no code"), ("x > 1", "x: no name of a run's"),
+                      ("code == kronso", "code 'kronso' is not one of the study's"), ("x > 1", "x: no name of a run's"),
                       ("env == prgenv-gnu/25.07", r'prgenv: no name .*in quotes \(env == "prgenv-gnu/25.07"\)'),
                       ("env == prgenv-gnu/25.07-6.3.3", r'invalid syntax .*in quotes'),
                       ("code < 3", "a text or a grid has no order"), ("lattice < 8x8x8x8", r"prod\(lattice\) < …"), ("P > 'a'", "no order"),

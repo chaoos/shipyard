@@ -91,8 +91,8 @@ class Submitting:
     if mode == "try" and runs_ is None and not (only and on):
       raise ValueError("Try: choose the points and the machines")
     values = s.check_try_values(values)
-    if s.script_problem:
-      raise ValueError(s.script_problem)
+    if s.script_problem or s.when_gone:
+      raise ValueError(s.script_problem or s.when_problems()[0])
     with self.lock:
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)

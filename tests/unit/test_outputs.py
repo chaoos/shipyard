@@ -306,11 +306,46 @@ class RunTest(unittest.TestCase):
     self.assertEqual(self.y.study_plan("o8")["warnings"], ["output file a: when = 'n / (n - 1) > 0': n / (n - 1): division by zero (there it is copied back)"])
     self.add("o8", '[[output]]\npath = "$S/out.json"\nwhen = "n == 1"')  # (one run writes it: not the same file of two)
     self.assertEqual(self.y.study_plan("o8")["warnings"], [])
-    for cond, why in (("code == demmo", "demmo is no code of the study \\(demo\\)"), ("nodes", "nodes is no yes or no"), ("m > 1", "m: no name")):
+    for cond, why in (("nodes", "nodes is no yes or no"), ("m > 1", "m: no name")):
       with self.subTest(cond=cond), self.assertRaisesRegex(ValueError, f"^o8: output file a: when = {cond!r}: {why}"):
         self.add("o8", f'[[output]]\npath = "a"\nwhen = "{cond}"')
     s = self.add("o8", self.OUT + '\nwhen = "n == 2"\n[[output]]\npath = "b/*.h5"\nwhen = "n == 2"', 'collect = ["b/*.h5"]')
     self.assertEqual(([gs for *_, gs in s.collect_if], s.collect[-1]), ([["*/out_*.json", "out_*.json"]], "b/*.h5"))  # (copied back anyway: always)
+
+  def test_a_condition_naming_a_code_not_there(self):
+    """A code its condition names by title, the title changed in the configuration: the study loads, its runs are there, its
+    plan says to adjust it, Try and Run refuse, the form has it at its field; nothing outdated, nothing worked out of the
+    condition (expected, not missing); fixed and saved: all clear."""
+    from shipyard.common import FieldError
+    cfg = self.sb.cfg_dir / "codes/demo.toml"
+    was = cfg.read_text()
+    self.addCleanup(cfg.write_text, was)
+    self.sb.set_title("codes", "demo", "Demo app")
+    self.add("o11", self.OUT + "\nwhen = \"code == 'Demo app' and n == 2\"")
+    rids = [self.sb.add_run(self.y, "o11", slug) for slug in ("n=1", "n=2")]
+    self.assertEqual(self.y.study_plan("o11")["problems"], [])
+    cfg.write_text(was)
+    self.sb.set_title("codes", "demo", "Kronos")  # (renamed)
+    s = self.y.study("o11")
+    said = "o11: output file $SCRATCH/out_{n}.json: when = \"code == 'Demo app' and n == 2\": code 'Demo app' is not one of the study's (demo): renamed?"
+    self.assertEqual(s.when_gone, [said])
+    self.assertEqual([s.whens[o].test({"n": 2, "code": "demo"}) for o in s.whens], [None])  # (expected of each, never missing)
+    p = self.y.study_plan("o11")
+    self.assertEqual(p["problems"][0], said + " Put it right in the settings (Try and Run refuse until then).")
+    self.assertEqual(sorted((r["run"]["id"], r["run"]["outdated"]) for r in p["runs"] if r["run"]), [(rids[0], []), (rids[1], [])])
+    for kw in ({"mode": "try", "only": ["n=1"], "on": ["local%default"]}, {"mode": "fill"}, {"mode": "fill", "runs_": [rids[0]]}):
+      with self.subTest(kw=kw), self.assertRaisesRegex(ValueError, "renamed\\? Put it right in the settings"):
+        self.y.submit_study("o11", **kw)
+    self.assertEqual(len(self.y.q("SELECT id FROM runs WHERE study='o11'")), 2)
+    f = self.y.study_form("o11")["form"]
+    [e] = self.y.study_check("o11", f)["errors"]
+    self.assertEqual((e["msg"], e["path"], e["tab"]), (said, ["outputs", 0, "when"], "outputs"))
+    with self.assertRaises(FieldError):
+      self.y.save_study("o11", f)
+    self.y.save_study("o11", {**f, "outputs": [dict(f["outputs"][0], when="code == Kronos and n == 2")]})
+    s = self.y.study("o11")
+    self.assertEqual((s.when_gone, self.y.study_plan("o11")["problems"]), ([], []))
+    self.assertEqual([r["run"]["outdated"] for r in self.y.study_plan("o11")["runs"] if r["run"]], [[], []])
 
   def test_a_condition_in_the_form(self):
     """Kept as it is; a row of a page of before (no when): the one it had."""

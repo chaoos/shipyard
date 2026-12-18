@@ -47,6 +47,8 @@ function valuePlacesHtml(f, vs, byJob = []) {
   if (!vs.length) return '<p class="meta">No values yet (What varies).</p>';
   return `<table class="kv vplaces">${vs.map(v => `<tr data-vname="${esc(v.name)}"><th><code>{${esc(v.name)}}</code><div class="meta">${v.what === 'scaling' ? 'the scaling' : v.what === 'yours' ? 'your value' : v.what === 'computed' ? 'a computed value' : esc(v.what)}</div></th><td>${(v.used ? '' : other(v) ? `<div class="meta">not itself: {${esc(other(v))}} is used (the same, another way)</div>` : v.via.length ? '' : asking(f) ? '<div class="meta pulse">looking…</div>' : '<div class="warnt">not used anywhere</div>') + notIn(v) + viaHtml(v) + v.places.map(x => `<div${x.warn ? ' class="warnt"' : ''}>${x.tab ? `<a${asBtn()} data-sftab="${x.tab}"${spotAttr(x)} title="Go to it">${esc(x.label)}</a>` : x.href ? `<a href="${esc(x.href)}" title="Go to it, in the configuration">${esc(x.label)}</a>` : esc(x.label)}${x.line ? `: <code>${esc(x.line.length > 140 ? x.line.slice(0, 140) + '…' : x.line)}</code>` : ''}</div>`).join('')}</td></tr>`).join('')}</table>`;
 }
+// (an error Save refuses whose spot is the very field it names, e.g. an output file's condition: linked to it, not to its tab)
+const atField = e => (sp => !!(sp && sp.row && Array.isArray(e.path) && sp.row === e.path[0] && sp.field === e.path[e.path.length - 1]))(errSpot(e.msg));
 const spotAttr = x => x.spot ? ` data-errgo="${esc(JSON.stringify(x.spot))}"` : '';  // (the field, the line: else the tab)
 // Under each value's row in What varies: where it is used, as links (at most 3: the rest in the Summary), through which
 // computed values, the job scripts it is not in; a build per value (in one run: that it cannot be). A function of the
@@ -155,7 +157,7 @@ export function summaryHtml(f = readStudyForm()) {
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || []), ...jobErrs(p)] : [];
   const ck = formCheckOf(), ckErrs = ck ? ck.errors || [] : [];  // (what Save would refuse: form/check.js)
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w, sp]) => sp ? `<a${asBtn()} class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there">${esc(w)}</a>` : `<a${asBtn()} data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
-    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab && !oneJob(errSpot(e.msg)) ? `${esc(msgT(e.msg))} <a${asBtn()} class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
+    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab && !oneJob(errSpot(e.msg)) && !atField(e) ? `${esc(msgT(e.msg))} <a${asBtn()} class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
     : probs.length ? `<div class="banner err">${itemsHtml(probs, errHtml, 6)}</div>`
     : p && p.script ? `<div class="banner info">✓ It gives runs: see <a${asBtn()} data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;

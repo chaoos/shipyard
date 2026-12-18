@@ -103,6 +103,7 @@ class Resolving:
     self.keep_recipes(s)
     if s.script_problem and s.script_problem not in problems:  # (a new list: s.points() keeps its own)
       problems = [s.script_problem, *problems]
+    problems = [*s.when_problems(), *problems]  # (a condition naming a code or machine not there: the settings to adjust)
     return out, problems
 
   def runs_of_group(self, g: Study, points: list[dict], problems: list[str]) -> list[dict]:
