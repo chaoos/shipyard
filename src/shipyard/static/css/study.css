@@ -153,7 +153,7 @@ pre.profis { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; padd
 .pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
 .pill.build { background: var(--warn-bg); color: var(--warn); }
 .srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
-.srow.never { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; } .srow.never.head { border: 0; padding: 0 8px; margin: 0; }  /* (points never run: What runs where) */
+.srow.never { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; } .srow.never.head { border: 0; padding: 0 8px; margin: 0; } .srow.never > .fielderr { grid-column: 1 / -1; }  /* (points never run: What runs where; a field's problem across its row) */
 .srow.ppex { display: flex; flex-direction: column; gap: 8px; }
 /* a value taken: closed (the default), a line (caret, name, code, file, pattern, unit) and what is wrong; open, its fields */
 .pphead { display: flex; gap: 8px; align-items: center; cursor: pointer; min-width: 0; }

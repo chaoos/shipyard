@@ -73,7 +73,7 @@ export function markFields() {
     else {
       box = document.createElement('div');
       box.className = 'fielderr'; box.dataset.fmark = ''; box.textContent = '⚠ ' + msg;
-      const row = el.closest('.vrow, .brow');  // (a value's row, a change to the build's: across it, below)
+      const row = el.closest('.vrow, .brow, .srow.never');  // (a value's row, a change to the build's, a rule of never run: across it, below)
       if (row) row.append(box); else at.after(box);
     }
     if (!box.id) box.id = `ferr-${++fmarkN}`;
