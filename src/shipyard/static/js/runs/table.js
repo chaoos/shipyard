@@ -61,7 +61,7 @@ function pointCell(d, target, row) {
   const newer = x ? c.runs.slice(0, c.runs.indexOf(x)) : c.runs, failed = newer.filter(o => RUN_FAILED.includes(o.run.state) && o.run.state !== 'cancelled'), sf = newer.filter(o => refused(o.run));
   for (const o of others) (w => { whys[w] = (whys[w] || 0) + 1; })(whyNotShown(o, x));
   const also = [busy.length ? `${busy.length} under way` : '', failed.length ? `<span class="fl">${failed.length} failed</span>` : '',
-    sf.length ? `<span class="sfl" title="${esc(`sbatch refused ${sf.length > 1 ? 'them' : 'it'}: ${refusedWhy(sf[0].run)}; nothing ran, the point is still to run`)}">${sf.length} submission failed</span>` : ''].filter(Boolean);
+    sf.length ? `<span class="sfl" title="${esc(`sbatch refused ${sf.length > 1 ? 'them' : 'it'}: ${refusedWhy(sf[0].run)}; nothing ran, ${c.never ? `the point is never run there: ${c.never}` : 'the point is still to run'}`)}">${sf.length} submission failed</span>` : ''].filter(Boolean);
   const count = `<span title="${esc(tip)}">${n}/${of}</span>`;
   const bad = problem ? `${runBadge('problem')}<span class="bad" title="${esc(msgT(problem))}">${errHtml(problem)}</span>` : '';
   const more = others.length ? ` · <button type="button" data-older="${esc(k)}" aria-expanded="${open}" title="${esc(`${open ? 'Hide' : 'Show'} the runs of this point there: the one shown first, then the newest first\nnot shown: ${Object.entries(whys).map(([w, m]) => `${m} ${w}`).join(', ')}`)}">${others.length} other${others.length > 1 ? 's' : ''}${also.length ? ` (${also.join(', ')})` : ''} ${open ? '▾' : '▸'}</button>` : '';
@@ -74,7 +74,7 @@ function pointCell(d, target, row) {
 // all the runs of a point on a machine, a row each: the one its cell shows first, then the newest first, each with why it is not shown
 function olderHtml(d, target, row, b) {
   const all = row.by[target].runs, x0 = cellRunOf(all), runs = x0 ? [x0, ...all.filter(r => r !== x0)] : all, several = runs.some(r => r.run.points);
-  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, ${x0 ? 'the one shown first, then the newest first' : 'the newest first: sbatch refused them, nothing ran (the point is still to run)'} ${fetchBtn(runs)}</div>
+  return `<div class="meta">${esc(tT(target))} · <span class="mono">${esc(row.slug)}</span>: its ${runs.length} runs${b ? ` of #${b.id}` : ''}, ${x0 ? 'the one shown first, then the newest first' : `the newest first: sbatch refused them, nothing ran (${row.by[target].never ? `the point is never run there: ${esc(row.by[target].never)}` : 'the point is still to run'})`} ${fetchBtn(runs)}</div>
     <table class="runs"><tr><th>run</th><th>of</th><th>state</th><th>now</th><th>why not shown</th><th>when</th>${several ? '<th>points</th>' : ''}<th>values</th></tr>
     ${runs.map(r => { const x = r.run, t = x.finished || x.started || x.submitted || x.queued; return `<tr class="rc${app.runPick === x.id ? ' sel' : ''}${isWarm(r) ? ' warmrow' : ''}" data-rid="${x.id}" title="${esc(runTip(x))}"><td data-sort="${x.id}">${runLink(r)}${warmBadge(r)}</td><td>${batchLink(d, batchOf(d, x))}</td>
       <td>${runBadge(x.state, x)} ${infoHtml(r)}</td><td>${nowHtml(r)}</td>${whyCell(r, x0)}<td data-sort="${t || ''}" title="${esc(runWhen(x)[1])}">${t ? ago(t) : ''}</td>${several ? `<td class="meta" title="${esc((x.points || []).map(p => p.slug).join('\n'))}">${(x.points || []).length || ''}</td>` : ''}<td>${valuesHtml(r) || ((x.points || []).some(p => Object.keys(p.metrics || {}).length) ? '<span class="meta">of its points: in Results</span>' : '')}</td></tr>`; }).join('')}</table>`;
@@ -83,7 +83,7 @@ function olderHtml(d, target, row, b) {
 function whyCell(r, shown) {
   const w = whyNotShown(r, shown), x = r.run;
   const tip = !w ? 'the run the point\'s cell shows: the newest that counts (else the newest)' : w === 'outdated' ? outdatedOf(r).join('\n') : w === 'does not count' ? noCountWhy(r)
-    : refused(x) ? `sbatch refused it: ${refusedWhy(x)}; nothing ran, its point is still to run`
+    : refused(x) ? `sbatch refused it: ${refusedWhy(x)}; nothing ran, ${r.never ? `its point is never run there: ${r.never}` : 'its point is still to run'}`
     : RUN_FAILED.includes(x.state) && w === runStateLabel(x.state) ? `${w}: why, in its view (a click)` : w.startsWith('counts too') ? `it counts too, but ${repSay(shown)} is newer` : w;
   return `<td class="meta" data-why title="${esc(tip)}">${esc(w || 'shown')}</td>`;
 }

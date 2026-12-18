@@ -26,7 +26,8 @@ async function loadErrors(x) {
 // the reason kept with the run, as before (its file a link: that tab)
 const reasonHtml = x => `<div class="banner err runerr" style="margin-top:6px;white-space:pre-wrap">${buildLinks(esc(buildMsgT(msgT(x.error)))).replace(/\(in ([^()]+)\)$/, (a, f) => `(in <a href="#" data-logtab="${f}">${f}</a>)`)}</div>`;
 // sbatch refused it (submission failed): what it said, whole; nothing ran (not a failure of the run), its point is still to run
-const refusedHtml = x => `<div class="banner refused runerr" style="margin-top:6px"><b>submission failed</b>: sbatch refused the job, nothing ran; its point is still to run (<b>Run…</b> submits it again: change what it asks for first)<pre class="errmsg">${esc(msgT(x.error || ''))}</pre></div>`;
+// (never: why its point is never run there now, [[never]]: not to run)
+const refusedHtml = (x, never) => `<div class="banner refused runerr" style="margin-top:6px"><b>submission failed</b>: sbatch refused the job, nothing ran; ${never ? `its point is never run there: ${esc(never)} (a rule of the study: Settings → What runs where)` : 'its point is still to run (<b>Run…</b> submits it again: change what it asks for first)'}<pre class="errmsg">${esc(msgT(x.error || ''))}</pre></div>`;
 const isOpen = k => (app.runErrOpen || (app.runErrOpen = new Set())).has(k);
 const boxK = id => `${id}:box`;
 // its badge 'N steps failed' (its cell's, its head's): its errors shown (those of a completed run), the block open
@@ -63,8 +64,8 @@ function stepHtml(x, d, s, many) {
 // its files not here (not copied back): where they are; a Slurm job whose steps Slurm was not asked for: Ask Slurm
 const notHere = (x, d) => d.there ? `<div class="meta">Its files are not here: they are in its directory on the machine (Files); <b>Fetch</b> copies back what it misses.</div>` : '';
 const askSlurm = (x, d) => d.ask_slurm ? `<button class="small" data-errslurm="${x.id}" title="Ask Slurm (sacct) now which of its job steps failed, and how: for a run of before, or one Slurm could not tell when it ended (sites keep that for months)">Ask Slurm for its steps</button>` : '';
-export function errorsHtml(x) {
-  if (refused(x)) return refusedHtml(x);
+export function errorsHtml(x, never = '') {
+  if (refused(x)) return refusedHtml(x, never);
   const failed = RUN_FAILED.includes(x.state) && x.state !== 'cancelled', steps = x.state === 'completed' && !!stepsText(x);
   if (!failed && !steps) return x.state === 'cancelled' && x.error ? reasonHtml(x) : '';
   if (steps && !app.runErrShow) return '';  // (behind its badge)
