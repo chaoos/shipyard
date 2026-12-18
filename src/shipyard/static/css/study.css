@@ -45,7 +45,7 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .nvform { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 8px 0; }  /* (the dialog Never run…) */
 /* a study whose runs are not in yet: a bar where a text comes, a badge; its buttons about as wide as with a number */
 .ph, .phb { display: inline-block; max-width: 70%; background: var(--code); border-radius: 4px; } .ph { height: .8em; vertical-align: -1px; } .phb { width: 4.5em; } .phb::before { content: '\a0'; }
-.buildslot { display: inline-flex; justify-content: center; align-items: center; min-width: 5em; } .buildslot button { flex: 1; } button[data-run=run] { min-width: 5em; }
+button[data-run=run] { min-width: 5em; }
 .wait { padding: 4px 8px; min-height: 12em; }
 /* a line of paths (a study's directory, a run's): one line; where it is too narrow the first is cut, its Copy stays */
 .pathline { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
@@ -79,11 +79,26 @@ textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1p
 .batchbar label { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
 .batchbar select { width: auto; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .batchbar #batch-note { flex: 0 1 300px; min-width: 160px; width: auto; }
-.onscope { display: inline-grid; align-items: center; justify-items: end; }
-.onscope > * { grid-area: 1 / 1; }
-.onscope > .held { visibility: hidden; }
-.onchip { display: inline-flex; align-items: center; gap: 4px; padding: 0 2px 0 8px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; }  /* (the machine chosen in the table) */
-.onchip button { border: 0; border-radius: 999px; background: none; }
+/* a study's head (title, counts, Try…, Run…) and its tabs: in sight on every tab, below the page's header; its height is --svh
+   (runs/view.js): what sticks below it (the form's head, the Builds' header row) and what is scrolled to, clear of it */
+.detail.sv { padding-top: 0; }
+.svhead { position: sticky; top: var(--hdr, 52px); z-index: 4; background: var(--panel); margin: 0 -14px; padding: 12px 14px 0; border-radius: 10px 10px 0 0; border-bottom: 1px solid var(--line); }
+.svhead .tabs { margin: 10px 0 0; }
+.svhead .tabs button[role=tab] { border-radius: 6px 6px 0 0; }
+.held { visibility: hidden; pointer-events: none; cursor: default; }  /* (Try… and Run… on Runs: its bar has them, these keep their place) */
+.chips.counts a.badge { text-decoration: none; } .chips.counts a.badge:hover { text-decoration: underline; }  /* (the head's: to Runs) */
+/* the commands above Runs' and Builds' tables: what they act on, the buttons right */
+.cmdbar { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; padding: 5px 8px; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.cmdbar.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: inset 3px 0 var(--accent); }
+.cmdbar .said { font-size: 12.5px; }
+.cmdbar .cmds { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-left: auto; }
+#bt .runs th { top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 2; }  /* (Builds: no box of its own, the page scrolls) */
+/* the Overview */
+#ov h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+#ov .sdesc .md { font-size: 13.5px; }
+details.about summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+details.about summary b { color: var(--fg); font-weight: 600; }
+details.about > .meta { margin-top: 4px; }
 .mstates { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 6px; font-size: 12.5px; color: var(--muted); }  /* (how each machine went) */
 .mstates a { color: inherit; text-decoration: none; } .mstates a:hover { text-decoration: underline; }
 .badge.gone { background: transparent; color: var(--muted); border: 1px dashed var(--line); }
@@ -235,7 +250,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .stabs .chg { color: var(--warn); font-weight: 700; }
 /* the study's head (Save, Revert) and its step tabs, the TOML's head: in reach on a long job script; its height is --ehead
    (runs/view.js); what is scrolled or tabbed to below it: clear of it */
-#study-form > .shead, #study-toml > .shead { position: sticky; top: var(--hdr, 52px); z-index: 3; background: var(--panel); padding-top: 4px; }
+#study-form > .shead, #study-toml > .shead { position: sticky; top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 3; background: var(--panel); padding-top: 4px; }
 #study-toml > .shead { padding-bottom: 6px; }
 #study-form .sgrid { scroll-margin-top: var(--ehead, 0px); }
 :is(#study-form .sgrid, #study-toml) :is(input, select, textarea, button, a, summary) { scroll-margin-top: calc(var(--ehead, 0px) + 8px); }
@@ -304,7 +319,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 .choice input { grid-row: span 2; margin-top: 3px; }
 .choice span { color: var(--muted); font-size: 12px; }
 .choice.on { border-color: var(--accent); }
-.sph { position: sticky; top: calc(var(--hdr, 52px) + var(--ehead, 0px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - var(--ehead, 0px) - 24px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 16px; font-size: 12.5px; }
+.sph { position: sticky; top: calc(var(--hdr, 52px) + var(--svh, 0px) + var(--ehead, 0px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - var(--svh, 0px) - var(--ehead, 0px) - 24px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 16px; font-size: 12.5px; }
 .sph h4 { margin: 0 0 4px; font-size: 13.5px; }
 .phg { margin-top: 10px; }
 .phg > b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }

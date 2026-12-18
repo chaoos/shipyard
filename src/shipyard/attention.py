@@ -38,7 +38,7 @@ def word(name) -> str:
   return shlex.quote(str(name))
 
 
-def study_href(name, tab="", batch=None) -> str:
+def study_href(name, tab="runs", batch=None) -> str:  # (the page's route: its runs, or the tab given)
   return f"#/runs/{quote(str(name), safe='')}" + (f"/{tab}" if tab else "") + (f"?batch={batch}" if batch is not None else "")
 
 

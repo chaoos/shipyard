@@ -43,7 +43,7 @@ function batchLine(d, b) {
     b.done && `<span class="good">${b.done} ✓</span>`, b.failed && `<span class="bad">${b.failed} failed</span>`, b.cancelled && `${b.cancelled} cancelled`].filter(Boolean);
   const est = b.est_start ? ` · <span title="Slurm's estimated start of the first of those pending">starts ~${esc(estText(b.est_start))}</span>` : '';
   const mine = d.runs.filter(r => r.batch === b.id && r.state === 'running'), more = b.running - mine.length;
-  return `<li class="nowb" data-nowb="${b.id}">${studyLink(d, b.study, {batch: b.id}, `study ${b.study}: the runs of ${b.kind === 'try' ? 'this Try' : 'this Run'}`)}`
+  return `<li class="nowb" data-nowb="${b.id}">${studyLink(d, b.study, {tab: 'runs', batch: b.id}, `study ${b.study}: the runs of ${b.kind === 'try' ? 'this Try' : 'this Run'}`)}`
     + ` <span class="meta">#${b.id} ${b.kind === 'try' ? 'Try' : 'Run'} · ${esc(b.machines.map(tT).join(', '))}</span>`
     + ` · ${ended} of ${runsN(b.n)}: ${parts.join(', ')}${est}`
     + (mine.length ? `<ul>${mine.map(r => runLine(d, r, false)).join('')}${more > 0 ? `<li class="meta">and ${more} more running</li>` : ''}</ul>` : '')

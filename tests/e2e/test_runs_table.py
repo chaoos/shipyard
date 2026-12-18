@@ -38,7 +38,7 @@ class RunsTableTest(TryMixin, PageTest):
     """[(id, its place)] of a point's runs, as they were submitted."""
     return [(r["run"]["id"], r["rep"]) for r in self.plan()["runs"] if r["slug"] == slug and r["run"]]
 
-  def table(self, hash_=""):
+  def table(self, hash_="/runs"):
     return self.open(f"#/runs/{self.name}{hash_}", wait="#run-view td.rc")
 
   def cell(self, pg, slug="n=1"):
@@ -47,9 +47,10 @@ class RunsTableTest(TryMixin, PageTest):
   def test_a_the_newest_and_the_older(self):
     """A row per point; n=1: the second try, 1 of 2; n=2: to run. 1 other, by the keyboard: both, the one shown first, the
     other outdated, its Try named."""
-    pg = self.table()
+    pg = self.open(f"#/runs/{self.name}", wait="#ov details.about")
+    expect(pg.locator("#ov details.about > summary")).to_contain_text("4 runs (2 repeats)")
+    pg.locator('[data-rtab="runs"]').click()
     expect(pg.locator("#run-view input[data-ptsel]")).to_have_count(2)
-    expect(pg.locator("#run-view .detail")).to_contain_text("4 runs (2 repeats)")
     cell = self.cell(pg)
     expect(cell).to_have_attribute("data-rid", str(self.new))
     expect(cell.locator(".badge")).to_have_text("completed")
@@ -70,7 +71,7 @@ class RunsTableTest(TryMixin, PageTest):
       b = next(r["run"]["batch"] for r in self.plan()["runs"] if r["run"] and r["run"]["id"] == rid)
       self.assertEqual((batch[b]["kind"], batch[b]["counts"]), ("try", True))
       expect(row.locator("td").nth(1)).to_have_text(f"Try #{b}")
-      expect(row.locator("td").nth(1).locator("a")).to_have_attribute("href", f"#/runs/{self.name}?batch={b}")
+      expect(row.locator("td").nth(1).locator("a")).to_have_attribute("href", f"#/runs/{self.name}/runs?batch={b}")
       expect(row).to_contain_text("time=0.5")
     expect(rows.nth(0).locator("[data-outdated]")).to_have_count(0)
     expect(rows.nth(1).locator("[data-outdated]")).to_have_text("outdated")
@@ -142,8 +143,10 @@ class RunsTableTest(TryMixin, PageTest):
     other = cell.locator("[data-older]")
     expect(other).to_have_text("1 other ▸")
     self.assertIn("not shown: 1 does not count", other.get_attribute("title"))
-    expect(pg.locator("#run-view .mstates a .badge")).to_have_text("✓ ok")  # (how it went there: by that run too)
+    pg.locator('[data-rtab="overview"]').click()  # (how it went there: by that run too)
+    expect(pg.locator("#run-view .mstates a .badge")).to_have_text("✓ ok")
     expect(pg.locator("#run-view .mstates a")).to_have_attribute("href", re.compile(rf"/run/{self.old}$"))
+    pg.locator('[data-rtab="runs"]').click()
     other.click()
     rows = pg.locator("#run-view tr.older tr[data-rid]")
     self.assertEqual([r.get_attribute("data-rid") for r in rows.all()], [str(self.old), str(self.new)])
@@ -190,7 +193,7 @@ class RunGroupsTableTest(PageTest):
                  script="#!/bin/bash\n#SBATCH --nodes=1\n# shipyard: for demo\n(\n  {demo.env}\n  {launcher} {demo.prefix}/bin/demo --n {n} > {point_dir}/out.txt\n)\n# shipyard: end\n")
 
   def test_their_builds(self):
-    pg = self.open("#/runs/rg", wait="#run-view table.runs")
+    pg = self.open("#/runs/rg/runs", wait="#run-view table.runs")
     expect(pg.locator("#run-view table.runs th")).to_contain_text(["", "builds", "n", "points", "local%default"])
     rows = pg.locator("#run-view table.runs tr:has(input[data-ptsel])")
     self.assertEqual([r.locator("td").all_inner_texts()[1:3] for r in rows.all()],
@@ -201,7 +204,7 @@ class RunGroupsTableTest(PageTest):
       expect(got).to_have_count(4)
       expect(got).to_contain_text(["n=1 demo:a + demo:b", "n=2 demo:a + demo:b", "n=1 demo:c", "n=2 demo:c"])
       pg.keyboard.press("Escape")
-    pg = self.open("#/runs/demo", wait="#run-view table.runs")
+    pg = self.open("#/runs/demo/runs", wait="#run-view table.runs")
     expect(pg.locator("#run-view table.runs th", has_text="builds")).to_have_count(0)
 
 

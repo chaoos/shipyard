@@ -22,6 +22,7 @@ import {refresh, state} from './live.js';
 import {plotsDirty} from './plot/data.js';
 import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
+import {RUN_TAB_LABELS} from './runs/head.js';
 import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
@@ -313,9 +314,10 @@ export function setTitle() {
   const f = app.actFilter, of = f && ['study', 'machine', 'code'].find(k => f[k]);
   const what = view === 'activity' ? of && `${of} ${of === 'study' ? f.study : titleOf(of + 's', f[of])}`
     : view === 'builds' ? app.sel && cellWhat()
-    : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat() + (app.runTab === 'runs' && app.runPick !== null ? ` run ${app.runPick}` : '')
+    : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat()
     : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage === 'cleanup' ? 'Clean up' + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
-  const t = pageTitle({view, what: what || '', running: titleRunning, failed: titleFailed});
+  const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'runs' && app.runPick !== null ? `#${app.runPick}` : RUN_TAB_LABELS[app.runTab]) : '';
+  const t = pageTitle({view, what: what || '', tab, running: titleRunning, failed: titleFailed});
   if (document.title !== t) document.title = t;
 }
 

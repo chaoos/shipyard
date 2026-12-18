@@ -13,5 +13,6 @@ export function tabCounts(activity, ended, unseen) {
           runs: {running: act('running'), queued: act('waiting') + act('submitting') + act('pending'),
                  done: sum(all.filter(([k]) => k === 'completed')), failed: sum(all.filter(([k]) => k !== 'completed'))}};
 }
-export const pageTitle = ({view, what = '', running = 0, failed = 0}) =>
-  `${running ? `▶${running} ` : ''}${failed ? `✕${failed} ` : ''}${what ? what + ' · ' : ''}${VIEWS[view]} — Shipyard`;
+// (tab: a study's tab shown, or its run, before it: what is then the study, the view not said)
+export const pageTitle = ({view, what = '', tab = '', running = 0, failed = 0}) =>
+  `${running ? `▶${running} ` : ''}${failed ? `✕${failed} ` : ''}${tab && what ? `${tab} · ${what}` : `${what ? what + ' · ' : ''}${VIEWS[view]}`} — Shipyard`;

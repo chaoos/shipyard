@@ -73,7 +73,7 @@ class CollisionsTest(PageTest):
 
   def test_run_view_flush(self):
     """The study's panel starts where the list does (as the config editor does)."""
-    pg = self.open("#/runs/demo", wait="#run-view .detail h3")
+    pg = self.open("#/runs/demo/runs", wait="#run-view .detail h3")
     self.assertLessEqual(abs(pg.evaluate("document.querySelector('#run-view').firstElementChild.getBoundingClientRect().top")
                              - self.top(pg, "#run-list")), 1)
     pg = self.open("#/config/machines/local", wait="#cfg-editor .editor")
@@ -127,21 +127,21 @@ class NarrowListTest(PageTest):
     return pg.eval_on_selector(sel, "e => { const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right}; }")
 
   def test_narrow_list(self):
-    pg = self.at(800, 900, "#/runs/demo")
+    pg = self.at(800, 900, "#/runs/demo/runs")
     self.assertLessEqual(pg.eval_on_selector("#run-list", "e => e.clientHeight"), 0.35 * 900 + 1)
     self.assertLess(self.rect(pg, "#run-view")["top"], 450)
-    pg = self.at(800, 900, "#/runs/s30")
+    pg = self.at(800, 900, "#/runs/s30/runs")
     on, box = self.rect(pg, "#run-list a.item.on"), self.rect(pg, "#run-list")
     self.assertGreaterEqual(on["top"], box["top"])
     self.assertLessEqual(on["bottom"], box["bottom"])
-    pg.evaluate("location.hash = '#/runs/s02'")  # (another, out of the box's sight: the box scrolled to it, not the page)
+    pg.evaluate("location.hash = '#/runs/s02/runs'")  # (another, out of the box's sight: the box scrolled to it, not the page)
     expect(pg.locator("#run-view h3")).to_have_text("s02")
     on, box = self.rect(pg, "#run-list a.item.on"), self.rect(pg, "#run-list")
     self.assertTrue(box["top"] <= on["top"] and on["bottom"] <= box["bottom"], (on, box))
     self.assertEqual(pg.evaluate("scrollY"), 0)
 
   def test_wide_two_columns(self):
-    pg = self.at(1280, 900, "#/runs/demo")
+    pg = self.at(1280, 900, "#/runs/demo/runs")
     self.assertGreaterEqual(self.rect(pg, "#run-view")["left"], self.rect(pg, "#run-list")["right"])
 
 
@@ -219,7 +219,7 @@ class ControlsTest(PageTest):
 
   def test_disabled_readable(self):
     """A disabled button, one of no effect here (aria-disabled) and a chip that counts 0: on a dashed frame, not faded."""
-    for h, sel in (("#/runs/demo", "#run-view button:disabled:not(.busy)"), ("#/builds", "#mchips .chip.zero"),
+    for h, sel in (("#/runs/demo/runs", "#run-view button:disabled:not(.busy)"), ("#/builds", "#mchips .chip.zero"),
                    ("#/config/machines/local", '#cfg-editor button[aria-disabled="true"]')):
       pg = self.open(h, wait=sel)
       def check():
@@ -262,7 +262,7 @@ class ControlsTest(PageTest):
         return !!(e.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING) && s.previousElementSibling !== e; }"""))
     pg = self.open("#/config/machines/local", wait='#cfg-editor [data-cfg="delete"][aria-disabled="true"]')  # (refused: muted)
     self.assertNotEqual(self.look(pg, '#cfg-editor [data-cfg="delete"]')["color"], pg.evaluate(err))
-    pg = self.open("#/runs/demo", wait='#run-view button.danger[data-run="delruns"]')
+    pg = self.open("#/runs/demo/runs", wait='#run-view button.danger[data-run="delruns"]')
     pg.locator('[data-rtab="settings"]').click()
     for view in ("form", "toml", "history"):
       pg.locator(f'#run-view [data-stoml="{view}"]').click()
@@ -342,24 +342,28 @@ class EnvHeaderTest(PageTest):
 
 
 class StudyBuiltTest(PageTest):
-  """Build in a study's header: a button while there is something to build, else a badge of how the builds are."""
-  row = "#run-view .detail > .row"
+  """Build in the bar of a study's tab Builds: a button while there is something to build, else a badge of how the builds
+  are; none in its head."""
+  row = "#run-view .cmdbar"
 
   def test_built(self):
-    pg = self.open("#/runs/demo", wait='#run-view button[data-run="build"]')
+    pg = self.open("#/runs/demo/builds", wait='#run-view button[data-run="build"]')
     build = pg.locator('button[data-run="build"]')
     expect(build).to_be_enabled()
     self.assertRegex(build.inner_text(), r"^Build \d+$")
     self.build("demo", "local%default")
-    pg = self.open("#/runs/demo", wait=f"{self.row} .badge.s-up-to-date")
+    pg = self.open("#/runs/demo/builds", wait=f"{self.row} .badge.s-up-to-date")
     expect(pg.locator('button[data-run="build"]')).to_have_count(0)
     expect(pg.locator(f"{self.row} .badge.s-up-to-date")).to_have_text("✓ built")
+    for tab in ("overview", "runs"):
+      pg.locator(f'[data-rtab="{tab}"]').click()
+      expect(pg.locator('#run-view .svhead :is([data-run="build"], .badge.s-up-to-date)')).to_have_count(0)
 
   def test_config_error_badge(self):
     def broken(d):
       for b in d["builds"]:
         b.update(state="error", reasons=["config error"])
-    pg = self.open("#/runs/demo", wait=f"{self.row} .badge.s-failed", setup=lambda pg: patched(pg, "**/api/study/demo*", broken))
+    pg = self.open("#/runs/demo/builds", wait=f"{self.row} .badge.s-failed", setup=lambda pg: patched(pg, "**/api/study/demo*", broken))
     expect(pg.locator(f"{self.row} .badge.s-failed")).to_contain_text("with a config error")
     expect(pg.locator(f"{self.row} .badge.s-up-to-date")).to_have_count(0)
 
@@ -374,9 +378,9 @@ class StudyConfigErrorTest(PageTest):
 
   def test_said(self):
     self.assertIn("{nope}", self.sb.get("/api/study/demo")["builds"][0]["error"])
-    pg = self.open("#/runs/demo", wait="#run-view .detail > .row .badge.s-failed")
-    expect(pg.locator("#run-view .detail > .row .badge.s-failed")).to_have_text("1 with a config error")
-    self.assertIn("{nope}", pg.locator("#run-view .detail > .row .badge.s-failed").get_attribute("title"))
+    pg = self.open("#/runs/demo/builds", wait="#run-view .cmdbar .badge.s-failed")
+    expect(pg.locator("#run-view .cmdbar .badge.s-failed")).to_have_text("1 with a config error")
+    self.assertIn("{nope}", pg.locator("#run-view .cmdbar .badge.s-failed").get_attribute("title"))
     expect(pg.locator('button[data-run="build"]')).to_have_count(0)
 
 
@@ -420,9 +424,9 @@ class StudyListMarksTest(PageTest):
     self.assertIn("12 no longer in the study", chips.last.get_attribute("title"))
 
   def test_one_run(self):
-    """A study of one run: '1 run' in its header."""
+    """A study of one run: '1 run' in its Overview."""
     pg = self.open("#/runs/demo", wait="#run-view .chips.counts", setup=lambda p: patched(p, "**/api/study/demo*", lambda d: d.update(runs=d["runs"][:1], repeats=1)))
-    expect(pg.locator("#run-view .detail > .meta").first).to_contain_text("· 1 run (1 repeat)")
+    expect(pg.locator("#ov details.about > summary")).to_contain_text("· 1 run (1 repeat)")
 
   def test_done(self):
     """A ✓ after the title (in sight after a long one too), no edge; the edge is the chosen study's; failed runs muted."""
@@ -432,7 +436,7 @@ class StudyListMarksTest(PageTest):
     self.assertTrue(pg.evaluate("""() => { const a = document.querySelector('#run-items a.item[href="#/runs/long"]'), m = a.querySelector('.donemark'), t = a.querySelector('.tcut');
       return t.scrollWidth > t.clientWidth && m.getBoundingClientRect().right <= a.getBoundingClientRect().right && m.offsetWidth > 5; }"""))
     expect(pg.locator(f"{self.item} .quiet")).to_have_text("1 failed")
-    pg = self.at("#/runs/demo", True, wait="#run-view .chips.counts")
+    pg = self.at("#/runs/demo/runs", True, wait="#run-view .chips.counts")
     self.assertIn(self.color(pg, "--accent"), self.shadow(pg, "#run-list a.item.on"))
     pg.evaluate("document.querySelector('#run-list a.item.on').classList.add('new')")  # (over: not seen yet)
     self.assertIn(self.color(pg, "--accent"), self.shadow(pg, "#run-list a.item.on"))
@@ -442,7 +446,7 @@ class StudyListMarksTest(PageTest):
     self.assertIn(self.color(pg, "--accent"), self.shadow(pg, "#cfg-list a.item.on"))
 
   def test_not_done(self):
-    pg = self.at("#/runs/demo", False, wait="#run-view .chips.counts")
+    pg = self.at("#/runs/demo/runs", False, wait="#run-view .chips.counts")
     expect(pg.locator(".badge.quiet, .donemark, .donechip")).to_have_count(0)
     expect(pg.locator("#run-view .chips.counts .badge.s-failed")).to_have_text("1 failed")
 

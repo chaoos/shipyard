@@ -151,7 +151,7 @@ class LoadTest(PageTest):
   def test_study_without_the_list(self):
     """A study opened while the list failed: the list says why, the study is shown all the same; its Settings (the codes and
     machines to choose from come with the list) say why, with Retry."""
-    pg = self.open("#/runs/demo", setup=lambda p: p.route("**/api/studies?*", boom))
+    pg = self.open("#/runs/demo/runs", setup=lambda p: p.route("**/api/studies?*", boom))
     expect(pg.locator("#run-list .banner.err")).to_contain_text("boom")
     expect(pg.locator("#run-view table").first).to_be_visible()
     expect(pg.locator("#run-view .pulse")).to_have_count(0)
@@ -213,7 +213,7 @@ class ConnTest(PageTest):
     super().tearDown()
 
   def test_no_answer_then_back(self):
-    pg = self.open("#/runs/demo")
+    pg = self.open("#/runs/demo/runs")
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     ban = pg.locator("#conn-banner")
     expect(ban).to_be_hidden()
@@ -377,7 +377,7 @@ class KeyboardTest(PageTest):
     self.fail(f"{most} times Tab: {sel} not reached")
 
   def test_tabs_of_a_study(self):
-    pg = self.open("#/runs/demo")
+    pg = self.open("#/runs/demo/runs")
     tab = lambda k: pg.locator(f'#run-view [data-rtab="{k}"]')
     expect(tab("runs")).to_have_attribute("aria-selected", "true")
     pg.locator("#run-q").focus()
@@ -393,7 +393,7 @@ class KeyboardTest(PageTest):
     expect(pg.locator("#run-view .pulse")).to_have_count(0)
     expect(tab("plot")).to_be_focused()  # (its data in, the study drawn anew)
     pg.keyboard.press("Home")
-    expect(tab("runs")).to_have_attribute("aria-selected", "true")
+    expect(tab("overview")).to_have_attribute("aria-selected", "true")  # (the first: the Overview)
     pg.keyboard.press("ArrowLeft")  # (from the first: the last)
     expect(tab("settings")).to_be_focused()
     pg.wait_for_selector("#study-form .stabs")

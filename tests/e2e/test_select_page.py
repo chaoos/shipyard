@@ -302,7 +302,7 @@ class SelectPageTest(PageTest):
 
   def test_a_value_renamed_in_the_form(self):
     """A plot's data follows: the name of a condition, not a value of the same text."""
-    pg = self.open(f"#/runs/{NAME}")
+    pg = self.open(f"#/runs/{NAME}/runs")
     page_modules(pg)
     data = ["all where n=1|2 state=n m=n", "latest where state=completed n=1", "nn where n=1", "batches:1"]
     self.assertEqual(pg.evaluate("""data => { const f = {axes: [], script: '', plots: data.map(d => ({name: 'p', x: 'n', y: ['t'], data: d}))};

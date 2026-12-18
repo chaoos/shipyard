@@ -59,7 +59,7 @@ class AttentionTest(PageTest):
     expect(attn.locator("[data-attngone]")).to_have_count(0)
     # the red badge beside the study; Open: looked at, out of the list (the failure stays)
     ok.locator('[data-attn="open"]').click()
-    expect(pg).to_have_url(re.compile(rf"#/runs/alpha\?batch={self.ok}$"))
+    expect(pg).to_have_url(re.compile(rf"#/runs/alpha/runs\?batch={self.ok}$"))
     expect(pg.locator("#run-list a.item", has_text="Alpha study").locator(".ucount.att")).to_be_visible()
     pg.locator("#nav-activity").click()
     expect(ok).to_have_count(0)

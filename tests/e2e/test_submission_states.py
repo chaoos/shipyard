@@ -474,7 +474,7 @@ class SubmissionPageTest(Runs, PageTest):
       raise
 
   def open_runs(self, study):
-    pg = self.open(f"#/runs/{study}")
+    pg = self.open(f"#/runs/{study}/runs")
     expect(pg.locator("#v-run")).to_be_visible()
     return pg
 

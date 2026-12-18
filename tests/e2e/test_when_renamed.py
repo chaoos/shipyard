@@ -29,7 +29,7 @@ class WhenRenamedTest(PageTest):
       y.db.close()
     self.cfg.write_text(self.was)
     self.sb.set_title("codes", "demo", "Kronos")  # (renamed)
-    pg = self.open("#/runs/wr", wait="#run-view")
+    pg = self.open("#/runs/wr/runs", wait="#run-view")
     ban = pg.locator("#run-view .banner.err").first
     expect(ban).to_contain_text("output file res: when = \"code == 'Demo app' and n == 2\": code 'Demo app' is not one of the study's (demo): renamed?")
     expect(ban).to_contain_text("Put it right in the settings (Try and Run refuse until then).")

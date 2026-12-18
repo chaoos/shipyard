@@ -82,7 +82,7 @@ class AssumePageTest(PageTest):
 
   def test_c_some_one_others_another(self):
     """Of the runs no longer in the study: one given 1, the rest 2."""
-    pg = self.open(f"#/runs/{NAME}", wait="table.gone")
+    pg = self.open(f"#/runs/{NAME}/runs", wait="table.gone")
     dl = pg.locator("dialog.ask")
     pg.locator("#run-view [data-assume]").click()
     expect(dl.locator("[data-ago]")).to_be_disabled()
@@ -185,7 +185,7 @@ class AssumePageTest(PageTest):
     expect(pg.locator("dialog.ask")).to_contain_text("the study now varies q too")
     expect(pg.locator("dialog.ask")).not_to_contain_text("cannot be accepted")
     expect(pg.locator("dialog.ask")).not_to_contain_text("has a problem")
-    pg = self.open("#/runs/inone", wait="#run-view table.runs")
+    pg = self.open("#/runs/inone/runs", wait="#run-view table.runs")
     pg.locator('#run-view [data-assume="here"]').click()
     dl = pg.locator("dialog.ask")
     expect(dl.locator("[data-arun]")).to_have_count(2)

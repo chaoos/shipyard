@@ -82,7 +82,7 @@ class RunErrorsPageTest(Runs, PageTest):
       raise
 
   def opened(self):
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc")
+    pg = self.open("#/runs/rerr/runs", wait="#run-view td.rc")
     page_modules(pg)
     pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]').click()
     box = pg.locator("#run-detail .runerrs")
@@ -137,7 +137,7 @@ class RunErrorsPageTest(Runs, PageTest):
     def errors(d):
       d.update(how="aborted (exit 134)", errors=(d["errors"] * 42)[:42], more=0, ask_slurm=False)
     line = "failed: aborted (exit 134) · 6 of 12 steps failed · 42 error messages"
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: (patched(pg, "**/api/study/rerr?*", steps), patched(pg, f"**/api/run/{self.rid}/errors*", errors)))
+    pg = self.open("#/runs/rerr/runs", wait="#run-view td.rc", setup=lambda pg: (patched(pg, "**/api/study/rerr?*", steps), patched(pg, f"**/api/run/{self.rid}/errors*", errors)))
     page_modules(pg)
     pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]').click()
     box = pg.locator("#run-detail .runerrs")
@@ -175,7 +175,7 @@ class RunErrorsPageTest(Runs, PageTest):
     its point: their errors neither in the cells nor in the rows of the others, nor in their titles."""
     x = next(r["run"] for r in self.sb.get("/api/study/rerr")["runs"] if r["run"] and r["run"]["id"] == self.rid)
     self.assertTrue(x["error"])
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc")
+    pg = self.open("#/runs/rerr/runs", wait="#run-view td.rc")
     cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
     expect(cell.locator(".badge").first).to_have_text("failed")
     expect(cell.locator(".bad, .why")).to_have_count(0)
@@ -193,7 +193,7 @@ class RunErrorsPageTest(Runs, PageTest):
       o = copy.deepcopy(r)
       o["run"].update(id=self.rid + 1000, job=None, run_dir=None, exit_code=None, error=refused, problems=[], steps={"n": 0, "failed": 0, "from": "none"})
       d["runs"].insert(i, o)  # (older: the cell shows 435's)
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", shapes))
+    pg = self.open("#/runs/rerr/runs", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", shapes))
     cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
     expect(cell.locator(".badge")).to_have_text(["partially completed", "8 of 14 steps failed"])  # (some of its steps failed, not all)
     expect(cell.locator(".bad, .why")).to_have_count(0)
@@ -228,7 +228,7 @@ class RunErrorsPageTest(Runs, PageTest):
       d.update(how="aborted (exit 134)", steps=[s(4, "3", "sendrecv_2d", "k=strong"), s(5, "4", "dynamic_mf", "k=strong"), s(6, "5", "static_mf", "k=strong"),
                                                 s(10, "9", "sendrecv_2d", "k=weak"), s(11, "10", "dynamic_mf", "k=weak"), s(12, "11", "static_mf", "k=weak"),
                                                 {"n": 13, "job_step": "batch", "what": "batch", "file": None, "state": "FAILED", "exit": "134:0", "how": "exit 134 (aborted)", "errors": [], "counts": False}])
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: (patched(pg, "**/api/study/rerr?*", steps), patched(pg, f"**/api/run/{self.rid}/errors*", errors)))
+    pg = self.open("#/runs/rerr/runs", wait="#run-view td.rc", setup=lambda pg: (patched(pg, "**/api/study/rerr?*", steps), patched(pg, f"**/api/run/{self.rid}/errors*", errors)))
     cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
     expect(cell.locator(".stepsb")).to_have_text("6 of 12 steps failed + batch")
     t = cell.locator(".stepsb").get_attribute("title")
@@ -254,7 +254,7 @@ class RunErrorsPageTest(Runs, PageTest):
     self.assertEqual((x["state"], x["counts"], x["steps"]["n"], x["steps"]["failed"], x["steps"]["ids"]), ("completed", True, 3, 1, ["1"]))
     self.assertEqual([(s["job_step"], s["state"], s["exit"], s["failed"]) for s in self.sb.get(f"/api/run/{x['id']}/steps")["steps"]],
                      [("0", "COMPLETED", "0:0", 0), ("1", "CANCELLED", "0:6", 1), ("2", "COMPLETED", "0:0", 0)])
-    pg = self.open("#/runs/rabort", wait="#run-view td.rc")
+    pg = self.open("#/runs/rabort/runs", wait="#run-view td.rc")
     cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
     expect(cell.locator(".badge")).to_have_text(["partially completed", "1 of 3 steps failed"])
     self.assertIn("step 1 (echo): cancelled", cell.locator(".stepsb").get_attribute("title"))
@@ -282,7 +282,7 @@ class RunErrorsPageTest(Runs, PageTest):
         expect(el.locator("> i").nth(i)).to_have_css("color", c)
         expect(el.locator("> i").nth(i)).to_have_css("background-color", bg)
     x = self.aborted
-    pg = self.open("#/runs/rabort", wait="#run-view td.rc")
+    pg = self.open("#/runs/rabort/runs", wait="#run-view td.rc")
     red, green, yellow = colours("s-failed"), colours("s-completed"), colours("s-stale")
     self.assertNotEqual(red, green)
     cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
@@ -315,7 +315,7 @@ class RunErrorsPageTest(Runs, PageTest):
     pg.locator("#run-detail > .row .badge.mixed").focus()
     pg.keyboard.press("Enter")  # (by keyboard too)
     expect(box.locator(".errstep")).to_be_visible()
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc")  # (its steps none failed: 'failed', red)
+    pg = self.open("#/runs/rerr/runs", wait="#run-view td.rc")  # (its steps none failed: 'failed', red)
     st = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"] .badge').first
     expect(st).to_have_text("failed")
     expect(st).not_to_have_class(re.compile(r"\bmixed\b"))
@@ -325,7 +325,7 @@ class RunErrorsPageTest(Runs, PageTest):
       run["exit_code"], run["steps"] = "134:0", {
         "of": 12, "about": False, "n": 12, "failed": 6, "from": "slurm+captures", "v": 3, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"],
         "first": ["step 3 (sendrecv_2d in k=strong): exit 255"]}
-    pg = self.open("#/runs/rerr", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", steps))
+    pg = self.open("#/runs/rerr/runs", wait="#run-view td.rc", setup=lambda pg: patched(pg, "**/api/study/rerr?*", steps))
     cell = pg.locator(f'#run-view td.rc[data-rid="{self.rid}"]')
     st = cell.locator(".badge.mixed")
     expect(st).to_have_class(re.compile(r"\bs-failed\b.*\bmixed\b"))
@@ -381,7 +381,7 @@ class RunErrorsPageTest(Runs, PageTest):
     d = self.sb.get("/api/study/rrefused")
     self.assertEqual(d["counts"], {"failed": 1, "new": 1})
     self.assertEqual(d["machines"][TARGET]["state"], "failed")
-    pg = self.open("#/runs/rrefused", wait="#run-view table.runs")
+    pg = self.open("#/runs/rrefused/runs", wait="#run-view table.runs")
     red = pg.evaluate("""(() => { const f = document.createElement('span'); f.className = 'badge s-failed'; document.body.append(f);
       const g = getComputedStyle(f), d = [g.color, g.backgroundColor]; f.remove(); return d; })()""")
     cell = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"]')
@@ -423,7 +423,7 @@ class RunErrorsPageTest(Runs, PageTest):
                   "slug, point, points, variant, 'failed', 'exit 3', queued, finished FROM runs WHERE id=?", (x["id"],))[0]
     finally:
       y.db.close()
-    pg = self.open("#/runs/rrefused", wait=f'#run-view td.rc[data-rid="{other}"]')
+    pg = self.open("#/runs/rrefused/runs", wait=f'#run-view td.rc[data-rid="{other}"]')
     pg.locator('#run-view [data-run="delruns"]').click()
     dl = pg.locator("dialog.ask")
     expect(dl.locator('[data-dkind="failed"]')).to_have_text("failed (2)")

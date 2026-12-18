@@ -199,15 +199,18 @@ class RoutesTest(Runs, PageTest):
     expect(fresh.locator(CELL)).to_have_count(0)
 
   def test_study_tab_and_run(self):
-    """A study's tab: in the URL, a reload shows it; a run opened: its route, a new entry, a reload shows it; closed:
-    the study's route."""
+    """A study's tab: in the URL, a reload shows it (none: its Overview); a run opened: its route, a new entry, a reload
+    shows it; closed: Runs' route."""
     pg = self.open("#/runs/demo", wait="#run-view [data-rtab]")
+    expect(pg.locator('[data-rtab="overview"]')).to_have_class(ON)
     pg.locator('[data-rtab="plot"]').first.click()
     self.assertEqual(where(pg)[:2], ["#/runs/demo/plot", 0])
     pg.reload()
     expect(pg.locator('[data-rtab="plot"]').first).to_have_class(ON)
-    pg.locator('[data-rtab="runs"]').first.click()
+    pg.locator('[data-rtab="overview"]').click()
     self.assertEqual(self.hash(pg), "#/runs/demo")
+    pg.locator('[data-rtab="runs"]').first.click()
+    self.assertEqual(self.hash(pg), "#/runs/demo/runs")
     rc = pg.locator("#run-view td.rc[data-rid]").first
     rid = rc.get_attribute("data-rid")
     rc.click()
@@ -217,14 +220,14 @@ class RoutesTest(Runs, PageTest):
     expect(pg.locator('#run-view [data-run="closelog"]')).to_be_visible()
     expect(pg.locator(f'#run-view td.rc.sel[data-rid="{rid}"]')).to_have_count(1)
     pg.locator('#run-view [data-run="closelog"]').click()
-    self.assertEqual(where(pg)[:2], ["#/runs/demo", 1])
+    self.assertEqual(where(pg)[:2], ["#/runs/demo/runs", 1])
     pg.go_back()
     expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
-    self.assertEqual(self.hash(pg), "#/runs/demo")
+    self.assertEqual(self.hash(pg), "#/runs/demo/runs")
 
   def test_back_and_tabs_at_once(self):
     """Back from a run, Forward to it, a tab's link: shown before the study's answer is in (seconds for a large one)."""
-    pg = self.open("#/runs/demo", wait="#run-view td.rc[data-rid]")
+    pg = self.open("#/runs/demo/runs", wait="#run-view td.rc[data-rid]")
     close, held = pg.locator('#run-view [data-run="closelog"]'), []
     pg.locator("#run-view td.rc[data-rid]").first.click()
     expect(close).to_be_visible()
@@ -249,7 +252,7 @@ class RoutesTest(Runs, PageTest):
     pg.keyboard.press("Escape")
     expect(pg.locator('#run-view [data-run="closelog"]')).to_have_count(0)
     expect(pg.locator("#run-view td.rc.sel")).to_have_count(0)
-    self.assertEqual(self.hash(pg), "#/runs/demo")
+    self.assertEqual(self.hash(pg), "#/runs/demo/runs")
 
   def test_escape_on_another_tab_keeps_the_run(self):
     """Escape on a study's other tab (its settings): the run open on Runs is not shown, so not closed."""
@@ -345,7 +348,10 @@ class RoutesTest(Runs, PageTest):
     pg.locator('#run-list a.item[href="#/runs/demo"]').click()
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     self.assertEqual(where(pg)[:2], ["#/runs/demo", 1])
-    self.assertEqual(pg.title(), "demo · Runs — Shipyard")
+    expect(pg.locator('[data-rtab="overview"]')).to_have_class(ON)  # (a study opens on its Overview)
+    self.assertEqual(pg.title(), "Overview · demo — Shipyard")
+    pg.locator('[data-rtab="runs"]').click()
+    self.assertEqual(pg.title(), "Runs · demo — Shipyard")
     pg.locator("#nav-config").click()
     self.assertEqual(where(pg)[:2], ["#/config", 2])
     self.assertEqual(pg.title(), "Configuration — Shipyard")

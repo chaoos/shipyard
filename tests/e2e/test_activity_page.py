@@ -81,7 +81,7 @@ class UnderWayTest(PageTest):
     alpha, beta = now.locator(f'li.nowb[data-nowb="{self.try_}"]'), now.locator(f'li.nowb[data-nowb="{self.run_b}"]')
     expect(alpha).to_contain_text(re.compile(rf"^Alpha study #{self.try_} Try · local · 1 of 2 runs: 1 running, 1 ✓"))
     expect(alpha.locator("ul li")).to_have_text([re.compile(r"^n=1 · local%default running \d+m \d+s · step 2 of 3$")])
-    expect(alpha.locator("a").first).to_have_attribute("href", f"#/runs/alpha?batch={self.try_}")
+    expect(alpha.locator("a").first).to_have_attribute("href", f"#/runs/alpha/runs?batch={self.try_}")
     expect(beta).to_contain_text(re.compile(rf"^beta #{self.run_b} Run · local · 0 of 2 runs: 2 pending$"))
     expect(now).to_contain_text("No build under way.")
     # the run's link: its study, the run open

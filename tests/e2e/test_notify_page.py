@@ -82,7 +82,7 @@ class NotifyTest(PageTest):
     self.assertEqual(len(pg.evaluate(NOTES)), 1)  # (once)
     # a click: this tab, the Try or Run's runs
     pg.evaluate("window.notes[0].onclick()")
-    expect(pg).to_have_url(re.compile(rf"#/runs/demo\?batch={self.batch}$"))
+    expect(pg).to_have_url(re.compile(rf"#/runs/demo/runs\?batch={self.batch}$"))
     # more than three at once: one, to Activity
     for i in range(4):
       self.shipyard("build_done", f"build {i} on local done", {"builds": [100 + i]}, kind="code")

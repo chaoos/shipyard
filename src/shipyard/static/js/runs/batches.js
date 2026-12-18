@@ -17,7 +17,7 @@ import {renderRun, runById} from './view.js';
 // the batch chosen (?batch=): null: every run (also: not there any more)
 export const batchShown = d => app.runBatch == null ? null : batchOf(d, {batch: app.runBatch}) || null;
 // a link to a batch's runs: its short name, the whole in its title
-export const batchLink = (d, b) => b ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, batch: b.id}))}" title="${esc(batchLabel(b) + '\nits runs only')}">${batchText(b)}</a>` : '';
+export const batchLink = (d, b) => b ? `<a href="${esc(formatRoute({view: 'runs', study: d.name, tab: 'runs', batch: b.id}))}" title="${esc(batchLabel(b) + '\nits runs only')}">${batchText(b)}</a>` : '';
 const noteTyped = b => !!app.batchNote && !!b && app.batchNote.study === app.runSel && app.batchNote.id === b.id;  // (a note of it, not saved yet)
 export function batchBarHtml(d) {
   const all = d.batches || [], b = batchShown(d), typed = noteTyped(b) ? app.batchNote.text : null;

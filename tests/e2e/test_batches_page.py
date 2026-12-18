@@ -27,7 +27,7 @@ class BatchesPageTest(PageTest):
     finally:
       y.db.close()
 
-  def page_at(self, hash_=""):
+  def page_at(self, hash_="/runs"):  # (?batch=: a link of before the Overview, Runs that batch)
     return self.open(f"#/runs/{NAME}{hash_}", wait="#run-batch")
 
   def picked(self, pg):
@@ -52,7 +52,7 @@ class BatchesPageTest(PageTest):
     self.assertRegex(texts[2], rf"^#{run} · Run · all values · local default · 2 runs: 1 ✓, 1 failed · ")
     expect(pg.locator("#batch-note")).to_have_count(0)
     pg.locator("#run-batch").select_option(str(self.tri))
-    self.assertEqual(self.hash(pg), f"#/runs/{NAME}?batch={self.tri}")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.tri}")
     expect(self.cells(pg)).to_have_count(1)
     self.assertEqual(self.rows(pg), [str(self.ids[2])])
     expect(pg.locator("#run-view .wrap")).not_to_contain_text("to run")
@@ -64,7 +64,7 @@ class BatchesPageTest(PageTest):
     self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{one}?batch={run}")
     pg.locator("#run-batch").select_option(str(self.tri))  # (the run opened is not of it: closed)
     expect(pg.locator("#run-detail")).to_have_count(0)
-    self.assertEqual(self.hash(pg), f"#/runs/{NAME}?batch={self.tri}")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.tri}")
     pg.locator('#run-view [data-rtab="verify"]').click()
     expect(pg.locator("#run-batch")).to_have_count(0)
     self.assertEqual(self.hash(pg), f"#/runs/{NAME}/verify")
@@ -96,7 +96,7 @@ class BatchesPageTest(PageTest):
     for first in ("#/runs/demo", f"#/runs/{NAME}"):
       with self.subTest(first=first):
         pg = self.open(first, wait="#run-view .detail")
-        pg.evaluate("h => { location.hash = h; }", f"#/runs/{NAME}?batch={self.tri}")
+        pg.evaluate("h => { location.hash = h; }", f"#/runs/{NAME}/runs?batch={self.tri}")
         pg.locator("#batch-note").fill(f"typed at {first}")
         pg.go_back()
         expect(pg.locator("#batch-note")).to_have_count(0)
@@ -198,20 +198,21 @@ class BatchesPageTest(PageTest):
     expect(pg.locator("#run-head")).to_contain_text("r1")
     pg.locator("#run-detail").get_by_role("link", name=f"Run #{self.run_}").click()
     expect(self.picked(pg)).to_contain_text(f"#{self.run_} · Run")
-    self.assertEqual(self.hash(pg), f"#/runs/{NAME}?batch={self.run_}")
+    self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.run_}")
 
   def test_e_how_a_machine_went(self):
-    """Its newest run of n=2 failed: a badge in the header (every tab), a link to that run; the Run dialog says why."""
+    """Its newest run of n=2 failed: a badge in its Overview, a link to that run; the Run dialog says why."""
     pg = self.page_at(f"?batch={self.tri}")
-    badge = pg.locator("#run-view .mstates a")
-    expect(badge).to_have_text(re.compile(r"local%default\s+failed"))
-    self.assertIn(f"n=2: failed (Run #{self.run_})", badge.get_attribute("title"))
+    expect(pg.locator("#run-view .mstates")).to_have_count(0)
     pg.locator('#run-view [data-run="run"]').click()
     dl = pg.locator("dialog.ask")
     expect(dl.locator("th .badge")).to_have_text("failed")
     expect(dl).to_contain_text(f"n=2: failed (Run #{self.run_})")
     dl.locator('button[value="no"]').click()
-    pg.locator('#run-view [data-rtab="verify"]').click()
+    pg.locator('#run-view [data-rtab="overview"]').click()
+    badge = pg.locator("#run-view .mstates a")
+    expect(badge).to_have_text(re.compile(r"local%default\s+failed"))
+    self.assertIn(f"n=2: failed (Run #{self.run_})", badge.get_attribute("title"))
     badge.press("Enter")
     expect(pg.locator("#run-head")).to_have_text(f"{T} · n=2 · #{self.ids[1]}")
     self.assertEqual(self.hash(pg), f"#/runs/{NAME}/run/{self.ids[1]}")
@@ -237,7 +238,10 @@ class BatchesPageTest(PageTest):
 
   def test_h_nothing_run(self):
     """No bar, no badges while nothing was ever run."""
-    pg = self.open("#/runs/demo", wait="#run-view table.runs")
+    pg = self.open("#/runs/demo/runs", wait="#run-view table.runs")
+    expect(pg.locator(".batchbar, .mstates")).to_have_count(0)
+    pg.locator('#run-view [data-rtab="overview"]').click()
+    expect(pg.locator("#run-view details.about")).to_be_visible()
     expect(pg.locator(".batchbar, .mstates")).to_have_count(0)
 
 

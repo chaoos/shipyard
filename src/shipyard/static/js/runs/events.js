@@ -17,7 +17,6 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
 import {go, plainClick, syncRoute, view} from '../nav.js';
-import {plotsDirty} from '../plot/data.js';
 import {leavePost, loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {batchShown} from './batches.js';
 import {loadDataTab} from './data.js';
@@ -26,7 +25,7 @@ import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
 import {showErrors} from './errors.js';
 import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
 import {askNever} from './never.js';
-import {loadPost, loadPostPreview, postDirty, scheduleOutMatches} from './post.js';
+import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runPoints, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
@@ -495,14 +494,12 @@ export function wireRunView() {
     if (act === 'again1' && !(await verifyGate([one.target]))) return;
     const repin = act === 'build' && app.runData && movedPins(app.runData).length ? await askBuildCommits(app.runData) : [];
     if (!repin) return;
-    const name = app.runSel, tab = app.runTab;
     runBusy.add(act); renderRun();
     try {
       if (act === 'build') {
         const chosen = app.runData ? app.runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, chosen.length ? {repin, builds: chosen} : {repin, points, on});
-        toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total}): tab Builds` : 'Nothing to build');
-        if (app.runSel === name && app.runTab === tab && !formDirty() && !postDirty() && !plotsDirty()) { app.runTab = 'builds'; syncRoute(); }  // (gone elsewhere meanwhile, or changes not saved: it stays)
+        toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total})` : 'Nothing to build');
       } else if (act === 'again1') {
         const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'again', runs: [one.run.id]});
         queued(r);

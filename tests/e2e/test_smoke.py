@@ -118,7 +118,7 @@ class SmokeTest(PageTest):
 
   def test_study_settings_tabs_change_nothing(self):
     """Each settings tab of the study opens; opening them leaves the form unchanged (nothing to save)."""
-    pg = self.open("#/runs/demo")
+    pg = self.open("#/runs/demo/runs")
     expect(pg.locator("#v-run")).to_be_visible()
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     for t in ("runs", "builds", "process", "plot", "results"):
@@ -199,7 +199,7 @@ class LightStateTest(PageTest):
     return urls[n:]
 
   def test_light_off_builds(self):
-    pg, urls = self.open_asking("#/runs/demo")
+    pg, urls = self.open_asking("#/runs/demo/runs")
     expect(pg.locator("#run-view h3")).to_contain_text("demo")
     self.refresh(pg, urls)
     self.refresh(pg, urls)
@@ -216,7 +216,7 @@ class LightStateTest(PageTest):
   def test_whole_once_something_changed(self):
     """A build that ends while a study is shown: counted in the tab Builds (the matrix fetched for it), then light
     again; marked as unread on Builds it is counted on the others too; a code renamed: the matrix as it is now."""
-    pg, urls = self.open_asking("#/runs/demo")
+    pg, urls = self.open_asking("#/runs/demo/runs")
     ok = pg.locator("#nact-builds .ok")
     expect(ok).to_have_count(0)
     bid = self.build()[0]["id"]
@@ -247,7 +247,7 @@ class LightStateTest(PageTest):
 
   def test_builds_opened_while_a_light_one_is_under_way(self):
     """Its answer comes once Builds is shown: the matrix is asked for after it, not drawn with the rows kept."""
-    pg, urls = self.open_asking("#/runs/demo")
+    pg, urls = self.open_asking("#/runs/demo/runs")
     held = []
     pg.route("**/api/state?*light=1*", lambda r: held.append(r))
     pg.evaluate("() => { shipyard.refresh(true).then(() => { window.answered = true; }); }")

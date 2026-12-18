@@ -47,7 +47,7 @@ class DeletePageTest(PageTest):
 
   def test_of_the_study(self):
     self.ran("da")
-    pg, said = self.open(f"#/runs/{self.name}", wait="#run-view td.rc"), []
+    pg, said = self.open(f"#/runs/{self.name}/runs", wait="#run-view td.rc"), []
     pg.on("dialog", lambda d: (said.append(d.message), d.accept()))
     button = pg.locator('#run-view [data-run="delruns"]')
     expect(button).to_have_text("Delete…")
@@ -116,14 +116,14 @@ class DeletePageTest(PageTest):
     self.ran("dd")
     self.sb.add_study(self.name, STUDY.format(self.name, "2"), script=SCRIPT)
     self.sb.post(f"/api/study/{self.name}/dont_count", {"runs": [[self.ids[0], None]], "off": True})
-    pg = self.open(f"#/runs/{self.name}", wait="#run-view table.gone")
+    pg = self.open(f"#/runs/{self.name}/runs", wait="#run-view table.gone")
     expect(pg.locator("#run-view .detail .row:has(h3) .badge.gone")).to_have_text("1 no longer in the study")
     expect(pg.locator("#run-view .subhead", has_text="Runs no longer in the study")).to_contain_text("Runs no longer in the study (2, 1 of them not to count)")
 
   def test_phone_width(self):
     self.viewport = {"width": 420, "height": 900}
     self.ran("de")
-    pg = self.open(f"#/runs/{self.name}", wait="#run-view td.rc")
+    pg = self.open(f"#/runs/{self.name}/runs", wait="#run-view td.rc")
     pg.locator('#run-view [data-run="delruns"]').click()
     expect(pg.locator("dialog.ask [data-dsaid]")).to_contain_text("not under way")
     self.assertLessEqual(pg.evaluate("document.querySelector('dialog.ask').scrollWidth - document.querySelector('dialog.ask').clientWidth"), 0)

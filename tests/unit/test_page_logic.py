@@ -277,7 +277,7 @@ class RouteTest(unittest.TestCase):
               "#/runs/demo/run/7", "#/config/codes/demo/where", "#/config/machines/_new",
               "#/runs/+new", "#/activity", "#/activity?study=2&who=shipyard", "#/activity?machine=beverin", "#/activity?code=demo&who=you",
               "#/builds", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
-              "#/runs/demo/verify", "#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12",
+              "#/runs/demo/verify", "#/runs/demo/runs", "#/runs/demo/runs?batch=12", "#/runs/demo/run/7?batch=12", "#/runs/demo",
               "#/runs/demo/results?data=batches:12,14", "#/runs/demo/plot?data=latest%20where%20state%3Dcompleted%20n%3D%221%202%22",
               "#/runs/demo/process?data=before%20the%20fix",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history", "#/config/machines/local/test",
@@ -295,12 +295,18 @@ class RouteTest(unittest.TestCase):
     self.assertEqual([self.parse(h)["view"] for h in ("#/builds", "#?q=quda", "#?st=failed", "#?m=local", "#/build/3", "#demo@local%25default")], ["builds"] * 6)
     self.assertEqual(self.parse("#?q=quda")["q"], "quda")
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None, "batch": None, "data": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
     self.assertEqual([(r["tab"], r["run"], r["batch"]) for r in map(self.parse, ("#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12"))],
                      [("runs", None, 12), ("runs", 7, 12)])
+    # (a study opens on its Overview; its runs: /runs; a batch's link of before, /runs/S?batch=: Runs, that batch)
+    self.assertEqual([(r["tab"], r["batch"]) for r in map(self.parse, ("#/runs/demo", "#/runs/demo/overview", "#/runs/demo/runs", "#/runs/demo/runs?batch=3", "#/runs/demo/verify?batch=3"))],
+                     [("overview", None), ("overview", None), ("runs", None), ("runs", 3), ("verify", None)])
+    self.assertEqual([run_js("lib/route.js", f"m.formatRoute({r})") for r in ("{view: 'runs', study: 'demo', batch: 4}", "{view: 'runs', study: 'demo', tab: 'overview', batch: 4}",
+                                                                              "{view: 'runs', study: 'demo', run: 5}", "{view: 'runs', study: 'demo', tab: 'runs'}")],
+                     ["#/runs/demo/runs?batch=4", "#/runs/demo", "#/runs/demo/run/5", "#/runs/demo/runs"])
     self.assertEqual([self.parse(h)["data"] for h in ("#/runs/demo/results?data=versions:3-5", "#/runs/demo/plot?data=", "#/runs/demo?data=all", "#/runs/demo/verify?data=all")],
                      ["versions:3-5", None, None, None])  # (of the tabs with the Data selector)
     self.assertEqual(self.parse("#/config/machines/_new"), {"view": "config", "kind": "machines", "name": None, "isNew": True, "tab": "form",
@@ -320,13 +326,14 @@ class RouteTest(unittest.TestCase):
   def test_canonical(self):
     """What is so anyway is not written; a value not of the route's left out; a segment more: its base."""
     for h, want in (("#/runs/demo/settings/where", "#/runs/demo/settings"), ("#/config/codes/demo/code", "#/config/codes/demo"),
-                    ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#/builds"), ("#?tab=env&q=x", "#/builds?q=x"), ("#/runs/demo/runs", "#/runs/demo"),
+                    ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#/builds"), ("#?tab=env&q=x", "#/builds?q=x"), ("#/runs/demo/overview", "#/runs/demo"),
                     ("#", "#/activity"), ("", "#/activity"), ("#?study=2", "#/activity?study=2"), ("#/builds?tab=env", "#/builds"), ("#?q=quda&st=failed", "#/builds?q=quda&st=failed"),
                     ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/runs/demo/plot?data=current", "#/runs/demo/plot"), ("#/runs/demo/verify?data=all", "#/runs/demo/verify"), ("#/config/machines/local/where", "#/config/machines/local"),
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
                     # (links of before one pool of runs: the study)
                     ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7"),
-                    ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"), ("#/runs/demo?batch=x", "#/runs/demo"),
+                    ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"), ("#/runs/demo?batch=x", "#/runs/demo"), ("#/runs/demo?batch=12", "#/runs/demo/runs?batch=12"),
+                    ("#/runs/demo?data=all", "#/runs/demo"), ("#/run/demo", "#/runs/demo"),
                     ("#/runs/demo/settings/patch", "#/runs/demo/settings/build"),  # (the tab Patch of before: in Build)
                     ("#/config/codes/demo/test", "#/config/codes/demo"),  # (a machine's tab: a code has none)
                     ("#/config/cleanup/x?machine=local&q=1", "#/config/cleanup?machine=local")):
@@ -348,9 +355,10 @@ class TitleTest(unittest.TestCase):
     """The browser tab's title: what runs and failed first, what is open, the view."""
     need_node(self)
     got = run_js("lib/title.js", """[{view: 'builds'}, {view: 'run', what: 'sweep', running: 2, failed: 1}, {view: 'config', what: 'code demo'},
-      {view: 'builds', failed: 3}, {view: 'activity', running: 1}].map(m.pageTitle)""")
+      {view: 'builds', failed: 3}, {view: 'activity', running: 1}, {view: 'run', what: 'sweep', tab: 'Overview', failed: 1}, {view: 'run', what: 'sweep', tab: '#7'},
+      {view: 'run', tab: 'Overview'}].map(m.pageTitle)""")
     self.assertEqual(got, ["Builds — Shipyard", "▶2 ✕1 sweep · Runs — Shipyard", "code demo · Configuration — Shipyard", "✕3 Builds — Shipyard",
-                           "▶1 Activity — Shipyard"])
+                           "▶1 Activity — Shipyard", "✕1 Overview · sweep — Shipyard", "#7 · sweep — Shipyard", "Runs — Shipyard"])
 
   def test_tab_counts(self):
     """What the title counts, of the page shown and of a hidden one: running (a build starting too) and, of what was not
@@ -672,6 +680,15 @@ class CountChipsTest(unittest.TestCase):
     self.assertIn('<span class="badge s-completed">2 completed</span>', got)
     self.assertEqual(got.count("quiet"), 2)
     self.assertIn('<span class="badge s-failed">1 failed</span>', self.chips("{completed: 2, failed: 1}"))
+
+  def test_links_to_runs(self):
+    """The head's: each a link to Runs, its own title kept, said where it goes; the list's (in its link) none."""
+    got = self.chips("{completed: 3, outdated: 1, new: 2}, {href: '#/runs/a%20b/runs'}")
+    self.assertIn('<a href="#/runs/a%20b/runs" class="badge s-completed" title="(a click: Runs)">3 completed</a>', got)
+    self.assertIn('<a href="#/runs/a%20b/runs" class="badge s-new hollow" title="(a click: Runs)">2 to run</a>', got)
+    self.assertRegex(got, r'<a href="#/runs/a%20b/runs" class="badge s-stale" title="points none of whose runs count [^"]+&#10;\(a click: Runs\)">1 outdated</a>')
+    self.assertEqual(got.count("<a "), 3)
+    self.assertNotIn("<a ", self.chips("{completed: 3, outdated: 1}, {small: true}"))
 
   def test_build_mark(self):
     """In Build's place when none is to build: under way, an error of the configuration (also of runs that cannot run for
@@ -1048,9 +1065,9 @@ class EventLineTest(unittest.TestCase):
       {"kind": "study", "subject": "a b", "refs": {}},
       {"kind": "machine", "subject": "local", "refs": {"batch": 3}, "of": {"study": ["7"]}})
     self.assertEqual(got, [
-      ["#/runs/2?batch=82", "#82"], ["#/runs/2", ""], ["#/build/521", "build 521"], ["#/run/12", "run 12"], ["#/runs/2", ""],
+      ["#/runs/2/runs?batch=82", "#82"], ["#/runs/2", ""], ["#/build/521", "build 521"], ["#/run/12", "run 12"], ["#/runs/2", ""],
       ["#/runs/2/builds", "2 builds"], ["#/config/codes/demo/history", "v3"], ["#/runs/2/settings", "its version"],
-      ["#/config/machines/local", ""], ["", ""], ["#/runs/a%20b", ""], ["#/runs/7?batch=3", "#3"]])
+      ["#/config/machines/local", ""], ["", ""], ["#/runs/a%20b", ""], ["#/runs/7/runs?batch=3", "#3"]])
 
   def test_mark_and_about(self):
     got = run_js("lib/eventline.js", """[['run', 'action'], ['batch_done', 'outcome'], ['odd', 'action'], ['odd', 'outcome'], ['odd', 'change']]

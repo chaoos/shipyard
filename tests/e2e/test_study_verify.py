@@ -95,10 +95,10 @@ class VerifyPageTest(PageTest):
 
   def test_tab_and_gate(self):
     self.build()
-    pg = self.open("#/runs/vpage")
+    pg = self.open("#/runs/vpage/runs")
     expect(pg.locator('[data-rtab="verify"]')).to_be_visible()
     tabs = pg.locator("[data-rtab]").evaluate_all("xs => xs.map(x => x.dataset.rtab)")
-    self.assertEqual(tabs[:3], ["runs", "builds", "verify"])
+    self.assertEqual(tabs[:4], ["overview", "runs", "builds", "verify"])
     pg.locator('[data-rtab="verify"]').click()
     row = pg.locator("table.runs tr", has_text="local%default").first
     expect(row.locator(".badge")).to_have_text("not verified")
@@ -170,7 +170,7 @@ class VerifyPlaceTest(PageTest):
 
   def test_tab_in_the_url(self):
     """The tab in the URL: kept on a reload, and on Back from another view."""
-    pg = self.open("#/runs/vtab")
+    pg = self.open("#/runs/vtab/runs")
     tab = pg.locator('[data-rtab="verify"]')
     tab.click()
     expect(self.row(pg, "Box one%default")).to_be_visible()
@@ -220,7 +220,7 @@ class VerifyPlaceTest(PageTest):
 
   def test_failed_and_retry(self):
     """Not loaded: why, with Retry; a verification that fails: a toast that stays, what was shown too."""
-    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify*", lambda r: r.fulfill(**BOOM)))
+    pg = self.open("#/runs/vtab/runs", setup=lambda p: p.route("**/api/study/vtab/verify*", lambda r: r.fulfill(**BOOM)))
     pg.locator('[data-rtab="verify"]').click()
     retry = pg.locator('#run-view .banner.err [data-retry="verify"]')
     expect(pg.locator("#run-view .banner.err", has_text="boom")).to_be_visible()
@@ -248,7 +248,7 @@ class VerifyPlaceTest(PageTest):
     """The answer of a study no longer open: not shown as the one's chosen since, nor one asked for before a
     verification ended."""
     held = []
-    pg = self.open("#/runs/vtab", setup=lambda p: p.route("**/api/study/vtab/verify*", lambda r: held.append(r)))
+    pg = self.open("#/runs/vtab/runs", setup=lambda p: p.route("**/api/study/vtab/verify*", lambda r: held.append(r)))
     page_modules(pg)
     pg.locator('[data-rtab="verify"]').click()
     expect(pg.locator("#run-view [role=status]")).to_contain_text("loading")

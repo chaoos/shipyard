@@ -166,7 +166,7 @@ class ActivatableTest(PageTest):
     self.reached(pg, "Builds")
     pg = self.open("#demo@local%25default", wait="#detail .hist a")
     self.each(pg, "#detail [data-tab]", "a cell")
-    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
     self.each(pg, "#run-view [data-rtab]", "a study")
     self.each(pg, "#study-form .stabs [data-sftab]", "its settings")
     for at in ("codes/demo", "codes/more", "machines/local"):
@@ -232,7 +232,7 @@ class ActivatableTest(PageTest):
 
   def test_outdated_badge(self):
     """The badge of an outdated run: Enter, what changed; closed, the focus on it again."""
-    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
     b = pg.locator("#run-view span[data-outdated]").first
     b.focus()
     pg.keyboard.press("Enter")
@@ -391,14 +391,15 @@ class TitleTest(PageTest):
     expect(pg).to_have_title("Seven@local%default · Builds — Shipyard")
 
   def test_runs(self):
-    pg = self.open("#/runs/demo")
-    expect(pg).to_have_title("demo · Runs — Shipyard")
+    pg = self.open("#/runs/demo/runs")
+    expect(pg).to_have_title("Runs · demo — Shipyard")
     pg.locator('#run-list a.item[href="#/runs/named"]').click()
-    expect(pg).to_have_title("A sweep · Runs — Shipyard")
+    expect(pg).to_have_title("Overview · A sweep — Shipyard")
+    pg.locator('#run-view [data-rtab="runs"]').click()
     pg.locator(f'#run-view .rc[data-rid="{self.run_id}"] a.rclink').click()
-    expect(pg).to_have_title(f"A sweep run {self.run_id} · Runs — Shipyard")
+    expect(pg).to_have_title(f"#{self.run_id} · A sweep — Shipyard")
     pg.locator('#run-view [data-rtab="builds"]').click()
-    expect(pg).to_have_title("A sweep · Runs — Shipyard")
+    expect(pg).to_have_title("Builds · A sweep — Shipyard")
     pg.locator("#run-list [data-rnew]").click()
     expect(pg).to_have_title("New study · Runs — Shipyard")
 
@@ -573,7 +574,7 @@ class SidebarTest(PageTest):
     pg.evaluate("async () => { await shipyard.refresh(true); await shipyard.loadRun(); await shipyard.loadConfig(true); }")
 
   def test_landmarks(self):
-    pg = self.open("#/runs/demo", wait="#run-list a.item.on")
+    pg = self.open("#/runs/demo/runs", wait="#run-list a.item.on")
     expect(pg.locator('header nav[aria-label="Views"]')).to_have_count(1)
     for on, off in (("run", "builds"), ("config", "run"), ("builds", "config")):
       pg.locator(f"#nav-{on}").click()
@@ -587,7 +588,7 @@ class SidebarTest(PageTest):
 
   def test_study_by_keyboard(self):
     """Enter on a study: the focus on its heading (its data in, a poll: there still), Tab goes on in it; Escape: on the item."""
-    pg = self.open("#/runs/demo", wait="#run-view [data-rtab]")
+    pg = self.open("#/runs/demo/runs", wait="#run-view [data-rtab]")
     self.item(pg, "runs/demo").focus()
     pg.keyboard.press("ArrowDown")
     expect(self.item(pg, "runs/demo2")).to_be_focused()
@@ -768,7 +769,7 @@ class NamesTest(PageTest):
   def test_opener_drawn_anew(self):
     """What opened it drawn anew while it is open: the focus on that as it is now. One opened in another, in its place:
     on what opened the first."""
-    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
     page_modules(pg)
     b = pg.locator(f'#run-view span[data-outdated="{self.run_id}"]').first
     for inner in (False, True):
@@ -787,7 +788,7 @@ class NamesTest(PageTest):
 
   def test_dialogs_named(self):
     """The dialogs of a study, of its runs and of the tab Verify, a version's, each by its heading."""
-    pg = self.open("#/runs/old", wait="#run-view span[data-outdated]")
+    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
     def closed():
       pg.keyboard.press("Escape")
       expect(pg.locator("dialog")).to_have_count(0)
@@ -965,10 +966,10 @@ class LabelsTest(PageTest):
         self.sb.add_run(y, "demo", n)
     finally:
       y.db.close()
-    for at, box in (("", "data-ptsel"), ("/builds", "data-bsel"), ("/process", "data-ppin")):
+    for at, box in (("/runs", "data-ptsel"), ("/builds", "data-bsel"), ("/process", "data-ppin")):
       pg = self.open(f"#/runs/demo{at}", wait=f"#run-view input[{box}]")
       self.boxes(pg.locator(f"#run-view input[{box}]"), {"data-ptsel": "^choose n=", "data-bsel": "^build demo:default on ", "data-ppin": r"^run \d+: n="}[box])
-    pg = self.open("#/runs/demo", wait="#run-view [data-run=run]")
+    pg = self.open("#/runs/demo/runs", wait="#run-view [data-run=run]")
     pg.locator("#run-view [data-run=run]").click()
     self.boxes(pg.locator("dialog input[data-rpt]"), "^point n=")
 

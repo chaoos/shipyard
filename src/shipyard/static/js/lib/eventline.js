@@ -9,7 +9,7 @@ const runsHash = (s, more = '') => `#/runs/${encodeURIComponent(s)}${more}`;
 // of what it is a version of), else what it is about; a batch, build or run deleted since (gone): its study. None: ['', '']
 export function eventLink(e) {
   const r = e.refs || {}, g = e.gone || {}, s = studyOf(e), builds = r.builds || [], runs = r.runs || [];
-  if (r.batch != null && s) return g.batch ? [runsHash(s), ''] : [runsHash(s, `?batch=${r.batch}`), `#${r.batch}`];
+  if (r.batch != null && s) return g.batch ? [runsHash(s), ''] : [runsHash(s, `/runs?batch=${r.batch}`), `#${r.batch}`];
   if (builds.length === 1 && !(g.builds || []).length) return [`#/build/${builds[0]}`, `build ${builds[0]}`];
   if (runs.length === 1 && !(g.runs || []).length) return [`#/run/${runs[0]}`, `run ${runs[0]}`];
   if (builds.length > 1 && s) return [runsHash(s, '/builds'), `${builds.length} builds`];

@@ -309,7 +309,7 @@ class StudyFormTest(PageTest):
   # helpers
   def settings(self, study, tab=None):
     """A page at the study's Settings (the form), on tab (its data-sftab)."""
-    pg = self.open(f"#/runs/{study}")
+    pg = self.open(f"#/runs/{study}/runs")
     pg.locator('[data-rtab="settings"]').first.click()
     pg.wait_for_selector("#study-form .stabs [data-sftab]")
     if tab:
@@ -1143,7 +1143,7 @@ class StudyFormTest(PageTest):
     pg.on("dialog", lambda dl: dl.accept())
     pg.locator('#study-form [data-s="repeats"]').fill("0")  # (still focused)
     page_modules(pg)
-    pg.evaluate("location.hash = '#/runs/ckfiles'")
+    pg.evaluate("location.hash = '#/runs/ckfiles/runs'")
     pg.wait_for_function("() => shipyard.app.runSel === 'ckfiles'")
     pg.locator('#run-view [data-rtab="settings"]').click()
     pg.wait_for_function("() => { const a = shipyard.app; return !!(a.runForm && a.runFormFor === a.runSel); }")
@@ -1792,7 +1792,7 @@ class StudyFormTest(PageTest):
   def test_problem_of_a_job_script_from_the_runs_page(self):
     """The problem of job script 2 on the Runs tab names it; its link opens that one, its line there selected (the
     unknown name in it), and only it is marked."""
-    pg = self.open("#/runs/jobline")
+    pg = self.open("#/runs/jobline/runs")
     prob = pg.locator("#run-view td .bad", has_text="nosuch").first
     expect(prob).to_contain_text("the job script for local%other, line 2: ")
     prob.locator("a.errgo").click()
@@ -1809,7 +1809,7 @@ class StudyFormTest(PageTest):
     the one it is of."""
     for study, css, other in (("onetasks", '[data-s="tasks"]', None), ("jobtasks", '[data-jcard="1"] [data-j="tasks"]', '[data-s="tasks"]')):
       with self.subTest(study):
-        pg = self.open(f"#/runs/{study}")
+        pg = self.open(f"#/runs/{study}/runs")
         pg.locator("#run-view td .bad a", has_text=re.compile("^tasks per run$")).first.click()
         expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(ON)
         field = pg.locator(f"#study-form {css}")
@@ -2002,7 +2002,7 @@ class StudyFormTest(PageTest):
     for the link); Back and Forward go where they went; the link once nothing is left unsaved: Builds."""
     pg = self.open("#/runs")
     page_modules(pg)
-    pg.evaluate("location.hash = '#/runs/back'")
+    pg.evaluate("location.hash = '#/runs/back/runs'")
     pg.locator('[data-rtab="settings"]').first.click()
     pg.wait_for_selector("#study-form .stabs [data-sftab]")
     self.tab(pg, "varies")
@@ -2208,7 +2208,7 @@ class StudyFormTest(PageTest):
     """Delete in the form asks first (no: nothing removed); yes: the study's directory gone, the page at the studies,
     the study no longer listed. Its preview asked, not answered yet: deleted once it is (asked of a study deleted: 404)."""
     d, held = self.sb.studies / "gone", []
-    pg = self.open("#/runs/gone", setup=lambda pg: pg.route("**/api/studies/preview", lambda r: held.append(r)))
+    pg = self.open("#/runs/gone/runs", setup=lambda pg: pg.route("**/api/studies/preview", lambda r: held.append(r)))
     pg.locator('[data-rtab="settings"]').first.click()
     pg.wait_for_selector("#study-form .stabs [data-sftab]")
     delete = pg.locator("#study-form [data-sdelete]").first
@@ -2245,7 +2245,7 @@ class StudyRunCountsTest(PageTest):
       y.db.close()
 
   def test_list_and_header_agree(self):
-    pg = self.open("#/runs/demo")
+    pg = self.open("#/runs/demo/runs")
     head = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
     expect(head).to_have_text(["1 completed", "1 outdated", "1 to run"])
     expect(pg.locator('#run-list a[href="#/runs/demo"] .chips.counts .badge')).to_have_text(["1 completed", "1 outdated", "1 to run"])
@@ -2270,7 +2270,8 @@ class StudyFormTitlesTest(PageTest):
     expect(item.locator("> .meta")).to_have_text("Demo app · 1 machine")
     expect(item).to_have_attribute("title", re.compile(r"codes: Demo app\nmachines: Box%default\n"))
     view = pg.locator("#run-view .detail")
-    expect(view).to_contain_text("Demo app · targets Box%default")
+    expect(view.locator("#ov details.about")).to_contain_text("Demo app · targets Box%default")
+    view.locator('[data-rtab="runs"]').click()
     expect(view.locator("table.runs th").last).to_have_text("Box%default")
     view.locator('[data-rtab="builds"]').click()
     expect(view.locator("table.runs td").nth(1)).to_have_text("Box%default")

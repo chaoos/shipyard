@@ -60,8 +60,8 @@ class HistoryPageTest(PageTest):
     expect(pg.locator("#run-view [data-hname]")).to_have_count(0)
     pg.locator('#run-view tr[data-hv="1"]').click()  # (a version again: its diff)
     expect(pg.locator("#run-view [data-hname]")).to_have_attribute("aria-label", "name of version 1")
-    row.locator('a[href="#/runs/demo?batch=5"]').click()  # (its batch: the study's runs of it)
-    pg.wait_for_function("() => location.hash === '#/runs/demo?batch=5'")
+    row.locator('a[href="#/runs/demo/runs?batch=5"]').click()  # (its batch: the study's runs of it)
+    pg.wait_for_function("() => location.hash === '#/runs/demo/runs?batch=5'")
     self.assertNoPageErrors(pg)
 
   def test_toggles_kept_in_the_browser(self):
@@ -110,7 +110,7 @@ class HistoryPageTest(PageTest):
     pg = self.open("#/config/machines/local/history", wait="#cfg-editor .vhist tr[data-hv]")
     row = pg.locator(f'#cfg-editor tr[data-he="{self.ev["try"]}"]')
     expect(row).to_contain_text("study demo: Try… → #5: 2 runs on local (with v1)")
-    expect(row.locator('a[href="#/runs/demo?batch=5"]')).to_have_text("#5 →")
+    expect(row.locator('a[href="#/runs/demo/runs?batch=5"]')).to_have_text("#5 →")
     pg.locator("#cfg-editor tr[data-hv]").last.focus()  # (Up and Down: over versions and events alike)
     for k in ("ArrowUp", "ArrowUp", "ArrowDown"):
       pg.keyboard.press(k)

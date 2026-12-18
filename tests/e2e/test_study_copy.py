@@ -46,7 +46,7 @@ class StudyCopyPageTest(PageTest):
     return dl
 
   def test_dialog_and_copy(self):
-    pg = self.open("#/runs/orig", wait="#run-view [data-run=run]:enabled")
+    pg = self.open("#/runs/orig/runs", wait="#run-view [data-run=run]:enabled")
     dl = self.dialog(pg)
     expect(dl.locator("h4")).to_have_text("Copy study “Wilson Dirac” (orig)")
     expect(dl.locator("[data-ctitle]")).to_have_value("Wilson Dirac (copy)")
@@ -74,7 +74,7 @@ class StudyCopyPageTest(PageTest):
     self.assertNoPageErrors(pg)
 
   def test_id_taken(self):
-    pg = self.open("#/runs/orig", wait="#run-view [data-run=run]:enabled")
+    pg = self.open("#/runs/orig/runs", wait="#run-view [data-run=run]:enabled")
     dl = self.dialog(pg)
     dl.locator("[data-cid]").fill("fol")
     dl.locator("[data-cgo]").click()
@@ -87,7 +87,7 @@ class StudyCopyPageTest(PageTest):
     expect(dl.locator("[data-ciderr]")).to_be_hidden()
 
   def test_follow_has_no_pins(self):
-    pg = self.open("#/runs/fol", wait="#run-view [data-run=run]:enabled")
+    pg = self.open("#/runs/fol/runs", wait="#run-view [data-run=run]:enabled")
     said = self.dialog(pg).locator("[data-csaid]")
     expect(said).to_contain_text("Copies the settings of v1: study.toml and the files it names (job.sh).")
     expect(said).not_to_contain_text("pinned")

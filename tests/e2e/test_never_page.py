@@ -104,14 +104,14 @@ class NeverPageTest(PageTest):
     pg.locator("#study-form .row [data-ssave]").first.click()
     expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
     self.sb.wait_for(lambda: "[[never]]" not in (self.sb.studies / "kron/study.toml").read_text(), 15, msg="saved without the rule")
-    pg.goto(self.url + "/#/runs/kron")
+    pg.goto(self.url + "/#/runs/kron/runs")
     expect(pg.locator("#run-view .chips.counts").first).to_have_text(re.compile(r"^1 failed\s*8 to run$"))
     expect(pg.locator("#run-view td.nv")).to_have_count(0)
 
   def test_b_try_run_and_a_cell(self):
     """A rule there: Try of all says 6 runs, 2 left out; Run… its cells never run, Run 6; a point to run: never run… in its
     cell shows the rule of that point (no why); Cancel: nothing written."""
-    pg = self.open("#/runs/kron2", wait="#run-view table.runs")
+    pg = self.open("#/runs/kron2/runs", wait="#run-view table.runs")
     expect(pg.locator("#run-view .chips.counts").first).to_have_text(re.compile(r"6 to run\s*2 never run"))
     pg.locator('[data-run="try"]').click()
     dl = pg.locator("dialog[open]")

@@ -2,7 +2,7 @@
 
 ServerTest: a Sandbox and its shipyard serve for the class (self.sb, self.url; self.sb.get/post for the API).
 PageTest: that, and a Chromium page per test through Playwright (skipped when Playwright is not installed):
-  pg = self.open("#/runs/demo")     # a fresh page there, its JavaScript errors collected (self.open(): Builds;
+  pg = self.open("#/runs/demo/runs")     # a fresh page there, its JavaScript errors collected (self.open(): Builds;
                                     # self.open_start(): the start page, Activity)
   ...
   self.assertNoPageErrors(pg)       # (also checked after each test)

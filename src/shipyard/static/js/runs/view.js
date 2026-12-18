@@ -30,7 +30,8 @@ import {errorsAfter, errorsHtml, errorsOpen} from './errors.js';
 import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, leftOutText, missingText, mixedSteps, mixedTip, neverRan, noCountWhy, notCounted, oldWhy, outdatedOf, repSay, repText, runStateLabel, setAside, stepText, stepTip, studyMatch} from './facts.js';
 import {fetchBtn1, missBadge} from './fetch.js';
 import {guideHtml} from './guide.js';
-import {headHtml} from './head.js';
+import {buildsBarHtml, headHtml, runsBarHtml} from './head.js';
+import {studyOverviewHtml} from './overview.js';
 import {headNow, planOld} from './parts.js';
 import {postHtml} from './post.js';
 import {RUN_ENDED, UNDER_WAY, bOn, bselKey, hasWarm, isWarm, needsBuild, repsHtml, repsOk, repsText, runBuildSel, runList, runMeta, runPoints, runToml, warmBadge} from './study.js';
@@ -94,6 +95,7 @@ export async function loadRunLog(plan = null, now = false) {
 // The list and the study, drawn anew after a click or an answer, which may come once the user is elsewhere in it: its form,
 // being filled in, is left alone. What changes the form itself draws it: renderRunInnerKeep
 export function renderRun() { renderRunList(); if (!renderRunAround()) renderRunInnerKeep(); }
+const sheadWatch = headWatcher(), svhWatch = headWatcher('--svh');  // (the study form's sticky head, as drawn; the study's own, on the page: 0 when hidden)
 let formOf = '', formSt = '', formCfg = '';  // (the form drawn last, its study, the configuration it chooses from)
 const formKey = () => JSON.stringify([app.runSel, app.runNew, app.runFormSeq, !!(runToml && runToml.on), !!(runToml && runToml.hist)]);
 const studyKey = () => JSON.stringify([app.runSel, app.runNew]);
@@ -106,6 +108,7 @@ export function renderRunAround() {
   if (!form || formKey() !== formOf) return false;
   if (formCfg !== cfgKey() && !formDirty()) return false;  // (a code or machine added, renamed …: there to choose)
   if (!app.runNew && !paintAround(v, runInnerHtml(() => '<i data-slot></i>'), form)) return false;  // (a new one: nothing around it)
+  svhWatch(document.documentElement, v.querySelector('.svhead'));  // (drawn anew around it)
   const step = form.querySelector('.stabs [data-sftab].on');
   if (step && step.dataset.sftab !== app.runFormTab) showFormTab(form.querySelector(`.stabs [data-sftab="${app.runFormTab}"]`) ? app.runFormTab : 'where');  // (a route to another of its tabs)
   return true;
@@ -156,7 +159,6 @@ function runItemHtml(st, stop) {
     <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? countChips(st.counts, {small: true, done: st.done, old: st.working}) : st.working && !st.counts ? '<span title="its runs are being worked out">…</span>'
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
-const sheadWatch = headWatcher();  // (the study's sticky head, as drawn)
 // The study drawn anew (paint: the tables and logs stay where they were scrolled to, one at its end follows it; the
 // field in focus keeps it, its caret and selection; caretEnd: the caret at its end, a click's being on the copy gone).
 // A poll's waits while the user types or selects there; the user's own action always draws it.
@@ -173,9 +175,10 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
   };
   const logs = logPlaces(v);
-  if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk, stay: '.detail > .row > h3'})) return false;
+  if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk, stay: '.svhead > .row > h3'})) return false;
   formOf = formKey(); formSt = studyKey(); formCfg = cfgKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
+  svhWatch(document.documentElement, v.querySelector('.svhead'));  // (the study's head and tabs: --svh)
   logsTo(v, logs); logFollow(v); errorsAfter(v);
   // (a run opened: its detail in sight once it has its height (its output loaded, or failed; a file copied back shown in
   // place of the log's end: loaded too), the focus on its heading; a poll's paint keeps it there)
@@ -204,10 +207,11 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   }
   if (h.error) return `<div class="detail"><h3>${esc(h.title || h.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(h.error)}</div>${formHtml(false)}</div>`;
   let body = null;  // (Settings: the form)
-  if (failed && app.runTab !== 'settings') body = failedHtml(failed, 'studies');
+  if (app.runTab === 'overview') body = (failed ? failedHtml(failed, 'studies') : '') + studyOverviewHtml(h, d, !!failed);  // (what is known of it, the error above)
+  else if (failed && app.runTab !== 'settings') body = failedHtml(failed, 'studies');
   else if (!d && app.runTab !== 'settings' && !(app.runTab === 'verify' && h.codes)) body = loadingHtml({runs: app.runPick !== null ? `run ${app.runPick}` : 'the runs', builds: 'the builds', verify: ''}[app.runTab] ?? 'the values');  // (one sign: said once)
   else if (app.runTab === 'runs') body = runsTable(d);
-  else if (app.runTab === 'builds') body = (multiB => `<table class="runs"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th>${multiB ? '<th>code</th>' : ''}<th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
+  else if (app.runTab === 'builds') body = (multiB => `${buildsBarHtml(d)}<table class="runs blist"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th>${multiB ? '<th>code</th>' : ''}<th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
     return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" aria-label="${esc(`build ${cT(b.code || d.code)}:${b.variant} on ${tT(b.target)}${b.params ? ', ' + b.params : ''}`)}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td>${multiB ? `<td class="mono">${esc(cT(b.code || d.code))}</td>` : ''}<td>${esc(tT(b.target))}</td><td class="mono">${esc(b.params)}</td><td>${buildBadge(b.state, b.code || d.code, b.target, b.variant, b.reasons)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
       <td>${id ? `<a href="#/build/${id}" title="Build ${id} in the Builds view: its log, scripts and diagnostics">build ${id} →</a>` : ''}</td></tr>`;
@@ -217,9 +221,9 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   else if (app.runTab === 'process') body = postHtml();
   else if (app.runTab === 'plot') body = plotTabHtml();
   const done = h.done || Array.isArray(runList) && runList.some(x => x.name === h.name && x.done);
-  return `<div class="detail">
+  return `<div class="detail sv">
     ${headHtml(h, d, {done, failed: !!failed})}
-    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : `${app.runTab === 'runs' ? batchBarHtml(d) : ''}<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : `${app.runTab === 'runs' ? batchBarHtml(d) + runsBarHtml(d) : ''}<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     ${d && app.runPick && app.runTab === 'runs' ? runLogHtml(d) : ''}</div>`;  // (the run opened: of the Runs tab, there again on going back)
 }
 export function wireRunList() {

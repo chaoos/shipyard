@@ -41,7 +41,7 @@ class FetchPageTest(PageTest):
     self.sb.add_study(name, STUDY.format(name, OUT))
     return ids
 
-  def page(self, hash_=""):
+  def page(self, hash_="/runs"):
     return self.open(f"#/runs/{self.name}{hash_}", wait="#run-view td.rc")
 
   def toast(self, pg):

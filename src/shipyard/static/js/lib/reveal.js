@@ -9,16 +9,16 @@ export function wireHeader() {
   new ResizeObserver(set).observe(h);
 }
 
-// A sticky head's height as --ehead on its box (what sticks or is scrolled to below it: clear of it): a watch of the
-// head given, as drawn (none: --ehead gone)
-export function headWatcher() {
+// A sticky head's height as --ehead (or the property name) on its box (what sticks or is scrolled to below it: clear of
+// it): a watch of the head given, as drawn (none: gone)
+export function headWatcher(name = '--ehead') {
   let obs = null, seen = null;
   return (box, head) => {
     if (head && head === seen) return;
     if (obs) { obs.disconnect(); obs = null; }
     seen = head;
-    if (!head) { box.style.removeProperty('--ehead'); return; }
-    obs = new ResizeObserver(() => box.style.setProperty('--ehead', head.offsetHeight + 'px'));
+    if (!head) { box.style.removeProperty(name); return; }
+    obs = new ResizeObserver(() => box.style.setProperty(name, head.offsetHeight + 'px'));
     obs.observe(head);
   };
 }

@@ -104,7 +104,7 @@ async function attnAct(x, what, b) {
   if (what === 'log') { lookedAt([], x.builds); return route(); }
   if (what === 'plan' || what === 'verify' || what === 'test') return route();
   if (what === 'again') return tryAgain(x);
-  if (what === 'fetch') { app.runFetchAsk = {study: x.study, ids: x.runs, at: Date.now()}; return go({view: 'runs', study: x.study}); }
+  if (what === 'fetch') { app.runFetchAsk = {study: x.study, ids: x.runs, at: Date.now()}; return go({view: 'runs', study: x.study, tab: 'runs'}); }
   if (what === 'looked') { b.classList.add('busy'); await lookedAt([], x.builds.map(y => y.id)); return askAttn(true); }
   if (what === 'connect') {
     b.classList.add('busy');

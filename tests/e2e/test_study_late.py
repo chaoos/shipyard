@@ -221,21 +221,17 @@ class LateTest(PageTest):
     self.assertTyped(pg)
 
   def test_build_stays(self):
-    """Build's answer: the tab Builds, unless something is typed meanwhile."""
-    pg = self.open("#/runs/one/settings", wait=TITLE)
+    """Build (in the tab Builds): its answer, once another tab is open and typed in, leaves that tab and what is typed."""
+    pg = self.open("#/runs/one/builds", wait='#run-view [data-run="build"]')
     held = self.hold(pg, "**/api/study/one/build")
     pg.locator('[data-run="build"]').click()
     self.wait(pg, lambda: held, "building")
+    self.tab(pg, "settings")
     self.type_title(pg)
     held.pop().fulfill(status=200, content_type="application/json", body='{"builds": [], "total": 1}')
     expect(pg.locator("#toasts .tmsg")).to_have_text("Nothing to build")
-    expect(pg.locator('[data-run="build"]')).to_be_enabled()
+    expect(pg.locator('[data-rtab="settings"]')).to_have_class(ON)
     self.assertTyped(pg)
-    pg.locator("#study-form > .shead [data-srevert]").click()
-    pg.locator('[data-run="build"]').click()
-    self.wait(pg, lambda: held, "building")
-    held.pop().fulfill(status=200, content_type="application/json", body='{"builds": [], "total": 1}')
-    expect(pg.locator('[data-rtab="builds"]')).to_have_class(ON)
 
   def test_typed_while_saving(self):
     """Typed on while a Save is on its way (the form, the TOML, Post-process): kept, not saved yet."""

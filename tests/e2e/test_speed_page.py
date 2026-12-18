@@ -10,7 +10,7 @@ from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.e2e.test_kept_page import CHIP, LIST, worked_out
 
 TOP = "document.querySelector('#run-view .tabbar').getBoundingClientRect().top"
-HEAD, WAIT = "#run-view .detail > .row > h3", "#run-view .pulse"
+HEAD, WAIT = "#run-view .svhead > .row > h3", "#run-view .pulse"
 PLAN, OTHER = "**/api/study/demo?*", "**/api/study/other?*"
 
 
@@ -31,29 +31,29 @@ class SpeedPageTest(PageTest):
     return held, go
 
   def test_frame_at_once(self):
-    """A study chosen, its plan held back: its title, its buttons off, its tabs, 'loading the runs…'; then the plan around the same
-    heading (focused: it stays so), the tab bar where it was."""
+    """A study chosen, its plan held back: its title, its buttons off, its tabs, its Overview with what is known (a grey bar
+    where the rest comes); then the plan around the same heading (focused: it stays so), the tab bar where it was."""
     pg = self.open("#/runs", wait=LIST)
     held, go = self.hold(pg, OTHER)
     pg.locator(LIST + "[href='#/runs/other']").focus()
     t = time.monotonic()
     pg.keyboard.press("Enter")
     expect(pg.locator(HEAD)).to_have_text("other")
-    expect(pg.locator(WAIT)).to_have_text("loading the runs…")
+    expect(pg.locator("#ov details.about")).to_be_visible()
     self.assertLess(time.monotonic() - t, 2, "the frame, at once")
     self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 5, every=0)
-    for act in ("try", "run", "cancel", "delruns", "poll"):
+    for act in ("try", "run", "poll"):
       expect(pg.locator(f"#run-view [data-run={act}]")).to_be_disabled()
-    expect(pg.locator("#run-view .tabbar [role=tab]")).to_have_count(7)
-    expect(pg.locator("#run-view .sdesc, #run-view .ph").first).to_be_visible()
+    expect(pg.locator("#run-view .tabbar [role=tab]")).to_have_count(8)
+    expect(pg.locator("#ov .ph")).not_to_have_count(0)
     expect(pg.locator(HEAD)).to_be_focused()
     pg.wait_for_timeout(300)  # (its head is in)
     was = pg.evaluate(TOP)
     pg.evaluate(f"window.was = document.querySelector({HEAD!r})")
     go()
     expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
-    expect(pg.locator("#run-view table").first).to_be_visible()
-    expect(pg.locator(WAIT)).to_have_count(0)
+    expect(pg.locator("#ov details.about > summary")).to_contain_text("runs (1 repeat)")
+    expect(pg.locator("#ov .ph")).to_have_count(0)
     self.assertTrue(pg.evaluate(f"window.was === document.querySelector({HEAD!r})"), "the same heading")
     expect(pg.locator(HEAD)).to_be_focused()
     self.assertAlmostEqual(pg.evaluate(TOP), was, delta=1)
@@ -67,8 +67,9 @@ class SpeedPageTest(PageTest):
       expect(pg.locator(WAIT)).to_have_text(f"loading {says}…")
 
   def test_seen_before(self):
-    """Back to a study seen: its runs as last seen at once, said to be worked out anew after a moment, then the new ones; nothing moves."""
-    pg = self.open("#/runs/demo", wait="#run-view table")
+    """Back to a study seen (its Overview, then Runs): its runs as last seen at once, said to be worked out anew after a moment,
+    then the new ones; nothing moves."""
+    pg = self.open("#/runs/demo/runs", wait="#run-view table")
     rows = pg.locator("#run-view .wrap tbody tr")
     n = rows.count()
     top = pg.evaluate(TOP)
@@ -78,6 +79,7 @@ class SpeedPageTest(PageTest):
     _, go = self.hold(pg, PLAN)
     pg.locator(LIST + "[href='#/runs/demo']").click()
     expect(pg.locator(HEAD)).to_have_text("demo")
+    pg.locator("#run-view [data-rtab=runs]").click()
     self.assertEqual(rows.count(), n)  # (read once: as they are with the plan held back)
     expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
     self.assertEqual(pg.evaluate(TOP), top)
@@ -95,7 +97,7 @@ class SpeedPageTest(PageTest):
 
   def test_chip_waits_a_moment(self):
     """'being worked out…' has its place always, and is seen only once it takes a while."""
-    pg = self.open("#/runs/demo", wait="#run-view table")
+    pg = self.open("#/runs/demo/runs", wait="#run-view table")
     page_modules(pg)
     self.assertEqual(pg.evaluate(f"(e => [getComputedStyle(e).visibility, e.offsetWidth > 20])(document.querySelector({CHIP!r}))"), ["hidden", True])
     worked_out(pg, PLAN)
@@ -149,16 +151,19 @@ class SpeedPageTest(PageTest):
     pg.errors[:] = [e for e in pg.errors if "500" not in e]
 
   def test_plan_fails_before_the_head(self):
-    """The plan failed before the head came: the head drawn above the error all the same (what it is, its commit)."""
+    """The plan failed before the head came: the head drawn all the same, the Overview with what it is (its commit) under the
+    error."""
     def setup(p):
       p.route(PLAN, lambda r: r.fulfill(status=500, json={"error": "boom"}))
       self.held = self.hold(p, "**/api/study/demo/head")
     pg = self.open("#/runs/demo", wait=None, setup=setup)
     expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
-    expect(pg.locator("#run-view .detail > .meta").first.locator(".ph")).to_have_count(1)
+    what = pg.locator("#ov details.about > .meta").first
+    expect(what.locator(".ph")).to_have_count(1)
     self.held[1]()
-    expect(pg.locator("#run-view .detail > .meta").first).to_contain_text("targets")
-    expect(pg.locator("#run-view .detail > .meta").first.locator(".ph")).to_have_count(0)
+    expect(what).to_contain_text("targets")
+    expect(what).to_contain_text("its runs could not be loaded")
+    expect(what.locator(".ph")).to_have_count(0)
     expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
     pg.unroute(PLAN)
     pg.errors[:] = [e for e in pg.errors if "500" not in e]
@@ -181,7 +186,7 @@ class SpeedPageTest(PageTest):
   def test_list_held(self):
     """The study is not held up by the list, nor the list by the study."""
     held = []
-    pg = self.open("#/runs/demo", wait="#run-view table", setup=lambda p: p.route("**/api/studies?*", lambda r: held.append(r)))
+    pg = self.open("#/runs/demo/runs", wait="#run-view table", setup=lambda p: p.route("**/api/studies?*", lambda r: held.append(r)))
     expect(pg.locator("#run-list .pulse")).to_be_visible()
     for r in held:
       r.continue_()
@@ -222,7 +227,7 @@ class FramesTest(PageTest):
   VIEWS = [("", ["#v-builds > h2 >> nth=0", "#mq:enabled", "#mchips button:disabled >> nth=6", "#mopts [data-mrows] >> nth=0", "#recent-h"],
             "#matrix .pulse", "loading the builds…"),
            ("#demo@local%25default", ["#detail h3", "#detail [data-tab=log]", "#detail [data-do=update]"], "#detail .pulse >> nth=0", "loading the log…"),
-           ("#/runs/demo", ["#run-view h3", "#run-view [data-rtab=settings]"], "#run-view .pulse", "loading the runs…"),
+           ("#/runs/demo/runs", ["#run-view h3", "#run-view [data-rtab=settings]"], "#run-view .pulse", "loading the runs…"),
            ("#/config", ["#cfg-list h4 >> nth=1"], "#cfg-list .pulse", "loading the machines and codes…"),
            ("#/config/codes/demo", ["#cfg-editor h3", "#cfg-editor [data-ctab=history]"], "#cfg-editor .pulse", "loading the code…"),
            ("#/config/machines/_new", ["#cfg-editor h3", "#cfg-editor [data-ctab=toml]"], "#cfg-editor .pulse", "loading the machine…")]

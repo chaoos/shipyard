@@ -416,7 +416,7 @@ class ToRunPageTest(PageTest):
   """The study demo, no run yet: its runs read 'to run' (hollow badges), not 'new' (Builds' word); stored as 'new'."""
 
   def test_not_run_reads_to_run(self):
-    pg = self.open("#/runs/demo")
+    pg = self.open("#/runs/demo/runs")
     chips = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
     expect(chips).to_have_text(["2 to run"])
     expect(chips.first).to_have_class(re.compile(r"\bhollow\b"))
@@ -438,7 +438,7 @@ class TryPairedPageTest(TryMixin, PageTest):
     sb.add_study(cls.name, try_study(cls.name).replace("n = [1, 2]", 'n = [1]\n\n    [zip]\n    kind = ["strong", "weak", "weak"]\n    w = [0, 1, 2]'))
 
   def test_pairs_ticked_together(self):
-    pg = self.open(f"#/runs/{self.name}")
+    pg = self.open(f"#/runs/{self.name}/runs")
     pg.locator('button[data-run="try"]').click()
     dl = pg.locator("dialog.ask")
     block = dl.locator(".tvals > div")
@@ -470,7 +470,7 @@ class TryPageTest(TryMixin, PageTest):
     sb.add_study(cls.name, try_study(cls.name))
 
   def open_runs(self):
-    pg = self.open(f"#/runs/{self.name}")
+    pg = self.open(f"#/runs/{self.name}/runs")
     expect(pg.locator("#v-run")).to_be_visible()
     expect(pg.locator('button[data-run="try"]')).to_be_enabled()
     return pg

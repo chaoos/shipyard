@@ -139,14 +139,15 @@ class StudySwitchTest(PageTest):
     expect(pg.locator("#run-view [data-run=poll]")).to_be_enabled()
 
   def test_switch_shows_the_new_study_loading(self):
-    pg = self.open("#/runs/demo", wait="#run-view [data-run=poll]")
+    pg = self.open("#/runs/demo/runs", wait="#run-view [data-run=poll]")
     self.header(pg, "demo")
     held = []
     pg.route("**/api/study/other*", lambda r: held.append(r))
     pg.locator("#run-list a.item", has_text="other").click()
     expect(pg.locator("#run-list a.item.on")).to_have_attribute("href", "#/runs/other")
     expect(pg.locator("#run-view h3")).to_have_text("other")
-    expect(pg.locator("#run-view")).to_contain_text("loading the runs…")
+    expect(pg.locator('#run-view [data-rtab="overview"]')).to_have_class("on")  # (its Overview: a grey bar where what is loading comes)
+    expect(pg.locator("#run-view #ov .ph")).not_to_have_count(0)
     expect(pg.locator("#run-view [data-run]:enabled")).to_have_count(0)
     pg.wait_for_timeout(300)
     self.assertTrue(held)
@@ -154,11 +155,11 @@ class StudySwitchTest(PageTest):
       r.continue_()
     pg.unroute("**/api/study/other*")  # (a request held meanwhile: let through)
     self.header(pg, "other")
-    expect(pg.locator("#run-view .pulse")).to_have_count(0)
+    expect(pg.locator("#run-view .pulse, #run-view .ph")).to_have_count(0)
 
   def test_late_answer_of_the_old_study_dropped(self):
     held = []
-    pg = self.open("#/runs/demo", wait="#run-list a.item:has-text('other')",
+    pg = self.open("#/runs/demo/runs", wait="#run-list a.item:has-text('other')",
                    setup=lambda p: p.route("**/api/study/demo*", lambda r: held.append(r)))
     expect(pg.locator("#run-view h3")).to_have_text("demo")  # (loading: its title from the list)
     pg.locator("#run-list a.item", has_text="other").click()
@@ -175,7 +176,7 @@ class StudySwitchTest(PageTest):
 
   def test_buttons_of_another_study_do_nothing(self):
     """A button drawn for demo, clicked once other is the study chosen (not drawn yet): nothing sent."""
-    pg = self.open("#/runs/demo", wait="#run-view [data-run=poll]:enabled")
+    pg = self.open("#/runs/demo/runs", wait="#run-view [data-run=poll]:enabled")
     page_modules(pg)
     sent = []
     pg.on("request", lambda r: "/poll" in r.url and sent.append(r.url))
@@ -214,7 +215,7 @@ class RunsListTest(PageTest):
     self.assertLessEqual(r["bottom"], b["bottom"] + 1, f"{sel} below {box_sel}'s sight")
 
   def test_pick_low_study_scrolls_in(self):
-    pg = self.at(1400, 800, "#/runs/list-01")
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
     pg.eval_on_selector("#run-list", "el => { el.scrollTop = el.scrollHeight; }")
     pg.locator('#run-list a.item[href="#/runs/list-25"]').click()
     pg.wait_for_function("() => location.hash === '#/runs/list-25'")
@@ -225,14 +226,14 @@ class RunsListTest(PageTest):
     self.assertTrue(pg.evaluate("scrollY + innerHeight <= document.documentElement.scrollHeight + 1"), "a blank area below the page")
 
   def test_reveal_when_page_scrolled(self):
-    pg = self.at(760, 700, "#/runs/list-01")
+    pg = self.at(760, 700, "#/runs/list-01/runs")
     pg.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
-    pg.evaluate("location.hash = '#/runs/list-02'")
+    pg.evaluate("location.hash = '#/runs/list-02/runs'")
     expect(pg.locator("#run-view h3")).to_have_text("list-02")
     pg.wait_for_function("() => { const t = document.querySelector('#run-view').getBoundingClientRect().top; return t >= 0 && t < 700; }", timeout=2000)
 
   def test_list_is_sticky_and_scrolls(self):
-    pg = self.at(1400, 800, "#/runs/list-01")
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
     self.assertEqual(pg.eval_on_selector("#run-list", "e => getComputedStyle(e).position"), "sticky")
     self.assertTrue(pg.eval_on_selector("#run-list", "e => e.scrollHeight > e.clientHeight"), "the list does not scroll")
     self.assertLessEqual(self.rect(pg, "#run-list")["bottom"], 800)
@@ -243,7 +244,7 @@ class RunsListTest(PageTest):
     self.assertGreaterEqual(top, pg.evaluate("document.querySelector('header').offsetHeight"))
 
   def test_deep_link_reveals_item(self):
-    pg = self.at(1400, 600, "#/runs/list-25")
+    pg = self.at(1400, 600, "#/runs/list-25/runs")
     self.inside(pg, "#run-list a.item.on", "#run-list")
     self.assertEqual(pg.locator("#run-list a.item.on").get_attribute("href"), "#/runs/list-25")
 
@@ -252,14 +253,14 @@ class RunsListTest(PageTest):
     def without(d):  # (the first list: list-25 not there yet)
       d["studies"] = [s for s in d["studies"] if s["name"] != "list-25"]
     self.viewport = {"width": 1400, "height": 600}
-    pg = self.open("#/runs/list-01", wait="#run-list a.item.on", setup=lambda pg: patched(pg, "**/api/studies?*", without))
+    pg = self.open("#/runs/list-01/runs", wait="#run-list a.item.on", setup=lambda pg: patched(pg, "**/api/studies?*", without))
     pg.unroute("**/api/studies?*")
-    pg.evaluate("location.hash = '#/runs/list-25'")
+    pg.evaluate("location.hash = '#/runs/list-25/runs'")
     pg.wait_for_selector('#run-list a.item.on[href="#/runs/list-25"]')
     self.inside(pg, "#run-list a.item.on", "#run-list")
 
   def test_narrow_stacks_capped(self):
-    pg = self.at(760, 900, "#/runs/list-01")
+    pg = self.at(760, 900, "#/runs/list-01/runs")
     self.assertEqual(pg.eval_on_selector("#run-list", "e => getComputedStyle(e).position"), "static")
     self.assertLessEqual(self.rect(pg, "#run-list")["height"], 0.35 * 900 + 2)
     self.assertLess(self.rect(pg, "#run-view")["top"], 900)
@@ -270,7 +271,7 @@ class RunsListTest(PageTest):
   def test_filter(self):
     """Each word in a study's name, title, codes or machines; the open one stays listed; drawn anew (a poll) the box keeps
     its focus and caret; Escape empties it."""
-    pg = self.at(1400, 800, "#/runs/list-01")
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
     page_modules(pg)
     pg.locator("#run-q").fill("list-2")
     expect(pg.locator("#run-items > a.item")).to_have_count(7)
@@ -300,7 +301,7 @@ class RunsListTest(PageTest):
 
   def test_item_two_lines(self):
     """A study in two lines (its title, its codes and machines); its codes and machines in full in its title."""
-    pg = self.at(1400, 800, "#/runs/list-01")
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
     hs = pg.eval_on_selector_all("#run-items > a.item", """xs => xs.map(x => [x.getBoundingClientRect().height,
       x.querySelector('.ttl').getBoundingClientRect().height])""")  # (a line: the title's)
     self.assertEqual(len(hs), 26)
@@ -312,7 +313,7 @@ class RunsListTest(PageTest):
     expect(pg.locator('#run-items a.item[href="#/runs/list-01"] > .meta')).to_have_text("demo · 1 machine")
 
   def test_deleted_stays_open_and_reads(self):
-    pg = self.at(1400, 800, "#/runs/list-01")
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
     page_modules(pg)
     d = pg.locator('#run-items details.cfgdel')
     expect(d.locator("summary")).to_have_text("Deleted (1)")
@@ -338,7 +339,7 @@ class RunsListTest(PageTest):
 
   def test_unknown_study(self):
     """A study that is not there: said so at once (no endless loading, no banner), and not asked for again."""
-    pg = self.open("#/runs/nosuch", wait="#run-items a.item")
+    pg = self.open("#/runs/nosuch/runs", wait="#run-items a.item")
     expect(pg.locator("#run-view")).to_contain_text("No study nosuch here", timeout=3000)
     expect(pg.locator("#run-view .pulse")).to_have_count(0)
     self.assertEqual(pg.locator("#run-banner").inner_html(), "")
@@ -354,7 +355,7 @@ class RunsListTest(PageTest):
     self.assertEqual(self.not_found(pg), 2)  # (asked for once, on opening: its head, its plan)
 
   def test_unknown_study_settings_tab(self):
-    pg = self.open("#/runs/nosuch", wait="#run-items a.item")
+    pg = self.open("#/runs/nosuch/runs", wait="#run-items a.item")
     expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
     page_modules(pg)
     paths = self.asked(pg)
@@ -367,7 +368,7 @@ class RunsListTest(PageTest):
     self.assertEqual(self.not_found(pg), 2)
 
   def test_deleted_study_link(self):
-    pg = self.open("#/runs/gone1", wait="#run-items a.item")
+    pg = self.open("#/runs/gone1/runs", wait="#run-items a.item")
     link = pg.locator("#run-view a", has_text="Its versions")
     expect(link).to_be_visible()
     link.click()
@@ -387,7 +388,7 @@ class RunsListTest(PageTest):
     self.assertGreaterEqual(self.not_found(pg), 1)
 
   def test_filter_box_stays_when_list_scrolls(self):
-    pg = self.at(1400, 600, "#/runs/list-01")
+    pg = self.at(1400, 600, "#/runs/list-01/runs")
     pg.eval_on_selector("#run-list", "e => { e.scrollTop = e.scrollHeight; }")
     pg.wait_for_timeout(200)
     q, b = self.rect(pg, "#run-q"), self.rect(pg, "#run-list")
@@ -431,11 +432,11 @@ class RunsPageTest(Runs, PageTest):
     return sorted({x.get_attribute("data-ptsel") for x in pg.locator("#run-view input[data-ptsel]:checked").all()})
 
   def test_point_choice(self):
-    pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
+    pg = self.open("#/runs/rp/runs", wait="#run-view input[data-ptsel]")
     b = self.box(pg, "n=1")
     b.click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(1)
-    bar = pg.locator("#run-view .tabbar")
+    bar = pg.locator("#run-view .cmdbar")
     expect(bar).to_contain_text("1 point chosen (2 runs)")
     hash_ = pg.evaluate("location.hash")
     bar.get_by_role("link", name="clear").click()
@@ -444,14 +445,14 @@ class RunsPageTest(Runs, PageTest):
     self.assertEqual(pg.evaluate("location.hash"), hash_)
 
   def test_tick_all_and_range(self):
-    pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
+    pg = self.open("#/runs/rp/runs", wait="#run-view input[data-ptsel]")
     pg.locator("#run-view [data-ptsel-all]").click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(6)
-    expect(pg.locator("#run-view .tabbar")).to_contain_text("6 points chosen (12 runs)")
+    expect(pg.locator("#run-view .cmdbar")).to_contain_text("6 points chosen (12 runs)")
     self.box(pg, "n=1").click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(5)
     self.assertTrue(pg.locator("#run-view [data-ptsel-all]").evaluate("e => e.indeterminate && !e.checked"))
-    pg.locator("#run-view .tabbar").get_by_role("link", name="clear").click()
+    pg.locator("#run-view .cmdbar").get_by_role("link", name="clear").click()
     expect(pg.locator("#run-view input[data-ptsel]:checked")).to_have_count(0)
     self.assertFalse(pg.locator("#run-view [data-ptsel-all]").evaluate("e => e.indeterminate || e.checked"))
     self.box(pg, "n=2").click()
@@ -460,17 +461,17 @@ class RunsPageTest(Runs, PageTest):
     self.assertEqual(self.chosen(pg), ["n=2", "n=3", "n=4"])
 
   def test_range_starts_in_this_study(self):
-    pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
+    pg = self.open("#/runs/rp/runs", wait="#run-view input[data-ptsel]")
     self.box(pg, "n=1").click()
-    pg.evaluate("location.hash = '#/runs/demo'")
+    pg.evaluate("location.hash = '#/runs/demo/runs'")
     boxes = pg.locator('#run-view input[data-ptsel="n=2"]')
     expect(boxes).to_have_count(1)
     boxes.click(modifiers=["Shift"])  # (the first click here: no range from rp's n=1)
-    expect(pg.locator("#run-view .tabbar")).to_contain_text("1 point chosen")
+    expect(pg.locator("#run-view .cmdbar")).to_contain_text("1 point chosen")
     self.assertEqual(self.chosen(pg), ["n=2"])
 
   def test_plot_click_does_not_choose(self):
-    pg = self.open("#/runs/rp", wait="#run-view input[data-ptsel]")
+    pg = self.open("#/runs/rp/runs", wait="#run-view input[data-ptsel]")
     page_modules(pg)
     pg.locator('#run-view [data-rtab="plot"]').click()
     pt = pg.locator("#run-view .plotcard svg [data-pt]").first
@@ -497,7 +498,7 @@ class RunsPageTest(Runs, PageTest):
     """The list's counts and the header's: the same chips in the same order; rpold's runs outdated, not completed."""
     for name in ("rp", "rpold"):
       with self.subTest(study=name):
-        pg = self.open(f"#/runs/{name}", wait="#run-view .detail .chips.counts .badge")
+        pg = self.open(f"#/runs/{name}/runs", wait="#run-view .detail .chips.counts .badge")
         head = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
         item = pg.locator("#run-list .item.on .chips.counts .badge")
         expect(item.first).to_be_attached()
@@ -507,21 +508,23 @@ class RunsPageTest(Runs, PageTest):
           self.assertFalse([x for x in head.all_inner_texts() if "completed" in x])
 
   def test_node_hours_wording(self):
-    """Used, nothing to run; a run's share of a second not as 0.00."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
-    head = pg.locator("#run-view .detail .meta", has_text="commit:")
+    """Used, nothing to run (its Overview); a run's share of a second not as 0.00."""
+    pg = self.open("#/runs/rp", wait="#run-view details.about")
+    head = pg.locator("#ov")
     if any(r["run"] and r["run"]["node_hours"] for r in self.sb.get("/api/study/rp")["runs"]):  # (runs of less than a second: none used, not "used 0")
-      expect(head).to_contain_text(re.compile(r"node-hours: used (<0\.01|\d+\.\d+) on local"))
+      expect(head).to_contain_text(re.compile(r"Node-hours\s*used (<0\.01|\d+\.\d+) on local", re.I))
     else:
-      expect(head).not_to_contain_text("node-hours")
+      expect(head).not_to_contain_text("node-hours", ignore_case=True)
     expect(head).not_to_contain_text("–")
     expect(head).not_to_contain_text("to run")
+    pg.locator('[data-rtab="runs"]').click()
+    expect(pg.locator("#run-view td.rc").first).to_be_visible()
     self.assertFalse([x for x in pg.locator("#run-view td.rc").all_inner_texts() if "0.00 nh" in x])
 
   def test_outdated_left_out_said(self):
     """Data points, not runs: rpold's 2 runs of 3 points each are 6 outdated data points in Results, Plot and Post-process
     (beside Data, and in the empty tab), which take them once chosen (Show: Latest per point); and on the command line."""
-    pg = self.open("#/runs/rpold", wait="#run-view td.rc")
+    pg = self.open("#/runs/rpold/runs", wait="#run-view td.rc")
     for tab in ("plot", "process", "results"):
       with self.subTest(tab=tab):
         pg.locator(f'#run-view [data-rtab="{tab}"]').click()
@@ -551,7 +554,7 @@ class RunsPageTest(Runs, PageTest):
     expect(pg.locator("#run-view .detail h3")).to_contain_text("rp")
     expect(pg.locator("#run-view table.runs td.num").first).to_be_visible()
     expect(pg.locator("#data-use")).to_have_value("current")
-    pg.evaluate("location.hash = '#/runs/rpold'")
+    pg.evaluate("location.hash = '#/runs/rpold/runs'")
     pg.locator('#run-view [data-rtab="results"]').click()
     expect(pg.locator("#data-use")).to_have_value("all")
 
@@ -572,7 +575,7 @@ class RunsPageTest(Runs, PageTest):
     """A run opened: its detail in sight below the header (all of it: it fits; its stdout copied back shown, not only the
     log's end), the focus on its heading, kept over a redraw."""
     self.viewport = {"width": 1280, "height": 800}
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     page_modules(pg)
     self.open_run(pg, self.run_id())
     expect(pg.locator("#run-detail .row.meta", has_text="copied back")).to_be_visible()
@@ -586,7 +589,7 @@ class RunsPageTest(Runs, PageTest):
 
   def test_close_returns_focus(self):
     """Escape, or the ✕, closes the run: the focus back on its cell."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     rid = self.run_id("n=2", 2)
     self.open_run(pg, rid)
     pg.keyboard.press("Escape")
@@ -604,7 +607,7 @@ class RunsPageTest(Runs, PageTest):
     """Tab from the list's filter: the study's tabs, then the link of each cell's run, read out with its id and state;
     Enter opens the run by its route, Escape closes it. Back by Shift+Tab: none under the table's head, which stays."""
     self.viewport = {"width": 1280, "height": 500}
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     pg.locator("#run-q").focus()
     seen, links = [], pg.locator("#run-view a.rclink")
     expect(links).to_have_count(6)
@@ -639,7 +642,7 @@ class RunsPageTest(Runs, PageTest):
   def test_run_link_new_tab(self):
     """A run's link has its route: in another tab with Ctrl, the run shown there; here nothing opens, nor with Alt (the
     browser's own too)."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     link = pg.locator("#run-view a.rclink").first
     rid = link.evaluate("a => a.closest('[data-rid]').dataset.rid")
     expect(link).to_have_attribute("href", f"#/runs/rp/run/{rid}")
@@ -650,11 +653,11 @@ class RunsPageTest(Runs, PageTest):
     self.assertFalse(link.evaluate("""a => { let taken; addEventListener('click', ev => { taken = ev.defaultPrevented; ev.preventDefault(); }, {once: true});
       a.dispatchEvent(new MouseEvent('click', {altKey: true, bubbles: true, cancelable: true})); return taken; }"""))
     expect(pg.locator("#run-detail")).to_have_count(0)
-    self.assertEqual(pg.evaluate("location.hash"), "#/runs/rp")
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/rp/runs")
 
   def test_detail_when_and_values(self):
     """A run's detail: when it ended (its times in the title), the values it gave; the cell's values in a title too."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     rid = self.run_id()
     self.open_run(pg, rid)
     meta = pg.locator("#run-detail > .row > span.meta").first
@@ -666,7 +669,7 @@ class RunsPageTest(Runs, PageTest):
   def test_history(self):
     """A run's history: closed, the line of when with a caret; open (a click, or Enter on the caret), each state it went
     through with its time, the first on top, what was done with it; open for the next run too; Enter closes it."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     rid, other = self.run_id(), self.run_id("n=2")
     self.open_run(pg, rid)
     caret = pg.locator("#run-detail [data-runhist]")
@@ -705,7 +708,7 @@ class RunsPageTest(Runs, PageTest):
     self.assertEqual((x["state"], x["counts"], x["steps"]["failed"], x["steps"]["n"]), ("completed", True, 1, 3))
     self.assertEqual([(s["job_step"], s["what"], s["state"], s["failed"]) for s in self.sb.get(f"/api/run/{x['id']}/steps")["steps"]],
                      [("0", "demo", "COMPLETED", 0), ("1", "false", "FAILED", 1), ("2", "demo", "COMPLETED", 0)])
-    pg = self.open("#/runs/rpsteps", wait="#run-view td.rc")
+    pg = self.open("#/runs/rpsteps/runs", wait="#run-view td.rc")
     b = pg.locator(f'#run-view td.rc[data-rid="{x["id"]}"] .stepsb')
     expect(b).to_have_text("1 of 3 steps failed")
     self.assertTrue(b.get_attribute("title").startswith("1 of 3 steps failed: 1 (it completed, and counts)\n"))
@@ -735,13 +738,15 @@ class RunsPageTest(Runs, PageTest):
   ONE_LINE = "e => e.offsetHeight < 1.6 * parseFloat(getComputedStyle(e).lineHeight)"
 
   def test_header_path_one_line(self):
-    """The study's directory and its results in one line, also in a narrow window: long, shortened in the middle, in full
-    in its title and copied; a run's directory the same (its @ and =, shown, in the title and copied, escaped as Tab in a
-    shell types them)."""
+    """The study's directory and its results in one line (its Overview, The study opened), also in a narrow window: long,
+    shortened in the middle, in full in its title and copied; a run's directory the same (its @ and =, shown, in the
+    title and copied, escaped as Tab in a shell types them)."""
     self.viewport = {"width": 1024, "height": 800}
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp", wait="#run-view details.about")
     d = self.sb.get("/api/study/rp")["dir"]
     line = pg.locator("#run-view .pathline").first
+    expect(line).to_be_hidden()  # (folded)
+    pg.locator("#run-view details.about > summary").click()
     path = line.locator(".mono").first
     expect(line.locator(".mono").last).to_have_text("results/")
     self.assertRegex(line.text_content(), r"[^/] *→ results/$")  # (once)
@@ -756,6 +761,11 @@ class RunsPageTest(Runs, PageTest):
     shown(path, d, 60)
     expect(line.locator("button")).to_have_attribute("data-copy", sh_path(d))
     self.assertTrue(line.evaluate(self.ONE_LINE))
+    pg.set_viewport_size({"width": 420, "height": 800})  # (a phone's: the path cut, what is after it there)
+    self.assertTrue(line.evaluate(self.ONE_LINE))
+    self.assertTrue(line.evaluate("e => e.lastElementChild.getBoundingClientRect().right <= e.getBoundingClientRect().right + 1"))
+    pg.set_viewport_size(self.viewport)
+    pg.locator('[data-rtab="runs"]').click()
     rid = self.run_id()
     self.open_run(pg, rid)
     run_dir = next(r["run"]["run_dir"] for r in self.sb.get("/api/study/rp")["runs"] if r["run"] and r["run"]["id"] == rid)
@@ -764,15 +774,14 @@ class RunsPageTest(Runs, PageTest):
     shown(run.locator(".mono").first, run_dir, 70)
     self.assertIn("\\=", run.locator(".mono").first.inner_text())
     expect(run.locator("button")).to_have_attribute("data-copy", sh_path(run_dir))
-    pg.set_viewport_size({"width": 420, "height": 800})  # (a phone's: the path cut, what is after it there)
-    for x in (line, run):
-      self.assertTrue(x.evaluate(self.ONE_LINE))
-      self.assertTrue(x.evaluate("e => e.lastElementChild.getBoundingClientRect().right <= e.getBoundingClientRect().right + 1"))
+    pg.set_viewport_size({"width": 420, "height": 800})
+    self.assertTrue(run.evaluate(self.ONE_LINE))
+    self.assertTrue(run.evaluate("e => e.lastElementChild.getBoundingClientRect().right <= e.getBoundingClientRect().right + 1"))
 
   def test_table_packed(self):
     """A value's column as narrow as its values, the machine's the rest; a completed cell: its time beside its state, then
     its values, then which of its runs it is."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     n, all_ = pg.evaluate("""() => { const t = document.querySelector('#run-view table.runs'), n = [...t.querySelectorAll('th.vcol')].find(e => e.textContent === 'n');
       return [n.offsetWidth, t.offsetWidth]; }""")
     self.assertLess(n, 0.15 * all_)
@@ -794,7 +803,7 @@ class RunsPageTest(Runs, PageTest):
                           problems=["time: no file stdout"])
         if r["run"] and r["run"]["id"] == other:
           r["run"].update(state="waiting", waits=[{"id": 7, "state": "queued", "code": "demo", "variant": "default"}])
-    pg = self.open("#/runs/rp", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp(\?|$)"), plan))
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp(\?|$)"), plan))
     page_modules(pg)
     logs = []
     pg.on("request", lambda r: f"/api/run/{rid}/log" in r.url and logs.append(r.url))
@@ -823,7 +832,7 @@ class RunsPageTest(Runs, PageTest):
 
   def test_log_tabs_still_work(self):
     """A log tab (a link in the detail, not in a cell): still switches the tab."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     self.open_run(pg, self.run_id("n=3"))
     tab = pg.locator("#run-detail [data-logtab='stderr']")
     tab.click()
@@ -832,7 +841,7 @@ class RunsPageTest(Runs, PageTest):
   def test_output_file_first(self):
     """A completed run with nothing on stdout: opened on the output file its values came from, once (stdout picked
     after: it stays)."""
-    pg = self.open("#/runs/rpout", wait="#run-view td.rc")
+    pg = self.open("#/runs/rpout/runs", wait="#run-view td.rc")
     page_modules(pg)
     rid = self.run_id(rep=1, study="rpout")
     pg.locator(f'#run-view td.rc[data-rid="{rid}"]').click()
@@ -850,7 +859,7 @@ class RunsPageTest(Runs, PageTest):
   def test_job_script_tab(self):
     """Its job.sh a tab (copied back), and the one tab of it when opened from Files too; job.sh in its source line
     opens it."""
-    pg = self.open("#/runs/rp", wait="#run-view td.rc")
+    pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     rid = self.run_id("n=4")
     self.open_run(pg, rid)
     tab = pg.locator("#run-detail .tabs [data-logtab='@b:local:job.sh']")
@@ -880,8 +889,8 @@ class RunsPageTest(Runs, PageTest):
 
 
 class RunsTwoTargetsTest(PageTest):
-  """The machine the study's buttons act on, of a study on two: one control (the table's select, else the header's), and
-  where the table has it what it is at beside the buttons. rp2: no run yet; rp3: a run submitted on one of them."""
+  """The machine the buttons of Runs and Builds act on, of a study on two: their table's select, what it is at in their bar
+  (the head has none). rp2: no run yet; rp3: a run submitted on one of them."""
   OTHER = "local%other"
 
   @classmethod
@@ -899,44 +908,45 @@ class RunsTwoTargetsTest(PageTest):
     sb.add_study("rp3", RP.replace('"rp"', '"rp3"').replace(f'["{TARGET}"]', f'["{TARGET}", "{cls.OTHER}"]'))
 
   def test_one_scope(self):
-    pg = self.open("#/runs/rp2", wait="#run-view select[data-onfilter]")
-    head, table, chip = pg.locator("#run-on"), pg.locator("#run-view select[data-onfilter]"), pg.locator("#run-view .onchip")
-    expect(head).to_have_count(0)
-    expect(chip).to_have_count(0)
+    pg = self.open("#/runs/rp2/runs", wait="#run-view select[data-onfilter]")
+    table, bar = pg.locator("#run-view select[data-onfilter]"), pg.locator("#run-view .cmdbar")
+    expect(pg.locator("#run-view .svhead select")).to_have_count(0)
+    expect(bar).to_contain_text("The buttons act on the whole study")
     table.select_option(self.OTHER)
-    expect(chip).to_contain_text("on Box%other only")  # (its title)
-    expect(head).to_have_count(0)
-    chip.get_by_role("button", name="Every machine again").click()
-    expect(chip).to_have_count(0)
+    expect(bar).to_contain_text("Box%other only: the buttons act on its runs")  # (its title)
+    expect(bar.locator('[data-run="cancel"]')).to_have_attribute("title", re.compile(r"\(on Box%other\)"))
+    bar.get_by_role("link", name="every machine").click()
+    expect(bar).to_contain_text("The buttons act on the whole study")
     expect(table).to_have_value("")
     expect(table).to_be_focused()
     pg.locator('#run-view [data-rtab="builds"]').click()  # (its table has one too)
     expect(table).to_have_count(1)
-    expect(head).to_have_count(0)
     table.select_option(TARGET)
-    expect(chip).to_contain_text("on Box%default only")
-    for tab in ("verify", "settings"):
+    expect(bar).to_contain_text("Build builds what the runs need (on Box%default)")
+    for tab in ("overview", "verify", "settings"):
       with self.subTest(tab=tab):
         pg.locator(f'#run-view [data-rtab="{tab}"]').click()
-        expect(head).to_have_value(TARGET)
-        expect(chip).to_have_count(0)
+        expect(pg.locator("#run-view select[data-onfilter], #run-view .svhead select")).to_have_count(0)
+    pg.locator('#run-view [data-rtab="runs"]').click()
+    expect(table).to_have_value(TARGET)
 
   def test_nothing_moves_from_tab_to_tab(self):
-    """The study's head is as high on every tab, with or without its machine select (a narrow window: beside the title there
-    is no room for it and the buttons): the tabs and buttons stay under the mouse."""
-    pg = self.open("#/runs/rp2", wait="#run-view select[data-onfilter]")
-    at = lambda: pg.evaluate("""() => ['[data-rtab="plot"]', '[data-run="try"]'].map(s =>
-      Math.round(document.querySelector('#run-view ' + s).getBoundingClientRect().top + scrollY))""")
+    """The study's head is as high on every tab, Try… and Run… held in their place on Runs (its bar has them): the tabs and
+    buttons stay under the mouse, also in a narrow window."""
+    pg = self.open("#/runs/rp2/runs", wait="#run-view select[data-onfilter]")
+    at = lambda: pg.evaluate("""() => ['[data-rtab="plot"]', '.svhead [data-scopy]', '.svhead [data-run="poll"]'].map((s, i) => (r =>
+      [Math.round(r.top + scrollY), i ? Math.round(r.left) : 0])(document.querySelector('#run-view ' + s).getBoundingClientRect()))""")  # (the buttons: where they are; the tabs: as high)
     for width in (1500, 1150, 1000, 900):
       pg.set_viewport_size({"width": width, "height": 1100})
       pg.locator('#run-view [data-rtab="runs"]').click()
       expect(pg.locator("#run-view select[data-onfilter]")).to_have_count(1)
       first = at()
-      for tab in ("builds", "verify", "plot", "settings", "runs"):
+      expect(pg.locator('#run-view .svhead [data-run="try"]')).to_have_count(0)
+      for tab in ("overview", "builds", "verify", "plot", "settings", "runs"):
         with self.subTest(width=width, tab=tab):
           pg.locator(f'#run-view [data-rtab="{tab}"]').click()
           expect(pg.locator(f'#run-view [data-rtab="{tab}"]')).to_have_class("on")
-          expect(pg.locator("#run-on")).to_have_count(0 if tab in ("builds", "runs") else 1)
+          expect(pg.locator('#run-view .svhead [data-run="try"]')).to_have_count(0 if tab == "runs" else 1)
           self.assertEqual(at(), first)
 
   def test_why_it_failed_by_title(self):
@@ -949,52 +959,53 @@ class RunsTwoTargetsTest(PageTest):
         if r["run"]:
           r["run"].update(state="failed", error=f"build 7 of demo@{TARGET}:default failed: exit code 1", run_dir=None, job=None)
       d["machines"][TARGET].update(state="failed", text=f"n=1: build 7 of demo@{TARGET}:default failed: exit code 1 (Try #1)")
-    pg = self.open("#/runs/rp3", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp3(\?|$)"), plan))
+    pg = self.open("#/runs/rp3/runs", wait="#run-view td.rc", setup=lambda p: patched(p, re.compile(r"/api/study/rp3(\?|$)"), plan))
     expect(pg.locator("#run-view td.rc .badge.s-failed")).not_to_have_count(0)
     expect(pg.locator("#run-view td.rc .bad")).to_have_count(0)
-    expect(pg.locator("#run-view .mstates .badge").first).to_have_attribute("title", "n=1: build 7 of demo@Box%default:default failed: exit code 1 (Try #1)")
     pg.locator("#run-view td.rc .badge.s-failed").first.click()
     expect(pg.locator("#run-detail .banner.err")).to_have_text("build 7 of demo@Box%default:default failed: exit code 1")
+    pg.locator('[data-rtab="overview"]').click()  # (how it went on each machine: its Overview)
+    expect(pg.locator("#run-view .mstates .badge").first).to_have_attribute("title", "n=1: build 7 of demo@Box%default:default failed: exit code 1 (Try #1)")
 
   def test_scope_of_a_batch_on_one_machine(self):
-    """A Try of one machine shown: its table has no select, the header does; all runs again: the table's."""
+    """A Try of one machine shown (by a link of before: Runs, that Try): its table has no select (its runs are of one); all
+    runs again: the table's, every machine."""
     self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})
     b = self.sb.get("/api/study/rp3")["batches"][0]["id"]
     pg = self.open(f"#/runs/rp3?batch={b}", wait="#run-view td.rc")
-    expect(pg.locator("#run-on")).to_have_count(1)
-    expect(pg.locator("#run-view select[data-onfilter]")).to_have_count(0)
-    pg.select_option("#run-on", TARGET)
+    expect(pg.locator('[data-rtab="runs"]')).to_have_class("on")
+    expect(pg.locator("#run-batch")).to_have_value(str(b))
+    expect(pg.locator("#run-view select[data-onfilter], #run-view .svhead select")).to_have_count(0)
     pg.select_option("#run-batch", "")
-    expect(pg.locator("#run-view select[data-onfilter]")).to_have_value(TARGET)
-    expect(pg.locator("#run-view .onchip")).to_contain_text("on Box%default only")
-    expect(pg.locator("#run-on")).to_have_count(0)
+    expect(pg.locator("#run-view select[data-onfilter]")).to_have_value("")
+    expect(pg.locator("#run-view .cmdbar")).to_contain_text("The buttons act on the whole study")
 
   def test_scope_of_a_batch_without_the_machine(self):
     """One machine chosen, then a Try shown that has no run there: still that one, in the select and beside the buttons;
     the table says there is none, and shows every machine's again."""
     self.sb.post("/api/study/rp3/submit", {"mode": "try", "on": [TARGET], "points": ["n=1"]})
     b = self.sb.get("/api/study/rp3")["batches"][0]["id"]
-    pg = self.open("#/runs/rp3", wait="#run-view select[data-onfilter]")
-    table, chip = pg.locator("#run-view select[data-onfilter]"), pg.locator("#run-view .onchip")
+    pg = self.open("#/runs/rp3/runs", wait="#run-view select[data-onfilter]")
+    table, chip = pg.locator("#run-view select[data-onfilter]"), pg.locator("#run-view .cmdbar")
     table.select_option(self.OTHER)
     pg.select_option("#run-batch", str(b))
     expect(table).to_have_value(self.OTHER)
     expect(table.locator("option:checked")).to_have_text("Box%other (0)")
-    expect(chip).to_contain_text("on Box%other only")
-    expect(pg.locator("#run-on")).to_have_count(0)
+    expect(chip).to_contain_text("Box%other only")
     none = pg.locator("#run-view table.runs td", has_text="No runs of Try")
     expect(none).to_contain_text(f"No runs of Try #{b} on Box%other")
     none.locator('[data-run="clearon"]').click()
-    expect(chip).to_have_count(0)
+    expect(chip).to_contain_text("The buttons act on the whole study")
     expect(pg.locator("#run-view td.rc")).to_have_count(1)
     self.assertIn(f"batch={b}", pg.url)
 
   def test_node_hours_to_run(self):
-    """Nothing ran: the estimate alone, marked so (24 runs of 5 min.), in the header and in a cell (its point's 2 runs)."""
-    pg = self.open("#/runs/rp2", wait="#run-view select[data-onfilter]")
-    head = pg.locator("#run-view .detail .meta", has_text="commit:")
-    expect(head).to_contain_text("node-hours: to run ~2.00 on Box")
+    """Nothing ran: the estimate alone, marked so (24 runs of 5 min.), in its Overview and in a cell (its point's 2 runs)."""
+    pg = self.open("#/runs/rp2", wait="#run-view details.about")
+    head = pg.locator("#ov")
+    expect(head).to_contain_text(re.compile(r"Node-hours\s*to run ~2\.00 on Box", re.I))
     expect(head).not_to_contain_text("used")
+    pg.locator('[data-rtab="runs"]').click()
     expect(pg.locator("#run-view table.runs td .meta", has_text="nh").first).to_have_text("~0.17 nh")
 
 

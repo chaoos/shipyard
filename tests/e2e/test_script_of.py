@@ -67,7 +67,7 @@ class ScriptOfTest(PageTest):
     return field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)")
 
   def settings(self, study, tab):
-    pg = self.open(f"#/runs/{study}")
+    pg = self.open(f"#/runs/{study}/runs")
     pg.locator('[data-rtab="settings"]').first.click()
     self.tab(pg, tab)
     return pg
@@ -109,7 +109,7 @@ class ScriptOfTest(PageTest):
         ("group", "group:1", "the job script of run group 1 (demo:default + Mini app:default), line 2: ", "demo"),
         ("jobs", "mini", "the job script for Box%default of Mini app, line 2: ", "demo")):
       with self.subTest(study):
-        pg = self.open(f"#/runs/{study}")
+        pg = self.open(f"#/runs/{study}/runs")
         prob = pg.locator("#run-view td .bad", has_text="nosuch").first
         expect(prob).to_contain_text(said)
         self.assertNotIn("local", prob.get_attribute("title"))
@@ -168,7 +168,7 @@ class ScriptOfTest(PageTest):
 
   def test_a_script_without_an_environment(self):
     """A problem of the whole script (the Runs page's banner): the code by title, once; the link shows it."""
-    pg = self.open("#/runs/noenv")
+    pg = self.open("#/runs/noenv/runs")
     err = pg.locator("#run-view .banner.err").first
     expect(err).to_contain_text("the job script of Mini app loads no environment")
     expect(err).not_to_contain_text("mini:")
@@ -176,7 +176,7 @@ class ScriptOfTest(PageTest):
     self.shown(pg, "mini")
 
   def test_verify_names_it(self):
-    pg = self.open("#/runs/noprog")
+    pg = self.open("#/runs/noprog/runs")
     pg.locator('[data-rtab="verify"]').first.click()
     err = pg.locator("#run-view .cellerr", has_text="no program found").first
     expect(err).to_contain_text("no program found in the job script of Mini app")
@@ -185,7 +185,7 @@ class ScriptOfTest(PageTest):
 
   def test_tasks_per_run_by_the_machines_title(self):
     """A problem of one of several job scripts: its machine as its card has it, not by id."""
-    pg = self.open("#/runs/tasks")
+    pg = self.open("#/runs/tasks/runs")
     prob = pg.locator("#run-view td .bad", has_text="tasks per run").first
     expect(prob).to_contain_text("tasks per run for Box%other ({n} / 4)")
     prob.locator("a", has_text=re.compile("^tasks per run$")).click()
