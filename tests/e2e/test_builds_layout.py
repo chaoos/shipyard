@@ -168,7 +168,7 @@ class WideMatrixTest(PageTest):
 
     touch = self.browser.new_page(viewport=self.viewport, has_touch=True, is_mobile=True)
     self.addCleanup(touch.close)
-    touch.goto(self.url)
+    touch.goto(self.url + "/#/builds")
     expect(touch.locator(M09 + " .badge")).to_have_text("up to date")
     expect(touch.locator(M09 + " button[data-build]")).to_have_css("opacity", "1")
 

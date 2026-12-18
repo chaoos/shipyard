@@ -19,6 +19,7 @@ from ..common import ACTIVE, log
 from ..config import Config
 from ..events import size_said
 from ..kept import mtime_of, study_stamp
+from ..names import base_of
 from ..status import AllJobs, brief
 from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field, never_field
 from ..studies.values import point_values
@@ -375,8 +376,9 @@ class Catalog:
 
   def activity(self, seen: dict | None = None) -> dict:
     """What is under way, and what finished since it was looked at (the page's tabs): the builds by state (queued,
-    starting, running); each study's runs under way by state, when its last one finished, and (seen: {study: that
-    time, as the page last looked}) its runs finished after it, by state."""
+    starting, running); each study's runs under way by state, when its last one finished, and its runs finished after
+    it was looked at, by state: seen None, when the server says (seen_times: its Runs view shown, or Mark all as seen);
+    else {study: that time} (a page of before: as it last looked, in its browser)."""
     qs = lambda xs: ",".join("?" * len(xs))
     studies = defaultdict(lambda: {"active": {}, "last": 0, "new": {}})
     for r in self.q(f"SELECT study, state, COUNT(*) AS n FROM runs WHERE state IN ({qs(UNDER_WAY)}) GROUP BY study, state", UNDER_WAY):
@@ -385,6 +387,9 @@ class Catalog:
     for r in self.q(f"SELECT study, MAX(finished) AS t FROM runs WHERE finished IS NOT NULL AND state NOT IN ({qs(UNDER_WAY)}) "
                     "GROUP BY study", UNDER_WAY):
       studies[r["study"]]["last"] = r["t"] or 0
+    if seen is None:
+      marks, every = self.seen_times()
+      seen = {n: max(marks.get(n) or 0, every) for n in studies}
     for name, t in (seen or {}).items():
       if isinstance(t, (int, float)) and name in studies:
         for r in self.q(f"SELECT state, COUNT(*) AS n FROM runs WHERE study=? AND finished > ? AND state NOT IN ({qs(UNDER_WAY)}) "
@@ -394,10 +399,11 @@ class Catalog:
     return {"builds": builds, "studies": dict(studies)}
 
   def under_way(self, limit=UNDER_WAY_SHOWN) -> dict:
-    """What is under way (the numbers beside Builds and Runs: GET /api/active), from the database, no machine asked: the
+    """What is under way (Activity's Under way now: GET /api/active), from the database, no machine asked: the
     runs, running first, then pending, submitting, waiting, each the longest under way first, at most limit (more: how
     many besides), each with its study's title (None: it does not read, or is gone) and since when it is in its state;
-    groups: all the runs not running, counted by study, target and state; the builds, running first; titles: of the studies
+    groups: all the runs not running, counted by study, target and state; the builds, running first; batches: each with a run
+    under way, its runs by state, Slurm's earliest estimated start of those pending, its machines; titles: of the studies
     that read ({name: title})."""
     qs, rank = ",".join("?" * len(UNDER_WAY)), "CASE state WHEN 'running' THEN 0 WHEN 'pending' THEN 1 WHEN 'submitting' THEN 2 ELSE 3 END"
     try:
@@ -419,7 +425,14 @@ class Catalog:
     builds = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=self.progress_of(b))
               for b in self.q(f"SELECT {', '.join(AllJobs.LISTED)} FROM builds WHERE state IN ({qa}) "
                               "ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'starting' THEN 1 ELSE 2 END, id LIMIT ?", (*ACTIVE, limit))]
-    return {"runs": runs, "more": n - len(runs), "groups": groups, "builds": builds, "titles": titles}
+    batches = [{**{k: v for k, v in b.items() if k != "targets"}, "machines": sorted({base_of(t) for t in (b["targets"] or "").split(",") if t})} for b in self.q(
+      f"""SELECT r.batch AS id, b.study, b.kind, COUNT(*) AS n, SUM(r.state = 'completed') AS done, SUM(r.state = 'cancelled') AS cancelled,
+          SUM(r.state NOT IN ({qs}) AND r.state NOT IN ('completed', 'cancelled')) AS failed, SUM(r.state = 'running') AS running,
+          SUM(r.state = 'pending') AS pending, SUM(r.state IN ('waiting', 'submitting')) AS waiting,
+          MIN(CASE WHEN r.state = 'pending' THEN r.est_start END) AS est_start, group_concat(DISTINCT r.target) AS targets
+        FROM runs r JOIN batches b ON b.id = r.batch WHERE r.batch IN (SELECT batch FROM runs WHERE state IN ({qs}))
+        GROUP BY r.batch ORDER BY r.batch""", (*UNDER_WAY, *UNDER_WAY))]
+    return {"runs": runs, "more": n - len(runs), "groups": groups, "builds": builds, "batches": batches, "titles": titles}
 
   def study_summary(self, s: Study) -> dict:
     """The study's runs in brief (the list of studies): done: whether it has all the data it asks for (every point of

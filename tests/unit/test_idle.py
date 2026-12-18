@@ -22,10 +22,9 @@ from shipyard.web import Handler
 
 N = 60  # the runs of the study open
 STUDY = 'name = "big"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n\n[axes]\nn = [{}]\n'
-SEEN = "%7B%7D"  # ({}: what the page has looked at, in this browser)
 # what a page with the study open asks every few seconds (Runs: the list, the plan; Verify's or Results' part), the matrix
 # beside (the nav's counts); the kept ones (kept=1) with the ETag they had
-POLLS = [f"/api/state?light=1&seen={SEEN}", "/api/matrix?limit=50&kept=1", "/api/studies?kept=1", "/api/study/big?kept=1",
+POLLS = ["/api/state?light=1", "/api/matrix?limit=50&kept=1", "/api/studies?kept=1", "/api/study/big?kept=1",
          "/api/study/big/verify?kept=1", "/api/study/big/results?data=current&kept=1"]
 
 

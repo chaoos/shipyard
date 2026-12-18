@@ -1,11 +1,12 @@
 // The header and the hash: the views' tabs and what they say is going on, which view and what in it the URL names
+import {renderActivity} from './activity.js';
 import {app} from './app.js';
 import {cellKey} from './builds/actions.js';
 import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
 import {endedOf, mv, readSeen, renderMatrix, setFilter, syncSeen, unseen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
 import {cleanOpen} from './config/cleanup.js';
-import {KINDS, loadConfig, showConfig} from './config/list.js';
+import {KINDS, cfgData, loadConfig, renderCfgList, showConfig} from './config/list.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
@@ -15,7 +16,7 @@ import {reveal} from './lib/reveal.js';
 import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
 import {pageTitle, tabCounts} from './lib/title.js';
 import {toast, toastError} from './lib/toast.js';
-import {$, api, esc, ico, q, shTilde} from './lib/util.js';
+import {$, api, esc, ico, q, shTilde, sumOf} from './lib/util.js';
 import {refresh, state} from './live.js';
 import {plotsDirty} from './plot/data.js';
 import {discardPlots} from './plot/tab.js';
@@ -23,8 +24,7 @@ import {saveNote} from './runs/batches.js';
 import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList, runPoints} from './runs/study.js';
-import {renderRun, renderRunInnerKeep} from './runs/view.js';
-import {renderUnder} from './underway.js';
+import {renderRun, renderRunInnerKeep, renderRunList} from './runs/view.js';
 export let hashOpen = false;
 // (the page's own headings: the views, the sections of Builds)
 export function wireNavIcons() {
@@ -34,28 +34,33 @@ export function wireNavIcons() {
   { const [h1, h2] = document.querySelectorAll('#v-builds > h2'); h1.insertAdjacentHTML('afterbegin', ico('builds')); h2.insertAdjacentHTML('afterbegin', ico('recent')); }
 }
 
-// a study's runs: when the last of them it was looked at with (open in Runs) finished, in this browser; a study met
-// for the first time counts as looked at
-const RSEEN_KEY = 'shipyard.seenruns';
-export let rseen = null;
-const readRunSeen = () => { try { rseen = JSON.parse(localStorage.getItem(RSEEN_KEY) || 'null') ?? rseen; } catch { } };
-readRunSeen();
-// (what was looked at in another tab of the browser meanwhile)
-export function seenAnew() { readSeen(); readRunSeen(); }
-function syncRunSeen(activity) {
-  const st = (activity || {}).studies || {};
-  const first = !rseen;
-  if (first) rseen = {};
-  let changed = first;
-  for (const [n, s] of Object.entries(st)) {
-    const look = !document.hidden && view === 'run' && app.runSel === n;
-    if ((!(n in rseen) || look) && rseen[n] !== s.last) { rseen[n] = s.last; changed = true; }
-    if (look || first) s.new = {};
-  }
-  if (changed) try { localStorage.setItem(RSEEN_KEY, JSON.stringify(rseen)); } catch { }
-}
+// (the cells looked at in another tab of the browser meanwhile)
+export function seenAnew() { readSeen(); }
+// a study's runs finished since it was looked at (the server's: its Runs view shown in a page, or Mark all as seen); the one
+// shown here, none
 export const runsNew = name => { const s = ((state && state.activity || {}).studies || {})[name]; return s ? s.new || {} : {}; };
-// the number beside a tab (a button: it opens what is under way, underway.js; the tab is a link of its own)
+// The events of a study, machine or code not seen yet (the server's: the log's beside where you left off and its own mark),
+// as a small number beside it in its list
+const unreadOf = (kind, name) => (((state && state.unread) || {})[kind] || {})[name] || 0;
+export function unreadHtml(kind, name) {
+  const n = unreadOf(kind, name);
+  return n ? `<span class="ucount" title="${n} new in the log since you last looked (Activity)">${n}</span>` : '';
+}
+// What a visible page shows is seen: the study open in Runs (its events, its runs finished since), the machine or code in its
+// editor; said to the server (POST /api/activity/seen) once per what is new of it, so every page and browser has it
+let marked = '', openNew = 0;  // (the runs of the study open finished since, as the server said before they were taken as seen)
+function markShown() {
+  if (document.hidden || !state || !state.events) return;
+  const s = app.cfgSel, [kind, name] = view === 'run' && app.runSel && !app.runNew ? ['study', app.runSel]
+    : view === 'config' && s && s.name ? [s.kind === 'machines' ? 'machine' : 'code', s.name] : [];
+  if (!kind) return;
+  const fresh = unreadOf(kind, name) || (kind === 'study' && openNew), key = `${kind}:${name}:${state.events.newest}:${fresh}`;
+  if (!fresh || key === marked) return;
+  marked = key;
+  api('/api/activity/seen', {[kind]: name, id: state.events.newest}).catch(() => { marked = ''; });
+}
+let unreadDrawn = '';  // (the counts the lists were drawn with: anew when they change)
+// the number beside a tab (a button: it shows what is under way, in Activity; the tab is a link of its own)
 function navAct(id, n, tip) {
   const el = $('#nact-' + id);
   const html = [['running', 'run', '▶'], ['queued', 'queued', '◷'], ['done', 'ok', '✓'], ['failed', 'err', '✕']]
@@ -63,7 +68,7 @@ function navAct(id, n, tip) {
   if (el.innerHTML !== html) el.innerHTML = html;
   const parts = [n.running && `${n.running} running`, n.queued && `${n.queued} queued`].filter(Boolean);
   const fin = [n.done && `${n.done} done`, n.failed && `${n.failed} failed`].filter(Boolean);
-  el.title = [parts.join(', '), fin.length && `finished since you last looked: ${fin.join(', ')} (${tip})`, 'Click: what is under way, where'].filter(Boolean).join('\n');
+  el.title = [parts.join(', '), fin.length && `finished since you last looked: ${fin.join(', ')} (${tip})`, 'Click: what is under way, where (Activity)'].filter(Boolean).join('\n');
   el.setAttribute('aria-label', `${parts.join(', ') || 'nothing under way'}${fin.length ? `; finished since you last looked: ${fin.join(', ')}` : ''}: what is under way`);
   return fin.join(', ');  // (what finished: '1 done, 2 failed')
 }
@@ -72,15 +77,20 @@ let titleRunning = 0, titleFailed = 0;  // (of both tabs: what the title counts)
 export function renderNav() {
   const n = countTitle(state.activity, endedOf(state.rows || []));
   const tip = 'the cells with a yellow border; click one';
-  const builds = navAct('builds', n.builds, tip), runs = navAct('run', n.runs, 'the studies marked in the list; open one');
-  // (the list beside them: what finished, the builds' in words, the runs' by study)
-  const fresh = Object.entries((state.activity || {}).studies || {}).map(([name, s]) => [name, (s.new || {}).completed || 0,
-    Object.entries(s.new || {}).reduce((m, [k, x]) => m + (k === 'completed' ? 0 : x), 0)]).filter(([, ok, bad]) => ok || bad);
-  renderUnder({builds: builds && `${builds} (${tip})`, run: runs ? fresh : []});
+  navAct('builds', n.builds, tip); navAct('run', n.runs, 'the studies marked in the list; open one');
+  markShown();
+  const u = JSON.stringify(state.unread || {});
+  if (u !== unreadDrawn) {  // (the numbers beside the studies, machines and codes)
+    unreadDrawn = u;
+    if (view === 'run') renderRunList({poll: true});
+    if (view === 'config' && cfgData) renderCfgList(true);
+  }
 }
 // (the title alone: all a hidden page draws, live.js; what it has open is not looked at then)
 export function countTitle(activity, ended) {
-  syncSeen(ended); syncRunSeen(activity);
+  syncSeen(ended); openNew = 0;
+  for (const [n, s] of Object.entries((activity || {}).studies || {}))  // (the study open in a visible page: looked at; the server's mark follows)
+    if (!document.hidden && view === 'run' && app.runSel === n) { openNew = sumOf(s.new); s.new = {}; }
   const n = tabCounts(activity, ended, unseen);
   titleRunning = n.builds.running + n.runs.running; titleFailed = n.builds.failed + n.runs.failed;
   setTitle();
@@ -121,6 +131,7 @@ export function wireTheme() {
 // --- routes: the URL says what is shown (lib/route.js) -----------------------------------------------------------
 // What is shown as a route: the view and what is open in it, how it is looked at
 function currentRoute() {
+  if (view === 'activity') return {view: 'activity', ...app.actFilter};
   if (view === 'run') {
     const st = app.runSel;
     return {view: 'runs', study: st, isNew: !st && app.runNew, tab: app.runTab, step: app.runTab === 'settings' ? app.runFormTab : null,
@@ -212,10 +223,11 @@ function applyRuns(r) {
   return false;
 }
 function showView() {
+  $('#v-activity').hidden = view !== 'activity';
   $('#v-builds').hidden = view !== 'builds';
   $('#v-config').hidden = view !== 'config';
   $('#v-run').hidden = view !== 'run';
-  for (const v of ['builds', 'run', 'config']) {
+  for (const v of ['activity', 'builds', 'run', 'config']) {
     const a = $('#nav-' + v), on = view === v;
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -236,14 +248,15 @@ function applyRunId(r) {
 }
 // What a route says is shown, set (the view's data then fetched, unless load is false: the caller does)
 function applyRoute(r, {load = true} = {}) {
-  if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'builds'}, {push: false, load}); }
+  if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'activity'}, {push: false, load}); }
   if (r.view === 'runid') return applyRunId(r);
   app.runIdWait = null; app.cfgFocus = null;  // (gone on since: the item's opened before takes no focus)
   if ($('#batch-note')) saveNote();  // (being typed, not left: by Back)
   let switched = false, another = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   app.reveal = null;  // (a cell's route sets it: brought into sight once drawn)
   hashOpen = false;
-  if (r.view === 'builds') { view = 'builds'; applyBuilds(r); }
+  if (r.view === 'activity') { view = 'activity'; app.actFilter = {study: r.study, machine: r.machine, code: r.code, who: r.who}; }
+  else if (r.view === 'builds') { view = 'builds'; applyBuilds(r); }
   else if (r.view === 'runs') {
     view = 'run';
     switched = another = applyRuns(r);
@@ -273,6 +286,7 @@ function applyRoute(r, {load = true} = {}) {
   if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
     reveal($('#run-view'), {block: 'start'});
   if (view === 'config' && app.cfgPage === 'cleanup') cleanOpen();  // (Clean up: as it is now, the machines not looked at yet looked at)
+  if (view === 'activity') renderActivity();  // (with what is known; asked anew below)
   if (state) renderNav(); else setTitle();
   if (!load) return;
   if (view === 'config') loadConfig(); else if (view === 'run') loadRun('open'); else refresh();
@@ -288,14 +302,16 @@ const cellWhat = () => {
 const studyWhat = () => ((Array.isArray(runList) && runList.find(s => s.name === app.runSel)) || {}).title || headNow().title;
 export function setTitle() {
   const s = app.cfgSel, kind = s && KINDS[s.kind].toLowerCase();
-  const what = view === 'builds' ? app.sel && cellWhat()
+  const f = app.actFilter, of = f && ['study', 'machine', 'code'].find(k => f[k]);
+  const what = view === 'activity' ? of && `${of} ${of === 'study' ? f.study : titleOf(of + 's', f[of])}`
+    : view === 'builds' ? app.sel && cellWhat()
     : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat() + (app.runTab === 'runs' && app.runPick !== null ? ` run ${app.runPick}` : '')
     : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage === 'cleanup' ? 'Clean up' + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
   const t = pageTitle({view, what: what || '', running: titleRunning, failed: titleFailed});
   if (document.title !== t) document.title = t;
 }
 
-export let view = 'builds';
+export let view = 'activity';
 
 // leaving what is shown with changes not saved (the configuration's editor, a study's form, post-processing or plots): asked
 export const dirtyHere = () => (view === 'config' && cfgChanged()) || (view === 'run' && (formDirty() || postDirty() || plotsDirty()));

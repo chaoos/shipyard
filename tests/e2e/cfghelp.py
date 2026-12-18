@@ -24,7 +24,7 @@ class ConfigHelpers:
     pg.on("response", lambda r: r.status >= 400 and pg.failed.append([r.status, r.url.split(self.url, 1)[-1]]))
     pg.set_default_timeout(15000)
     self.pages.append(pg)
-    pg.goto(self.url + "/" + hash_)
+    pg.goto(self.url + "/" + (hash_ or "#/builds"))  # (none: Builds, as before Activity was the start page)
     pg.wait_for_selector("html[data-ready]", state="attached")
     if wait:
       pg.wait_for_selector(wait)

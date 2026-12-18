@@ -30,20 +30,34 @@ nav { display: flex; gap: 4px; }
 nav > a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
 nav > a.active { background: var(--code); font-weight: 600; }
 /* a tab's activity: running, queued, and (outlined in the colour of a cell not looked at) finished since it was looked at */
-/* the number beside a tab: a button of its own (underway.js: what is under way, a list under it) */
+/* the number beside a tab: a button of its own (it shows Activity's Under way now) */
 nav { align-items: center; }
 nav .nact { display: inline-flex; gap: 4px; margin-left: -4px; padding: 3px 4px; font-size: 11.5px; font-weight: 600; background: none; border: 0; border-radius: 6px; cursor: pointer; }
-nav .nact:hover, nav .nact[aria-expanded="true"] { background: var(--code); }
+nav .nact:hover { background: var(--code); }
 nav .nact:empty { display: none; }
-.under { position: fixed; z-index: 30; min-width: 280px; max-width: min(640px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; padding: 10px 14px;
-  background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.18); font-size: 13px; }
-.under h4 { margin: 0 0 6px; }
-.under ul { list-style: none; margin: 0; padding: 0; }
-.under ul.later { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-.under ul:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
-.under li { padding: 2px 0; }
-.under .t { white-space: nowrap; }
-.under p { margin: 6px 0 0; }
+/* Activity: Under way now (each Try and Run, its runs running under it), the log since you last looked */
+#v-activity section + section { margin-top: 18px; }
+#v-activity h3 { margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
+#v-activity h2:focus { outline: none; } #v-activity h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul.now { list-style: none; margin: 0; padding: 0; }
+ul.now li { padding: 2px 0; }
+ul.now ul { list-style: none; margin: 2px 0 4px; padding-left: 22px; }
+ul.now.later { margin-top: 4px; }
+ul.now .t { white-space: nowrap; }
+#act-filt { gap: 12px; align-items: center; }
+#act-filt .actof { display: inline-flex; align-items: center; gap: 6px; } #act-filt .actof select { width: auto; max-width: 320px; }
+ul.evlog { list-style: none; margin: 0; padding: 0; }
+ul.evlog li { display: flex; gap: 8px; align-items: baseline; padding: 2px 4px; border-radius: 4px; }
+ul.evlog .evmark { flex: none; width: 1.2em; text-align: center; color: var(--muted); }
+ul.evlog .evt { flex: none; min-width: 3.4em; font-variant-numeric: tabular-nums; }
+ul.evlog .evs { min-width: 0; }
+ul.evlog li.unread { font-weight: 600; } ul.evlog li.unread .evmark { color: var(--new); }
+ul.evlog .evabout { color: var(--muted); font-weight: normal; } ul.evlog .evabout .nic { width: 13px; height: 13px; margin-right: 3px; vertical-align: -2px; }
+.newmark { font-size: 11px; font-weight: 600; color: var(--new); }
+p.leftoff { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--muted); font-size: 12px; }
+p.leftoff[role=separator]::before, p.leftoff[role=separator]::after { content: ''; flex: 1; border-top: 1px dashed var(--muted); }
+/* beside a study, machine or code in its list: its events not seen yet */
+.list a.item > .ucount { float: right; margin: 1px 0 0 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; background: var(--code); color: var(--fg); }
 .nact > span { padding: 0 6px; border-radius: 999px; line-height: 17px; }
 .nact .run { background: var(--run-bg); color: var(--run); }
 .nact .queued { background: var(--none-bg); color: var(--none); }

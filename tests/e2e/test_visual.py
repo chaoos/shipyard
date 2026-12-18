@@ -48,7 +48,7 @@ class PathsTest(PageTest):
     self.assertEqual(got[self.paths["demo3"]][0], "~/src/demo")
 
   def test_matrix(self):
-    pg = self.open("#", wait="#matrix td.code .meta[title]")
+    pg = self.open("#/builds", wait="#matrix td.code .meta[title]")
     got = {t: text for t, text, _ in self.metas(pg, "#matrix td.code .meta[title]")}
     self.assertEqual(got.get(self.paths["demo2"]), "…/x/demo")
     self.assertEqual(got.get(self.paths["demo3"]), "~/src/demo")
@@ -61,7 +61,7 @@ class CollisionsTest(PageTest):
 
   def test_builds_heading(self):
     """The subtitle is text, not a config block's box; the buttons in the heading normal-sized, not its bold 15px."""
-    pg = self.open("#", wait="#v-builds h2 .hsub")
+    pg = self.open("#/builds", wait="#v-builds h2 .hsub")
     st = pg.eval_on_selector("#v-builds h2 .hsub", "e => { const s = getComputedStyle(e); return [s.borderTopWidth, s.paddingTop]; }")
     self.assertEqual(st, ["0px", "0px"])
     self.assertLess(pg.eval_on_selector("#v-builds h2", "e => e.getBoundingClientRect().height"), 40)
@@ -171,7 +171,7 @@ class AgoTitledTest(PageTest):
     return got
 
   def test_builds(self):
-    pg = self.open("#", wait="#recent .when")
+    pg = self.open("#/builds", wait="#recent .when")
     self.assertTrue(self.agos(pg))  # (the Recent 'when' cell, the cell's 'build N · …')
     pg = self.open("#demo@local%25default", wait=".hist .when")
     self.assertTrue(self.agos(pg))
@@ -219,7 +219,7 @@ class ControlsTest(PageTest):
 
   def test_disabled_readable(self):
     """A disabled button, one of no effect here (aria-disabled) and a chip that counts 0: on a dashed frame, not faded."""
-    for h, sel in (("#/runs/demo", "#run-view button:disabled:not(.busy)"), ("#", "#mchips .chip.zero"),
+    for h, sel in (("#/runs/demo", "#run-view button:disabled:not(.busy)"), ("#/builds", "#mchips .chip.zero"),
                    ("#/config/machines/local", '#cfg-editor button[aria-disabled="true"]')):
       pg = self.open(h, wait=sel)
       def check():
@@ -232,7 +232,7 @@ class ControlsTest(PageTest):
 
   def test_disabled_keeps_its_marks(self):
     """The ✗ of a stage that cannot run now: in its red; a disabled primary button reads disabled too; a busy one not."""
-    pg = self.open("#", wait="#mchips .chip")
+    pg = self.open("#/builds", wait="#mchips .chip")
     pg.evaluate("""() => { const d = document.createElement('div'); d.id = 'probe'; document.querySelector('#v-builds').append(d);
       d.innerHTML = '<span class="stages"><button disabled>Install<span class="sm bad">✗</span></button></span>'
         + '<button class="primary" id="p-dis" disabled>Run</button><button class="primary busy" id="p-busy" disabled>Run</button><button class="primary" id="p-on">Run</button><i style="color: var(--err)"></i>'; }""")
@@ -304,7 +304,7 @@ class EnvHeaderTest(PageTest):
 
   def test_parts_whole(self):
     """Detailed: each part on one line; compact: the whole name on one, in full in its title. Either way round."""
-    pg = self.open("#", wait="#matrix th.envh")
+    pg = self.open("#/builds", wait="#matrix th.envh")
     for rows in ("code", "machine"):
       pg.locator(f'[data-mrows="{rows}"]').click()
       for name, parts in ((self.env, ["%mi300/", "prgenv-gnu/", "25.07-6.3.3:v12"]), (self.variant, [":feature/", "some-longer-thing/", "x"])):
@@ -321,13 +321,13 @@ class EnvHeaderTest(PageTest):
 
   def test_bar_one_size(self):
     """The chips, their labels, the toggles and the filter: 12px, all of the bar on one line."""
-    pg = self.open("#", wait="#mchips .chip")
+    pg = self.open("#/builds", wait="#mchips .chip")
     self.assertEqual(pg.evaluate("[...new Set([...document.querySelectorAll('.mbar .chip, .mbar .mflabel, .mbar .seg button, #mq')].map(e => getComputedStyle(e).fontSize))]"), ["12px"])
     self.assertLess(pg.eval_on_selector(".mbar", "e => e.offsetHeight"), 40)
 
   def test_filter_placeholder_whole(self):
     """What the filter takes, read to its end (the / key)."""
-    pg = self.open("#", wait="#mchips .chip")
+    pg = self.open("#/builds", wait="#mchips .chip")
     self.assertTrue(pg.eval_on_selector("#mq", """e => { const s = getComputedStyle(e), c = document.createElement('canvas').getContext('2d');
       c.font = `${getComputedStyle(e, '::placeholder').fontStyle} ${s.fontSize} ${s.fontFamily}`;
       return c.measureText(e.placeholder).width <= e.offsetWidth - 2 - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }"""), "the placeholder is cut off")

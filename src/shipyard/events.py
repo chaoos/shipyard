@@ -154,6 +154,7 @@ class Events:
     two at once: one of them)."""
     self.db.execute("CREATE INDEX IF NOT EXISTS builds_unnoted ON builds (id) WHERE noted IS NULL")
     self.db.execute("CREATE INDEX IF NOT EXISTS runs_batch ON runs (batch)")  # (the sweep: the runs of the batches not ended)
+    self.db.execute("CREATE INDEX IF NOT EXISTS event_of_event ON event_of (event)")  # (what is unread: from the newest events)
     self.db.commit()
     if self.setting("events_began") is not None:
       return
@@ -328,6 +329,8 @@ class Events:
           self.db.execute("UPDATE OR IGNORE event_of SET name=? WHERE kind=? AND name=?", (new, kind, old))
           self.db.execute("DELETE FROM event_of WHERE kind=? AND name=?", (kind, old))  # (an event of both: had new already)
           self.db.execute("UPDATE events SET subject=? WHERE kind=? AND subject=?", (new, kind, old))
+          self.db.execute("UPDATE OR IGNORE event_seen SET key=? WHERE key=?", (f"{kind}:{new}", f"{kind}:{old}"))
+          self.db.execute("DELETE FROM event_seen WHERE key=?", (f"{kind}:{old}",))
           self.db.commit()
         except BaseException:
           self.db.rollback()
@@ -417,6 +420,63 @@ class Events:
     self.events_gone(events)
     newest = self.q("SELECT MAX(id) AS n FROM events")[0]["n"] or 0
     return {"events": events, "more": more, "newest": newest, "left_off": int(self.setting("events_seen") or 0)}
+
+  # what is unread: the log's events over where you left off (events_seen: Mark all as seen) and over the mark of the
+  # study, machine or code they are about (event_seen kind:name: its Runs view or its editor shown), not yours
+  def unread(self) -> dict:
+    """{study: {name: n}, machine: {…}, code: {…}}: one query, kept until the log's newest or a mark changes."""
+    sig = tuple(self.one("SELECT (SELECT MAX(id) FROM events) AS n, (SELECT value FROM settings WHERE key='events_seen') AS s, "
+                         "(SELECT MAX(at) FROM event_seen) AS m, (SELECT COUNT(*) FROM event_seen) AS k").values())
+    kept = self.__dict__.get("_unread")
+    if kept and kept[0] == sig:
+      return kept[1]
+    out: dict = {k: {} for k in KINDS}
+    for r in self.q("""SELECT o.kind, o.name, COUNT(*) AS n FROM events e JOIN event_of o ON o.event=e.id
+                       LEFT JOIN event_seen s ON s.key=o.kind || ':' || o.name
+                       WHERE e.id > ? AND e.who != 'you' AND e.id > coalesce(s.event, 0) GROUP BY o.kind, o.name""", (int(sig[1] or 0),)):
+      out.setdefault(r["kind"], {})[r["name"]] = r["n"]
+    self._unread = (sig, out)
+    return out
+
+  def events_mark(self, upto=None, kind=None, name=None) -> dict:
+    """Seen up to the event upto (none: the newest): the whole log (where you left off: Mark all as seen), or one study's,
+    machine's or code's (kind, name). Never back. {newest, left_off}."""
+    newest = self.one("SELECT MAX(id) AS n FROM events")["n"] or 0
+    upto = max(0, min(int(upto), newest)) if upto not in (None, "") else newest
+    if kind is not None:
+      kind = KIND_OF.get(kind, kind)
+      if kind not in KINDS or name in (None, ""):
+        raise ValueError(f"seen: {kind!r} {name!r}: a study, machine or code by its name")
+      name = base_of(str(name)) if kind == "machine" else str(name)
+    now = time.time()
+    with self.lock:
+      try:
+        if kind is not None:
+          self.db.execute("INSERT INTO event_seen (key, at, event) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET at=excluded.at, "
+                          "event=max(coalesce(event, 0), excluded.event)", (f"{kind}:{name}", now, upto))
+        else:
+          was = self.db.execute("SELECT value FROM settings WHERE key='events_seen'").fetchone()
+          self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('events_seen', ?)", (str(max(upto, int(was[0] or 0) if was else 0)),))
+          self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('events_seen_at', ?)", (repr(now),))
+        self.db.commit()
+      except BaseException:
+        self.db.rollback()
+        raise
+    self.rows_anew()
+    self.changed()  # (the other pages: their counts)
+    return {"newest": newest, "left_off": int(self.setting("events_seen") or 0)}
+
+  def seen_times(self) -> tuple[dict, float]:
+    """When each study was looked at (its mark's time), and all of them (Mark all as seen; none yet: from now on, written so:
+    a study never looked at counts its runs finished since)."""
+    every = self.setting("events_seen_at")
+    if every is None:
+      with self.lock:
+        self.db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('events_seen_at', ?)", (repr(time.time()),))
+        self.db.commit()
+      self.rows_anew()
+      every = self.setting("events_seen_at")
+    return {r["key"][6:]: r["at"] or 0 for r in self.q("SELECT key, at FROM event_seen WHERE key LIKE 'study:%'")}, float(every or 0)
 
   # what came of it (outcomes): one look in the poller (events_sweep), not where states change: no way to end is forgotten,
   # and of all shipyards (the server, the CLI) one writes each

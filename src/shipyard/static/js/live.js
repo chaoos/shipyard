@@ -1,6 +1,7 @@
 // Live updates: the state from the server, fetched again when it says something changed. A render a poll or an event
 // starts passes {poll: true} (lib/paint.js: it waits while the user types or selects there); one after the user's own
 // action passes nothing. The counters outside the painted parts (#rchecked, #build-stale, the nav) are set each time.
+import {loadActivity} from './activity.js';
 import {app} from './app.js';
 import {settle} from './builds/actions.js';
 import {applyReveal, loadCell, pollLog, renderDetail} from './builds/detail.js';
@@ -10,7 +11,7 @@ import {cfgData, loadConfig} from './config/list.js';
 import {isFailed} from './lib/load.js';
 import {setTitles} from './lib/names.js';
 import {$, api, apiKept, esc, q, setHome} from './lib/util.js';
-import {countTitle, fromHash, hashOpen, renderHead, renderNav, rseen, seenAnew, syncRoute, view} from './nav.js';
+import {countTitle, fromHash, hashOpen, renderHead, renderNav, seenAnew, syncRoute, view} from './nav.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
@@ -40,7 +41,7 @@ export async function refresh(poll = false, whole = false) {
   const lacked = !state || !state.rows;
   if (counting) counting.abort();  // (its counts older than these)
   try {
-    const a = await api('/api/state?' + q({seen: JSON.stringify(rseen || {}), light: 1}));
+    const a = await api('/api/state?light=1');  // (what was looked at: the server's)
     state = {...state, ...a};
     const at = `${state.builds_stamp} ${state.config_mtime}`;
     if (view === 'builds' || whole) {
@@ -56,6 +57,7 @@ export async function refresh(poll = false, whole = false) {
   renderNav();
   const settled = settle();
   if (view === 'run') return loadRun(back && 'open');
+  if (view === 'activity') return loadActivity();
   if (cfgMoved && view === 'config') return cfgLive();  // (changed on disk or in another page)
   if (back && view === 'config' && !app.cfgDirty) return loadConfig(true);
   if (view !== 'builds') return;
@@ -99,7 +101,7 @@ async function countHidden() {
   lastRefresh = Date.now();
   const c = counting = new AbortController();
   seenAnew();
-  const a = await api('/api/counts?' + q({seen: JSON.stringify(rseen || {})}), undefined, {signal: c.signal}).catch(() => null);
+  const a = await api('/api/counts', undefined, {signal: c.signal}).catch(() => null);
   if (counting === c) counting = null;
   if (a && !c.signal.aborted) countTitle(a.activity, a.ended);
 }

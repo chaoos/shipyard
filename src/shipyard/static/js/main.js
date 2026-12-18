@@ -1,4 +1,5 @@
 // The page: its parts wired up (listeners, observers, the DOM) in the order the one script had them, then started
+import {wireActivity} from './activity.js';
 import {app} from './app.js';
 import {closeCell, wireActions} from './builds/actions.js';
 import {pollLog, wireDiagFlags, wireTargetFields} from './builds/detail.js';
@@ -42,13 +43,12 @@ import {wirePost} from './runs/post.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {loadRunLog, renderRun, wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
-import {wireUnder} from './underway.js';
 wireHeader();  // (--hdr: the header's height, kept)
 wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();
 wireTheme();
-wireUnder();  // (the numbers beside Builds and Runs: what is under way)
+wireActivity();  // (the start page; the numbers beside Builds and Runs show its Under way now)
 wireMatrix();
 wireMdFields();
 wireFilter();

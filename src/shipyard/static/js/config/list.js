@@ -10,7 +10,7 @@ import {toast, toastError} from '../lib/toast.js';
 import {mdLine, mdPlain} from '../lib/md.js';
 import {$, ago, agoTip, api, asBtn, closeBtn, esc, fileHtml, ico, setHome, shortPath} from '../lib/util.js';
 import {connLost, outage} from '../live.js';
-import {go, pickShown, view} from '../nav.js';
+import {go, pickShown, unreadHtml, view} from '../nav.js';
 import {cfgChanged, renderCfgEditor} from './editor.js';
 import {fld} from './layers.js';
 import {testLoad} from './test.js';
@@ -51,7 +51,7 @@ export async function loadConfig(poll = false, got = null) {  // (poll: from a p
 // loadConfig), their frame before the first
 export function showConfig() { renderCfgList(); renderCfgEditor(); }
 let listKey = null;  // (the one chosen when the list was last brought to it: another chosen, the list is again)
-function renderCfgList(poll) {
+export function renderCfgList(poll) {
   const d = cfgData;
   if (!d) return paint($('#cfg-list'), `<h4>${ico('machine')}Machines <button class="small" disabled>+ New</button></h4>${loadingHtml('the machines and codes')}
     <div class="sep"></div><h4>${ico('code')}Codes <button class="small" disabled>+ New</button></h4>`);  // (the banner: once it is known, not 'nothing yet' meanwhile)
@@ -69,7 +69,7 @@ function renderCfgList(poll) {
   const s = app.cfgSel, ms = inOrder(d.machines, d.order.machines), cs = inOrder(d.codes, d.order.codes), isOn = (kind, n) => !!s && s.kind === kind && s.name === n;
   const all = [...ms.map(([n]) => ['machines', n]), ...cs.map(([n]) => ['codes', n])], [sk, sn] = app.cfgPage ? [] : all.find(x => isOn(...x)) || all[0] || [];
   const cleanOn = app.cfgPage === 'cleanup';
-  const link = (kind, n, e) => `<a class="item ${isOn(kind, n) ? 'on' : ''}"${isOn(kind, n) ? ' aria-current="page"' : ''} tabindex="${kind === sk && n === sn ? 0 : -1}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
+  const link = (kind, n, e) => `<a class="item ${isOn(kind, n) ? 'on' : ''}"${isOn(kind, n) ? ' aria-current="page"' : ''} tabindex="${kind === sk && n === sn ? 0 : -1}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${unreadHtml(kind === 'machines' ? 'machine' : 'code', n)}${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(metaOf(kind, e.form))}</span></a>`;
   const item = (kind, n, e) => kind === 'machines' ? `<div class="irow">${link(kind, n, e)}${testMarkHtml(n)}</div>` : link(kind, n, e);
   paint($('#cfg-list'), `

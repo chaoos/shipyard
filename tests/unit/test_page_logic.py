@@ -273,9 +273,10 @@ class RouteTest(unittest.TestCase):
 
   def test_round_trips(self):
     """Each hash as written is the one its route writes, and its route read again is the same route."""
-    for h in ("#atl:bad@scratchm%25default", "#/build/12?tab=env", "#?q=quda&st=failed", "#/runs/demo/settings/script",
+    for h in ("#atl:bad@scratchm%25default", "#/build/12?tab=env", "#/builds?q=quda&st=failed", "#/runs/demo/settings/script",
               "#/runs/demo/run/7", "#/config/codes/demo/where", "#/config/machines/_new",
-              "#/runs/+new", "#", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
+              "#/runs/+new", "#/activity", "#/activity?study=2&who=shipyard", "#/activity?machine=beverin", "#/activity?code=demo&who=you",
+              "#/builds", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
               "#/runs/demo/verify", "#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12",
               "#/runs/demo/results?data=batches:12,14", "#/runs/demo/plot?data=latest%20where%20state%3Dcompleted%20n%3D%221%202%22",
               "#/runs/demo/process?data=before%20the%20fix",
@@ -286,6 +287,13 @@ class RouteTest(unittest.TestCase):
         self.assertTrue(run_js("lib/route.js", f"(r => JSON.stringify(m.parseRoute(m.formatRoute(r))) === JSON.stringify(r))(m.parseRoute({h!r}))"))
 
   def test_routes(self):
+    # Activity, the start page: also the bare address and '#'; Builds by its path, or a query of its own without one (a link of before)
+    act = {"view": "activity", "study": "", "machine": "", "code": "", "who": ""}
+    self.assertEqual([self.parse(h) for h in ("", "#", "#/", "#/activity")], [act] * 4)
+    self.assertEqual(self.parse("#/activity?study=2&machine=x&who=outside"), {**act, "study": "2", "who": "outside"})  # (of one: the first)
+    self.assertEqual(self.parse("#/activity?code=a%20b&who=nobody"), act)
+    self.assertEqual([self.parse(h)["view"] for h in ("#/builds", "#?q=quda", "#?st=failed", "#?m=local", "#/build/3", "#demo@local%25default")], ["builds"] * 6)
+    self.assertEqual(self.parse("#?q=quda")["q"], "quda")
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
     self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "runs", "step": None, "run": None, "batch": None, "data": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
@@ -312,7 +320,8 @@ class RouteTest(unittest.TestCase):
   def test_canonical(self):
     """What is so anyway is not written; a value not of the route's left out; a segment more: its base."""
     for h, want in (("#/runs/demo/settings/where", "#/runs/demo/settings"), ("#/config/codes/demo/code", "#/config/codes/demo"),
-                    ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#"), ("#?tab=env&q=x", "#?q=x"), ("#/runs/demo/runs", "#/runs/demo"),
+                    ("#/build/3?tab=log", "#/build/3"), ("#?st=bogus&tab=nope", "#/builds"), ("#?tab=env&q=x", "#/builds?q=x"), ("#/runs/demo/runs", "#/runs/demo"),
+                    ("#", "#/activity"), ("", "#/activity"), ("#?study=2", "#/activity?study=2"), ("#/builds?tab=env", "#/builds"), ("#?q=quda&st=failed", "#/builds?q=quda&st=failed"),
                     ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/runs/demo/plot?data=current", "#/runs/demo/plot"), ("#/runs/demo/verify?data=all", "#/runs/demo/verify"), ("#/config/machines/local/where", "#/config/machines/local"),
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
                     # (links of before one pool of runs: the study)
@@ -323,7 +332,7 @@ class RouteTest(unittest.TestCase):
                     ("#/config/cleanup/x?machine=local&q=1", "#/config/cleanup?machine=local")):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), want)
-    self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'builds', cell: null, q: 'a b', st: 'all'})"), "#?q=a%20b")
+    self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'builds', cell: null, q: 'a b', st: 'all'})"), "#/builds?q=a%20b")
 
   def test_cell_hash(self):
     self.assertEqual(run_js("lib/route.js", "m.cellHash({code: 'demo', machine: 'local%default', variant: 'default'})"), "#demo@local%25default")
@@ -339,8 +348,9 @@ class TitleTest(unittest.TestCase):
     """The browser tab's title: what runs and failed first, what is open, the view."""
     need_node(self)
     got = run_js("lib/title.js", """[{view: 'builds'}, {view: 'run', what: 'sweep', running: 2, failed: 1}, {view: 'config', what: 'code demo'},
-      {view: 'builds', failed: 3}].map(m.pageTitle)""")
-    self.assertEqual(got, ["Builds — Shipyard", "▶2 ✕1 sweep · Runs — Shipyard", "code demo · Configuration — Shipyard", "✕3 Builds — Shipyard"])
+      {view: 'builds', failed: 3}, {view: 'activity', running: 1}].map(m.pageTitle)""")
+    self.assertEqual(got, ["Builds — Shipyard", "▶2 ✕1 sweep · Runs — Shipyard", "code demo · Configuration — Shipyard", "✕3 Builds — Shipyard",
+                           "▶1 Activity — Shipyard"])
 
   def test_tab_counts(self):
     """What the title counts, of the page shown and of a hidden one: running (a build starting too) and, of what was not

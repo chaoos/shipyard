@@ -170,9 +170,15 @@ class Handler(StudyRoutes, BaseHandler):
     except ValueError as e:
       out.update(titles={"machines": {}, "codes": {}}, config_error=str(e))
     out["activity"] = self.activity(arg)
+    out["unread"] = y.unread()  # (beside each study, machine and code)
+    out["events"] = {"newest": y.one("SELECT MAX(id) AS n FROM events")["n"] or 0, "left_off": int(y.setting("events_seen") or 0)}
     return out
 
   def activity(self, arg) -> dict:
+    """What runs, and what finished since it was looked at: when, the server's (seen_times); a page of before sends its own
+    (seen: {study: time})."""
+    if "seen" not in arg:
+      return self.hub.activity()
     try:
       seen = json.loads(arg.get("seen") or "{}")
     except ValueError:
@@ -185,8 +191,8 @@ class Handler(StudyRoutes, BaseHandler):
     self.send_json({"activity": self.activity(arg), "ended": self.hub.ended()})
 
   def get_active(self, arg):
-    """What is under way, each run with its study, each build (the list the numbers beside Builds and Runs open): from the
-    database alone."""
+    """What is under way, each run with its study, each build, each batch with a run under way (Activity's Under way now):
+    from the database alone."""
     self.send_json(self.hub.under_way())
 
   def get_activity(self, arg):
@@ -194,6 +200,12 @@ class Handler(StudyRoutes, BaseHandler):
     action, outcome; several: by commas), limit."""
     keys = ("since", "before", "kind", "subject", "who", "group", "limit")
     self.send_json(self.hub.events_of(**{k: arg[k] for k in keys if arg.get(k) not in (None, "")}))
+
+  def post_activity_seen(self, arg):
+    """Seen up to id (none: the newest): the whole log (Mark all as seen), or of one study, machine or code ({study: NAME}, …:
+    its Runs view or its editor shown in a page)."""
+    kind = next((k for k in ("study", "machine", "code") if arg.get(k) not in (None, "")), None)
+    self.send_json(self.hub.events_mark(arg.get("id"), kind, arg.get(kind) if kind else None))
 
   def get_events(self, arg):
     """Server-sent events: the version whenever it changes (the page then fetches what it shows), at most about
@@ -460,6 +472,7 @@ Handler.ROUTES = [
   ("GET", r"/api/active", Handler.get_active),
   ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/activity", Handler.get_activity),
+  ("POST", r"/api/activity/seen", Handler.post_activity_seen),
   ("GET", r"/api/ask/(\w+)", Handler.get_ask),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),

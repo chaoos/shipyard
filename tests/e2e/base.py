@@ -2,7 +2,8 @@
 
 ServerTest: a Sandbox and its shipyard serve for the class (self.sb, self.url; self.sb.get/post for the API).
 PageTest: that, and a Chromium page per test through Playwright (skipped when Playwright is not installed):
-  pg = self.open("#/runs/demo")     # a fresh page there, its JavaScript errors collected
+  pg = self.open("#/runs/demo")     # a fresh page there, its JavaScript errors collected (self.open(): Builds;
+                                    # self.open_start(): the start page, Activity)
   ...
   self.assertNoPageErrors(pg)       # (also checked after each test)
 page_modules(pg): window.shipyard, the page's modules' exports, for tests that read the page's state.
@@ -114,8 +115,16 @@ class PageTest(ServerTest):
       self.assertEqual(errors, [], "JavaScript errors on the page")
 
   def open(self, hash_="", wait="#nav-builds", setup=None):
-    """A new page at the server's URL with this hash, once its script has run (html[data-ready]); JavaScript errors,
-    failed API calls and page files (/static/) that did not load in page.errors. setup(page): before it loads (routes)."""
+    """A new page at the server's URL with this hash (none: Builds, #/builds; the start page: open_start), once its script
+    has run (html[data-ready]); JavaScript errors, failed API calls and page files (/static/) that did not load in page.errors.
+    setup(page): before it loads (routes)."""
+    return self.open_at(hash_ or "#/builds", wait, setup)
+
+  def open_start(self, wait="#act-now-body ul, #act-now-body p:not(.pulse)", setup=None):
+    """The start page (Activity) at the server's bare address, once what is under way is drawn."""
+    return self.open_at("", wait, setup)
+
+  def open_at(self, hash_, wait, setup):
     pg = self.browser.new_page(viewport=self.viewport)
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(f"pageerror: {e}"))

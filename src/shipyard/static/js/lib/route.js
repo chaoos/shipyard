@@ -1,12 +1,14 @@
 // The page's routes: what the URL's hash says is shown, read (parseRoute) and written (formatRoute) one way. A route
 // is one of
+//   {view: 'activity', study, machine, code, who}  (the start page: '' each but the one its log is filtered by)
 //   {view: 'builds', cell: {code, machine, variant} | null, alts: [[c, m, v] …], build: ID | null, tab, q, st, m, c}
 //   {view: 'runs', study | null, isNew, tab, step, run: ID | null, batch: ID | null, data: TEXT | null}
 //   {view: 'runid', run: ID}  (a run by its id alone)
 //   {view: 'config', kind | null, name | null, isNew, tab, step}
 //   {view: 'config', kind: 'cleanup', name: null, isNew: false, tab: 'form', step: null, machine | null}  (Clean up: of all machines, or one)
 //   {view: 'unknown', raw}
-// The hash: a path, then ?query. Builds: '' (no cell), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
+// The hash: a path, then ?query. Activity: /activity, also '' and '/' (the start page); ?study= machine= code= (of one; the
+// first given) who= (you, shipyard, outside). Builds: /builds (no cell; '' with a query of its own, a link of before), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
 // m= c= (the detail's tab, with a cell or build only; the filter typed, the state chip, the machines and codes picked).
 // Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]] (TAB: builds, verify, process, plot, results, settings; STEP: of
 // settings), /runs/STUDY/run/ID; ?batch= (the runs of one Try or Run only: tab runs, with a run or not); ?data= (the runs
@@ -23,6 +25,7 @@ const OLD_STEPS = {patch: 'build'};  // (a tab of before: where it is now)
 const CFG_TABS = ['form', 'toml', 'test', 'history'];  // (test: a machine's only)
 const CFG_STEP_KEYS = {machines: ['machine', 'builds', 'envs', 'run', 'runenvs', 'summary'],
   codes: ['code', 'where', 'env', 'build', 'tunnel', 'by', 'on', 'variants', 'run', 'summary']};
+const ACT_WHO = ['you', 'shipyard', 'outside'];
 const CELL_RE = /^[\w.-]+(:[\w.\/:-]+)?@[\w.%\/:-]+$/;
 
 // the readings of code@machine:variant or code:variant@machine (each part may be left out): names may have
@@ -51,13 +54,21 @@ const builds = (cell, alts, build, o) => ({view: 'builds', cell, alts, build, ta
   q: o.q || '', st: ST_KEYS.includes(o.st) ? o.st : '', m: o.m || '', c: o.c || ''});
 const runs = (study, more = {}) => ({view: 'runs', study, isNew: false, tab: 'runs', step: null, run: null, batch: null, data: null, ...more});
 const config = (kind, name, isNew, tab, step) => ({view: 'config', kind, name, isNew, tab, step});
+// (of one study, machine or code: the first of them given)
+function activity(o) {
+  const k = ['study', 'machine', 'code'].find(x => /^[\w.-]+$/.test(o[x] || ''));
+  return {view: 'activity', study: '', machine: '', code: '', ...(k ? {[k]: o[k]} : {}), who: ACT_WHO.includes(o.who) ? o.who : ''};
+}
+const BUILDS_Q = ['q', 'st', 'm', 'c', 'tab'];
 
 export function parseRoute(hash) {
   const raw = (hash || '').replace(/^#/, ''), qi = raw.indexOf('?');
   let path = qi < 0 ? raw : raw.slice(0, qi);
   const o = readQuery(qi < 0 ? '' : raw.slice(qi + 1)), unknown = {view: 'unknown', raw};
   if (!path.startsWith('/') && dec(path).startsWith('/')) path = dec(path);  // (a hash encoded as a whole)
-  if (!path || path === '/') return builds(null, [], null, o);
+  if (!path || path === '/') return BUILDS_Q.some(k => k in o) ? builds(null, [], null, o) : activity(o);
+  if (path === '/activity') return activity(o);
+  if (path === '/builds') return builds(null, [], null, o);
   if (!path.startsWith('/')) {
     const h = dec(path);
     if (!CELL_RE.test(h)) return unknown;
@@ -91,13 +102,14 @@ export function parseRoute(hash) {
   return unknown;
 }
 
-// the hash of a route (fields left out: as a parse without them gives); '#' alone: Builds, nothing in it
+// the hash of a route (fields left out: as a parse without them gives)
 export function formatRoute(r) {
   const qs = kv => { const s = kv.filter(([, v]) => v !== '' && v != null).map(([k, v]) => v === true ? k : `${k}=${enc(String(v))}`).join('&'); return s ? '?' + s : ''; };
+  if (r.view === 'activity') return '#/activity' + qs([['study', r.study], ['machine', r.machine], ['code', r.code], ['who', r.who]]);
   if (r.view === 'builds') {
     const c = r.cell, path = r.build != null ? `/build/${r.build}`
-      : c ? `${c.code}${c.variant && c.variant !== 'default' ? ':' + c.variant : ''}@${c.machine.replace(/%/g, '%25')}` : '';
-    return '#' + path + qs([['tab', r.tab === 'log' || !path ? '' : r.tab], ['q', r.q], ['st', r.st === 'all' ? '' : r.st], ['m', r.m], ['c', r.c]]);
+      : c ? `${c.code}${c.variant && c.variant !== 'default' ? ':' + c.variant : ''}@${c.machine.replace(/%/g, '%25')}` : '/builds';
+    return '#' + path + qs([['tab', r.tab === 'log' || path === '/builds' ? '' : r.tab], ['q', r.q], ['st', r.st === 'all' ? '' : r.st], ['m', r.m], ['c', r.c]]);
   }
   if (r.view === 'runs') {
     const sub = r.run != null ? `/run/${r.run}` : r.tab && r.tab !== 'runs'

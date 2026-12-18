@@ -60,13 +60,31 @@ class SmokeTest(PageTest):
     expect(pg.locator("#build-stale")).not_to_have_class(re.compile(r"\bprimary\b"))  # (nothing stale)
     self.assertNoStraySub(pg, "builds")
     self.assertTabs(pg, "builds", "data-mrows", "data-mcompact")
-    self.assertEqual(pg.evaluate("[...document.querySelectorAll('nav a')].map(a => a.getAttribute('aria-current'))"), ["page", None, None])
+    self.assertEqual(pg.evaluate("[...document.querySelectorAll('nav a')].map(a => a.getAttribute('aria-current'))"), [None, "page", None, None])
     pg.locator("#matrix td.cell").first.click()
     expect(pg.locator("#detail h3")).to_be_visible()
     self.assertTabs(pg, "a cell", "data-tab")
     self.assertNoJunk(pg, "a cell")
     self.assertClosesNamed(pg, "a cell")
     self.assertButtonsNamed(pg, "a cell")
+
+  def test_activity_view(self):
+    """The start page: Activity, its parts, the filter's chips buttons that say whether they are on."""
+    pg = self.open_start()
+    expect(pg.locator("#v-activity")).to_be_visible()
+    expect(pg.locator("#v-builds")).to_be_hidden()
+    expect(pg.locator("#act-log-body li.ev").first).to_be_visible()  # (the versions of before, written when the log began)
+    self.assertNoJunk(pg, "activity")
+    self.assertNoStraySub(pg, "activity")
+    self.assertButtonsNamed(pg, "activity")
+    self.assertTabs(pg, "activity")
+    self.assertEqual(pg.evaluate("[...document.querySelectorAll('nav a')].map(a => a.getAttribute('aria-current'))"), ["page", None, None, None])
+    expect(pg).to_have_title("Activity — Shipyard")
+    for h in ("#/activity?study=demo", "#/activity?who=you", "#/activity?machine=local", "#/activity?code=demo&who=shipyard"):
+      with self.subTest(route=h):
+        pg.evaluate(f"location.hash = {h!r}")
+        expect(pg.locator("#act-log-body .pulse")).to_have_count(0)
+        self.assertNoJunk(pg, h)
 
   def test_config_views(self):
     for h, text in (("#/config", "local"), ("#/config/machines/local", "local"), ("#/config/codes/demo", "demo"),
@@ -89,7 +107,7 @@ class SmokeTest(PageTest):
     the sandbox serves with --no-token: its chip."""
     st = self.sb.get("/api/state")
     self.assertEqual((st["token"], st["public"]), (False, False))
-    for h in ("#/runs/demo", "#/config", ""):
+    for h in ("#/runs/demo", "#/config", "", "#/activity"):
       with self.subTest(view=h):
         pg = self.open(h)
         expect(pg.locator("#cfg")).to_contain_text(str(self.sb.config))  # (not under the sandbox's home: no ~)

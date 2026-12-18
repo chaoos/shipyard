@@ -1,18 +1,14 @@
 """What every view has: the toasts (a stack at the bottom; an error stays until closed, hovering pauses the others);
 loading, failed and empty the same way (lib/load.js); the connection's banner under the header; the shortcuts (lib/keys.js: '/', Escape, Ctrl+S);
-the theme (auto, light, dark); what is under way, the list the number beside Runs and Builds opens (underway.js)."""
+the theme (auto, light, dark). (What is under way: test_activity_page.py.)"""
 
-import contextlib
 import json
 import re
-import sqlite3
-import time
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
 
 LONG = 60000  # (ms: a toast that stays for the test)
-STEPS = json.dumps({"of": 3, "about": False, "n": 2, "what": "demo"})  # (a run at its second job step of three)
 
 
 class ToastTest(PageTest):
@@ -299,7 +295,7 @@ class ShortcutsTest(PageTest):
     pg.keyboard.press("Escape")
     expect(pg.locator("#detail")).to_be_empty()
     expect(pg.locator(CELL)).not_to_have_class(re.compile(r"\bsel\b"))
-    self.assertEqual(pg.evaluate("location.hash"), "")
+    self.assertEqual(pg.evaluate("location.hash"), "#/builds")
     expect(pg.locator(f"{CELL} a.cl")).to_be_focused()  # (back on its cell; one the filter hides: the filter)
     pg.locator("#mq").fill("nothing-like-it")
     pg.evaluate("location.hash = '#demo@local%25default'")
@@ -567,125 +563,6 @@ class ThemeTest(PageTest):
     pg = self.open("", setup=lambda p: p.add_init_script("localStorage.setItem('shipyard.theme', 'pink')"))
     self.assertEqual(self.look(pg)[0], None)
     expect(pg.locator("#theme")).to_have_text("◐")
-
-
-class UnderWayTest(PageTest):
-  """The number beside Runs opens what is under way: the run running with its study (its title), point, machine, how
-  long and at which job step, a link to it; those pending counted by study and machine; by keyboard alone; one that
-  ended leaves it. The number beside Builds the same, of the builds."""
-  study = False
-
-  @classmethod
-  def prepare(cls, sb):
-    d = sb.add_study("alpha")
-    f = d / "study.toml"
-    f.write_text(f.read_text().replace('name = "alpha"\n', 'name = "alpha"\ntitle = "Alpha study"\n'))
-    sb.add_study("beta")
-    with sb.patched_env():
-      y = sb.yard()
-      try:
-        cls.run_id = sb.add_run(y, "alpha", "n=1", "running", finished=None, started=time.time() - 120,
-                                steps=STEPS)
-        for n in ("n=1", "n=2"):
-          sb.add_run(y, "beta", n, "pending", finished=None, submitted=time.time() - 60)
-      finally:
-        y.db.close()
-
-  def open_list(self, pg):
-    pg.locator("#nact-run").click()
-    under = pg.locator("#under")
-    expect(under).to_be_visible()
-    return under
-
-  def test_list_and_link(self):
-    pg = self.open("")
-    expect(pg.locator("#nact-run")).to_have_text("▶ 1◷ 2")
-    expect(pg.locator("#nav-run .nact")).to_have_count(0)  # (beside the link, not in it)
-    under = self.open_list(pg)
-    expect(pg.locator("#nact-run")).to_have_attribute("aria-expanded", "true")
-    expect(under.locator("h4")).to_have_text("Runs under way")
-    run, wait = under.locator("ul").first.locator("li"), under.locator("ul.later li")
-    expect(run).to_have_count(1)
-    expect(run).to_contain_text(re.compile(r"^Alpha study n=1 · local%default running \d+m \d+s · step 2 of 3$"))
-    expect(wait).to_have_text([re.compile(r"^beta · local%default: 2 pending · [\dms ]+$")])
-    expect(wait.locator("a")).to_have_attribute("href", "#/runs/beta")
-    self.assertLess(under.locator("ul.later").bounding_box()["height"], 3 * wait.bounding_box()["height"])  # (a line, as high as it)
-    # a click outside: closed
-    pg.locator("#v-builds h2").first.click()
-    expect(under).to_be_hidden()
-    expect(pg.locator("#nact-run")).to_have_attribute("aria-expanded", "false")
-    # the run's link: its study, the run open
-    self.open_list(pg)
-    run.locator("a").click()
-    expect(pg).to_have_url(re.compile(f"#/runs/alpha/run/{self.run_id}$"))
-    expect(under).to_be_hidden()
-    expect(pg.locator("#run-list a.item.on")).to_contain_text("Alpha study")
-    expect(pg.locator("#run-head")).to_contain_text("n=1")
-    self.assertNoPageErrors(pg)
-
-  def test_keyboard_alone(self):
-    pg = self.open("")
-    pg.locator("#nav-run").focus()
-    pg.keyboard.press("Tab")
-    expect(pg.locator("#nact-run")).to_be_focused()
-    pg.keyboard.press("Enter")
-    under = pg.locator("#under")
-    expect(under).to_be_visible()
-    expect(pg.locator("#nact-run")).to_be_focused()  # (the focus stays; Tab goes into the list)
-    expect(under.locator("a")).to_have_count(2)
-    pg.keyboard.press("Tab")
-    expect(under.locator("a").first).to_be_focused()
-    page_modules(pg)
-    t = under.locator(".t").first.inner_text()
-    pg.wait_for_timeout(1100)
-    pg.evaluate("shipyard.refresh(true)")  # (drawn anew, its times on: the focus kept)
-    expect(under.locator(".t").first).not_to_have_text(t)
-    expect(under.locator("a").first).to_be_focused()
-    pg.keyboard.press("Escape")
-    expect(under).to_be_hidden()
-    expect(pg.locator("#nact-run")).to_be_focused()
-    pg.keyboard.press("Space")
-    expect(under).to_be_visible()
-    expect(under.locator("a")).to_have_count(2)
-    pg.keyboard.press("Tab")
-    pg.keyboard.press("Enter")
-    expect(pg).to_have_url(re.compile(f"#/runs/alpha/run/{self.run_id}$"))
-    expect(under).to_be_hidden()
-    expect(pg.locator("#run-head")).to_be_focused()
-    self.assertNoPageErrors(pg)
-
-  def test_ended_leaves_it_builds_too(self):
-    pg = self.open("")
-    page_modules(pg)
-    under = self.open_list(pg)
-    expect(under.locator("ul").first.locator("li")).to_have_count(1)
-    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db:
-      db.execute("UPDATE runs SET state='completed', finished=? WHERE id=?", (time.time(), self.run_id))
-      db.commit()
-    self.addCleanup(self.restore)
-    pg.evaluate("shipyard.refresh(true)")
-    expect(under.locator("li")).to_have_count(1)
-    expect(under.locator("li")).to_contain_text("beta")
-    expect(under.locator("p.fin")).to_contain_text("Finished since you last looked: Alpha study ✓ 1")
-    # the number beside Builds: the builds, the list of Runs closed
-    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db:
-      bid = db.execute("INSERT INTO builds (code, machine, variant, state, queued) VALUES ('demo', 'local%default', 'default', 'queued', ?)", (time.time(),)).lastrowid
-      db.commit()
-    self.addCleanup(self.restore)
-    pg.evaluate("shipyard.refresh(true)")
-    expect(pg.locator("#nact-builds")).to_have_text("◷ 1")
-    pg.locator("#nact-builds").click()
-    expect(pg.locator("#nact-run")).to_have_attribute("aria-expanded", "false")
-    expect(under.locator("h4")).to_have_text("Builds under way")
-    expect(under.locator("li")).to_have_text([re.compile(r"^demo@local%default update queued [\dms ]+$")])
-    expect(under.locator("a")).to_have_attribute("href", f"#/build/{bid}")
-    self.assertNoPageErrors(pg)
-
-  def restore(self):  # (the run running again, no build: as the class began)
-    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db:
-      db.execute("UPDATE runs SET state='running', finished=NULL, steps=? WHERE id=?", (STEPS, self.run_id))
-      db.execute("DELETE FROM builds WHERE state='queued'")
-      db.commit()
 
 
 if __name__ == "__main__":

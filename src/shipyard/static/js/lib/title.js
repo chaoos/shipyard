@@ -1,5 +1,5 @@
 // The browser tab's title: what runs and what failed (also seen from another tab), what is open, its view. Pure: no imports
-const VIEWS = {builds: 'Builds', run: 'Runs', config: 'Configuration'};
+const VIEWS = {activity: 'Activity', builds: 'Builds', run: 'Runs', config: 'Configuration'};
 // What the tabs Builds and Runs say and the title counts: activity (the server's: the builds and each study's runs under way,
 // its runs finished since it was looked at), ended ({cell: [its newest finished job, how it ended]}), unseen(cell, job):
 // finished since the cell was looked at

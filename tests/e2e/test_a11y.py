@@ -3,6 +3,7 @@ what else is clicked is a button by keyboard (or a row); the browser tab's title
 failed."""
 
 import re
+import time
 
 from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.e2e.test_builds_page import SLOW_CMAKE, git_code, kill_sleep
@@ -343,7 +344,7 @@ class CompactTest(PageTest):
         if row["code"] == "one":
           for c in row["cells"].values():
             c.update(state="failed")
-    pg = self.open("#", wait="#matrix td.cell", setup=lambda p: patched(p, "**/api/matrix*", failed))
+    pg = self.open("#/builds", wait="#matrix td.cell", setup=lambda p: patched(p, "**/api/matrix*", failed))
     cell = lambda env, code="demo": pg.locator(f'#matrix td.cell[data-code="{code}"][data-machine="local%{env}"]')
     expect(cell("other").locator("a.cl")).to_have_attribute("aria-label", "demo@local%other: never built")
     pg.locator('[data-mcompact="1"]').click()
@@ -445,7 +446,7 @@ class HiddenTitleTest(PageTest):
   else asked for or drawn, nothing looked at. (document.hidden set, the page's clock a minute on.)"""
   HIDE = """on => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => on});
     document.dispatchEvent(new Event('visibilitychange')); }"""
-  LOOK = """() => [document.querySelector('header').innerHTML, document.querySelector('main').innerHTML,
+  LOOK = """() => [document.querySelector('header').innerHTML, document.querySelector('main:not([hidden])').innerHTML,
     document.querySelectorAll('.toast').length, localStorage.getItem('shipyard.seen'), localStorage.getItem('shipyard.seenruns')]"""
 
   @classmethod
@@ -496,14 +497,14 @@ class HiddenTitleTest(PageTest):
     self.minute(pg)
     expect(pg).to_have_title("▶1 " + title)
     self.build_row("failed", build)
-    run = self.sb.add_run(self.y, "demo", "n=2", state="failed", finished=9)
+    run = self.sb.add_run(self.y, "demo", "n=2", state="failed", finished=time.time())
     self.addCleanup(self.y.x, "DELETE FROM runs WHERE id=?", (run,))
     self.minute(pg)
     expect(pg).to_have_title("✕2 " + title)  # (the cell open too: nobody looks at it)
     self.assertEqual(asked, ["/api/counts"] * 2)
     self.assertEqual(pg.evaluate(self.LOOK), was)
-    # looked at in another tab of the browser: here too, at the next
-    pg.evaluate("() => localStorage.setItem('shipyard.seenruns', JSON.stringify({demo: 9}))")
+    # looked at elsewhere (the study shown in another page): here too, at the next
+    self.sb.post("/api/activity/seen", {"study": "demo"})
     self.minute(pg)
     expect(pg).to_have_title("✕1 " + title)
     asked.clear()
@@ -1113,12 +1114,12 @@ class MotionTest(PageTest):
       turns: q('.pbar:not(.busy) > div').transitionDuration, flash: q('.flash').animationName}; }"""
 
   def test_less(self):
-    pg = self.open("#", setup=lambda p: p.emulate_media(reduced_motion="reduce"))
+    pg = self.open("#/builds", setup=lambda p: p.emulate_media(reduced_motion="reduce"))
     self.assertEqual(pg.evaluate(self.MOVES), {"busy": "none", "bar": "none", "pulse": "none", "run": "none", "whole": True, "faded": True,
                                                "turns": "0s", "flash": "flash"})
 
   def test_as_usual(self):
-    pg = self.open("#", setup=lambda p: p.emulate_media(reduced_motion="no-preference"))
+    pg = self.open("#/builds", setup=lambda p: p.emulate_media(reduced_motion="no-preference"))
     got = pg.evaluate(self.MOVES)
     self.assertEqual([got[k] for k in ("busy", "bar", "pulse", "run", "whole", "turns", "flash")],
                      ["skel", "pbusy", "skel", "skel", False, "0.6s", "flash"])

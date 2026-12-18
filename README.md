@@ -333,15 +333,25 @@ of the build. Without an install step, studies run the build directory (`{build}
 
 ## The page
 
-`shipyard serve`: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
+`shipyard serve`'s address opens **Activity**, the start page (the nav: *Activity · Builds · Runs · Configuration*;
+links of before, `#?q=…`, `#code@machine`, `#/build/ID`, go where they went). *Under way now*: each Try and Run with a run
+under way, by its study (a link to its runs of that one), how far (*12 of 32 runs: 3 running, 17 pending, 10 ✓, 2 failed*),
+its machines, Slurm's estimated start of those pending, and under it each run running with its point, machine, since when
+and at which job step; the builds under way, each a link to its log (`GET /api/active`, of the database: no machine is
+asked). *Since you last looked*: the log of everything (the History's actions, outcomes and changes of every study, machine
+and code), newest first, by day, a line *where you left off*; *Mark all as seen* moves it to the top. Where you left off is
+kept by the server, the same in every browser; your own actions are never new. Filtered by a study, machine or code and by
+whom (*you*, *shipyard*, *outside*), in the URL (`#/activity?study=2&who=shipyard`); *older…* the ones before. Nothing
+configured yet: the first steps there. Beside each study (the list of Runs), machine and code (Configuration) a small number:
+its events in the log since you last looked; opening the study, or the machine's or code's editor, takes them as seen, in
+every browser (`POST /api/activity/seen`); opening Activity takes nothing as seen by itself.
+*Builds*: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
 A cell opens its live log, scripts, fingerprint, warnings and history. A cell where a build finished since you last
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).
 The tabs *Builds* and *Runs* show what is running (▶) and queued (◷), and how many finished since you
 last looked (✓ done, ✕ failed): for builds, the cells with a yellow border; for runs, the studies marked in
-the list of studies until you open them. A click on these numbers opens what is under way: each run running with
-its study, point, machine, since when and at which job step, a link to it; those pending, submitting or waiting
-counted by study and machine; the builds under way, each a link to its log; below, what finished since you last
-looked, the runs by study (`GET /api/active`, of the database: no machine is asked). A study with all the data it asks for is marked *✓* in the list,
+the list of studies until you open them (kept by the server, as where you left off: *Mark all as seen* counts them seen too).
+A click on these numbers shows *Under way now*. A study with all the data it asks for is marked *✓* in the list,
 *✓ done* in its header: each point on each machine has its repeats (but the warm-up ones) of completed runs
 that count (*Run…* would add none; runs under way do not make it done).
 The page updates when something changes: the server tells it (server-sent events, `/api/events`; a proxy in

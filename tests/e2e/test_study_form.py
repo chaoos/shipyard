@@ -2027,7 +2027,7 @@ class StudyFormTest(PageTest):
     expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_have_class(ON)  # (the step it was on)
     pg.locator("#nav-builds").click()
     expect(pg.locator("#v-builds")).to_be_visible()
-    self.assertEqual(pg.evaluate("location.hash"), "")
+    self.assertEqual(pg.evaluate("location.hash"), "#/builds")
     self.assertEqual(len(asked), 2, asked)
 
   def test_remove_unchanged_job_script_asks_nothing(self):

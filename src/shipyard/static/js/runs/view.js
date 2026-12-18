@@ -18,7 +18,7 @@ import {headWatcher, listReveal, reveal} from '../lib/reveal.js';
 import {DATA_TABS, formatRoute} from '../lib/route.js';
 import {$, ROW_TAB, agoT, api, asBtn, closeBtn, cls, esc, fmtH, fmtSecs, fmtSize, fmtWhen, fmtWhenS, ico, pathCopy, shPath, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
-import {canLeave, go, runsNew, setTitle, view} from '../nav.js';
+import {canLeave, go, runsNew, setTitle, unreadHtml, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
 import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
@@ -152,7 +152,7 @@ function runItemHtml(st, stop) {
   const tip = [st.title || st.name, st.title && st.title !== st.name ? st.name : '', ...st.error ? [] : [`codes: ${codes.join(', ')}`, `machines: ${targets.join(', ')}`],
     newText, st.dir || st.path || ''].filter(Boolean).join('\n');
   const ttl = `${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}`;
-  return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" tabindex="${stop ? 0 : -1}"${st.name === app.runSel ? ' aria-current="page"' : ''} href="${esc(formatRoute({view: 'runs', study: st.name}))}" title="${esc(tip)}"><span class="ttl">${st.done ? `<span class="tcut">${ttl}</span>${DONE_MARK}` : ttl}</span>
+  return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" tabindex="${stop ? 0 : -1}"${st.name === app.runSel ? ' aria-current="page"' : ''} href="${esc(formatRoute({view: 'runs', study: st.name}))}" title="${esc(tip)}">${unreadHtml('study', st.name)}<span class="ttl">${st.done ? `<span class="tcut">${ttl}</span>${DONE_MARK}` : ttl}</span>
     <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? countChips(st.counts, {small: true, done: st.done, old: st.working}) : st.working && !st.counts ? '<span title="its runs are being worked out">…</span>'
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }

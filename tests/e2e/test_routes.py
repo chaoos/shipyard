@@ -79,13 +79,13 @@ class HistoryTest(PageTest):
     self.assertEqual(len(asked), 3, asked)
 
   def test_builds_link_on_builds_adds_no_entry(self):
-    """The Builds link on Builds with no hash: no new entry (the route is the one shown); a step over several entries
+    """The Builds link on Builds: no new entry (the route is the one shown); a step over several entries
     refused comes back to where it was, accepted it lands on the first."""
     pg = self.open("")
     page_modules(pg)
     length = where(pg)[2]
     pg.locator("#nav-builds").click()
-    self.assertEqual(where(pg), ["", 0, length])
+    self.assertEqual(where(pg), ["#/builds", 0, length])
     pg.locator("#nav-config").click()
     pg.locator('#cfg-list a.item[href="#/config/machines/local"]').click()
     pg.wait_for_selector(ROOT)
@@ -104,7 +104,7 @@ class HistoryTest(PageTest):
     pg.evaluate("history.go(-2)")
     expect(pg.locator("#v-builds")).to_be_visible()
     settled(pg)
-    self.assertEqual(where(pg), ["", 0, here[2]])
+    self.assertEqual(where(pg), ["#/builds", 0, here[2]])
 
   def test_hash_typed_in_refused_goes_back(self):
     """A hash typed in (a new entry) with changes not saved, refused: back to the editor, the entry typed in after it."""
@@ -160,7 +160,7 @@ class RoutesTest(Runs, PageTest):
     expect(pg.locator("#detail .detail h3")).to_have_accessible_name("demo@local%default")
     pg.go_back()
     expect(pg.locator("#detail .detail")).to_have_count(0)
-    self.assertEqual(self.hash(pg), "")
+    self.assertEqual(self.hash(pg), "#/builds")
     expect(pg.locator(CELL)).not_to_have_class(re.compile(r"\bsel\b"))
 
   def test_older_build_picked(self):
@@ -179,11 +179,11 @@ class RoutesTest(Runs, PageTest):
   def test_unknown_route_said(self):
     pg = self.open("#/nope")
     expect(pg.locator(".toast[role=alert]")).to_contain_text("No such page: #/nope")
-    expect(pg.locator("#v-builds")).to_be_visible()
-    self.assertEqual(self.hash(pg), "")
+    expect(pg.locator("#v-activity")).to_be_visible()  # (the start page)
+    self.assertEqual(self.hash(pg), "#/activity")
     pg.evaluate("location.hash = '#/config/bogus'")  # (typed in: the same)
     expect(pg.locator(".toast[role=alert]").last).to_contain_text("No such page: #/config/bogus")
-    pg.wait_for_function("() => location.hash === ''")
+    pg.wait_for_function("() => location.hash === '#/activity'")
 
   def test_filter_in_the_url(self):
     """What is typed in the filter: in the URL once typing paused (the entry the same); the URL in a page that remembers
@@ -191,10 +191,10 @@ class RoutesTest(Runs, PageTest):
     pg = self.open("")
     pg.locator("#mq").fill("quda")
     pg.wait_for_function("() => location.hash.endsWith('?q=quda')")
-    self.assertEqual(where(pg)[:2], ["#?q=quda", 0])
+    self.assertEqual(where(pg)[:2], ["#/builds?q=quda", 0])
     pg.locator('#mchips [data-mst="failed"]').click()
-    self.assertEqual(self.hash(pg), "#?q=quda&st=failed")
-    fresh = self.open("#?q=quda")
+    self.assertEqual(self.hash(pg), "#/builds?q=quda&st=failed")
+    fresh = self.open("#?q=quda")  # (a link of before: Builds)
     expect(fresh.locator("#mq")).to_have_value("quda")
     expect(fresh.locator(CELL)).to_have_count(0)
 

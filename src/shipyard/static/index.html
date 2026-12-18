@@ -18,7 +18,7 @@
 <body>
 <header>
   <span class="brand"><img src="/icon.svg" alt="">Shipyard</span>
-  <nav aria-label="Views"><a href="#" id="nav-builds">Builds</a><button type="button" class="nact" id="nact-builds" aria-expanded="false" aria-controls="under"></button><a href="#/runs" id="nav-run">Runs</a><button type="button" class="nact" id="nact-run" aria-expanded="false" aria-controls="under"></button><a href="#/config" id="nav-config">Configuration</a></nav>
+  <nav aria-label="Views"><a href="#/activity" id="nav-activity">Activity</a><a href="#/builds" id="nav-builds">Builds</a><button type="button" class="nact" id="nact-builds"></button><a href="#/runs" id="nav-run">Runs</a><button type="button" class="nact" id="nact-run"></button><a href="#/config" id="nav-config">Configuration</a></nav>
   <span class="cfg" id="cfg"></span>
   <span id="notoken" hidden></span>
   <span id="conns"></span>
@@ -26,7 +26,16 @@
   <div id="conn-banner" role="status" aria-live="polite"></div>
 </header>
 <div id="boot" class="banner info">Loading… (if this stays: the page's scripts did not load; the browser's console says why)</div>
-<main id="v-builds">
+<main id="v-activity">
+  <div id="act-first" hidden></div>
+  <section id="act-now" aria-labelledby="act-now-h"><h2 id="act-now-h" tabindex="-1">Under way now <span class="hsub">the builds and the runs of each Try and Run, by study</span></h2>
+    <div id="act-now-body"><p class="meta pulse" role="status">loading…</p></div></section>
+  <section id="act-log" aria-labelledby="act-log-h"><h2 id="act-log-h">Since you last looked <span class="hsub" id="act-new"></span>
+    <span style="margin-left:auto" class="row"><button id="act-seen" type="button" hidden title="Everything up to now seen: the line where you left off goes to the top, the counts beside the studies, machines and codes go (in every browser)">Mark all as seen</button></span></h2>
+    <div class="mbar" id="act-filt"></div>
+    <div id="act-log-body"><p class="meta pulse" role="status">loading…</p></div></section>
+</main>
+<main id="v-builds" hidden>
   <div id="banner"></div>
   <h2>Builds <span class="hsub">codes × machines; click a cell for its log, scripts and history</span>
     <span style="margin-left:auto" class="row"><span class="meta working" id="mworking" hidden>being worked out…</span><span class="meta" id="rchecked"></span><button id="check-remotes" disabled title="Look whether the remotes of the codes' clones have new commits (git ls-remote: nothing in the clones changes; github and gitlab: gh or glab if git cannot log in)">⟳ Check remotes</button><button id="build-stale" disabled title="Update every stale build (with the codes they need first)">Update all stale</button></span></h2>

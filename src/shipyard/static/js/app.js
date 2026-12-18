@@ -1,5 +1,7 @@
 // The page's state that more than one of its parts sets: app.X (a module cannot assign another's variable; a property, yes)
 export const app = {
+  actFilter: {study: '', machine: '', code: '', who: ''},  // (Activity's log: of one study, machine or code, by whom; its route's)
+
   // --- builds
   sel: null, tab: 'log', shownBuild: null, cellData: null, popFor: null,
   cellKept: new Map(),  // (the last answers of the cells seen last, by cellKey: shown at once on coming back, builds/detail.js loadCell)
