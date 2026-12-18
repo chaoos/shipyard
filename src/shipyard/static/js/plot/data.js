@@ -2,8 +2,8 @@
 import {app} from '../app.js';
 import {cT, tT, valueTitle} from '../lib/names.js';
 import {esc} from '../lib/util.js';
-import {isCurrent, leftOutText} from '../runs/data.js';
-import {batchText, oldRunCount, outWhy} from '../runs/facts.js';
+import {isCurrent} from '../runs/data.js';
+import {batchText, leftOutText, outWhy} from '../runs/facts.js';
 import {ppPost, ppSelected, splitNames, unitsText} from '../runs/post.js';
 import {JOB_WIDE, RUN_ENDED, repsDirty, repsOk, repsText} from '../runs/study.js';
 import {plotLabelY, unitOf, withUnit} from './svg.js';
@@ -170,8 +170,8 @@ export function plotData(p) {
   const axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], warn: [], mixed: [], cat: false, cats: []};
   if (!all.length) {  // (none: those there outdated; or none ended yet)
-    const own = plotOwn(p), n = own || plotChosen() ? 0 : oldRunCount((app.runPlot.out || {}).runs || []);
-    out.none = own || plotChosen() ? `None of ${own ? 'its runs (data)' : 'the runs chosen (Data above)'} ended${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}, or none is in the results (Post-process → Runs).` : n ? `No current runs: ${leftOutText(n)}.`
+    const own = plotOwn(p), n = own || plotChosen() ? '' : leftOutText(runsOfStudy().left);
+    out.none = own || plotChosen() ? `None of ${own ? 'its runs (data)' : 'the runs chosen (Data above)'} ended${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}, or none is in the results (Post-process → Runs).` : n ? `No current runs: ${n}.`
       : `No ended runs in the results yet${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}.`;
     return out;
   }

@@ -509,7 +509,10 @@ def cmd_study_results(y: Yard, args):
   if args.summary:
     raise ValueError(f"--summary: with --data (the study's own: {sh_path(str(s.results_dir))}/summary.csv)")
   changed = y.write_results(s, again=True)
-  print(f"{sh_path(str(s.results))} ({'written' if changed else 'unchanged'})")
+  print(f"{sh_path(str(s.results))} ({'written' if changed else 'unchanged'})", flush=True)
+  n = y.left_out(rows := y.q("SELECT * FROM runs WHERE study=?", (s.name,)), y.run_states(s, rows))["outdated"]
+  if n:  # (stdout stays the table)
+    print(f"{n} outdated data point{'s' if n > 1 else ''} left out (--data latest shows them)", file=sys.stderr, flush=True)
   if s.results.exists():
     sys.stdout.write(s.results.read_text())
 

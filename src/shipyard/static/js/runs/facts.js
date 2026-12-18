@@ -111,9 +111,13 @@ export const outWhy = x => [...outdatedOf(x), ...(asideOf(x) ? [asideOf(x)] : []
 export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outWhy(r), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
 // a run that ended and is not to count, by itself or as its Try or Run
 export const setAside = r => !!r.run && (!!r.run.off || !!asideOf(r)) && !['waiting', 'submitting', 'pending', 'running'].includes(r.run.state);
-// how many runs are not as they would run now (why: outWhy, or oldWhy), each once: of the rows of /process (a row
-// per point: id) or of the plan (pointsOf's too: run.id)
-export const oldRunCount = (rows, why = outWhy) => new Set(rows.filter(r => why(r).length).map(r => r.id ?? (r.run && r.run.id))).size;
+// what the empty tabs say of the data points (a point on a machine) Current leaves out (left: {outdated, off, gone} of the
+// server's answer; '': none, or a server of before)
+export function leftOutText(left) {
+  const {outdated = 0, off = 0, gone = 0} = left || {}, n = outdated + off + gone;
+  const parts = [outdated && `${outdated} outdated data point${outdated > 1 ? 's' : ''}`, off && `${off} whose runs do not count`, gone && `${gone} no longer in the study`].filter(Boolean);
+  return n ? `${parts.join(', ')} (Data above: “Latest per point” or “All” shows ${n > 1 ? 'them' : 'it'})` : '';
+}
 // what the study copies back and a completed run has not here: each with why (of how many of its points, when not all)
 export const missingText = x => (x.missing || []).map(m => `${m.what}: ${m.why}${m.points ? ` (${m.points[0]} of its ${m.points[1]} points)` : ''}`);
 // how many files a completed run misses: one of each point (of a run of several points) that has not one it copies back

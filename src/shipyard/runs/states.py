@@ -164,6 +164,19 @@ class States:
       return {**e, "current": "outdated"}
     return {**e, "current": "files missing" if e["missing"] else "accepted" if e["accepted"] else "yes"}
 
+  @staticmethod
+  def left_out(rows, states) -> dict:
+    """The data points (a point on a machine) with completed runs of which none is used, by their newest one: {outdated, off:
+    not to count, gone: not in the study} how many. rows: runs, states: run_states of them."""
+    at = {}
+    for r in sorted((r for r in rows if r["state"] == "completed" and r["id"] in states), key=run_order):
+      e = states[r["id"]]
+      for slug, x in e["points"].items():
+        k = (r["target"], x["key"] or slug)
+        if at.get(k) != "used":
+          at[k] = "used" if x["use"] else "gone" if x["key"] is None else "outdated" if e["current"] == "outdated" else "off"
+    return {k: sum(v == k for v in at.values()) for k in ("outdated", "off", "gone")}
+
   def files_stay(self, s: Study) -> dict[int, list[dict]]:
     """The files of runs of before that are still where they were (runs/migrate.py): {run: [{at: the directory, copy: a
     further copy of them, not the same; else they could not be moved}]}."""

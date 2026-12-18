@@ -370,6 +370,7 @@ class Planning:
             # (the Tries and Runs its runs are of)
             "batches": self.batch_list(s, plan, rows.values(), states),
             "machines": self.machine_states(s, plan, rows.values(), states, full),  # (how it went on each)
+            "left": self.left_out(rows.values(), states),  # (the data points Current leaves out)
             # (points never run: {"TARGET SLUG": why}; of a run of several points some of whose are: {"TARGET SLUG": {its point: why}})
             "never": {f"{t} {slug[k]}": why for (t, k), why in full.items()}, "never_some": {f"{t} {slug[k]}": x for (t, k), x in some.items()},
             "points": points, "all_targets": list(dict.fromkeys(r["target"] for r in plan)),

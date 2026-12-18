@@ -431,12 +431,12 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(run_js("runs/facts.js", "[m.missingText({}), m.missingText({missing: [{what: 'csv', why: 'not written', points: [4, 6]}, {what: 'err', why: 'directory gone'}]})]"),
                      [[], ["csv: not written (4 of its 6 points)", "err: directory gone"]])
 
-  def test_old_run_count(self):
-    """Runs, not rows: a run of several points once; either shape (process rows: id; the plan's: run.id)."""
-    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{id: 1, outdated: ['x']}, {id: 1, outdated: ['x']}, {id: 2, outdated: []}])"), 1)
-    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{run: {id: 5, outdated: ['y']}}])"), 1)
-    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([{run: {id: 6}, gone: 'no longer a point'}], r => r.gone ? [r.gone] : [])"), 1)
-    self.assertEqual(run_js("runs/facts.js", "m.oldRunCount([])"), 0)
+  def test_left_out_text(self):
+    """The data points Current leaves out, by what their newest run is: only the parts that are not 0; none, or a server of before: ''."""
+    self.assertEqual(run_js("runs/facts.js", "[m.leftOutText({outdated: 6, off: 2, gone: 1}), m.leftOutText({outdated: 1, off: 0, gone: 0}), m.leftOutText({outdated: 0, off: 0, gone: 1})]"),
+                     ["6 outdated data points, 2 whose runs do not count, 1 no longer in the study (Data above: “Latest per point” or “All” shows them)",
+                      "1 outdated data point (Data above: “Latest per point” or “All” shows it)", "1 no longer in the study (Data above: “Latest per point” or “All” shows it)"])
+    self.assertEqual(run_js("runs/facts.js", "[m.leftOutText({outdated: 0, off: 0, gone: 0}), m.leftOutText(undefined)]"), ["", ""])
 
   def test_table_rows(self):
     """The runs of the plan (as they were submitted, then those to run) by point and machine: the newest first; by the

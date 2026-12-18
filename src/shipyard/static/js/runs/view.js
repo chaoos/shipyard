@@ -25,9 +25,9 @@ import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
 import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink} from './batches.js';
 import {DONE_MARK, countChips} from './chips.js';
-import {dataBarHtml, isCurrent, leftOutText, resultRows} from './data.js';
+import {dataBarHtml, isCurrent, resultRows} from './data.js';
 import {errorsAfter, errorsHtml} from './errors.js';
-import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, missingText, mixedSteps, mixedTip, neverRan, noCountWhy, notCounted, oldRunCount, oldWhy, outdatedOf, refused, repSay, repText, runStateLabel, setAside, stepText, stepTip, studyMatch} from './facts.js';
+import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching, isOutdated, leftOutText, missingText, mixedSteps, mixedTip, neverRan, noCountWhy, notCounted, oldWhy, outdatedOf, refused, repSay, repText, runStateLabel, setAside, stepText, stepTip, studyMatch} from './facts.js';
 import {fetchBtn1, missBadge} from './fetch.js';
 import {guideHtml} from './guide.js';
 import {headHtml} from './head.js';
@@ -272,7 +272,7 @@ function resultsTable(d) {
   if (!cur && (!R || R.name !== d.name || !(R.out || R.failed))) return loadingHtml();
   if (!cur && R.failed) return failedHtml(R.failed, 'results');
   const ended = cur ? [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)) : resultRows(d, R.out.rows), warmup = hasWarm(d);
-  const nOld = cur ? oldRunCount(ended, oldWhy) : 0;  // (runs not as they would run now, each once)
+  const left = cur ? leftOutText(d.left) : '';  // (the data points Current leaves out)
   const all = cur ? ended.filter(r => !oldWhy(r).length) : ended;
   const inRes = all.filter(r => r.in !== false && repsOk(r, warmup)), out = all.filter(r => r.in === false).length;
   const nWarm = warmup && !repsOk({warm: true}, warmup) ? new Set(all.filter(r => r.in !== false && isWarm(r)).map(r => r.run.id)).size : 0;
@@ -281,7 +281,7 @@ function resultsTable(d) {
   const on = counts[app.runResTarget] ? app.runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
   const dl = (cur ? d.downloads || [] : ended.length ? R.out.downloads : []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${cur ? '' : `?data=${encodeURIComponent(R.data)}`}" download><button class="small" tabindex="-1" title="${n === 'results.zip' ? 'The tables, with the files kept whole (files/)' : n}${cur ? '' : ', of the runs chosen'}">Download ${n}</button></a>`).join(' ');
   const head = `<div class="row" style="margin:8px 0">${dl || (cur ? '<span class="meta">no results.csv yet</span>' : '')}${warmup ? `<span style="margin-left:auto" class="row">${repsHtml(warmup)}</span>` : ''}${nWarm ? `<span class="meta">${nWarm} warm-up run${nWarm > 1 ? 's' : ''} not shown</span>` : ''}${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
-  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : !cur ? 'No run that ended is one of these (Data above).' : nOld ? `No current completed runs: ${leftOutText(nOld)}.` : 'No completed runs yet.'}</p>`;
+  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : !cur ? 'No run that ended is one of these (Data above).' : left ? `No current completed runs: ${left}.` : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : shownNames(Object.keys(done[0].values));
   // (of other runs than Current also what else they have: not the paths of the outputs kept, those are in results.csv)
   const path = v => [v].flat().every(x => typeof x === 'string' && x.startsWith('files/'));

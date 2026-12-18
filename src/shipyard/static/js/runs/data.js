@@ -70,6 +70,7 @@ export function dataBarHtml(d) {
     ${names.map(k => { const on = where[k] || [], all = [...new Set([...(vals[k] || new Map()).keys(), ...on])].sort((a, b) => byValue.compare(a, b) * (['batch', 'version', 'at'].includes(k) ? -1 : 1)), l = FILTERS[k] || k;
       return dropHtml('w-' + k, `${l}: ${on.map(v => k === 'batch' && v ? '#' + v.replace('#', '') : k === 'version' && v ? 'v' + v.replace('v', '') : valueText(d, k, v)).join(', ') || 'choose…'}`, `only the runs with one of these: ${l}`, all.map(v => [v, valueText(d, k, v), on.includes(v), k === 'batch' ? undefined : ((vals[k] || new Map()).get(v) || {size: 0}).size]),
         closeBtn(`data-dwrm="${esc(k)}"`, `Any ${l} again`)); }).join('')}
+    ${isCurrent() && d.left && d.left.outdated ? `<span class="meta" title="points with completed runs, none of which is as it would run now">${d.left.outdated} outdated data point${d.left.outdated > 1 ? 's' : ''}</span><button class="small" data-dlatest title="Data: Latest per point: the newest completed run of each point, also where an older one counts">Show</button>` : ''}
     ${sel && more.length ? `<select id="data-add" aria-label="add a condition" title="Only the runs with some values: of a column of the results, or of a value of the study"><option value="">+ Filter…</option>${more.map(k => `<option value="${esc(k)}">${esc(FILTERS[k] || k)}</option>`).join('')}</select>` : ''}
     ${sel && !(isCurrent()) ? `<button class="small" data-dsave title="Save this choice under a name: it is then in this list, and a plot can take it whatever the others show (its data)">Save as…</button>` : ''}
     ${name && sel ? `<button class="small danger" data-dforget title="Delete the saved choice “${esc(name)}” (its runs stay; a plot that names it takes the current ones then, and says so)">Delete “${esc(name)}”</button>` : ''}
@@ -103,8 +104,6 @@ export function resultRows(d, rows) {
     return {...(p || {rep: x.rep}), target: x.target, slug: x.slug, values: x.values, warm: x.warm, version: x.version, in: true, run: {...run, state: x.state, metrics: x.metrics, elapsed: x.elapsed, node_hours: x.node_hours, nnodes: x.nnodes}};
   });
 }
-// what the empty tabs say of the runs there that Current leaves out
-export const leftOutText = n => `the ${n} there ${n > 1 ? 'are' : 'is'} outdated, or not to count (Data above: “Latest per point” or “All” shows ${n > 1 ? 'them' : 'it'})`;
 function setData(text) {
   if (text === 'current') delete app.dataOf[app.runSel]; else app.dataOf[app.runSel] = text;
   syncRoute(); paintDataBar();
@@ -181,6 +180,9 @@ export function wireData() {
       if (!Object.keys(now.where).length) delete now.where;
       if (was) setData(selText(now)); else paintDataBar();
       const a = $('#data-add') || $('#data-use'); if (a) a.focus();
+    } else if (t.closest('[data-dlatest]')) {
+      await setData('latest');
+      const u = $('#data-use'); if (u) u.focus();
     } else if (t.closest('[data-dsave]') && sel) {
       const n = await askName(d, name);
       if (n) await saveData(d, {name: n, data: selText(sel)}, n);

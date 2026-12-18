@@ -61,6 +61,7 @@ class PostProcessing:
     name_of = str(file or "stdout")
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     states, rows = self.run_states(s, rows), [r for r in rows if r["state"] in FINAL]
+    ended = rows  # (of runs, not a row per point: the data points Current leaves out)
     picked = self.selection(s, data) if data else None
     shown = self.choose(s, picked["sel"], rows, states, off=True) if picked else {}
     taken = self.choose(s, picked["sel"], rows, states) if picked else {}
@@ -90,6 +91,7 @@ class PostProcessing:
       targets[r["target"]] = targets.get(r["target"], 0) + 1
     if target in targets:
       rows = [r for r in rows if r["target"] == target]
+    left = self.left_out([r for r in ended if target not in targets or r["target"] == target], states)
     total, rows = len(rows), rows[:5000 if every else 200]
     pick = None if every else self.preview_pick(rows, run_id, code or next(
       (e.get("code") for e in extract if (e.get("file") or "stdout") == name_of and e.get("code")), None))
@@ -175,7 +177,7 @@ class PostProcessing:
       if combine and out and not every:
         summary = list(csv.reader(io.StringIO(summary_csv(stub, [dict(x, metrics={**x["metrics"], **x["derived"]}, warm=False) for x in out if x["in"]], combine))))
       return {"runs": out, "total": total, "file": shown, "summary": summary, "axes": s.axis_names(), "warmup": s.warmup or int(warm_any),
-              "outdated": n_old, "sets": sets, "data": picked and {k: picked[k] for k in ("data", "name", "said")},
+              "outdated": n_old, "left": left, "sets": sets, "data": picked and {k: picked[k] for k in ("data", "name", "said")},
               "same_file": [{k: x[k] for k in ("name", "code", "pattern", "why")} for x in s.same_file_values(extract)],
               "columns": columns, "targets": targets, "target": target if target in targets else None}
 

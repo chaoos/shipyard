@@ -2,11 +2,13 @@
 left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
 above the study; the filter, two lines a study, the deleted ones readable); the points chosen (a box ticks all
 repeats of its point, tick-all, shift-click ranges, clear); the counts of the list and the header the same; the
-outdated runs counted as runs, the runs chosen (Data) per study; a run's detail: when it ran, its values; a run that never ran
+outdated data points counted as points (a run of several: each), the runs chosen (Data) per study; a run's detail: when it ran, its values; a run that never ran
 (its build failed): its build a link, no output asked for; a completed run with nothing on stdout opens on its output
 file; its job.sh a tab; its paths in one line, its table's columns packed; the machine
 the buttons act on said once; the node-hours to run and used."""
 
+import csv
+import io
 import json
 import re
 import unittest
@@ -517,15 +519,28 @@ class RunsPageTest(Runs, PageTest):
     self.assertFalse([x for x in pg.locator("#run-view td.rc").all_inner_texts() if "0.00 nh" in x])
 
   def test_outdated_left_out_said(self):
-    """Runs, not points: rpold's 2 runs of 3 points each are 2 outdated ones in Results, Plot and Post-process, which take
-    them once chosen (Data)."""
+    """Data points, not runs: rpold's 2 runs of 3 points each are 6 outdated data points in Results, Plot and Post-process
+    (beside Data, and in the empty tab), which take them once chosen (Show: Latest per point); and on the command line."""
     pg = self.open("#/runs/rpold", wait="#run-view td.rc")
     for tab in ("plot", "process", "results"):
       with self.subTest(tab=tab):
         pg.locator(f'#run-view [data-rtab="{tab}"]').click()
-        expect(pg.locator("#run-view .detail")).to_contain_text("the 2 there are outdated, or not to count (Data above")
+        expect(pg.locator("#databar")).to_contain_text("6 outdated data points")
+        expect(pg.locator("#run-view .detail")).to_contain_text("No current")
+        expect(pg.locator("#run-view .detail")).to_contain_text(": 6 outdated data points (Data above: “Latest per point” or “All” shows them)")
     got = self.sb.post("/api/study/rpold/process", {"post": {"extract": [], "derive": [], "combine": ""}, "outdated": False})
-    self.assertEqual(got["outdated"], 2)
+    self.assertEqual((got["left"], got["outdated"]), ({"outdated": 6, "off": 0, "gone": 0}, 2))  # (runs: for a page of before)
+    pg.locator("#databar [data-dlatest]").click()
+    expect(pg.locator("#data-use")).to_have_value("latest")
+    expect(pg.locator("#data-use")).to_be_focused()
+    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(6)
+    expect(pg.locator("#databar")).not_to_contain_text("outdated data point")  # (said of Current only)
+    pg.select_option("#data-use", "current")
+    expect(pg.locator("#databar")).to_contain_text("6 outdated data points")
+    r = self.sb.cli("study", "results", "rpold")
+    self.assertIn("6 outdated data points left out (--data latest shows them)", r.stderr)
+    self.assertNotIn("data point", r.stdout)
+    self.assertTrue(list(csv.reader(io.StringIO(r.stdout.partition("\n")[2]))))  # (after its first line: the table)
 
   def test_data_per_study(self):
     """Chosen in one study, not in the next one opened; there again on going back to it."""

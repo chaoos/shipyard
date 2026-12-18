@@ -153,6 +153,28 @@ class StatesTest(Case):
     self.assertEqual((e[a]["current"], e[a]["why"], e[a]["rep"], e[a]["counts"]), ("outdated", ["the job script or its files changed"], None, False))
     self.assertEqual((e[b]["current"], e[b]["rep"]), ("yes", 1))
 
+  def test_left_out(self):
+    """The data points Current leaves out, each once (a run of 3 points: 3), by its newest completed run; one that also has a
+    run in the results is not, whatever its newer ones are."""
+    self.study('repeats = 1\none_run = ["n"]', axes="n = [1, 2, 3]", script=ONE_RUN)
+    [run] = self.y.runs_of(self.y.study(self.name))[0][:1]
+    slug, more = run["point"]["slug"], ONE_RUN.replace("{env}\n", "{env}\necho more\n")
+    left = lambda: self.y.left_out(self.y.q("SELECT * FROM runs WHERE study=?", (self.name,)), self.states())  # noqa: E731
+    a = self.run_(slug, queued=5)
+    self.run_(slug, state="failed", queued=6)  # (no data: not counted)
+    self.assertEqual(left(), {"outdated": 0, "off": 0, "gone": 0})
+    self.study('repeats = 1\none_run = ["n"]', axes="n = [1, 2, 3]", script=more)
+    self.assertEqual(left(), {"outdated": 3, "off": 0, "gone": 0})
+    b = self.run_(slug, queued=2)  # (before a, as it would run now)
+    self.y.dont_count(self.name, [[b, "n=2"], [b, "n=3"]])
+    self.assertEqual(left(), {"outdated": 2, "off": 0, "gone": 0})
+    self.assertEqual(self.y.study_plan(self.name)["left"], {"outdated": 2, "off": 0, "gone": 0})
+    c = self.run_(slug, queued=9)
+    self.y.dont_count(self.name, [[c, "n=2"]])
+    self.assertEqual(left(), {"outdated": 0, "off": 1, "gone": 0})
+    self.study('repeats = 1\none_run = ["n"]', axes="n = [1, 2]", script=more)
+    self.assertEqual(left(), {"outdated": 0, "off": 1, "gone": 1})  # (n=3: of its newest run, not in the study)
+
   def test_a_value_added_since(self):
     """Of the study's point with the value it is taken to have had; else of none, and why."""
     self.study()
