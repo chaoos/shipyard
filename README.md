@@ -1177,7 +1177,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
 - **Selecting the data** (*Data* above Results, Post-process and Plot, one choice for the three; kept while the page is
   open, in its address): *Current*, the runs that count (the default: what `results/` has); *Latest per point*, the
   newest completed run of each, of any version; *Tries and Runs…*; *Versions…* of the study; *All*; and *+ Filter…* by a column
-  of the results or a value of the study. *Save as…* keeps one under a name. So the runs of before a change and
+  of the results or a value of the study. *Save as…* keeps one under a name. With *Current*, beside it how many data
+  points are outdated (a point on a machine, each of a run of several, with completed runs none of which is as it would
+  run now; one with a run that counts is not), *Show* takes *Latest per point*; an empty tab says them, also those whose
+  runs do not count and those no longer in the study, and `shipyard study results NAME` on stderr. So the runs of before a change and
   after it are side by side in Plot: *All*, with `version` or `batch` as the series. As text, for `shipyard study results NAME --data SPEC`
   (`--summary`) and the `data = "…"` of a `[[plot]]`:
   ```
