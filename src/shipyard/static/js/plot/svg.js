@@ -214,7 +214,7 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   const where = p.legend || 'top right';
   if (where !== 'none' && ent.length && (ent.length > 1 || (p.y || []).length > 1)) {
     const shown = l => l.length > 36 ? l.slice(0, 35) + '…' : l;
-    const lw = Math.min(280, 44 + 1.1 * Math.max(...ent.map(e => textWidth(shown(e.label), 11.5)))), lh = 8 + 18 * ent.length;  // (system-ui: a little wider than Helvetica)
+    const lw = Math.min(280, Math.ceil(44 + 1.1 * Math.max(...ent.map(e => textWidth(shown(e.label), 11.5))))), lh = 8 + 18 * ent.length;  // (system-ui: a little wider than Helvetica)
     const lx = where.endsWith('left') ? ml + 10 : ml + pw - lw - 10, ly = where.startsWith('top') ? mt + 8 : mt + ph - lh - 8;
     svg += `<rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="5" fill="${th.bg}" fill-opacity=".88" stroke="${th.grid}"/>`;
     ent.forEach((e, i) => {
