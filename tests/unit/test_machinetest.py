@@ -151,6 +151,16 @@ class BackgroundTest(YardCase):
     self.assertNotEqual(self.y.config_draft("machines", "local", form=self.form(jobs="3"))["fingerprint"], fp)
     self.assertIsNone(self.y.config_draft("codes", "demo", form=to_form("codes", self.y.config().codes["demo"]))["fingerprint"])
 
+  def test_fingerprint_of_a_file_written_by_hand(self):
+    """A text as one writes it by hand (env = '''\nX\n''', spaces at its end): the same as the form's (env = "X")."""
+    f = self.sb.cfg_dir / "machines/local.toml"
+    f.write_text(f.read_text().replace("[machines.local.envs.default]\n", "[machines.local.envs.default]\nenv = '''\n\nexport A=1  \n'''\n"))
+    fp = self.y.test_state("local")["fingerprint"]
+    self.assertEqual(self.y.config().machines["local"]["envs"]["default"]["env"], "\nexport A=1  \n")
+    self.assertEqual(self.y.config_draft("machines", "local", form=self.form())["fingerprint"], fp)
+    self.assertEqual(self.y.config_draft("machines", "local", form=self.form(title="Here"))["fingerprint"], fp)
+    self.assertNotEqual(machine_fingerprint({"envs": {"default": {"env": "export A=2"}}}), machine_fingerprint({"envs": {"default": {"env": "export A=1"}}}))
+
   def test_edited_and_saved_meanwhile_kept(self):
     edited = self.form(jobs="3")
 

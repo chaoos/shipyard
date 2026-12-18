@@ -30,6 +30,15 @@ class MachineTestTabTest(ConfigHelpers, PageTest):
         root = "{sb.tmp / (name + '-root')}"
         [machines.{name}.envs.default]
         """)
+    sb.write("machines/thand.toml", f"""\
+      [machines.thand]
+      title = "By hand"
+      root = "{sb.tmp / 'thand-root'}"
+      [machines.thand.envs.default]
+      env = '''
+      true
+      '''
+      """)  # (as one writes it by hand: the form has env = "true")
     sb.write("machines/rooted.toml", """\
       [machines.rooted]
       root = "$HOME/rooted"
@@ -80,6 +89,28 @@ class MachineTestTabTest(ConfigHelpers, PageTest):
     expect(pg.locator(OUT)).to_be_hidden()
     expect(pg.locator(f"{EDITOR} [data-cpanel=machine]")).to_be_visible()
     expect(pg.locator(TAB)).to_have_text("Test ✓")
+
+  def test_written_by_hand_not_from_before(self):
+    """A machine whose file is not as the form writes it (one line in a text of several): its kept test is of these
+    settings (no "from older settings"), and one of the form with only its title changed is kept as its status."""
+    pg = self.edit("#/config/machines/thand/test")
+    self.run_test(pg)
+    expect(pg.locator(ROW)).to_contain_text("✓", timeout=LONG)
+    pg.reload()
+    expect(pg.locator(TAB)).to_have_text("Test ✓")
+    expect(pg.locator(OUT)).to_contain_text("tested")
+    pg.wait_for_timeout(1000)  # (the draft check in)
+    expect(pg.locator("#cfg-test .tbefore")).to_have_count(0)
+    self.tab(pg, "form")
+    self.field(pg, "machine", "title").fill("By hand, renamed")
+    pg.locator(f'{EDITOR} .ehead [data-cfg="test"]').click()
+    expect(pg.locator(OUT)).to_contain_text("as they are here (not saved)")
+    st = self.sb.wait_for(lambda: (s := self.sb.get("/api/machine/thand/test"))["edited"] and s["edited"]["state"] == "done" and s, 60)
+    expect(pg.locator(ROW)).to_contain_text("✓", timeout=LONG)
+    expect(pg.locator("#cfg-test .tbefore")).to_have_count(0)
+    self.assertTrue(st["edited"]["as_edited"])
+    self.assertEqual(st["edited"]["fingerprint"], st["fingerprint"])
+    self.assertGreaterEqual(st["kept"]["at"], st["edited"]["started"])  # (the edited one's, kept as its status)
 
   def test_header_test_from_toml_with_edits(self):
     """The header's Test on the TOML tab with edits: to the Test tab, started, as edited (an environment that does

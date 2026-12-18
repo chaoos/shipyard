@@ -44,10 +44,11 @@ function shownTest(s = shownSel()) {
   return run || ts.sort((a, b) => b.at - a.at)[0] || null;
 }
 const okOf = t => t.state === 'done' && !!t.result && !t.result.error && t.result.envs.every(e => e.ok) && t.result.requires.every(q => q.ok);
-// the settings typed here as a Test of them would have them (the draft check's; unchanged: the saved ones'); null: not known
+// the settings typed here as a Test of them would have them (unchanged: the saved ones', as the server has them; else the
+// draft check's); null: not known
 function typedFp(s) {
   const d = app.cfgDraftRes;
-  return d && d.fingerprint ? d.fingerprint : !cfgChanged() && s.name ? (testSt[s.name] || {}).fingerprint || null : null;
+  return !cfgChanged() && s.name ? (testSt[s.name] || {}).fingerprint || null : d && d.fingerprint ? d.fingerprint : null;
 }
 // a test of the settings here: true, of others: false, not known: null
 function ofHere(t, s) {

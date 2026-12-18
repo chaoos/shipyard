@@ -28,12 +28,17 @@ class TestCancelled(Exception):
 
 def machine_fingerprint(data: dict) -> str:
   """What a Test of a machine depends on: its table as a Config reads it (the same settings, the same text, typed in the
-  form, the TOML or on disk), without its title and description nor those of its environments (they change nothing there);
+  form, the TOML or on disk), without its title and description nor those of its environments (they change nothing there),
+  each text without what the form drops: the empty lines around it, the spaces at its end (env = '''\nX\n''' on disk, "X" from the form);
   the first 16 hex digits of a sha256."""
   t = {k: v for k, v in data.items() if k not in ("title", "description")}
   if isinstance(t.get("envs"), dict):
     t["envs"] = {e: {k: v for k, v in ec.items() if k != "description"} if isinstance(ec, dict) else ec for e, ec in t["envs"].items()}
-  return hashlib.sha256(json.dumps(t, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+  def bare(x):
+    return (x.strip("\n").rstrip() if isinstance(x, str) else {k: bare(v) for k, v in x.items()} if isinstance(x, dict)
+            else [bare(v) for v in x] if isinstance(x, list) else x)
+  return hashlib.sha256(json.dumps(bare(t), sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def env_result(e, body: str) -> dict:
