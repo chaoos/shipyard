@@ -10,7 +10,7 @@ import {toast, toastError} from '../lib/toast.js';
 import {$, agoT, api, apiKept, asBtn, cls, esc, shPath} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {connLost, outage} from '../live.js';
-import {view} from '../nav.js';
+import {go, view} from '../nav.js';
 import {showRunTab} from './events.js';
 import {guideHtml} from './guide.js';
 import {studyTitle, worked} from './study.js';
@@ -144,27 +144,30 @@ export function verifyHtml(d) {
         <td><button class="small${busy ? ' busy' : ''}" data-verify="${i}" ${busy ? 'disabled' : ''} title="Verify on ${esc(tT(u.target))}${us.filter(x => x.target === u.target).length > 1 ? ` (${esc(whatT(u))})` : ''} only">Verify</button></td></tr>`;
     }).join('')}</table>`;
 }
-export async function verifyGate(on) {  // (before runs go in: true to go on; the machines not verified: ask)
-  const name = app.runSel;
+// (before runs go in: true to go on; the machines not verified: ask. name: another study than the one open, Activity's Try again:
+// Verify first goes to its tab Verify)
+export async function verifyGate(on, name = app.runSel) {
+  const mine = name === app.runSel, still = () => !mine || app.runSel === name;  // (another study chosen meanwhile: not its runs)
   let st;
   try { st = await api(`/api/study/${encodeURIComponent(name)}/verify` + (on && on.length ? '?on=' + encodeURIComponent(on.join(',')) : '')); }
-  catch (e) { return app.runSel === name; }  // (no answer: no reason to stop)
-  if (app.runSel !== name) return false;  // (another study chosen meanwhile: not its runs)
+  catch (e) { return still(); }  // (no answer: no reason to stop)
+  if (!still()) return false;
   const bad = st.units.filter(u => u.state !== 'verified');
   if (!bad.length) return true;
-  const go = await new Promise(res => {
+  const said = await new Promise(res => {
     const dl = openDialog(`<form method="dialog"><h4>Not verified</h4>
       <p>The job script is not verified on ${bad.length === 1 ? 'this machine' : `these ${bad.length}`} (tab Verify: the run environment loads, the programs are there, <code>ldd</code> finds their libraries):</p>
       <ul>${bad.map(u => `<li><b>${targetHtml(u.target)}</b> <span class="mono">${esc(new Set(st.units.map(x => x.code)).size > 1 ? whatT(u) : instT(u.instance))}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">Run anyway</button><button value="verify" class="primary">Verify first</button></div></form>`);
     dl.addEventListener('close', () => res(dl.returnValue));
   });
-  if (app.runSel !== name) return false;
-  if (go === 'verify' && await showRunTab('verify') && app.runSel === name) {
+  if (!still()) return false;
+  if (said === 'verify' && !mine) go({view: 'runs', study: name, tab: 'verify'});
+  else if (said === 'verify' && await showRunTab('verify') && app.runSel === name) {
     const units = bad.filter(u => !u.not_built.length).map(verifyUnit);
     if (units.length) doVerify(units);
   }
-  return go === 'anyway';
+  return said === 'anyway';
 }
 export function wireVerify() {
   $('#run-view').addEventListener('click', ev => {

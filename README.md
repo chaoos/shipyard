@@ -334,7 +334,20 @@ of the build. Without an install step, studies run the build directory (`{build}
 ## The page
 
 `shipyard serve`'s address opens **Activity**, the start page (the nav: *Activity · Builds · Runs · Configuration*;
-links of before, `#?q=…`, `#code@machine`, `#/build/ID`, go where they went). *Under way now*: each Try and Run with a run
+links of before, `#?q=…`, `#code@machine`, `#/build/ID`, go where they went). *Needs attention* first: a Try or Run that
+ended with runs that failed (that count: each until a later run of its point is there; *Open*, *Try again*: those runs once
+more, a new Try), one done and not looked at (*Open*), a build that failed or was lost (*Log*; until that cell is built
+again), the builds done and not looked at in one line (each of them folded out, *All looked at*), a study's outdated data
+points (*Plan*), files *Fetch* could copy back (its dialog), Verify failed or outdated where runs wait (*Verify*), a machine
+not connected with runs or builds under way there (*Connect*), runs pending for over a day, a machine whose last test of its
+saved settings failed (*Test again*). Worked out each time from what shipyard knows (a study's: its last summary; *not worked
+out yet* for some seconds after a start), no machine asked; each goes by itself once dealt with. Looked at: a Try or Run once
+its study's Runs view showed it (or all of the study's, none chosen), a build once its log was shown (also `shipyard log`),
+or by *Open*; the matrix's *Mark as unread* undoes it. *Dismiss* hides one until it changes (another run of it failed, more
+outdated …), *N dismissed* shows them, *Show again*. Kept by the server, the same in every browser (`GET /api/attention`,
+`POST /api/attention/dismiss`, `/api/activity/looked`). What ended before this version is no item. The number beside
+*Activity* counts them; a study's, machine's or code's number in its list is red while it has one (none new: a red *!*).
+*Under way now*: each Try and Run with a run
 under way, by its study (a link to its runs of that one), how far (*12 of 32 runs: 3 running, 17 pending, 10 ✓, 2 failed*),
 its machines, Slurm's estimated start of those pending, and under it each run running with its point, machine, since when
 and at which job step; the builds under way, each a link to its log (`GET /api/active`, of the database: no machine is

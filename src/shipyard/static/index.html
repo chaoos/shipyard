@@ -18,7 +18,7 @@
 <body>
 <header>
   <span class="brand"><img src="/icon.svg" alt="">Shipyard</span>
-  <nav aria-label="Views"><a href="#/activity" id="nav-activity">Activity</a><a href="#/builds" id="nav-builds">Builds</a><button type="button" class="nact" id="nact-builds"></button><a href="#/runs" id="nav-run">Runs</a><button type="button" class="nact" id="nact-run"></button><a href="#/config" id="nav-config">Configuration</a></nav>
+  <nav aria-label="Views"><a href="#/activity" id="nav-activity">Activity<span class="acount" id="nav-attn" hidden></span></a><a href="#/builds" id="nav-builds">Builds</a><button type="button" class="nact" id="nact-builds"></button><a href="#/runs" id="nav-run">Runs</a><button type="button" class="nact" id="nact-run"></button><a href="#/config" id="nav-config">Configuration</a></nav>
   <span class="cfg" id="cfg"></span>
   <span id="notoken" hidden></span>
   <span id="conns"></span>
@@ -28,6 +28,8 @@
 <div id="boot" class="banner info">Loading… (if this stays: the page's scripts did not load; the browser's console says why)</div>
 <main id="v-activity">
   <div id="act-first" hidden></div>
+  <section id="act-attn" aria-labelledby="act-attn-h"><h2 id="act-attn-h" tabindex="-1">Needs attention <span class="hsub">what failed, what is done and not looked at, what to put right; each goes by itself once dealt with</span></h2>
+    <div id="act-attn-body"><p class="meta pulse" role="status">loading…</p></div></section>
   <section id="act-now" aria-labelledby="act-now-h"><h2 id="act-now-h" tabindex="-1">Under way now <span class="hsub">the builds and the runs of each Try and Run, by study</span></h2>
     <div id="act-now-body"><p class="meta pulse" role="status">loading…</p></div></section>
   <section id="act-log" aria-labelledby="act-log-h"><h2 id="act-log-h">Since you last looked <span class="hsub" id="act-new"></span>

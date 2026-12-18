@@ -19,6 +19,7 @@ import {connLost, outage, refreshSoon} from '../live.js';
 import {dirtyHere, go, setTitle, view} from '../nav.js';
 import {loadDataTab, loadResults} from './data.js';
 import {RUN_FAILED, SUBMIT_FAILED, pointOf} from './facts.js';
+import {fetchAsked} from './fetch.js';
 import {headNow, keepPlan, keepPlansOf, part, workingOf, workingTip} from './parts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
@@ -165,6 +166,7 @@ function planIn(turn, r, e) {
   else if (isFailed(app.runData)) app.runData = null;
   turn.planned = true;
   drawStudy(turn, {main: true});
+  fetchAsked();  // (Activity's Fetch…: its dialog)
 }
 // The study drawn as a part of it came in; main: its plan (or head), form: its form. A poll's only when something changed (or
 // runs are running: their times), and never its form or while one is in a text field, a list or the editor

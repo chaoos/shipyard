@@ -459,13 +459,14 @@ class Catalog:
       keys = {(r["target"], x["key"]) for r in plan for x in r["point"].get("subs") or [r["point"]]} - set(never)
       done = bool(keys) and all(have[k][0] >= s.repeats - s.warmup for k in keys)
       out = {"done": done, "counts": self.counts(*self.plan_rows(s, plan, rows, states, never=never))}
+      about = self.summary_about(s, rows, states, (cache.get(s.name) or (None, None, None))[2])  # (Needs attention's: not sent)
     except Exception as e:  # (not worked out: not done, its runs by state)
       log.debug(f"study {s.name}: its runs not worked out: {e}")
       counts = defaultdict(int)
       for r in rows:
         counts[r["state"]] += 1
-      out = {"done": False, "counts": dict(counts)}
-    cache[s.name] = (sig, out)
+      out, about = {"done": False, "counts": dict(counts)}, None
+    cache[s.name] = (sig, out, about)
     return {**out, "node_hours": hours}
 
   @staticmethod

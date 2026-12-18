@@ -55,6 +55,7 @@ export const app = {
   runShown: null,  // (what the study was last drawn from: a poll's redraws only when it changed; null: drawn anew)
   runWorking: {},  // (what of the study is being worked out anew, the last known shown meanwhile: {plan, results, verify, list: as of when (0: none known)}; runs/study.js worked)
   runBatch: null,  // (the Try or Run whose runs alone the Runs tab shows, ?batch=; null: all)
+  runFetchAsk: null,  // (Activity's Fetch…: {study, ids, at}, its dialog opened once the study's plan is in; runs/fetch.js fetchAsked)
   batchNote: null,  // (its note being typed, not saved yet: {study, id, was (its note as it is), text, busy})
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/table.js)

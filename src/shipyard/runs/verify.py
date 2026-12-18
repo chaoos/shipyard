@@ -347,6 +347,7 @@ class Verifying:
       x["error"] = errors.get((x["target"], x["code"], x["instance"]))
       if x["error"] and not x["offline"]:
         x["offline"] = {"state": "closed", "error": x["error"], "hint": "", "host": None}
+    self.verify_known(s.name, st["units"])  # (Needs attention: at once)
     return st
 
   @staticmethod

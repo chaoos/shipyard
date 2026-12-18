@@ -56,8 +56,17 @@ ul.evlog .evabout { color: var(--muted); font-weight: normal; } ul.evlog .evabou
 .newmark { font-size: 11px; font-weight: 600; color: var(--new); }
 p.leftoff { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--muted); font-size: 12px; }
 p.leftoff[role=separator]::before, p.leftoff[role=separator]::after { content: ''; flex: 1; border-top: 1px dashed var(--muted); }
-/* beside a study, machine or code in its list: its events not seen yet */
+/* beside a study, machine or code in its list: its events not seen yet; red with an item in Needs attention */
 .list a.item > .ucount { float: right; margin: 1px 0 0 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; background: var(--code); color: var(--fg); }
+.list a.item > .ucount.att, nav .acount { background: var(--err-bg); color: var(--err); box-shadow: inset 0 0 0 1.5px var(--err); }
+/* Needs attention: an item a line, its buttons at its right; the builds done folded out under it; the number beside Activity */
+nav .acount { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; }
+ul.attnl li { flex-wrap: wrap; padding: 3px 4px; }
+ul.attnl li .evmark { color: var(--ok); } ul.attnl li.red .evmark { color: var(--err); font-weight: 700; }
+ul.attnl li .evs { flex: 1 1 24em; }
+ul.attnl .attnacts { display: inline-flex; gap: 4px; flex: none; margin-left: auto; }
+ul.attnl li.gone { opacity: .75; }
+ul.attnl ul.attnb { flex-basis: 100%; margin: 2px 0 4px 2em; padding: 0; list-style: none; }
 .nact > span { padding: 0 6px; border-radius: 999px; line-height: 17px; }
 .nact .run { background: var(--run-bg); color: var(--run); }
 .nact .queued { background: var(--none-bg); color: var(--none); }

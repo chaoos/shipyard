@@ -1,6 +1,7 @@
 // The page: its parts wired up (listeners, observers, the DOM) in the order the one script had them, then started
 import {wireActivity} from './activity.js';
 import {app} from './app.js';
+import {wireAttention} from './attention.js';
 import {closeCell, wireActions} from './builds/actions.js';
 import {pollLog, wireDiagFlags, wireTargetFields} from './builds/detail.js';
 import {wireFilter, wireMatrix} from './builds/matrix.js';
@@ -49,6 +50,7 @@ wireLogOptions();
 wireNavIcons();
 wireTheme();
 wireActivity();  // (the start page; the numbers beside Builds and Runs show its Under way now)
+wireAttention();  // (its Needs attention)
 wireMatrix();
 wireMdFields();
 wireFilter();

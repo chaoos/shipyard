@@ -283,6 +283,7 @@ def cmd_log(y: Yard, args):
   b = y.one("SELECT * FROM builds WHERE id=?", (bid,))
   print(paint(f"--- {KIND_LABEL[b['kind'] or 'build']} {bid}: {spec_text(y.config().titles(), b['code'], b['machine'], b['variant'])} "
               f"{state}", state))
+  y.looked_at(builds=[bid])  # (looked at: out of Needs attention; one not ended: nothing)
 
 
 def cmd_builds(y: Yard, args):

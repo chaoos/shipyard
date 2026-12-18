@@ -486,8 +486,9 @@ class Events:
 
   def events_sweep(self):
     """(poller, each POLL_SECONDS) Batches and builds that ended, a connection lost or back, runs pending long, the
-    outdated runs a summary found: each an event, once. Never raises; a part that fails does not stop the others."""
-    for part in ("sweep_batches", "sweep_builds", "sweep_news", "sweep_connections", "sweep_stuck"):
+    outdated runs a summary found: each an event, once; Needs attention's summaries asked for, its dismissals whose item is gone
+    (attention.py). Never raises; a part that fails does not stop the others."""
+    for part in ("sweep_batches", "sweep_builds", "sweep_news", "sweep_connections", "sweep_stuck", "sweep_attention"):
       try:
         getattr(self, part)()
       except Exception as e:

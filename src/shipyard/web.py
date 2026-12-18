@@ -172,6 +172,7 @@ class Handler(StudyRoutes, BaseHandler):
     out["activity"] = self.activity(arg)
     out["unread"] = y.unread()  # (beside each study, machine and code)
     out["events"] = {"newest": y.one("SELECT MAX(id) AS n FROM events")["n"] or 0, "left_off": int(y.setting("events_seen") or 0)}
+    out["attention"] = y.attention_brief()  # (the number beside Activity, the red badges)
     return out
 
   def activity(self, arg) -> dict:
@@ -206,6 +207,21 @@ class Handler(StudyRoutes, BaseHandler):
     its Runs view or its editor shown in a page)."""
     kind = next((k for k in ("study", "machine", "code") if arg.get(k) not in (None, "")), None)
     self.send_json(self.hub.events_mark(arg.get("id"), kind, arg.get(kind) if kind else None))
+
+  def get_attention(self, arg):
+    """Needs attention (attention.py); dismissed=1: those dismissed too (each with dismissed true)."""
+    self.send_json(self.hub.attention(arg.get("dismissed") == "1"))
+
+  def post_attention_dismiss(self, arg):  # ({item, sig}: hidden while its sig is that)
+    self.send_json(self.hub.dismiss(arg.get("item"), arg.get("sig")))
+
+  def post_attention_undismiss(self, arg):  # ({item}: shown again; none: all)
+    self.send_json(self.hub.undismiss(arg.get("item") or None))
+
+  def post_activity_looked(self, arg):
+    """Batches and builds looked at ({batches: [ids], builds: [ids]}; off: not any more): a study's Runs view shown with them in
+    sight, a build's log, Open of an item."""
+    self.send_json(self.hub.looked_at(arg.get("batches") or (), arg.get("builds") or (), bool(arg.get("off"))))
 
   def get_events(self, arg):
     """Server-sent events: the version whenever it changes (the page then fetches what it shows), at most about
@@ -473,6 +489,10 @@ Handler.ROUTES = [
   ("GET", r"/api/events", Handler.get_events),
   ("GET", r"/api/activity", Handler.get_activity),
   ("POST", r"/api/activity/seen", Handler.post_activity_seen),
+  ("POST", r"/api/activity/looked", Handler.post_activity_looked),
+  ("GET", r"/api/attention", Handler.get_attention),
+  ("POST", r"/api/attention/dismiss", Handler.post_attention_dismiss),
+  ("POST", r"/api/attention/undismiss", Handler.post_attention_undismiss),
   ("GET", r"/api/ask/(\w+)", Handler.get_ask),
   ("GET", r"/api/build/(\d+)", Handler.get_build),
   ("GET", r"/api/build/(\d+)/log", Handler.get_log),

@@ -1,6 +1,7 @@
 // The header and the hash: the views' tabs and what they say is going on, which view and what in it the URL names
 import {renderActivity} from './activity.js';
 import {app} from './app.js';
+import {lookShown} from './attention.js';
 import {cellKey} from './builds/actions.js';
 import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
 import {endedOf, mv, readSeen, renderMatrix, setFilter, syncSeen, unseen} from './builds/matrix.js';
@@ -40,11 +41,13 @@ export function seenAnew() { readSeen(); }
 // shown here, none
 export const runsNew = name => { const s = ((state && state.activity || {}).studies || {})[name]; return s ? s.new || {} : {}; };
 // The events of a study, machine or code not seen yet (the server's: the log's beside where you left off and its own mark),
-// as a small number beside it in its list
+// as a small number beside it in its list; red with an item in Needs attention (none new: a red !)
 const unreadOf = (kind, name) => (((state && state.unread) || {})[kind] || {})[name] || 0;
+const attnOf = (kind, name) => ((((state && state.attention) || {}).of || {})[kind] || {})[name] || 0;
 export function unreadHtml(kind, name) {
-  const n = unreadOf(kind, name);
-  return n ? `<span class="ucount" title="${n} new in the log since you last looked (Activity)">${n}</span>` : '';
+  const n = unreadOf(kind, name), a = attnOf(kind, name), need = a ? `${a > 1 ? `${a} things need` : 'something needs'} you (Activity: Needs attention)` : '';
+  if (!n && !a) return '';
+  return `<span class="ucount${a ? ' att' : ''}" title="${esc([n && `${n} new in the log since you last looked (Activity)`, need].filter(Boolean).join('\n'))}">${n || '!'}</span>`;
 }
 // What a visible page shows is seen: the study open in Runs (its events, its runs finished since), the machine or code in its
 // editor; said to the server (POST /api/activity/seen) once per what is new of it, so every page and browser has it
@@ -78,8 +81,13 @@ export function renderNav() {
   const n = countTitle(state.activity, endedOf(state.rows || []));
   const tip = 'the cells with a yellow border; click one';
   navAct('builds', n.builds, tip); navAct('run', n.runs, 'the studies marked in the list; open one');
-  markShown();
-  const u = JSON.stringify(state.unread || {});
+  const a = state.attention || {n: 0}, el = $('#nav-attn'), said = a.n ? String(a.n) : '';
+  if (el.textContent !== said) el.textContent = said;
+  el.hidden = !a.n;
+  el.title = a.n ? `${a.n} thing${a.n > 1 ? 's' : ''} need${a.n > 1 ? '' : 's'} you: Needs attention` : '';
+  if (a.n) $('#nav-activity').setAttribute('aria-label', `Activity, ${el.title}`); else $('#nav-activity').removeAttribute('aria-label');
+  markShown(); lookShown();
+  const u = JSON.stringify([state.unread || {}, a.of || {}]);
   if (u !== unreadDrawn) {  // (the numbers beside the studies, machines and codes)
     unreadDrawn = u;
     if (view === 'run') renderRunList({poll: true});

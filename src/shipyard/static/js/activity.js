@@ -1,8 +1,9 @@
-// Activity, the start page: what is under way now (underway.js), and since you last looked: the log of everything (GET
+// Activity, the start page: what needs you (attention.js), what is under way now (underway.js), and since you last looked: the log of everything (GET
 // /api/activity), newest first, by day, a line where you left off (the server's: the same in every browser and the CLI),
 // Mark all as seen; of one study, machine or code and by who (the route's ?study= machine= code= who=), older ones on
 // asking. Nothing configured yet: the first steps in its place. Opening it marks nothing by itself
 import {app} from './app.js';
+import {askAttn, attnHtml} from './attention.js';
 import {eventIcon, eventLink} from './lib/eventline.js';
 import {cT, inOrder, mT} from './lib/names.js';
 import {paint} from './lib/paint.js';
@@ -104,6 +105,7 @@ export function renderActivity({poll = false} = {}) {
   const first = firstHtml();
   $('#act-first').hidden = !first;
   paint($('#act-first'), first, {poll});
+  paint($('#act-attn-body'), attnHtml(), {poll});
   paint($('#act-now-body'), underHtml(now, nowErr), {poll});
   paint($('#act-filt'), filtHtml(), {poll});
   paint($('#act-log-body'), actLogHtml(), {poll});
@@ -154,7 +156,7 @@ async function older() {
 export function loadActivity() {
   if (view !== 'activity') return;
   renderActivity();
-  askNow(); askLog();
+  askAttn(); askNow(); askLog();
 }
 async function markAll() {
   const b = $('#act-seen');

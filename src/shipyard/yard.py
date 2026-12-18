@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .hub import MASTER_HINT, NotFound
 from .asks import Asks
+from .attention import Attention
 from .cleanup import Cleanup
 from .clones import clone_root, snapshot_look
 from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL, TRIGGERS, VERSION
@@ -34,7 +35,7 @@ from .studies import study_files
 from .tunnel import Tunnels
 
 
-class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Events, Tunnels, Kept, Looks, Asks):
+class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, History, Events, Attention, Tunnels, Kept, Looks, Asks):
   def __init__(self, state_dir: Path, config_path: Path):
     self.dir, self.config_path = state_dir, config_path
     self.logs = state_dir / "logs"

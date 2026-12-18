@@ -135,6 +135,17 @@ function fetchDialog(ids) {
     for (const m of by.keys()) look(m);
   });
 }
+// Activity's Fetch…: the study opened, the dialog of those runs once its plan is in (app.runFetchAsk; a minute at most)
+export async function fetchAsked() {
+  const a = app.runFetchAsk, d = app.runData;
+  if (!a || a.study !== app.runSel || !d || d.name !== a.study) return;
+  app.runFetchAsk = null;
+  if (Date.now() - a.at > 60000) return;
+  const ids = a.ids.filter(id => (r => r && r.run.fetchable && !fetching(r.run))(runById(d, id)));
+  if (!ids.length) return toast('No files missing that Fetch could copy back');
+  const got = await fetchDialog(ids);
+  if (got && app.runData && app.runData.name === a.study) await fetchRuns(got);
+}
 export function wireFetch() {
   $('#run-view').addEventListener('click', async ev => {  // (on the way down: before the click of a run's cell or row)
     const b = ev.target.closest('[data-fetch]');

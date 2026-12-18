@@ -1,5 +1,6 @@
 // A cell's detail: its builds, the build log in parts, stages, chips, warnings and errors, targets and tests
 import {app} from '../app.js';
+import {lookBuild} from '../attention.js';
 import {explainHtml} from '../config/explain.js';
 import {buildBadge, versionRef} from '../history.js';
 import {lnWidth, logAppend, logChunks, logFollow, logLine, logOptsHtml, logPlace, logPreCls, logTo, scriptView, textView} from '../lib/log.js';
@@ -284,6 +285,7 @@ export function renderDetail({poll = false} = {}) {
   const ck = cellKey(app.sel), was = loading ? app.cellKept.get(ck) : null;
   const d = app.cellData && !failed ? app.cellData : was || {builds: []}, c = d.cell || (loading ? matrixCell(app.sel) : null);
   const b = d.builds.find(x => x.id === (loading && app.shownBuild === null ? (defaultBuild(d) || {}).id : app.shownBuild));
+  if (!loading && !failed && view === 'builds') lookBuild(b);  // (its log shown: looked at, out of Needs attention)
   // the build whose warnings and errors count: for a test run (nothing compiled) the build it tested
   const wb = b && b.kind === 'test' && b.tests_of
     ? d.builds.find(x => x.id === b.tests_of) || {id: b.tests_of, state: 'done', kind: 'build'} : b;

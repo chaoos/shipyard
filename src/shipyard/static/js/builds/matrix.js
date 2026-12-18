@@ -1,5 +1,6 @@
 // The Builds matrix: its view and filter, the cells and their badges (remotes, new), Recent builds, the connections
 import {app} from '../app.js';
+import {lookedAt} from '../attention.js';
 import {buildBadge} from '../history.js';
 import {filterFrom, instKey, parseQuery, queryOk} from '../lib/filter.js';
 import {tabsHtml} from '../lib/keys.js';
@@ -152,9 +153,10 @@ export const endedOf = rows => Object.fromEntries(rows.flatMap(r => Object.value
 }));
 const newShown = new Set();
 export const matrixCell = s => { for (const r of (state && state.rows) || []) for (const c of Object.values(r.cells)) if (c.code === s.code && c.machine === s.machine && c.variant === s.variant) return c; return null; };
-export function markUnread(s) {  // (a cell's finished builds as not looked at: new again, yellow, until it is clicked)
+export function markUnread(s) {  // (a cell's finished builds as not looked at: new again, yellow, until it is clicked; the server's too)
   const c = matrixCell(s);
   if (!c || !seen) return;
+  lookedAt([], [c.ok, c.last, c.partial].filter(b => b && b.finished).map(b => b.id), true);
   seen[seenKey(c)] = 0;
   try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
 }
