@@ -112,6 +112,10 @@ class RunTabsTest(PageTest):
     pg.go_back()  # (right after opening: closed again)
     expect(self.tab(pg, c)).to_have_count(0)
     expect(pg.locator('#run-view [data-rtab="runs"]')).to_have_attribute("aria-selected", "true")
+    pg.evaluate(f"location.hash = '#/runs/{NAME}/run/{b}?open={a},{b}'")  # (a link typed in, a bookmark: closed before, opened all the same)
+    expect(self.tab(pg, b)).to_have_attribute("aria-selected", "true")
+    expect(self.tab(pg, a)).to_be_visible()
+    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/{NAME}/run/{b}?open={a},{b}")
 
   def test_close_by_keys_and_middle_click(self):
     """Delete on a run tab, Escape in its body (not in the head), a middle click: closed; Delete on a fixed tab: nothing."""

@@ -350,14 +350,15 @@ function onNavigate() {
     return;
   }
   let n = history.state?.n;
-  if (n === undefined) { n = app.histN + 1; history.replaceState({...history.state, n}, ''); }  // (a link, a hash typed in: a new entry)
+  const fresh = n === undefined;  // (a link, a hash typed in: a new entry; else Back or Forward to one of the page's)
+  if (fresh) { n = app.histN + 1; history.replaceState({...history.state, n}, ''); }
   if (location.hash === app.lastHash) { app.histN = n; return; }  // (popstate and hashchange of one step; '#' from no hash: a new entry too)
   if (!canLeave()) {
     if (n !== app.histN) { app.undoing = true; history.go(app.histN - n); }
     return;
   }
   app.histN = n; app.lastHash = location.hash; app.cfgDirty = false;  // (discarded: not asked again before it is drawn anew)
-  applyRoute(parseRoute(location.hash), {exact: true});
+  applyRoute(parseRoute(location.hash), {exact: !fresh});  // (a hash typed in, a bookmark: as a link, its run tabs opened)
 }
 // A link to a route (href="#…") clicked as it is (no new tab or window asked for): through go(), so its entry is
 // numbered and leaving is asked before

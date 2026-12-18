@@ -56,10 +56,11 @@ export function routeTabs(r, {exact = false, switched = false} = {}) {
   const run = r.tab === 'run' && open.includes(r.run) ? r.run : null, fresh = run != null && !cur.includes(run);
   if (!(run != null && run === app.runPick)) leaveTab();
   setOpen(open);
+  if (!exact) for (const id of open) app.runClosed.delete(id);  // (opened again by a link: Back to it there again)
   if (run == null) { app.runTab = r.tab === 'run' ? 'runs' : r.tab; return; }
   if (run === app.runPick) return;
   const S = enterRun(run);
-  if (fresh && !exact) { S.from = from; app.runClosed.delete(run); }
+  if (fresh && !exact) S.from = from;
   if (fresh && !exact || S.scroll == null) app.runReveal = true;  // (opened by a link, or first shown: in sight; else as it was left)
   else requestAnimationFrame(() => window.scrollTo(0, S.scroll));
 }
