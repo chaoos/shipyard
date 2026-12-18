@@ -481,11 +481,13 @@ too, and the filter of a run's *Files* a name pasted so). *Settings* is a form, 
 machine's and a code's) its study.toml as text: comments stay, *Save* checks it as a whole first (nothing is
 written if it is wrong; its id stays) and takes the values anew from the runs' files; a study.toml
 that does not read as TOML opens there, to put it right. Older studies keep their directory's name as their id.
-**Copy** (`shipyard study copy 2 [--id 4] [--title "…"] [--location DIR]`) makes a new study of one's settings as saved
-and its pinned commits, nothing else: study.toml (its title *… (copy)*, its comments kept) and the files it names (a file
-outside its directory: named, not copied); the commits pinned, so it builds and measures the same code, with the builds
-there are. No runs, Tries, results, saved selections (a plot that takes one: the current runs), nothing on the machines;
-its history starts anew, *copied from 2 (v14)*.
+**Copy…** (in a study's header and beside its Settings' *Delete*; `shipyard study copy 2 [--id 4] [--title "…"] [--location DIR]`)
+makes a new study of one's settings as saved and its pinned commits, nothing else: study.toml (its title *… (copy)*, its
+comments kept) and the files it names (a file outside its directory: named, not copied); the commits pinned, so it builds
+and measures the same code, with the builds there are. No runs, Tries, results, saved selections (a plot that takes one:
+the current runs), nothing on the machines; its history starts anew, *copied from 2 (v14)*, a link to that version. The
+dialog asks its title, id (the next free one) and location, and says what it copies; the copy's Settings open then. With
+changes not saved it asks first: *Save first*, or *Copy saved v14* (the changes stay, and so does the page: the toast opens the copy).
 The form is a row of numbered tabs
 (*← / →* go through them in order; a dot marks a tab changed since the study was saved), with
 examples:

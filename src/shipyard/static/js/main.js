@@ -32,6 +32,7 @@ import {wirePlot} from './plot/tab.js';
 import {wireAccept} from './runs/accept.js';
 import {wireAssume} from './runs/assume.js';
 import {wireBatches} from './runs/batches.js';
+import {wireStudyCopy} from './runs/copy.js';
 import {loadDataTab, wireData} from './runs/data.js';
 import {wireErrors} from './runs/errors.js';
 import {closeRun, wireFormFocus, wireRunView} from './runs/events.js';
@@ -97,6 +98,7 @@ wireVerify();
 wireRunView();
 wireErrors();
 wireBatches();
+wireStudyCopy();  // (Copy…: the study's header, its Settings)
 wireData();
 wireDrops();  // (dropdowns of boxes: the Data selector's, a plot's series)
 wireAssume();

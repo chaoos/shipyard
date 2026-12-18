@@ -15,6 +15,8 @@ import {UNDER_WAY, bOn, bselKey, needsBuild, runBuildSel, runBusy, runGroupsText
 import {verifyTabLabel} from './verify.js';
 const ph = w => `<span class="ph" style="width:${w}"></span>`;
 const targetsIn = h => Array.isArray(h.targets) ? h.targets : [...new Set(Object.values(h.targets_of || {}).flatMap(o => Object.values(o).flat()))];  // (the list's entry; the head)
+// (Copy… needs nothing of the plan: on at once)
+const COPY = '<button data-scopy title="A new study of this one\'s settings as saved (study.toml and the files it names) and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button>';
 const btn = (act, label, title, dis, primary, danger) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${danger ? ' danger' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
 // h: what is known of the study; d: its plan, null: not in yet (failed: it could not be, the body says why)
 export function headHtml(h, d, {done = false, failed = false} = {}) {
@@ -40,7 +42,7 @@ function ofHead(h, failed) {
   const ts = targetsIn(h), off = (act, label, primary, danger) => btn(act, label, 'Once the study\'s runs are loaded', true, primary, danger);
   const ran = h.ran ?? Object.keys(h.counts || {}).some(k => k !== 'new');
   return {on: ts.length > 1 ? `<span class="onscope">${onSelect(ts, app.runTab === 'runs' || app.runTab === 'builds', true)}</span>` : '', build: '<button disabled>Build</button>',
-    acts: [off('try', 'Try…'), off('run', 'Run…', true), off('cancel', 'Cancel'), off('delruns', 'Delete…', false, true), off('poll', '⟳')].join('\n        '),
+    acts: [off('try', 'Try…'), off('run', 'Run…', true), off('cancel', 'Cancel'), COPY, off('delruns', 'Delete…', false, true), off('poll', '⟳')].join('\n        '),
     machines: ran ? `<div class="mstates">${ts.map(t => `<span>${esc(tT(t))} <span class="badge phb"></span></span>`).join('')}</div>` : '',
     runs: failed ? 'its runs could not be loaded' : ph('22em'), commit: failed ? esc(h.commit || '') : `<span class="mono">${ph('26em')}</span>`, said: '', builds: 'Builds', chosen: ''};
 }
@@ -60,6 +62,7 @@ function ofPlan(d) {
     acts: [btn('try', 'Try…', 'One run of each of the points on the machines you choose, to check that the study runs and its values come back (asked each time)', !(d.points || []).length),
       btn('run', `Run${nNew ? ` ${nNew}` : ''}…`, `Choose what runs${nNew ? ` (${nNew} the points are short of)` : ''}: the points and machines, each with how many runs it has, and how many go in: up to the study's ${d.repeats - (d.warmup || 0)} run${d.repeats - (d.warmup || 0) > 1 ? 's' : ''} of each (runs that count: under way, or completed and not outdated; failed ones and warm-up ones not), or more of each, warm-up runs first. The runs there are stay: a new one is the next repeat of its point` + (toBuild ? ' (what they need is built first: Build alone only builds)' : ''), !d.runs.length, true),
       btn('cancel', 'Cancel', 'Cancel the runs under way' + sel + ' (scancel; the shell launcher: skips them)', !underWay),
+      COPY,
       btn('delruns', 'Delete…', `Delete runs${sel || ' of the study'}: choose them (the outdated ones, those that failed, older than some days …), with what each takes here and on the machine (asks first)`, !deletable(d).some(r => !UNDER_WAY.includes(r.run.state)), false, true),
       btn('poll', '⟳', 'Ask the machines now how the jobs are', false)].join('\n        '),
     machines: machinesHtml(d),

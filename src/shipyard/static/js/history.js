@@ -86,6 +86,8 @@ function vhistRender() {  // (in the view it is of: the configuration's editor s
   if (help) help.innerHTML = h.data.deleted ? `Its versions until it was removed. <b>Restore…</b> loads one into a new ${what}, not saved: creating it makes it again (its history goes on).`
     : `Its versions, each save one. <b>Open in History</b> goes to the ${what}'s History, where one can be restored.`;
 }
+// a version's note; a copy's names the version it was copied from: a link to it
+const vNoteHtml = v => v.source && v.origin === 'copied' ? `copied from ${versionRef(v.source)}` : esc(v.note);
 export function vhistHtml(kind, name) {
   const h = vhist;
   if (!h || h.kind !== kind || h.name !== name) return '<p class="meta pulse">loading…</p>';
@@ -95,7 +97,7 @@ export function vhistHtml(kind, name) {
   const sum = v => v.origin === 'deleted' ? 'removed' : !v.changes.length ? '' : esc(v.changes.slice(0, 3).join(' · ')) + (v.changes.length > 3 ? ` <span class="meta">+${v.changes.length - 3} more</span>` : '');
   const list = `<div class="vhbox"><table class="vhlist">${vs.map(v => `<tr${ROW_TAB} data-hv="${v.n}" class="${v.n === h.sel ? 'on' : ''}" title="${esc(v.changes.join('\n'))}">
     <td class="vn">${vhistN(v)}</td><td class="meta" style="white-space:nowrap">${esc(fmtWhen(v.at))}</td>
-    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta vhnote" title="${esc(v.note)}">· ${esc(v.note)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
+    <td style="white-space:nowrap">${esc(v.how)}${v.n === newest && !gone ? ' <span class="meta">(now)</span>' : ''}${v.note ? ` <span class="meta vhnote" title="${esc(v.note)}">· ${vNoteHtml(v)}</span>` : ''}</td><td class="vhsum">${sum(v)}</td></tr>`).join('')}</table></div>`;
   const v = vs.find(x => x.n === h.sel);
   if (!v) return list;
   const against = vhistAgainst(h), isNow = v.n === newest && !gone, others = vs.filter(x => x.n !== v.n && x.origin !== 'deleted');  // (the removal: no files)
@@ -111,7 +113,7 @@ export function vhistHtml(kind, name) {
       + (same.length ? `<p class="meta">unchanged: ${same.map(f => esc(label(f.name))).join(', ')}</p>` : '');
   }
   const first = d && d.a === 'nothing';
-  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b>${h.kind === 'studies' && !gone ? `<input type="text" data-hname value="${esc(h.typed && h.typed.n === v.n ? h.typed.text : v.name || '')}" placeholder="a name, e.g. added Q" aria-label="name of version ${v.n}" title="A name for this version, shown where its runs say which they ran with (saved as you leave the field or press Enter; Escape: as it was; empty: none)">` : v.name ? `<b>${esc(v.name)}</b>` : ''}<span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + esc(v.note) : ''}</span>
+  return list + `<div><div class="row" style="flex-wrap:wrap;gap:8px"><b>Version ${v.n}</b>${h.kind === 'studies' && !gone ? `<input type="text" data-hname value="${esc(h.typed && h.typed.n === v.n ? h.typed.text : v.name || '')}" placeholder="a name, e.g. added Q" aria-label="name of version ${v.n}" title="A name for this version, shown where its runs say which they ran with (saved as you leave the field or press Enter; Escape: as it was; empty: none)">` : v.name ? `<b>${esc(v.name)}</b>` : ''}<span class="meta">${esc(v.how)}, ${esc(fmtWhen(v.at))} (${agoT(v.at)})${v.note ? ' · ' + vNoteHtml(v) : ''}</span>
       <span class="segs" style="margin:0"><a${asBtn(against === 'prev')} class="${against === 'prev' ? 'on' : ''}" data-hagainst="prev" title="Against the version before it">${first && against === 'prev' ? 'Its files' : 'What it changed'}</a>${gone || isNow ? '' : `<a${asBtn(against === 'now')} class="${against === 'now' ? 'on' : ''}" data-hagainst="now" title="What changed since: it against how it is now">Against now</a>`}</span>
       ${others.length ? `<select data-hagainst-n aria-label="against version" title="Against another version: what this one has that it did not"><option value="">against v…</option>${others.map(x => `<option value="${x.n}" ${String(x.n) === against ? 'selected' : ''}>against v${x.n}${x.name ? ' ' + esc(x.name) : ''}${x.n === newest && !gone ? ' (now)' : ''}</option>`).join('')}</select>` : ''}
       <span style="margin-left:auto">${h.box.startsWith('#vhist-dlg') && !gone ? `<button data-hgoto title="The ${h.kind === 'studies' ? 'study' : h.kind.slice(0, -1)}'s History, this version shown">Open in History →</button>` : isNow ? ''

@@ -194,6 +194,24 @@ export async function loadPlotData() {
   app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot(); paintDataBar();
 }
 // The plots' changes not saved gone (Revert, or leaving them, asked): as saved
+// Plot's Save (also Copy…'s Save first): whether they were saved (else said why)
+export async function savePlots() {
+  const bad = app.runPlot.plots.find(p => !String(p.name || '').trim());
+  if (bad) { toast('Each plot needs a name', 6000); return false; }
+  const P = app.runPlot, sent = JSON.stringify(P.plots);
+  let ok = false;
+  P.saving = true; updatePlotHead();
+  try {
+    const shown = repsArg();
+    await api(`/api/study/${encodeURIComponent(app.runSel)}/plots`, {plots: app.runPlot.plots, show_repeats: shown});
+    P.orig = sent; ok = true; toast('Plots saved');  // (what is typed since: not saved)
+    if (app.runPlot === P) { if (app.runData) app.runData.show_repeats = shown; app.runReps = null; }
+    if (app.runTab !== 'settings') app.runFormFor = undefined;  // (else as a change from elsewhere: what is typed there stays)
+  }
+  catch (e) { toastError(e); }
+  P.saving = false; updatePlotHead();
+  return ok;
+}
 export function discardPlots() {
   if (plotsDirty()) { app.runPlot.plots = JSON.parse(app.runPlot.orig); app.runPlot.pick = null; }
 }
@@ -316,21 +334,7 @@ export function wirePlot() {
     if (t.closest('[data-plrefresh]')) return loadPlotData();
     if (t.closest('[data-plpdf]')) return plotPdfAll();
     if (t.closest('[data-plrevert]')) { discardPlots(); app.runReps = null; return rerenderPlot(); }
-    if (t.closest('[data-plsave]')) {
-      const bad = app.runPlot.plots.find(p => !String(p.name || '').trim());
-      if (bad) return toast('Each plot needs a name', 6000);
-      const P = app.runPlot, sent = JSON.stringify(P.plots);
-      P.saving = true; updatePlotHead();
-      try {
-        const shown = repsArg();
-        await api(`/api/study/${encodeURIComponent(app.runSel)}/plots`, {plots: app.runPlot.plots, show_repeats: shown});
-        P.orig = sent; toast('Plots saved');  // (what is typed since: not saved)
-        if (app.runPlot === P) { if (app.runData) app.runData.show_repeats = shown; app.runReps = null; }
-        if (app.runTab !== 'settings') app.runFormFor = undefined;  // (else as a change from elsewhere: what is typed there stays)
-      }
-      catch (e) { toastError(e); }
-      P.saving = false; return updatePlotHead();
-    }
+    if (t.closest('[data-plsave]')) return savePlots();
     const c = t.closest('.plotcard'); if (!c) return;
     const i = +c.dataset.plot, p = app.runPlot.plots[i];
     const dl = t.closest('[data-pldl]'); if (dl) return plotDownload(i, dl.dataset.pldl);

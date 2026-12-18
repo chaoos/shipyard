@@ -241,7 +241,7 @@ export const NOT_SAVED = '• not saved', actsKey = (dirty, n) => dirty ? 'n' + 
 export const SAVE_CONV = 'Save writes the study in its form of now (Summary: converted from an older form)', saveTitle = (isNew, dirty) => isNew || dirty ? '' : ((app.runFormOrig || {}).converted || []).length ? SAVE_CONV : SAVE_SAME;
 const saveHtml = (isNew, dirty) => `<button class="${isNew || dirty || saveTitle(isNew, dirty) === SAVE_CONV ? 'primary' : ''}" data-ssave${saveTitle(isNew, dirty) ? ` title="${esc(saveTitle(isNew, dirty))}"` : ''}>${isNew ? 'Create' : 'Save'}</button>`;
 export function formActsHtml(isNew, dirty, n) {
-  return (isNew ? '' : '<button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
+  return (isNew ? '' : '<button data-scopy title="A new study of its settings as saved and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button><button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button><span class="sep"></span>')
     + (dirty ? `<button data-srevert title="${isNew ? 'Start the new study again' : `Back to the study as saved (${n} change${n !== 1 ? 's' : ''})`}">Revert</button>` : '')
     + saveHtml(isNew, dirty) + (isNew ? closeBtn('data-rnew-cancel', 'Close without creating', '') : '');
 }

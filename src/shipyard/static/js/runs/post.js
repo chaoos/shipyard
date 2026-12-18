@@ -278,27 +278,32 @@ export function wirePost() {
     if (row && parseInt(row.dataset.pprun, 10)) { app.runPost.run = row.dataset.pprun; return loadPostPreview(); }
     if (t.closest('[data-pprefresh]')) return loadPostPreview();
     if (t.closest('[data-pprevert]')) { app.runPost.form = {...JSON.parse(app.runPost.orig), codes: app.runPost.form.codes}; app.runPost.exOpen = []; rerenderPost(); return schedulePostPreview(100); }
-    if (t.closest('[data-ppsave]')) {
-      app.runPost.form = readPost();
-      const unnamed = app.runPost.form.extract.findIndex(e => !e.name && (e.regex || e.column || e.key));
-      if (unnamed >= 0) {  // (shown as <unnamed> while being tried; results.csv needs its column's name)
-        if (!(app.runPost.exOpen || [])[unnamed]) { (app.runPost.exOpen = app.runPost.exOpen || [])[unnamed] = true; rerenderPost(); }
-        const inp = document.querySelectorAll('#pp-editor [data-pprow="extract"]')[unnamed]?.querySelector('[data-r="name"]');
-        if (inp) { inp.classList.add('invalid'); inp.addEventListener('input', () => inp.classList.toggle('invalid', false), {once: true}); inp.focus(); }
-        return toast('Give the value a name first: its column in results.csv (it shows as <unnamed> until then)', 6000);
-      }
-      const P = app.runPost, sent = ppKey(P.form);
-      P.saving = true; rerenderPost();
-      try {
-        await api(`/api/study/${encodeURIComponent(P.name)}/post`, {post: P.form});
-        P.orig = sent; toast('Saved: results.csv written anew');  // (what is typed since: not saved)
-        if (app.runTab !== 'settings') app.runFormFor = undefined;  // (else as a change from elsewhere: what is typed there stays)
-      } catch (e) { toastError(e); }
-      P.saving = false;
-      if (app.runPost === P) { rerenderPost(); loadPostPreview(); }
-      loadRun(true);
-    }
+    if (t.closest('[data-ppsave]')) return savePost();
   });
+}
+// Post-process's Save (also Copy…'s Save first): whether it was saved (else said why)
+export async function savePost() {
+  app.runPost.form = readPost();
+  const unnamed = app.runPost.form.extract.findIndex(e => !e.name && (e.regex || e.column || e.key));
+  if (unnamed >= 0) {  // (shown as <unnamed> while being tried; results.csv needs its column's name)
+    if (!(app.runPost.exOpen || [])[unnamed]) { (app.runPost.exOpen = app.runPost.exOpen || [])[unnamed] = true; rerenderPost(); }
+    const inp = document.querySelectorAll('#pp-editor [data-pprow="extract"]')[unnamed]?.querySelector('[data-r="name"]');
+    if (inp) { inp.classList.add('invalid'); inp.addEventListener('input', () => inp.classList.toggle('invalid', false), {once: true}); inp.focus(); }
+    toast('Give the value a name first: its column in results.csv (it shows as <unnamed> until then)', 6000);
+    return false;
+  }
+  const P = app.runPost, sent = ppKey(P.form);
+  let ok = false;
+  P.saving = true; rerenderPost();
+  try {
+    await api(`/api/study/${encodeURIComponent(P.name)}/post`, {post: P.form});
+    P.orig = sent; ok = true; toast('Saved: results.csv written anew');  // (what is typed since: not saved)
+    if (app.runTab !== 'settings') app.runFormFor = undefined;  // (else as a change from elsewhere: what is typed there stays)
+  } catch (e) { toastError(e); }
+  P.saving = false;
+  if (app.runPost === P) { rerenderPost(); loadPostPreview(); }
+  loadRun(true);
+  return ok;
 }
 // the files a value can be read from: stdout, stderr, each output file whose path names one file per run (out.json,
 // out_{N}.json) and each file a path with wildcards (bench_out/*.csv) or a directory captured in the finished runs
