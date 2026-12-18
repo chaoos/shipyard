@@ -107,6 +107,20 @@ class MatrixFitTest(PageTest):
     pg.locator("#run-view .mband").nth(1).locator("input[data-ptsel]").first.check()
     expect(pg.locator("#run-view .mband").first.locator("input[data-ptsel]").first).to_be_checked()
 
+  def test_d_others_wrap(self):
+    """At 1280 (columns of 111px) a cell's '3 others (3 under way) ▸' wraps within it, not over the next cell."""
+    def more(d):
+      eight(d)
+      first = d["runs"][0]
+      d["runs"][1:1] = [dict(json.loads(json.dumps(first)), run=dict(first["run"], id=9100 + i, rep=i + 2)) for i in range(3)]
+    self.viewport = {"width": 1280, "height": 900}
+    pg = self.open(f"#/runs/{self.name}/runs", wait="#run-view table.runs.fit th.eh",
+                   setup=lambda p: patched(p, re.compile(rf"/api/study/{self.name}(\?|$)"), more))
+    b = pg.locator("#run-view td [data-older]").first
+    expect(b).to_contain_text("3 others (3 under way)")
+    self.assertTrue(b.evaluate("""b => { const td = b.closest('td'), r = b.getBoundingClientRect();
+      return r.right <= td.getBoundingClientRect().right + 0.5 && td.scrollWidth <= td.clientWidth && b.getClientRects().length >= 1 && r.height > 20; }"""))
+
 
 if __name__ == "__main__":
   unittest.main()
