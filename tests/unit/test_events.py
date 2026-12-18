@@ -535,6 +535,31 @@ class ActionsTest(Case):
     self.y.cancel_study(self.name)
 
 
+  def test_titles_not_known_never_stop_an_action(self):
+    """The configuration does not read just as the event is written (changed outside shipyard meanwhile): the action is
+    done all the same, said by the ids."""
+    self.study()
+    from shipyard.config import Config
+    title, request, broken = Config.title, type(self.y).request, []
+
+    def title_now(cfg, kind, id):
+      if broken:
+        raise ValueError("does not read")
+      return title(cfg, kind, id)
+
+    def request_then(*a, **kw):  # (the study read, its batch there: from now on it does not read)
+      out = request(*a, **kw)
+      broken.append(1)
+      return out
+    with mock.patch.object(Config, "title", title_now), mock.patch.object(type(self.y), "request", request_then):
+      r = self.y.submit_study(self.name)
+      self.assertEqual(r["runs"], 2)
+      ids = self.y.request([("demo", T, "default")], deps=False)
+    self.assertEqual(len(ids), 1)
+    v = self.y.history_last("studies", self.name)["n"]
+    self.assertEqual([a[3] for a in self.acts()], [f"Run… → #{r['batch']}: 2 runs on local (with v{v})", "Update: demo on local (1 build)"])
+
+
 class OutcomesTest(Case):
   """What came of it (events_sweep, and where Fetch and Verify end): each once, of all shipyards; nothing when nothing
   happened."""

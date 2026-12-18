@@ -336,8 +336,8 @@ class Verifying:
                                                                          [c for c, _ in split_multi(u["instance"]) or []] or [u["code"]] if c}]
       self.event("verify", "study", s.name, "Verify: " + ", ".join(parts), detail={"ok": ok, "failed": len(checked) - ok, "offline": len(errors)}, of=of)
       if bad := [(u, res) for u, res in checked if not res["ok"]]:  # (an outcome too: with Actions off what failed is seen)
-        cfg, several = self.config(), len({(u["code"], u["instance"]) for u, _ in checked}) > 1
-        where = [cfg.target_title(u["target"]) + (f" ({' + '.join(cfg.title('codes', c) + ':' + i for c, i in split_multi(u['instance']) or [(u['code'], u['instance'])])})"
+        several = len({(u["code"], u["instance"]) for u, _ in checked}) > 1
+        where = [self.title_of("targets", u["target"]) + (f" ({' + '.join(self.title_of('codes', c) + ':' + i for c, i in split_multi(u['instance']) or [(u['code'], u['instance'])])})"
                                                   if several else "") for u, _ in bad]
         self.event("verify_failed", "study", s.name, f"Verify failed on {listed(where)}: {first_problem(bad[0][1])}",
                    detail={"failed": [{"target": u["target"], "instance": u["instance"], "problem": first_problem(res)} for u, res in bad]},

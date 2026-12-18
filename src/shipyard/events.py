@@ -451,7 +451,8 @@ class Events:
     return eid
 
   def title_of(self, kind, id) -> str:
-    """A machine's (also a target's) or code's title; the configuration does not read: the id."""
+    """A machine's (also a target's) or code's title; the configuration does not read: the id (what an event says never
+    stands in the way of the action it is of)."""
     try:
       cfg = self.config()
       return cfg.target_title(id) if kind == "targets" else cfg.title(kind, id)

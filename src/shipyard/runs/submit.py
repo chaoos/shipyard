@@ -168,7 +168,7 @@ class Submitting:
       head = f"{kind.capitalize()} again → #{bid}: " + (f"run {ids[0]}" if len(ids) == 1 else f"runs {', '.join(map(str, ids))}" if len(ids) <= 5 else f"{len(chosen)} runs")
     else:
       head = f"{'Try…' if mode == 'try' else 'Run… (more of each)' if mode == 'again' else 'Run…'} → #{bid}: {len(chosen)} run{'s' if len(chosen) != 1 else ''}"
-    head += f" on {self.config().title('machines', machines[0])}" if len(machines) == 1 and runs_ is None else f" on {len(machines)} machines" if len(machines) > 1 else ""
+    head += f" on {self.title_of('machines', machines[0])}" if len(machines) == 1 and runs_ is None else f" on {len(machines)} machines" if len(machines) > 1 else ""
     v = self.version_now(s.name)
     head += f" (with {v})" if v else ""
     if failed:

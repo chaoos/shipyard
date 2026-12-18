@@ -46,7 +46,7 @@ class Managing:
       m.sh(f"{{ cd {q(d)} && rm -rf -- {' '.join(q(p) for p in paths)}; }}\n", timeout=600)  # (in braces: all of it, or nothing: a line cut off with the connection ends in half a path)
       log.info(f"study {name}: shared directories removed on {mname}: {', '.join(paths)}")
       self.event("delete_shared", "study", s.name, f"deleted {len(paths)} shared director{'ies' if len(paths) > 1 else 'y'} on "
-                 f"{self.config().title('machines', mname)}", detail={"paths": paths}, of=[("machine", mname)])
+                 f"{self.title_of('machines', mname)}", detail={"paths": paths}, of=[("machine", mname)])
     out = []
     for mname in machines:
       e = {"machine": mname, "dirs": []}
@@ -150,7 +150,7 @@ class Managing:
   def deleted_said(self, s: Study, rows, kb, removed: dict, errors: dict, there=True, about=()):
     """The event of runs deleted: 'deleted #12: 6 runs, 1.2 GB here, 4 directories on beverin' (a Try or Run that went with
     them by its number; a machine not reached: 'those on jureca stay')."""
-    title = lambda m: self.config().title("machines", m)  # noqa: E731
+    title = lambda m: self.title_of("machines", m)  # noqa: E731
     bids = {r["batch"] for r in rows if r["batch"] is not None}
     whole = sorted(b for b in bids if not self.q("SELECT 1 FROM batches WHERE id=?", (b,)))  # (gone with them)
     one = len(rows) == 1

@@ -101,7 +101,7 @@ class Fetching:
       self.changed()
       ms, ids = list(dict.fromkeys(base_of(r["target"]) for r in todo)), [r["id"] for r in todo]
       self.event("fetch", "study", s.name, f"Fetch: {f'run {ids[0]}' if len(ids) == 1 else f'{len(ids)} runs'} from "
-                 + ", ".join(self.config().title("machines", m) for m in ms), {"runs": ids, **({"batch": int(batch)} if batch is not None else {})},
+                 + ", ".join(self.title_of("machines", m) for m in ms), {"runs": ids, **({"batch": int(batch)} if batch is not None else {})},
                  of=self.runs_about(ids, s.code))
     for mname in dict.fromkeys(base_of(r["target"]) for r in todo):
       if wait:
