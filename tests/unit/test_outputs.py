@@ -324,12 +324,15 @@ class RunTest(unittest.TestCase):
     self.add("o11", self.OUT + "\nwhen = \"code == 'Demo app' and n == 2\"")
     rids = [self.sb.add_run(self.y, "o11", slug) for slug in ("n=1", "n=2")]
     self.assertEqual(self.y.study_plan("o11")["problems"], [])
+    missing = lambda: [bool(self.y.run_states(self.y.study("o11"))[rid]["missing"]) for rid in rids]  # noqa: E731
+    self.assertEqual(missing(), [False, True])  # (n == 2: its file expected, not here)
     cfg.write_text(was)
     self.sb.set_title("codes", "demo", "Kronos")  # (renamed)
     s = self.y.study("o11")
     said = "o11: output file $SCRATCH/out_{n}.json: when = \"code == 'Demo app' and n == 2\": code 'Demo app' is not one of the study's (demo): renamed?"
     self.assertEqual(s.when_gone, [said])
     self.assertEqual([s.whens[o].test({"n": 2, "code": "demo"}) for o in s.whens], [None])  # (expected of each, never missing)
+    self.assertEqual(missing(), [False, False])  # (at once: not once what was said of its files is old)
     p = self.y.study_plan("o11")
     self.assertEqual(p["problems"][0], said + " Put it right in the settings (Try and Run refuse until then).")
     self.assertEqual(sorted((r["run"]["id"], r["run"]["outdated"]) for r in p["runs"] if r["run"]), [(rids[0], []), (rids[1], [])])

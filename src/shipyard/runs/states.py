@@ -219,7 +219,7 @@ class States:
     self.saw("dirs", str(local), stamp)
     failed = r["copied"] is None and any(map(copy_failed, json.loads(r["problems"] or "[]")))
     sig = (s.mtime, r["copied"], r["fetched"], r["asked"], r["dir_gone"], failed, r["rep"], r["point"], r["computed"], r["points"] and hash(r["points"]), stamp,
-           tuple(w.text for w in s.whens.values()))
+           tuple((w.text, bool(w.gone)) for w in s.whens.values()))  # (gone: a code or machine it names renamed in the configuration)
     now = time.time()
     if hit and hit[0] == sig and now < hit[1]:
       self.good_for(hit[1] - now)
