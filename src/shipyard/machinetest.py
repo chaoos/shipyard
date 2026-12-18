@@ -9,7 +9,7 @@ import subprocess
 import threading
 import time
 
-from .common import MARK
+from .common import MARK, log
 from .config import PLACEHOLDER, Config, as_lines, elements_of, expand_patterns, text_of
 from .hub import EOF, Disconnected
 from .logs import FINGERPRINT, fingerprint_sh
@@ -245,15 +245,15 @@ rm -rf "$d"
     with self.tests_lock:
       for k in [k for k, s in self._tests.items() if k.startswith("_new~") and s["state"] != "testing" and time.time() - s["started"] > 86400]:
         del self._tests[k]
-    st, work = self.test_job(key, lambda: self.test_setup(None if new else name, form, raw, renames))
+    st, work = self.test_job(key, lambda: self.test_setup(None if new else name, form, raw, renames), said=not new)
     if work:
       threading.Thread(target=work, daemon=True, name=f"test-{key}").start()
     return copied(st)
 
-  def test_job(self, key, setup, gate=None):
+  def test_job(self, key, setup, gate=None, said=True, group=None):
     """A test under key (test_start's): (its state, the work that tests: None, one under way for the key, its state).
     setup(): test_setup's t (a draft Save refuses: its error, at once). gate: the work waits for it (Test all's 4 at a
-    time: waiting meanwhile)."""
+    time: waiting meanwhile). said: its end in the log (not a new machine's); group: Test all's (test_said)."""
     with self.tests_lock:
       if (st := self._tests.get(key)) and st["state"] == "testing":
         return st, None
@@ -272,6 +272,8 @@ rm -rf "$d"
           st["steps"].append({"what": what, "state": "testing", "started": time.time()})
 
     def end(state, **kw):
+      if said or group is not None:  # (before its state: who waits for it, the CLI, finds it in the log)
+        self.test_said(t, state, kw, group)
       with self.tests_lock:
         for s in st["steps"]:
           if s["state"] == "testing":
@@ -299,6 +301,41 @@ rm -rf "$d"
         if gate is not None:
           gate.release()
     return st, work
+
+  def test_said(self, t, state, kw, group=None):
+    """The event of a test that ended: 'tested ✓', 'tested as edited ✗: …'; of Test all's (group: {names, ended, skipped,
+    all}) one when its last one ended: 'Tested all machines: 4 ✓, 1 ✗ (jureca: …)'. A cancelled one: none."""
+    try:
+      name, cfg = t["m"].name, t["cfg"]
+      ok = state == "done" and test_ok(kw.get("result") or {})
+      problem = None if ok else kw.get("error") or test_problem(kw.get("result") or {}) or "failed"
+      problem = problem and (problem.strip().splitlines() or [""])[0][:200]  # (in a line)
+      if group is not None and not group["all"] and len(group["names"]) == 1 and not group["skipped"]:  # (one named: as its own Test)
+        group = None
+      if group is None:
+        if state != "cancelled":
+          self.event("test_machine", "machine", name, f"tested{' as edited' if t['as_edited'] else ''} " + ("✓" if ok else f"✗: {problem}"),
+                     detail={"ok": ok, **({"problem": problem} if problem else {})})
+        return
+      with self.tests_lock:
+        group["ended"][name] = (state, ok, problem)
+        if len(group["ended"]) < len(group["names"]):
+          return
+        ended = dict(group["ended"])
+      if all(x[0] == "cancelled" for x in ended.values()):
+        return
+      good = sum(x[1] for x in ended.values())
+      bad = {n: x[2] for n, x in ended.items() if x[0] != "cancelled" and not x[1]}
+      off = sum(x[0] == "cancelled" for x in ended.values())
+      parts = [f"{good} ✓"] if good else []
+      parts += [f"{len(bad)} ✗ (" + "; ".join(f"{cfg.title('machines', n)}: {why}" for n, why in list(bad.items())[:2]) + (", …" if len(bad) > 2 else "") + ")"] if bad else []
+      parts += [f"{off} cancelled"] if off else []
+      parts += [f"{len(group['skipped'])} not connected"] if group["skipped"] else []
+      head = "Tested all machines" if group["all"] else f"Tested {len(group['names']) + len(group['skipped'])} machine{'s' if len(group['names']) + len(group['skipped']) > 1 else ''}"
+      self.event("test_machine", "machine", None, f"{head}: {', '.join(parts)}", detail={"ok": good, "failed": bad, "cancelled": off, "skipped": group["skipped"]},
+                 of=[("machine", n) for n in ended])
+    except Exception as e:  # noqa: BLE001  (the log never stands in the way of a test)
+      log.warning(f"events: test: {e}")
 
   def test_state(self, name, key=None) -> dict:
     """The Test of machine name: {now: the test of its saved settings under way or ended (test_start's state; none since
@@ -333,17 +370,22 @@ rm -rf "$d"
     its key as test_start's (one under way: that one). One not connected now is not tested, nor connected: skipped,
     its kept result stays. tests_all's answer."""
     cfg = self.config()
+    names_given = bool(names)
     names = list(dict.fromkeys(names)) if names else list(cfg.machines)
     if missing := [n for n in names if n not in cfg.machines]:
       raise ValueError(f"No machine {', '.join(missing)}")
-    skipped = {}
+    skipped, works = {}, []
+    group = {"names": set(), "ended": {}, "skipped": skipped, "all": not names_given}  # (its one event: test_said)
     for n in names:
       if why := self.not_connected(self.machine(n)):
         skipped[n] = why
         continue
-      _, work = self.test_job(n, lambda n=n: self.test_setup(n), self.tests_gate)
+      _, work = self.test_job(n, lambda n=n: self.test_setup(n), self.tests_gate, group=group)
       if work:
-        threading.Thread(target=work, daemon=True, name=f"test-{n}").start()
+        group["names"].add(n)
+        works.append((n, work))
+    for n, work in works:  # (each started once the group knows them all)
+      threading.Thread(target=work, daemon=True, name=f"test-{n}").start()
     with self.tests_lock:
       self._tests_all = {"since": time.time(), "names": names, "skipped": skipped}
     self.changed()

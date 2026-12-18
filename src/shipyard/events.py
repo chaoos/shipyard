@@ -13,7 +13,7 @@ import time
 
 from .common import log
 from .names import base_of
-from .runs.helpers import UNDER_WAY
+from .studies import split_multi
 
 # the versions' kinds (history.py) as the log's
 KIND_OF = {"studies": "study", "machines": "machine", "codes": "code"}
@@ -23,6 +23,27 @@ CHANGES = ("save", "changed_outside", "removed_outside", "removed", "found", "re
 GROUPS = ("change", "action", "outcome")
 REFS_RUNS = 200  # (an event's refs.runs at most; more: only their number, in detail)
 BUILD_ENDED = ("done", "failed", "cancelled", "lost", "skipped")
+
+
+def size_said(kb) -> str:
+  """12 kB, 340 MB, 1.2 GB."""
+  kb = kb or 0
+  return f"{kb / 1048576:.1f} GB" if kb >= 1048576 * 0.95 else f"{kb / 1024:.0f} MB" if kb >= 1024 * 0.95 else f"{kb} kB"
+
+
+def runs_said(n) -> str:
+  return f"{n} run{'s' if n != 1 else ''}"
+
+
+def listed(names, most=3) -> str:
+  """'a, b, c, +2 more'."""
+  names = list(dict.fromkeys(names))
+  return ", ".join(names[:most]) + (f", +{len(names) - most} more" if len(names) > most else "")
+
+
+def batches_said(bids) -> str:
+  """'#82', '#82, #83' (none: '')."""
+  return ", ".join(f"#{b}" for b in sorted({b for b in bids if b is not None}))
 
 
 def group_of(what, who) -> str:
@@ -94,6 +115,7 @@ class Events:
   def events_past(self, now):
     """The versions and the batches that ended before the log began, in the order of their time (short: their texts as
     the History has them); what ended is noted (batches.ended, builds.noted): no news of it."""
+    from .runs.helpers import UNDER_WAY  # (runs/ says its actions here: not at the top)
     db, out = self.db, []
     for v in db.execute("SELECT id, kind, name, n, at, origin, note FROM versions"):
       who, what = version_who(v["origin"], v["note"])
@@ -150,11 +172,11 @@ class Events:
       t.depth -= 1
 
   @contextlib.contextmanager
-  def event_as(self, what, who="you"):
-    """The versions written in it say this what and who (shipyard renamed: the file found renamed is the rename);
-    yields a list that gets the ids of their events."""
+  def event_as(self, what, who="you", summary=None, detail=None):
+    """The versions written in it say this what and who (shipyard renamed: the file found renamed is the rename), and
+    summary and detail if given (a study removed: what went with it); yields a list that gets the ids of their events."""
     t = self.ev_local()
-    was, t.as_ = getattr(t, "as_", None), (what, who, [])
+    was, t.as_ = getattr(t, "as_", None), (what, who, [], summary, detail)
     try:
       yield t.as_[2]
     finally:
@@ -187,6 +209,42 @@ class Events:
       self.changed()
     return eid
 
+  def runs_about(self, ids, code=None) -> list[tuple]:
+    """The machines and codes runs (ids) are on, as event's of: [(kind, id)]; code: of those whose point names none (a
+    study of one code). Never raises (none then)."""
+    from .runs.helpers import code_of
+    try:
+      out = {}
+      for r in self.q("SELECT target, variant, point FROM runs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),)):
+        out[("machine", base_of(r["target"]))] = 1
+        for c in [c for c, _ in split_multi(r["variant"]) or []] or [code_of(r) or code]:
+          if c:
+            out[("code", c)] = 1
+      return list(out)
+    except Exception as e:
+      log.warning(f"events: {e}")
+      return []
+
+  def code_of_study(self, name) -> str | None:
+    """A study's code (of several: the first), for runs_about; None: it does not read."""
+    try:
+      return self.study(name).code
+    except Exception:
+      return None
+
+  def version_now(self, name) -> str | None:
+    """A study's version as it is now, as an action names it: 'v14 added Q', 'v14' (None: not known)."""
+    try:
+      vid = self.history_current_id("studies", name)  # (as it is now: one changed outside shipyard kept first)
+      v = vid and self.one("SELECT id, n FROM versions WHERE id=?", (vid,))
+      if not v:
+        return None
+      named = self.q("SELECT name FROM version_names WHERE study=? AND version=?", (name, v["id"]))
+      return f"v{v['n']}" + (f" {named[0]['name']}" if named else "")
+    except Exception as e:
+      log.warning(f"events: {e}")
+      return None
+
   def version_event(self, kind, name, vid, n, origin, note, last: dict | None, files: dict) -> int | None:
     """The event of a version just written (history_record; last: the version before it): never raises into the save."""
     from .history import changes
@@ -199,8 +257,8 @@ class Events:
       if as_:
         what, who = as_[0], as_[1]
       ch = changes(kind, before, files, renamed) if before is not None and origin != "deleted" else []
-      eid = self.event(what, KIND_OF.get(kind, kind), name, version_said(origin, note, n, ch), {"version": vid},
-                       {"n": n, "origin": origin, **({"changes": ch} if ch else {})}, who=who, loud=True)
+      eid = self.event(what, KIND_OF.get(kind, kind), name, as_ and as_[3] or version_said(origin, note, n, ch), {"version": vid},
+                       {"n": n, "origin": origin, **({"changes": ch} if ch else {}), **(as_ and as_[4] or {})}, who=who, loud=True)
       if as_ and eid is not None:
         as_[2].append(eid)
       return eid

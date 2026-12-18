@@ -73,8 +73,12 @@ class Submitting:
                      if not builds or [r["target"], r["instance"]] in builds or [k[1], k[2], k[0]] in builds})
       memo = {}
       todo = [k for k in want if self.cell(*k, memo)["state"] not in ("up to date", "running", "starting", "queued")]
-      ids = self.request(todo) if todo else []
+      with self.quiet():
+        ids = self.request(todo) if todo else []
     self.wake.set()
+    if ids:
+      self.event("build", "study", s.name, f"Build: {len(set(ids))} build{'s' if len(set(ids)) > 1 else ''}", {"builds": sorted(set(ids))},
+                 of=[*{("machine", base_of(k[1])): 1 for k in todo}, *{("code", k[0]): 1 for k in todo}])
     return {"builds": ids, "total": len(want), "problems": problems}
 
   def submit_study(self, name, mode="fill", repin=False, only=None, runs_=None, on=None, batch=None, values=None) -> dict:
@@ -94,6 +98,7 @@ class Submitting:
     if s.script_problem or s.when_gone:
       raise ValueError(s.script_problem or s.when_problems()[0])
     with self.lock:
+      pins = self.pins(s.name) if s.commit == "pin" else {}
       self.pin_study(s, repin)
       runs, problems = self.runs_of(s)
       if (only or on) and runs_ is None:  # (the points and machines named: each one of these runs; else a typo submits nothing)
@@ -137,14 +142,42 @@ class Submitting:
       except BaseException:
         self.db.rollback()
         raise
-      memo, requested = {}, []
-      for key in sorted(want):
-        c = self.cell(*key, memo)
-        if c["state"] not in ("up to date", "running", "starting", "queued"):
-          requested.append(key)
-      builds = self.request(requested) if requested else []
+      memo, requested, builds, failed = {}, [], [], None
+      try:
+        for key in sorted(want):
+          c = self.cell(*key, memo)
+          if c["state"] not in ("up to date", "running", "starting", "queued"):
+            requested.append(key)
+        with self.quiet():
+          builds = self.request(requested) if requested else []
+      except Exception as e:
+        failed = str(e) or type(e).__name__
+        raise
+      finally:  # (the batch is there: said, also when its builds could not be asked for)
+        if bid is not None:
+          self.submit_said(s, mode, kind, runs_, bid, chosen, new, left, builds, failed,
+                           {k: v for k, v in self.pins(s.name).items() if pins.get(k) != v} if s.commit == "pin" and pins else {})
     self.wake.set()
     return {"runs": len(chosen), "batch": bid, "skipped": len(new) - len(chosen), "never": len(left), "builds": builds, "problems": problems}
+
+  def submit_said(self, s: Study, mode, kind, runs_, bid, chosen, new, left, builds, failed, repinned):
+    """The event of a Try or Run submitted (batch bid): 'Run… → #82: 32 runs on 4 machines (with v14 added Q)'."""
+    machines = list(dict.fromkeys(base_of(r["target"]) for r in chosen))
+    if runs_ is not None:
+      ids = sorted(int(x) for x in runs_)
+      head = f"{kind.capitalize()} again → #{bid}: " + (f"run {ids[0]}" if len(ids) == 1 else f"runs {', '.join(map(str, ids))}" if len(ids) <= 5 else f"{len(chosen)} runs")
+    else:
+      head = f"{'Try…' if mode == 'try' else 'Run… (more of each)' if mode == 'again' else 'Run…'} → #{bid}: {len(chosen)} run{'s' if len(chosen) != 1 else ''}"
+    head += f" on {self.config().title('machines', machines[0])}" if len(machines) == 1 and runs_ is None else f" on {len(machines)} machines" if len(machines) > 1 else ""
+    v = self.version_now(s.name)
+    head += f" (with {v})" if v else ""
+    if failed:
+      head += f"; its builds could not be asked for: {failed}"
+    detail = {k: v for k, v in (("skipped", len(new) - len(chosen)), ("never", len(left)), ("repinned", repinned), ("error", failed)) if v}
+    ids = [r[0] for r in self.db.execute("SELECT id FROM runs WHERE batch=?", (bid,))]
+    self.event("try" if mode == "try" else "again" if runs_ is not None or mode == "again" else "run", "study", s.name, head,
+               {"batch": bid, "runs": ids, **({"builds": sorted(set(builds))} if builds else {})}, detail or None,
+               of=self.runs_about(ids, s.code))
 
   def advance_studies(self):
     """(scheduler) Runs waiting for their build: once it is done (and their warm-up run has a job: hold_back), snapshot it
@@ -184,7 +217,8 @@ class Submitting:
         self.fail_runs(rs, bad)
         continue
       if not all(outs.values()):
-        self.request([k for k, o in outs.items() if not o])  # (e.g. it was never requested: shipyard restarted in between)
+        with self.quiet():  # (shipyard's own: no action)
+          self.request([k for k, o in outs.items() if not o])  # (e.g. it was never requested: shipyard restarted in between)
         continue
       rs = self.hold_back(s, target, rs)  # (a warm-up run of an earlier Try or Run first)
       if not rs:

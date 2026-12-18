@@ -10,7 +10,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from ..hub import EOF, job_state_sh
-from ..common import ACTIVE, BAD, CONFIG_LOG_MAX, LOG_CHUNK, LOG_TXT_MAX, MARK, POLL_SECONDS, log
+from ..common import ACTIVE, BAD, CONFIG_LOG_MAX, KIND_LABEL, LOG_CHUNK, LOG_TXT_MAX, MARK, POLL_SECONDS, log
 from ..logs import (ANSI_RE, COUNT_SH, parse_listing, PROGRESS_GREP, fingerprint_diff, fingerprint_sh, log_sections, missing_of,
                     parse_progress, parse_tests, scan_diagnostics, tests_text)
 from ..buildsys import cache_compare, parse_cache
@@ -270,6 +270,8 @@ class Polling:
     else:
       raise ValueError(f"Build {build_id} is {b['state']}")
     self.wake.set()
+    self.event("cancel", "code", b["code"], f"cancelled {KIND_LABEL.get(b['kind'] or 'build', 'build')} {build_id}", {"builds": [build_id]},
+               of=[("machine", b["machine"])])
 
   def config_log(self, build_id) -> dict:
     """The config.log of a build's configure step (autotools), or of the last one before it that has one (its

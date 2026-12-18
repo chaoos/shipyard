@@ -70,7 +70,22 @@ class Requesting:
       for spec in specs:
         out.append(plan(*spec, True))
     self.wake.set()
+    self.builds_said("build", specs, [i for i in planned.values() if i is not None])
     return out
+
+  def builds_said(self, what, specs, ids, target=None):
+    """The event of builds asked for (what: build, an update; configure, compile, install, clean, test): 'Update: grid, quda
+    on 3 machines (5 builds)'."""
+    ids = sorted(set(ids))
+    if not ids:
+      return
+    cfg = self.config()
+    codes, machines = list(dict.fromkeys(k[0] for k in specs)), list(dict.fromkeys(base_of(k[1]) for k in specs))
+    on = cfg.title("machines", machines[0]) if len(machines) == 1 else f"{len(machines)} machines"
+    label = {"build": "Update", "compile": "Build", "test": "Test"}.get(what, what.capitalize())
+    text = f"{label}{' ' + target if target else ''}: {', '.join(cfg.title('codes', c) for c in codes[:3])}{f', +{len(codes) - 3} more' if len(codes) > 3 else ''} on {on}"
+    self.event(what, "code", codes[0] if len(codes) == 1 else None, text + f" ({len(ids)} build{'s' if len(ids) > 1 else ''})" if what == "build" else text,
+               {"builds": ids}, of=[*(("code", c) for c in codes), *(("machine", m) for m in machines)])
 
   def request_tests(self, specs: list[tuple], target=None) -> list[int]:
     """Queue test runs: the test step against what is built (after a build of it that is queued or
@@ -101,6 +116,7 @@ class Requesting:
                           "VALUES (?, ?, ?, 'queued', ?, ?, 'test', ?)",
                           (*key, json.dumps([before["id"]] if before else []), time.time(), target))[0])
     self.wake.set()
+    self.builds_said("test", specs, out, target)
     return out
 
   def stage_under_way(self, key, stage) -> str | None:
@@ -187,6 +203,7 @@ class Requesting:
                           "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?)", (*key, json.dumps(after), time.time(), stage, target,
                                                                          level))[0])
     self.wake.set()
+    self.builds_said(stage, specs, out, target or ("with the install prefix" if install else None))
     return out
 
   def expand(self, spec: str) -> list[tuple]:

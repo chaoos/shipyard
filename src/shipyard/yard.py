@@ -371,6 +371,12 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.saw("connections", None, self.said_of(res))
     return res
 
+  def connected_by_hand(self, name):
+    """A machine connected (the page, shipyard connect): no longer disconnected, in the log."""
+    self.set_setting(f"disconnected:{name}", "0")
+    self.contact.get(name, {}).pop("error", None)
+    self.event("connect", "machine", name, "connected")
+
   def connection(self, name, action) -> str:
     m = self.machine(name)
     name = m.name
@@ -379,10 +385,11 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     try:
       if action == "disconnect":
         self.set_setting(f"disconnected:{name}", "1")
-        return m.disconnect() + " Shipyard makes no calls to it until you connect it again."
+        out = m.disconnect() + " Shipyard makes no calls to it until you connect it again."
+        self.event("disconnect", "machine", name, "disconnected")
+        return out
       out = (m.disconnect() + "\n" if action == "reconnect" else "") + m.connect()
-      self.set_setting(f"disconnected:{name}", "0")
-      self.contact.get(name, {}).pop("error", None)
+      self.connected_by_hand(name)
       return out
     finally:
       self.hosts_anew(m.host)

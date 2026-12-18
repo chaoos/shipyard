@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from ..common import log
+from ..events import runs_said
 from ..hub import NotFound
 from ..names import base_of, env_of
 from ..params import value_text
@@ -132,6 +133,9 @@ class Batches:
       if counts:  # (its runs set to count by themselves say nothing then: a later Don't count of it is for all of them)
         self.x("UPDATE runs SET do_count=NULL WHERE batch=? AND do_count IS NOT NULL", (int(bid),))
       self.write_results(s)
+      ids = [r["id"] for r in self.q("SELECT id FROM runs WHERE batch=?", (int(bid),))]
+      self.event("count" if counts else "dont_count", "study", s.name, f"#{bid} {'counts again' if counts else 'does not count'} ({runs_said(len(ids))})",
+                 {"batch": int(bid), "runs": ids}, of=self.runs_about(ids, s.code))
     self.changed()
     b = self.batch_of(s, bid)
     return {k: b[k] for k in ("id", "kind", "created", "note")} | {"counts": bool(b["counts"])}
@@ -228,7 +232,8 @@ class Batches:
     """The runs of a batch deleted (runs_kept: by hand only, none under way), and it. {deleted, machines: [{machine,
     error}]}."""
     ids = [r["id"] for r in self.batch_runs_kept(name, bid)["runs"]]
-    out = self.runs_kept(name, ids) if ids else {"deleted": 0, "machines": []}
-    self.x("DELETE FROM batches WHERE id=? AND study=? AND id NOT IN (SELECT batch FROM runs WHERE batch IS NOT NULL)", (int(bid), name))
+    out = self.runs_kept(name, ids) if ids else {"deleted": 0, "machines": []}  # (its event: "deleted #12: 6 runs, …")
+    if self.x("DELETE FROM batches WHERE id=? AND study=? AND id NOT IN (SELECT batch FROM runs WHERE batch IS NOT NULL)", (int(bid), name))[1] and not ids:
+      self.event("delete", "study", name, f"deleted #{bid}: no runs", {"batch": int(bid)})
     log.info(f"study {name}: batch #{bid} deleted ({out['deleted']} runs)")
     return {k: out[k] for k in ("deleted", "machines")}

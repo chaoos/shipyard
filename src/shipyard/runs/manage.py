@@ -13,6 +13,7 @@ from ..hub import NotFound
 from ..names import base_of, sh_path
 from ..params import recipe_id, split_instance
 from ..studies import ENV_FILE, split_multi, uenv_start
+from ..events import batches_said, runs_said, size_said
 from .helpers import UNDER_WAY, dir_kb, on_target
 from .states import fetchable, run_order
 
@@ -44,6 +45,8 @@ class Managing:
       d = f"{self.root(m)}/studies/{s.name}/shared"
       m.sh(f"{{ cd {q(d)} && rm -rf -- {' '.join(q(p) for p in paths)}; }}\n", timeout=600)  # (in braces: all of it, or nothing: a line cut off with the connection ends in half a path)
       log.info(f"study {name}: shared directories removed on {mname}: {', '.join(paths)}")
+      self.event("delete_shared", "study", s.name, f"deleted {len(paths)} shared director{'ies' if len(paths) > 1 else 'y'} on "
+                 f"{self.config().title('machines', mname)}", detail={"paths": paths}, of=[("machine", mname)])
     out = []
     for mname in machines:
       e = {"machine": mname, "dirs": []}
@@ -86,6 +89,7 @@ class Managing:
       if len(rows) < len(gone):
         raise ValueError(f"{len(gone) - len(rows)} of the runs: not runs of {name}, or under way (cancel them first)")
       self.settled(rows)
+      about, removed = self.runs_about(gone, s.code), defaultdict(int)  # (removed: the directories on each machine)
       for t in dict.fromkeys(r["target"] for r in rows if there):
         dirs = [d for r in rows if r["target"] == t and (d := self.own_dir(r, gone))]
         if not dirs:
@@ -99,9 +103,12 @@ class Managing:
           for i in range(0, len(dirs), 200):  # (and each one's point directory, if empty now)
             part = " ".join(q(d) for d in dirs[i:i + 200])
             m.sh(f"{{ rm -rf -- {part}; for d in {part}; do rmdir -- \"$(dirname -- \"$d\")\" 2>/dev/null; done; true; }}\n", timeout=600)  # (in braces: as study_shared)
+            removed[base_of(t)] += len(dirs[i:i + 200])
         except Exception as e:  # (not reached: their directories stay there, said; deleted here anyway)
           errors[base_of(t)] = f"their directories there stay: {e}"
+      kb = 0
       for r in rows:
+        kb += dir_kb(self.local_run_dir(s, r))
         self.remove_local(self.local_run_dir(s, r))
       with self.lock:
         self.x(f"DELETE FROM runs WHERE id IN ({','.join('?' * len(rows))}) AND state NOT IN ({','.join('?' * len(UNDER_WAY))})",
@@ -115,6 +122,7 @@ class Managing:
         log.warning(f"study {s.name}: results not rewritten: {e}")
       log.info(f"study {name}: {n} run(s) deleted" + ("" if there else ", their directories on the machines kept") + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
       self.changed()
+      self.deleted_said(s, rows, kb, removed, errors, there, about)
     rows, states = [r for r in rows_of() if ids is None or r["id"] in ids], self.run_states(s)
     sizes = {}
     for t in dict.fromkeys(r["target"] for r in rows if there):
@@ -138,6 +146,24 @@ class Managing:
     except (ValueError, NotFound):  # (it does not read, or is saved no more: none of them)
       chosen = {"chosen": []}
     return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()], **chosen}
+
+  def deleted_said(self, s: Study, rows, kb, removed: dict, errors: dict, there=True, about=()):
+    """The event of runs deleted: 'deleted #12: 6 runs, 1.2 GB here, 4 directories on beverin' (a Try or Run that went with
+    them by its number; a machine not reached: 'those on jureca stay')."""
+    title = lambda m: self.config().title("machines", m)  # noqa: E731
+    bids = {r["batch"] for r in rows if r["batch"] is not None}
+    whole = sorted(b for b in bids if not self.q("SELECT 1 FROM batches WHERE id=?", (b,)))  # (gone with them)
+    one = len(rows) == 1
+    head = (f"deleted {batches_said(whole)}: {runs_said(len(rows))}" if whole and len(whole) == len(bids) else
+            f"deleted run {rows[0]['id']}" if one else f"deleted {runs_said(len(rows))}" + (f" ({batches_said(bids)})" if bids else ""))
+    parts = [f"{size_said(kb)} here"] if kb else []
+    parts += [("its directory" if one and k == 1 else f"{k} director{'ies' if k > 1 else 'y'}") + f" on {title(m)}" for m, k in removed.items() if k]
+    parts += [("it stays" if one else "those") + f" on {title(m)}" + ("" if one else " stay") for m in errors]
+    if not there:
+      parts.append("their directories on the machines kept")
+    self.event("delete", "study", s.name, head + (": " if one and parts else ", " if parts else "") + ", ".join(parts),
+               {"runs": [r["id"] for r in rows], **({"batch": whole[0]} if len(whole) == 1 else {})},
+               {"kb": kb, "runs": len(rows), "batches": whole, "machines": dict(removed), **({"stay": errors} if errors else {})}, of=about)
 
   def batches_gone(self, s: Study, bids) -> None:
     """Of these Tries and Runs, whose runs were deleted: those that have none left, gone."""
@@ -175,11 +201,24 @@ class Managing:
         pass
     rows = [r for r in rows if (not slugs or now.get(r["id"], r["slug"]) in slugs) and on_target(r["target"], on) and (not ids or r["id"] in ids)]
     by_machine = defaultdict(list)
+    done = []  # (the ids cancelled)
+    try:
+      return self.cancel_rows(rows, by_machine, done)
+    finally:  # (a machine not reached: those cancelled before it said all the same)
+      if done:
+        bids = {r["batch"] for r in rows if r["id"] in done}
+        self.event("cancel", "study", name, f"cancelled {runs_said(len(done))}" + (f" ({batches_said(bids)})" if bids else ""),
+                   {"runs": done, **({"batch": next(iter(bids))} if len(bids) == 1 and None not in bids else {})}, of=self.runs_about(done, self.code_of_study(name)))
+
+  def cancel_rows(self, rows, by_machine, done) -> int:
+    """(cancel_study) Its runs cancelled, done: their ids as they go."""
     n = 0
     for r in rows:
       if r["state"] in ("waiting", "submitting"):
-        n += self.x("UPDATE runs SET state='cancelled', finished=?, error='cancelled before it was submitted' WHERE id=? "
-                    "AND state IN ('waiting', 'submitting')", (time.time(), r["id"]))[1]
+        k = self.x("UPDATE runs SET state='cancelled', finished=?, error='cancelled before it was submitted' WHERE id=? "
+                   "AND state IN ('waiting', 'submitting')", (time.time(), r["id"]))[1]
+        n += k
+        done += [r["id"]] if k else []
       else:
         by_machine[base_of(r["target"])].append(r)
     self.run_event([r["id"] for rs in by_machine.values() for r in rs], "cancel asked")  # (its state once the machine says it)
@@ -201,6 +240,7 @@ class Managing:
           cmds.append(f"touch {q(ars[0]['jobdir'])}/runner/cancel")
       m.sh("{\n" + "\n".join(cmds) + "\ntrue\n}\n", timeout=60)  # (in braces: as study_shared; half a job's number is another's)
       n += len(rs)
+      done += [r["id"] for r in rs]
       self._run_poll_at = {**getattr(self, "_run_poll_at", {}), mname: 0}
     self.changed()
     return n
@@ -224,7 +264,7 @@ class Managing:
       raise ValueError(f"run {run_id} is {r['state']}: cancel it first")
     self.settled([r])
     s = self.study(r["study"])
-    error = None
+    error, about, removed = None, self.runs_about([r["id"]], s.code), {}
     if self.own_dir(r):  # (not one that is another run's now)
       try:
         m = self.machine(r["target"])
@@ -232,8 +272,10 @@ class Managing:
           raise ValueError(f"{sh_path(r['run_dir'])}: not in the study's directory there")
         d = shlex.quote(r["run_dir"])  # (and its point's directory, if that is empty now)
         m.sh(f"{{ rm -rf -- {d} && rmdir -- \"$(dirname -- {d})\" 2>/dev/null; true; }}\n", timeout=300)
+        removed[base_of(r["target"])] = 1
       except Exception as e:  # (not reached: it stays there, said; reset anyway)
         error = f"its directory on {base_of(r['target'])} stays ({sh_path(r['run_dir'])}): {e}"
+    kb = dir_kb(self.local_run_dir(s, r))
     self.remove_local(self.local_run_dir(s, r))
     self.x("DELETE FROM runs WHERE id=? AND state NOT IN (" + ",".join("?" * len(UNDER_WAY)) + ")", (r["id"], *UNDER_WAY))
     self.x("DELETE FROM accepted WHERE run NOT IN (SELECT id FROM runs)")
@@ -243,6 +285,7 @@ class Managing:
     except Exception as e:
       log.warning(f"study {s.name}: results not rewritten: {e}")
     log.info(f"study {r['study']}: run {r['id']} ({r['target']} {r['slug']} r{r['rep']}) reset" + (f"; {error}" if error else ""))
+    self.deleted_said(s, [r], kb, removed, {base_of(r["target"]): error} if error else {}, about=about)
     return {"run": r["id"], "study": s.name, "error": error}
 
   def instances(self, code, machine, variant) -> list[dict]:

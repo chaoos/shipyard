@@ -7,6 +7,7 @@ import shlex
 import time
 
 from .common import ACTIVE, log
+from .events import size_said
 from .names import base_of, dir_name, env_of, variant_dir
 from .params import base_variant, instance_dir
 
@@ -73,7 +74,8 @@ class Cleanup:
 
     def work():
       try:
-        got = self.prune(name, [{"code": c, "dir": d, "env": e} for c, d, e in self._cleanups[name]["chosen"]], days, progress,
+        kb = {(i["code"], i["dir"], i["env"]): i.get("kb") for i in self._cleanups[name].get("items") or []}
+        got = self.prune(name, [{"code": c, "dir": d, "env": e, "kb": kb.get((c, d, e))} for c, d, e in self._cleanups[name]["chosen"]], days, progress,
                          lambda: self._cleanups[name].get("cancel"))
         if got is None:
           self._cleanup_set(name, state="cancelled")
@@ -282,22 +284,27 @@ true""", timeout=60).decode("utf-8", "replace")
     (how many so far, the last); cancelled(): true: stopped (what is removed by then is gone; returns None)."""
     self.prune_check(name)
     items = self.orphans(name, days, sizes=False)
+    kb = {}  # (the sizes chosen ones were found with: what is said of it)
     if chosen is not None:
       want = {(c.get("code"), c.get("dir"), c.get("env")) for c in chosen}
+      kb = {(c.get("code"), c.get("dir"), c.get("env")): c["kb"] for c in chosen if c.get("kb")}
       items = [i for i in items if (i["code"], i["dir"], i["env"]) in want]
     if not items:
       return []
     m, root = self.machine(name), self.root(self.machine(name))
-    paths = [p for i in items for p in i["paths"]]
+    paths, gone = [p for i in items for p in i["paths"]], [0]
     if paths:  # (first their files, counted as they go: the most of the time; then the rest, as before)
       def line(text):
         n, _, p = text.partition(" ")
+        if n.isdigit():
+          gone[0] = int(n)
         if progress and n.isdigit():
           progress(int(n), re.sub(r"^removed (directory )?'(.*)'$", r"\2", p))
       done = m.sh_lines(f"{{\ncd {shlex.quote(root)} || exit 1\nLC_ALL=C rm -rfv -- {' '.join(shlex.quote(p) for p in paths)} | "  # (in braces: all of it, or nothing: a line cut off with the connection ends in half a path)
                         "awk '{n++} n % 200 == 0 {print n, $0; fflush()} END {print n + 0, \"\"}'\n}\n", line, cancelled)
       if not done:
         log.info(f"cleaning up on {name}: cancelled")
+        self.event("prune", "machine", name, f"clean-up stopped after {gone[0]} files and directories removed", detail={"items": len(items)})
         return None
     lines = [f"cd {shlex.quote(root)} || exit 1"]
     for i in items:
@@ -333,6 +340,10 @@ true""", timeout=60).decode("utf-8", "replace")
       if i.get("kind") == "params" and i["variant"]:
         self.x("UPDATE builds SET state='pruned' WHERE machine=? AND variant=? AND state='done'",
                (name + (f"%{i['env']}" if i["env"] else ""), i["variant"]))
-    log.info(f"pruned on {name}: " + ", ".join(i["dir"] if i.get("kind") == "snapshot" else f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "")
-                                               + (f" ({i['env']})" if i["env"] else "") for i in items))
+    what = [i["dir"] if i.get("kind") == "snapshot" else f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "") + (f" ({i['env']})" if i["env"] else "")
+            for i in items]
+    log.info(f"pruned on {name}: " + ", ".join(what))
+    size = sum(kb.get((i["code"], i["dir"], i["env"]), 0) for i in items)
+    self.event("prune", "machine", name, f"cleaned up: {len(items)} director{'ies' if len(items) > 1 else 'y'}" + (f", {size_said(size)}" if size else ""),
+               detail={"removed": what[:200], "kb": size}, of=[("code", i["code"]) for i in items if i.get("code")])
     return items

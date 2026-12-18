@@ -176,4 +176,9 @@ class Accepting:
       out["count"] = sum(states[i]["counts"] for i in out["runs"])
       self.write_results(s)
       self.changed()
+      ids = out["runs"]
+      self.event("unaccept" if undo else "accept", "study", s.name,
+                 f"{'no longer ' if undo else ''}accepted as current: " + (f"run {ids[0]}" if len(ids) == 1 else f"{len(ids)} runs"),
+                 {"runs": out["runs"], **({"batch": int(batch)} if batch is not None else {})}, {"count": out["count"]} if not undo else None,
+                 of=self.runs_about(out["runs"], s.code))
     return out

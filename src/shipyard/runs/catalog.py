@@ -17,11 +17,12 @@ from pathlib import Path
 from ..hub import Conflict, NotFound
 from ..common import ACTIVE, log
 from ..config import Config
+from ..events import size_said
 from ..kept import mtime_of, study_stamp
 from ..status import AllJobs, brief
 from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field, never_field
 from ..studies.values import point_values
-from .helpers import UNDER_WAY
+from .helpers import UNDER_WAY, dir_kb
 from .migrate import ANEW, Busy, migrate
 from .states import run_order
 from .steps import loads
@@ -353,7 +354,11 @@ class Catalog:
     f, _ = self.study_entry(name)
     if self.q(f"SELECT 1 FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, *UNDER_WAY)):
       raise ValueError(f"{name} has runs under way: cancel them first")
-    self.settled(self.q("SELECT * FROM runs WHERE study=?", (name,)))
+    rows = self.q("SELECT * FROM runs WHERE study=?", (name,))
+    self.settled(rows)
+    kb, there = dir_kb(f.parent), sum(bool(r["run_dir"]) and not r["dir_gone"] for r in rows)  # (what goes with it, said in its event)
+    said = "removed" + (f": {len(rows)} run{'s' if len(rows) != 1 else ''}" if rows else "") + (f"{', ' if rows else ': '}{size_said(kb)} here" if kb else "")
+    said += "; its directories on the machines stay" if there else ""
     with self.lock:
       self.x("DELETE FROM accepted WHERE run IN (SELECT id FROM runs WHERE study=?)", (name,))
       for table in ("arrays", "runs", "batches", "selections", "version_names", "verifications"):  # (verifications: tab Verify, what it verified)
@@ -361,7 +366,7 @@ class Catalog:
       self.x("DELETE FROM settings WHERE key=?", (ANEW + name,))
       self.x("DELETE FROM studies WHERE name=?", (name,))
       self.history_sync("studies", name)
-    with self.history_hold("studies", name):
+    with self.history_hold("studies", name), self.event_as("removed", "you", said, {"runs": len(rows), "kb": kb, "batches": len({r["batch"] for r in rows if r["batch"]})}):
       shutil.rmtree(f.parent)
       self.history_record("studies", name, {}, "deleted", path=str(f))
     self.forget(name)

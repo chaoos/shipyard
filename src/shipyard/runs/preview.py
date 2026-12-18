@@ -433,8 +433,12 @@ class Previews:
       todo = [(b["code"], b["target"], b["variant"]) for b in info["builds"]
               if (want is None or (b["target"], b["variant"]) in want or (b["target"], b["variant"], b["code"]) in want)
               and b["state"] not in ("up to date", "running", "starting", "queued")]
-      ids = self.request(todo) if todo else []
+      with self.quiet():
+        ids = self.request(todo) if todo else []
     self.wake.set()
+    if ids and name:  # (of a study saved: a new one has no log yet)
+      self.event("build", "study", name, f"Build: {len(set(ids))} build{'s' if len(set(ids)) > 1 else ''}", {"builds": sorted(set(ids))},
+                 of=[*{("machine", k[1].split("%")[0]): 1 for k in todo}, *{("code", k[0]): 1 for k in todo}])
     return {**self.study_builds(name, form, location), "requested": ids}
 
   def build_programs(self, name, form, location=None, pick=None, build=None) -> dict:

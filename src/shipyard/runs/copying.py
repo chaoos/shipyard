@@ -203,6 +203,7 @@ class Copying:
     finally:
       shutil.rmtree(check, ignore_errors=True)
     self.changed()
+    self.event("copy", "study", name, f"copied to {new}", {"version": v["id"]}, {"copy": new, "title": title, "n": v["n"]})
     return {"name": new, "title": title, "path": str(target / study_rel), "dir": str(target), "pins": pins,
             "from": {"name": name, "title": s.title, "n": v["n"]}, "files": [study_rel.name, *files], "absent": absent,
             "selections": sel, "notes": notes}

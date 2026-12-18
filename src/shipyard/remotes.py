@@ -129,4 +129,5 @@ class Remotes:
     self.snapshots.clear()  # (a variant built from origin/BRANCH: that moved)
     self.forget_looks(root)
     self.check_remotes([code])
+    self.event("fetch_clone", "code", code, f"fetched {src['ref']} of {cfg.title('codes', code)}'s clone", detail={"remote": src["remote"], "variant": variant})
     return self.remote_info(code, variant, detail=True)

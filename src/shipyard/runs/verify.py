@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 from ..hub import EOF
-from ..names import as_word, sh_path, variant_dir
+from ..names import as_word, base_of, sh_path, variant_dir
 from ..studies import uenv_run, uenv_start, job_script, split_multi, run_dir_name, option_key
 from .helpers import cells_of, view_of, on_target
 from .launched import launched, shown, written
@@ -315,16 +315,25 @@ class Verifying:
       envs = pool.map(self.verify_env, cells)
       ran = dict(zip(checks, pool.map(lambda k: self.verify_run(*k), checks)))
       envs = dict(zip(cells, envs))
-    errors = {}
+    errors, checked = {}, []
     for u, p in zip(todo, preps):
       if p.get("offline"):
         errors[(u["target"], u["code"], u["instance"])] = p["offline"]
         continue
       res = p["result"] if "result" in p else self.verify_result(ran[(p["target"], p["script"])], p, [envs[k] for k in p["cells"]])
+      checked.append((u, res["ok"]))
       self.x("INSERT INTO verifications (study, target, unit, fingerprint, ok, at, result) VALUES (?, ?, ?, ?, ?, ?, ?) "
              "ON CONFLICT(study, target, unit) DO UPDATE SET fingerprint=excluded.fingerprint, ok=excluded.ok, at=excluded.at, "
              "result=excluded.result", (s.name, u["target"], u["unit"], u["fingerprint"], int(res["ok"]), time.time(), json.dumps(res)))
     self.hosts_anew(*(m.host for m in map(self.machine, conn) if not m.local))  # (connections as they are now)
+    if checked:
+      ok = sum(bool(x) for _, x in checked)
+      parts = [f"{ok} ✓"] if ok else []
+      parts += [f"{len(checked) - ok} ✗"] if ok < len(checked) else []
+      parts += [f"{len(errors)} not connected"] if errors else []
+      self.event("verify", "study", s.name, "Verify: " + ", ".join(parts), detail={"ok": ok, "failed": len(checked) - ok, "offline": len(errors)},
+                 of=[*{("machine", base_of(u["target"])): 1 for u, _ in checked}, *{("code", c): 1 for u, _ in checked for c in
+                                                                               [c for c, _ in split_multi(u["instance"]) or []] or [u["code"]] if c}])
     st = self.verify_state(s.name, on)
     for x in st["units"]:
       x["error"] = errors.get((x["target"], x["code"], x["instance"]))

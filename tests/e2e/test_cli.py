@@ -853,6 +853,19 @@ class CliBatchesTest(unittest.TestCase):
     r = self.sb.cli("study", "count", "bt", "99999", check=False)
     self.assertEqual((r.returncode, "no run 99999" in r.stderr), (2, True))
 
+  def test_b_count_in_the_log(self):
+    """The CLI's actions are in the log as the page's: one event each."""
+    one = str(self.ids[0])
+    self.out("dont-count", "bt", one)
+    self.out("count", "bt", one)
+    self.out("count", "bt", one)  # (nothing changed: none)
+    y = self.sb.yard()
+    try:
+      got = [(e["who"], e["what"], e["summary"]) for e in y.events_of(kind="study", subject="bt", group="action", limit=2)["events"]][::-1]
+    finally:
+      y.db.close()
+    self.assertEqual(got, [("you", "dont_count", f"run {one} does not count"), ("you", "count", f"run {one} counts again")])
+
   def test_b_accept(self):
     """What changed shown first; not asked at a terminal, nor -y: nothing accepted; then, and undone; of which runs: to say."""
     job = self.sb.studies / "bt" / "job.sh"

@@ -273,7 +273,7 @@ class PostProcessing:
     for x in runs or []:
       rid, slug = x if isinstance(x, (list, tuple)) and len(x) == 2 else (x, None)
       want.setdefault(int(rid), set()).add(str(slug) if slug else None)
-    n = 0
+    n, changed = 0, []
     with self.lock:
       rows = {r["id"]: r for r in self.q(f"SELECT r.id, r.slug, r.points, r.dont_count, r.do_count, b.counts FROM runs r LEFT JOIN batches b ON b.id=r.batch "
                                          f"WHERE r.study=? AND r.id IN ({','.join('?' * len(want))})", (s.name, *want))}
@@ -289,10 +289,17 @@ class PostProcessing:
         # (on: set to count by itself where its Try or Run does not)
         no, yes = (no | these, yes - these) if off else (no - these, yes | these if r["counts"] == 0 else yes - these)
         v, w = points_value(no, mine), points_value(yes, mine)
-        n += self.x("UPDATE runs SET dont_count=?, do_count=? WHERE id=? AND (dont_count IS NOT ? OR do_count IS NOT ?)", (v, w, rid, v, w))[1]
+        k = self.x("UPDATE runs SET dont_count=?, do_count=? WHERE id=? AND (dont_count IS NOT ? OR do_count IS NOT ?)", (v, w, rid, v, w))[1]
+        n += k
+        changed += [rid] if k else []
     if n:
       self.write_results(s)
       self.changed()
+      one = len(changed) == 1
+      who = f"run {changed[0]}" if one else f"{len(changed)} runs"
+      self.event("dont_count" if off else "count", "study", s.name,
+                 f"{who} {('does' if one else 'do') + ' not count' if off else ('counts' if one else 'count') + ' again'}",
+                 {"runs": changed}, of=self.runs_about(changed, s.code))
     return n
 
   def form_to_change(self, name) -> dict:

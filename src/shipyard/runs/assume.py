@@ -76,10 +76,12 @@ class Assuming:
         if self.set_assumed(r, {**had, **new}):
           changed.append(r["id"])
     if changed:
-      log.info(f"study {s.name}: {len(changed)} run(s) taken to have had " + ", ".join(
-        f"{n} = {'(not known)' if v is None else value_text(v)}" for n, v in values.items()))
+      had = ", ".join(f"{n} = {'(not known)' if v is None else value_text(v)}" for n, v in values.items())
+      log.info(f"study {s.name}: {len(changed)} run(s) taken to have had {had}")
       self.write_results(s)
       self.changed()
+      self.event("assume", "study", s.name, f"{f'run {changed[0]}' if len(changed) == 1 else f'{len(changed)} runs'} taken to have had {had}",
+                 {"runs": changed, **({"batch": int(batch)} if batch is not None else {})}, of=self.runs_about(changed, s.code))
     now, gone, states = defaultdict(int), defaultdict(int), self.run_states(s) if changed else {}
     for i in changed:
       now[states[i]["current"] or "not run"] += 1

@@ -412,11 +412,14 @@ class History:
     v, text = self.history_version("studies", study, n), " ".join(str(text or "").split())
     if len(text) > 80:
       raise ValueError("a version's name: up to 80 characters")
+    was = self.version_names(study).get(v["id"])
     if text:
       self.x("INSERT INTO version_names (study, version, name) VALUES (?, ?, ?) ON CONFLICT (study, version) DO UPDATE SET name=excluded.name", (study, v["id"], text))
     else:
       self.x("DELETE FROM version_names WHERE study=? AND version=?", (study, v["id"]))
     self.changed()
+    if (text or None) != was:
+      self.event("name_version", "study", study, f"v{v['n']} named {text}" if text else f"v{v['n']}'s name {was} taken away", {"version": v["id"]})
     return {"n": v["n"], "name": text or None}
 
   # the page

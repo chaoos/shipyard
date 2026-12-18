@@ -503,7 +503,7 @@ def cmd_prune(y: Yard, args):
   for n in dict.fromkeys(m for m, _ in chosen):
     on = label(titles, "machines", n)
     try:
-      removed = y.prune(n, [{"code": i["code"], "dir": i["dir"], "env": i["env"]} for m, i in chosen if m == n], args.days)
+      removed = y.prune(n, [{"code": i["code"], "dir": i["dir"], "env": i["env"], "kb": i.get("kb")} for m, i in chosen if m == n], args.days)
     except ValueError as e:  # (builds queued or running there: the others go on)
       bad += 1
       print(f"{on}: {paint('nothing removed', 'failed')}: {e}")
@@ -546,13 +546,15 @@ def cmd_connect(y: Yard, args):
     raise ValueError("This machine needs no connection")
   if m.connected() is not None:
     print(f"{name}: already connected")
+    if not m.disconnected:  # (nothing done)
+      return 0
   else:
     rc = subprocess.call([*["BatchMode=no" if a == "BatchMode=yes" else a for a in SSH_BASE], "-o", "ControlMaster=yes",
                           "-o", "ControlPersist=yes", "-fN", m.host])
     if rc:
       return rc
     print(f"{name}: connected")
-  y.set_setting(f"disconnected:{m.name}", "0")
+  y.connected_by_hand(m.name)
   return 0
 
 
