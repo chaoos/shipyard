@@ -36,10 +36,9 @@ class NeverPageTest(PageTest):
 
   def cell(self, pg, target, slug):
     """A point's cell of a machine in the matrix."""
-    cols = pg.evaluate("[...document.querySelectorAll('#run-view table.runs')[0].rows[0].cells].map(c => c.textContent.trim())")
-    i = cols.index(target)
+    cols = pg.evaluate("[...document.querySelectorAll('#run-view table.runs')[0].querySelectorAll('th.eh')].map(c => c.dataset.t)")
     row = pg.locator("#run-view table.runs").first.locator("tr", has=pg.locator(f'[data-ptsel="{slug}"]'))
-    return row.locator(f"td:nth-child({i + 1})")
+    return row.locator("> td").nth(cols.index(target) - len(cols))  # (the targets' columns: the last ones)
 
   def test_a_from_a_refused_run(self):
     """Its view: Never run… shows the rule of its point (machine, nodes and size, sbatch's why) and what it catches (1 of 8);

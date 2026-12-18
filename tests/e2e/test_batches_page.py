@@ -37,7 +37,7 @@ class BatchesPageTest(PageTest):
     return pg.locator("#run-batch option:checked")
 
   def rows(self, pg):
-    return [x.get_attribute("data-rid") for x in pg.locator("#run-view .wrap td.rc").all()]
+    return [x.get_attribute("data-rid") for x in pg.locator("#run-view #rt td.rc").all()]
 
   def cells(self, pg):
     return pg.locator("#run-view input[data-ptsel]")
@@ -59,7 +59,7 @@ class BatchesPageTest(PageTest):
     self.assertEqual(self.hash(pg), f"#/runs/{NAME}/runs?batch={self.tri}")
     expect(self.cells(pg)).to_have_count(1)
     self.assertEqual(self.rows(pg), [str(self.ids[2])])
-    expect(pg.locator("#run-view .wrap")).not_to_contain_text("to run")
+    expect(pg.locator("#run-view #rt")).not_to_contain_text("to run")
     pg = self.page_at(f"?batch={run}")
     expect(self.cells(pg)).to_have_count(2)
     self.assertEqual(self.rows(pg), [str(one), str(two)])

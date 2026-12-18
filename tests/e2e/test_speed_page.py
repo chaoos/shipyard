@@ -70,7 +70,7 @@ class SpeedPageTest(PageTest):
     """Back to a study seen (its Overview, then Runs): its runs as last seen at once, said to be worked out anew after a moment,
     then the new ones; nothing moves."""
     pg = self.open("#/runs/demo/runs", wait="#run-view table")
-    rows = pg.locator("#run-view .wrap tbody tr")
+    rows = pg.locator("#run-view #rt tbody tr")
     n = rows.count()
     top = pg.evaluate(TOP)
     pg.locator(LIST + "[href='#/runs/other']").click()
@@ -91,7 +91,7 @@ class SpeedPageTest(PageTest):
     self.addCleanup(toml.write_text, was)
     toml.write_text(was.replace("[1, 2]", "[1, 2, 3]"))
     go()
-    expect(pg.locator("#run-view .wrap tbody")).to_contain_text("3", timeout=8000)
+    expect(pg.locator("#run-view #rt tbody")).to_contain_text("3", timeout=8000)
     self.sb.wait_for(lambda: pg.wait_for_timeout(50) or rows.count() > n, 8, every=0, msg="the new row")
     expect(pg.locator(CHIP)).to_be_hidden(timeout=8000)
 

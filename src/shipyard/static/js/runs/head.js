@@ -51,7 +51,7 @@ export function runsBarHtml(d) {
   const said = runPoints.size ? `<b>${runPoints.size} point${runPoints.size > 1 ? 's' : ''} chosen</b>${app.runOn ? ` on ${esc(tT(app.runOn))}` : ''} (${m} run${m !== 1 ? 's' : ''}): the buttons act on them · <a href="#" data-run="clearpts">clear</a>`
     : app.runOn ? `<b>${esc(tT(app.runOn))}</b> only: the buttons act on its runs · <a href="#" data-run="clearon">every machine</a>`
     : '<span class="meta">The buttons act on the whole study: tick points, or choose a machine, for some only</span>';
-  return `<div class="cmdbar${sel ? ' on' : ''}"><span class="said">${said}</span><span class="cmds">
+  return `<div class="cmdbar rbar${sel ? ' on' : ''}"><span class="said">${said}</span><span class="cmds">
       ${runBtn(d)}
       ${tryBtn(!(d.points || []).length)}
       ${btn('cancel', 'Cancel', 'Cancel the runs under way' + of + ' (scancel; the shell launcher: skips them)', !underWay)}

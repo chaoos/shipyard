@@ -119,6 +119,29 @@ button[data-run=run] { min-width: 5em; }
 .cmdbar .said { font-size: 12.5px; }
 .cmdbar .cmds { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-left: auto; }
 #bt .runs th { top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 2; }  /* (Builds: no box of its own, the page scrolls) */
+/* Runs' matrix (runs/matrix.js): no box of its own, the page scrolls, never sideways; its bar in sight below the head. A column
+   per target, as wide as the page lets it (110px at least, else bands of machines under one another), the machine over its
+   environments; today's cell, wrapping */
+.cmdbar.rbar { position: sticky; top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 3; }
+.batchbar .tnote { font-size: 12px; } .batchbar :is(#run-batch, [data-onfilter]) { max-width: min(100%, 280px); }  /* (Show and the machine: beside the line, as wide as a label) */
+.mband { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow-x: auto; }
+.bandh { margin: 14px 0 4px; font-weight: 600; font-size: 12.5px; }
+table.runs.fit { table-layout: fixed; }
+table.runs.fit col.m1 { border-left: 1px solid var(--line); }
+table.runs.fit > * > tr > :is(th, td) { padding: 4px 6px; overflow-wrap: anywhere; }
+table.runs.fit > thead th { position: static; }
+table.runs.fit > * > tr > .ck { padding-right: 0; }
+table.runs.fit th.mh { text-align: center; color: var(--fg); font-size: 12.5px; padding-bottom: 2px; }
+table.runs.fit th.eh { font-weight: 500; line-height: 1.35; }
+table.runs.fit th.eh .el { color: var(--fg); font-weight: 600; display: block; }
+table.runs.fit th.eh .badge { font-size: 10.5px; padding: 0 6px; margin-top: 2px; }
+table.runs.fit th.vcol, table.runs.fit > tbody > tr > td.vals { white-space: normal; }
+table.runs.fit > tbody > tr > td.rc { white-space: normal; }
+table.runs.fit > tbody > tr > td > :is(.why, .bad, .rcnt) { white-space: normal; max-width: none; overflow: visible; }
+table.runs.fit > tbody > tr > td > .bad { display: block; }
+table.runs.fit > tbody > tr > td > .badge { max-width: 100%; white-space: normal; }
+table.runs.fit > tbody > tr > td > .badge.mixed { flex-wrap: wrap; }
+table.runs.fit > tbody > tr > td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }  /* (gone to by Shift+Tab: below the head and the bar) */
 /* the Overview: its description, then two columns (what needs you, what is under way | the rest); one under 900px */
 #ov .sdesc .md { font-size: 13.5px; }
 #ov .ov { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 4px 28px; margin-top: 4px; }

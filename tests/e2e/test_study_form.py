@@ -2272,7 +2272,8 @@ class StudyFormTitlesTest(PageTest):
     view = pg.locator("#run-view .detail")
     expect(view.locator("#ov details.about")).to_contain_text("Demo app · targets Box%default")
     view.locator('[data-rtab="runs"]').click()
-    expect(view.locator("table.runs th").last).to_have_text("Box%default")
+    expect(view.locator("table.runs th.mh")).to_have_text("Box")  # (the machine over its environment, by its title)
+    expect(view.locator("table.runs th.eh")).to_have_attribute("title", re.compile(r"^Box%default(\n|$)"))
     view.locator('[data-rtab="builds"]').click()
     expect(view.locator("table.runs td").nth(1)).to_have_text("Box%default")
 

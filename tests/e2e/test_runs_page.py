@@ -606,7 +606,8 @@ class RunsPageTest(Runs, PageTest):
 
   def test_keyboard_reaches_runs(self):
     """Tab from the list's filter: the study's tabs, then the link of each cell's run, read out with its id and state;
-    Enter opens the run by its route, Escape closes it. Back by Shift+Tab: none under the table's head, which stays."""
+    Enter opens the run by its route, Escape closes it. Back by Shift+Tab: none under the bar of commands, which stays (the
+    table has no box of its own: the page scrolls)."""
     self.viewport = {"width": 1280, "height": 500}
     pg = self.open("#/runs/rp/runs", wait="#run-view td.rc")
     pg.locator("#run-q").focus()
@@ -618,12 +619,11 @@ class RunsPageTest(Runs, PageTest):
       if seen[-1] == links.last.evaluate("e => e.hash"):
         break
     self.assertEqual([x for x in seen if x], ["tab runs", *links.evaluate_all("as => as.map(a => a.hash)")])
-    table = pg.locator("#run-view .wrap").last
-    self.assertGreater(table.evaluate("e => e.scrollTop"), 0)
+    self.assertGreater(pg.evaluate("scrollY"), 0)
     for _ in range(40):
       pg.keyboard.press("Shift+Tab")
-      top = pg.evaluate("""() => { const e = document.activeElement, w = e.closest('td') && e.closest('.wrap');
-        return w ? e.getBoundingClientRect().top - w.querySelector('th').getBoundingClientRect().bottom : null; }""")
+      top = pg.evaluate("""() => { const e = document.activeElement;
+        return e.closest('#rt td') ? e.getBoundingClientRect().top - document.querySelector('#run-view .cmdbar.rbar').getBoundingClientRect().bottom : null; }""")
       if top is None:
         break
       self.assertGreaterEqual(top, 0, pg.evaluate("document.activeElement.outerHTML"))

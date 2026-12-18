@@ -110,7 +110,7 @@ class RunsTableTest(TryMixin, PageTest):
     """Sorted by a column: what is opened below a row stays below it."""
     pg = self.table()
     self.cell(pg).locator("[data-older]").click()
-    order = lambda: pg.evaluate("""[...document.querySelector('#run-view table.runs').rows].slice(1)
+    order = lambda: pg.evaluate("""[...document.querySelector('#run-view table.runs').tBodies[0].rows]
       .map(tr => tr.className === 'older' ? 'older' : tr.querySelector('[data-ptsel]').dataset.ptsel)""")  # noqa: E731
     self.assertEqual(order(), ["n=1", "older", "n=2"])
     th = pg.locator("#run-view table.runs").first.locator("th", has_text=re.compile("^n$"))
@@ -203,7 +203,7 @@ class RunGroupsTableTest(PageTest):
 
   def test_their_builds(self):
     pg = self.open("#/runs/rg/runs", wait="#run-view table.runs")
-    expect(pg.locator("#run-view table.runs th")).to_contain_text(["", "builds", "n", "points", "local%default"])
+    expect(pg.locator("#run-view table.runs th")).to_contain_text(["", "builds", "n", "points", "local", "default"])  # (the machine over its environment)
     rows = pg.locator("#run-view table.runs tr:has(input[data-ptsel])")
     self.assertEqual([r.locator("td").all_inner_texts()[1:3] for r in rows.all()],
                      [["demo:a + demo:b", "1"], ["demo:a + demo:b", "2"], ["demo:c", "1"], ["demo:c", "2"]])

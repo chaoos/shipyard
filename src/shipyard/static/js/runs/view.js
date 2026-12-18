@@ -32,7 +32,7 @@ import {RUN_FAILED, acceptedOf, asideOf, batchOf, buildLinks, countOff, fetching
 import {fetchBtn1, missBadge} from './fetch.js';
 import {guideHtml} from './guide.js';
 import {buildsBarHtml, headHtml, runsBarHtml} from './head.js';
-import {runsTable} from './matrix.js';
+import {matrixLine, runsTable} from './matrix.js';
 import {studyOverviewHtml} from './overview.js';
 import {headNow, planOld} from './parts.js';
 import {fitRunTabs, missingRunHtml} from './runtabs.js';
@@ -171,8 +171,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   const fk = focusKey(document.activeElement, v), lk = focusKey(app.runLastField, v);
   if (fk && caretEnd) fk.end = true;
   const after = () => {
-    const pa = v.querySelector('[data-ptsel-all]');
-    if (pa) pa.indeterminate = runPoints.size > 0 && !pa.checked;  // (some points chosen, not all)
+    for (const pa of v.querySelectorAll('[data-ptsel-all]')) pa.indeterminate = runPoints.size > 0 && !pa.checked;  // (some points chosen, not all; a band's each)
     codeEnhance(v);  // (the code editors made now: made by their observer later, they would take the focus away again)
     if (!lk) return;  // (where a placeholder clicked goes: that field as drawn now, its caret as it was; before the focus, which may set it)
     const f = app.runLastField = findByKey(v, lk);
@@ -228,7 +227,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   const done = h.done || Array.isArray(runList) && runList.some(x => x.name === h.name && x.done);
   return `<div class="detail sv">
     ${headHtml(h, d, {done, failed: !!failed})}
-    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : app.runTab === 'run' && d ? body : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : `${app.runTab === 'runs' ? batchBarHtml(d) + runsBarHtml(d) : ''}<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : app.runTab === 'run' && d ? body : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : app.runTab === 'runs' ? `${batchBarHtml(d, matrixLine(d))}${runsBarHtml(d)}<div id="rt">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     </div>`;
 }
 export function wireRunList() {

@@ -276,7 +276,8 @@ function sortVal(td) {
   if (v === null) { const cb = td.querySelector('input[type=checkbox]'); return cb ? (cb.checked ? 0 : 1) : null; }
   return v;
 }
-function thText(th) {  // (a select in it: by its aria-label, not its options)
+function thText(th) {  // (a select in it: by its aria-label, not its options; data-sortas: by that, e.g. not its badge's word)
+  if (th.dataset.sortas) return th.dataset.sortas;
   if (!th.querySelector('select')) return th.textContent.replace(/\s+/g, ' ').trim();
   const c = th.cloneNode(true);
   c.querySelectorAll('select').forEach(x => x.replaceWith(x.getAttribute('aria-label') || ''));

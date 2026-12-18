@@ -53,11 +53,11 @@ class MatrixCellsTest(PageTest):
     page_modules(pg)
     return {tuple(k.split(" ", 1)): v for k, v in pg.evaluate("""() => {
       const t = document.querySelector('#run-view table.runs'), d = shipyard.app.runData, out = {};
-      const heads = [...t.rows[0].cells].map(c => c.textContent.trim());
+      const heads = [...t.querySelectorAll('th.eh')].map(c => c.dataset.t);  // (the targets' columns, the last ones)
       for (const row of shipyard.pointRows(d.runs)) {
         const tr = t.querySelector(`input[data-ptsel="${CSS.escape(row.slug)}"]`).closest('tr');
         for (const target of Object.keys(row.by)) {
-          const td = tr.cells[heads.indexOf(target)], b = td.querySelector('.badge');
+          const td = tr.cells[tr.cells.length - heads.length + heads.indexOf(target)], b = td.querySelector('.badge');
           out[target + ' ' + row.slug] = [shipyard.cellKind(row.by[target]), td.className, td.dataset.rid ? +td.dataset.rid : null, b && b.textContent];
         }
       }
