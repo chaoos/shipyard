@@ -1,5 +1,6 @@
 """What a study's Overview says, worked out (runs/glance.js, in node): its machines by short names, which of Needs
-attention's items are its own, its Tries and Runs under way and as they are now, its builds and Verify in numbers."""
+attention's items are its own, its Tries and Runs under way and as they are now, its builds and Verify in numbers, since you
+last looked of its log."""
 
 import json
 import unittest
@@ -76,6 +77,20 @@ class OverviewFactsTest(unittest.TestCase):
     self.assertEqual(self.js(f"m.buildsSaid({json.dumps(bs)})"), {"n": 9, "building": 2, "failed": 2, "error": 2, "stale": 2, "ok": 1})
     us = [{"state": "verified"}, {"state": "verified", "offline": True}, {"state": "failed"}, {"state": "outdated"}, {"state": "not verified"}]
     self.assertEqual(self.js(f"m.verifySaid({json.dumps(us)})"), {"n": 5, "verified": 2, "failed": 1, "outdated": 1, "not": 1, "offline": 1})
+
+  def test_since_you_last_looked(self):
+    """Of its log, newest first, seen up to an id: those after it above (new: not yours), a few seen before under the line; none
+    seen yet: all above; all seen: none above."""
+    ev = lambda i, who="shipyard": {"id": i, "who": who}
+    log = [ev(9), ev(8, "you"), ev(7, "outside"), ev(5), ev(4, "you"), ev(3), ev(2), ev(1)]
+    ids = lambda x: {k: [e["id"] for e in v] if isinstance(v, list) else v for k, v in x.items()}
+    since = lambda upto, *more: ids(self.js(f"m.sinceOf({json.dumps(log)}, {upto}{''.join(', ' + str(x) for x in more)})"))
+    self.assertEqual(since(6), {"above": [9, 8, 7], "fresh": 2, "before": [5, 4, 3]})
+    self.assertEqual(since(5, 2), {"above": [9, 8, 7], "fresh": 2, "before": [5, 4]})
+    self.assertEqual(since(0), {"above": [9, 8, 7, 5, 4, 3, 2, 1], "fresh": 6, "before": []})
+    self.assertEqual(since(9), {"above": [], "fresh": 0, "before": [9, 8, 7]})
+    self.assertEqual(since(8), {"above": [9], "fresh": 1, "before": [8, 7, 5]})
+    self.assertEqual(self.js("m.sinceOf([{id: 3, who: 'you'}], 1)"), {"above": [{"id": 3, "who": "you"}], "fresh": 0, "before": []})  # (yours: since, never new)
 
 
 if __name__ == "__main__":

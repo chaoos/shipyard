@@ -2,7 +2,7 @@
 Runs · Configuration; nothing configured yet: the first steps there. Under way now: each Try and Run by its study, how far,
 its runs running under it, the builds; the numbers beside Builds and Runs lead there (its heading focused). Since you last
 looked: the log by day, the line where you left off the same in two browsers, Mark all as seen; the counts beside a study
-in the list, gone in the other browser too once it is opened."""
+in the list, gone in the other browser too once its Overview was shown and left."""
 
 import contextlib
 import json
@@ -133,8 +133,8 @@ class UnderWayTest(PageTest):
 
 
 class LeftOffTest(PageTest):
-  """Where you left off, the same in two browsers (each page its own); Mark all as seen in one: the other too; a study opened
-  in one: its count beside it gone in the other."""
+  """Where you left off, the same in two browsers (each page its own); Mark all as seen in one: the other too; a study's
+  Overview shown and left in one: its count beside it gone in the other."""
 
   def events(self, *whos):
     with self.sb.patched_env():
@@ -160,12 +160,16 @@ class LeftOffTest(PageTest):
       expect(pg.locator("#act-new")).to_have_text("2 new")
       expect(pg.locator("#act-seen")).to_be_visible()
       self.assertEqual(log.locator("li.ev, p.leftoff").evaluate_all("es => es.findIndex(e => e.matches('p.leftoff'))"), 3)
-    # the study's count beside it, in the other browser; opened in this one: gone there too
+    # the study's count beside it, in the other browser; its Overview shown in this one (not seen while shown), then left: gone
+    # there too
     b.locator("#nav-run").click()
     badge = b.locator('#run-list a.item[href="#/runs/demo"] .ucount')
     expect(badge).to_have_text("2")
     a.locator("#nav-run").click()
     a.locator('#run-list a.item[href="#/runs/demo"]').click()
+    expect(a.locator("#ov ul.ovlog li.unread")).to_have_count(2)
+    expect(a.locator('#run-list a.item[href="#/runs/demo"] .ucount')).to_have_text("2")
+    a.locator('#run-view [data-rtab="runs"]').click()
     expect(a.locator('#run-list a.item[href="#/runs/demo"] .ucount')).to_have_count(0)
     page_modules(b)
     b.evaluate("shipyard.refresh(true)")

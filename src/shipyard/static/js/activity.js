@@ -4,7 +4,7 @@
 // asking. Nothing configured yet: the first steps in its place. Opening it marks nothing by itself
 import {app} from './app.js';
 import {askAttn, attnHtml} from './attention.js';
-import {eventIcon, eventLink} from './lib/eventline.js';
+import {WHO_SAID, eventIcon, eventLink} from './lib/eventline.js';
 import {cT, inOrder, mT} from './lib/names.js';
 import {paint} from './lib/paint.js';
 import {toastError} from './lib/toast.js';
@@ -20,7 +20,6 @@ let log = null, actErr = null, actAsked = false, actAgain = false;
 const KIND_OF = {study: 'study', machine: 'machine', code: 'code'};
 const WHO_CHIPS = [['', 'everyone', 'What you did, what came of it, what was noticed'], ['you', 'you', 'What you did'],
   ['shipyard', 'shipyard', 'What came of it: batches and builds that ended, Fetch, Verify, the connection'], ['outside', 'outside', 'Files changed or removed outside shipyard']];
-const WHO_SAID = {you: 'by you', shipyard: 'by shipyard', outside: 'noticed (outside shipyard)'};
 
 // the filter of the route shown: the query asked, its key
 const filt = () => app.actFilter || {study: '', machine: '', code: '', who: ''};

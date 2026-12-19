@@ -1,6 +1,7 @@
 """A study's Overview: what needs you of it (Needs attention's items of this study only, with their buttons, gone once dealt
 with; its settings' problems), its Tries and Runs under way and how far, its builds and Verify a line each, how it went on
-each machine (a click: Runs, that machine only), its newest Tries and Runs, its node-hours."""
+each machine (a click: Runs, that machine only), its newest Tries and Runs, its node-hours; since you last looked: its events,
+the new ones bold above the line where you left off, seen once the Overview is left (or Mark as seen), not by Runs."""
 
 import contextlib
 import re
@@ -8,7 +9,7 @@ import sqlite3
 import time
 import unittest
 
-from tests.e2e.base import PageTest, expect
+from tests.e2e.base import PageTest, expect, page_modules
 
 NAME = "ov"
 TOML = f"""\
@@ -137,6 +138,112 @@ class OverviewTest(PageTest):
     pg.locator('#run-view [data-rtab="overview"]').click()  # (back: its Needs attention and Verify, as they are)
     expect(pg.locator("#ov ul.att")).to_be_visible()
     expect(bv.nth(1).locator(".badge")).to_have_text("1 not verified")
+    self.assertNoPageErrors(pg)
+
+
+class SinceTest(PageTest):
+  """Since you last looked: the study's events (not another's), the new ones bold (not yours: never news) above the line where
+  you left off; seen once the Overview is left (another tab, view, or the page closed) or by Mark as seen, while it is shown
+  not; Runs opened takes nothing as seen; All of the study's history: Settings → History."""
+  study = False
+
+  @classmethod
+  def prepare(cls, sb):
+    for n in ("s1", "s2", "s3", "other"):
+      sb.add_study(n)
+
+  def events(self, *evs):
+    """(study, who) each: an event of it, by shipyard (a Try done) or you (a Run…); all seen before them."""
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        return [y.event("batch_done" if w == "shipyard" else "run", "study", s, f"#{i} done: 1 ✓" if w == "shipyard" else f"Run… → #{i}: 1 run",
+                        {"batch": i}, who=w) for i, (s, w) in enumerate(evs, 1)]
+      finally:
+        y.db.close()
+
+  def unread(self, name):
+    return self.sb.get("/api/state?light=1")["unread"]["study"].get(name, 0)
+
+  def since(self, name):
+    pg = self.open(f"#/runs/{name}", wait="#ov [data-ovhist]")
+    return pg, pg.locator("#ov ul.ovlog li")
+
+  def test_seen_once_left(self):
+    self.sb.post("/api/activity/seen", {})
+    self.events(("s1", "shipyard"), ("s1", "you"), ("s1", "shipyard"), ("other", "shipyard"))
+    pg, li = self.since("s1")
+    h = pg.locator("#ov h4", has_text="Since you last looked")
+    expect(h.locator("[data-ovseen]")).to_have_text("Mark as seen")
+    expect(li.filter(has_text="done")).to_have_text([re.compile(r"#3 done: 1 ✓$"), re.compile(r"#1 done: 1 ✓$")])  # (not the other study's #4)
+    expect(li.filter(has_text="#4 done")).to_have_count(0)
+    expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(2)
+    expect(li.filter(has_text="Run… → #2: 1 run")).not_to_have_class(re.compile("unread"))  # (yours: since, not new)
+    count = pg.locator('#run-list a.item[href="#/runs/s1"] .ucount')
+    expect(count).to_have_text("2")
+    # shown: not seen yet (what was new stays bold while it is read)
+    page_modules(pg)
+    pg.evaluate("shipyard.refresh(true)")
+    pg.wait_for_timeout(500)
+    self.assertEqual(self.unread("s1"), 2)
+    expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(2)
+    # left (another tab): seen, in every browser; back: nothing new, what was seen under it
+    pg.locator('#run-view [data-rtab="runs"]').click()
+    self.sb.wait_for(lambda: self.unread("s1") == 0, 10, msg="s1 seen once its Overview was left")
+    expect(count).to_have_count(0)
+    pg.locator('#run-view [data-rtab="overview"]').click()
+    expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(0)
+    expect(pg.locator("#ov")).to_contain_text("Nothing since you last looked.")
+    expect(h.locator("[data-ovseen]")).to_have_count(0)
+    # something new while it is shown: bold above where you left off; another view: seen
+    self.events(("s1", "shipyard"))
+    pg.evaluate("shipyard.refresh(true)")
+    expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(1)
+    expect(pg.locator("#ov p.leftoff[role=separator]")).to_have_text("where you left off")
+    self.assertEqual(pg.locator("#ov ul.ovlog li, #ov p.leftoff").evaluate_all("es => es.findIndex(e => e.matches('p.leftoff'))"), 1)
+    pg.locator("#nav-activity").click()
+    self.sb.wait_for(lambda: self.unread("s1") == 0, 10, msg="s1 seen once another view was shown")
+    self.assertNoPageErrors(pg)
+
+  def test_mark_as_seen(self):
+    self.sb.post("/api/activity/seen", {})
+    self.events(("s2", "shipyard"), ("s2", "shipyard"))
+    pg, li = self.since("s2")
+    expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(2)
+    pg.locator("#ov [data-ovseen]").click()
+    expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(0)
+    expect(pg.locator("#ov [data-ovseen]")).to_have_count(0)
+    self.assertEqual(self.unread("s2"), 0)
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/s2")  # (it stays shown)
+    expect(pg.locator('#run-list a.item[href="#/runs/s2"] .ucount')).to_have_count(0)
+    self.assertNoPageErrors(pg)
+
+  def test_runs_marks_nothing_closing_does(self):
+    """Runs opened (a link to it): nothing seen; the Overview then, the page closed: seen."""
+    self.sb.post("/api/activity/seen", {})
+    self.events(("s3", "shipyard"))
+    pg = self.open("#/runs/s3/runs", wait="#rt")
+    page_modules(pg)
+    pg.evaluate("shipyard.refresh(true)")
+    pg.wait_for_timeout(800)
+    self.assertEqual(self.unread("s3"), 1)
+    expect(pg.locator('#run-list a.item[href="#/runs/s3"] .ucount')).to_have_text("1")
+    pg.locator('#run-view [data-rtab="overview"]').click()
+    expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(1)
+    pg.wait_for_timeout(300)
+    self.assertEqual(self.unread("s3"), 1)
+    pg.goto("about:blank")
+    self.sb.wait_for(lambda: self.unread("s3") == 0, 10, msg="s3 seen once its page was closed")
+
+  def test_all_of_its_history(self):
+    pg, _ = self.since("other")
+    a = pg.get_by_role("link", name="All of the study's history →")
+    expect(a).to_have_attribute("href", "#/runs/other/settings")
+    a.click()
+    expect(pg.locator('#run-view [data-rtab="settings"]')).to_have_class(ON)
+    expect(pg.locator("#study-hist")).to_be_visible()
+    expect(pg.locator("#study-hist [data-stoml=history]")).to_have_class(re.compile(r"\bon\b"))
+    self.assertEqual(pg.evaluate("location.hash"), "#/runs/other/settings")
     self.assertNoPageErrors(pg)
 
 

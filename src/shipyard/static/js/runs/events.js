@@ -17,7 +17,7 @@ import {findByKey, focusKey, isTextEntry, pressing, unpressed} from '../lib/pain
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
-import {go, plainClick, syncRoute, view} from '../nav.js';
+import {go, ovSeenNow, plainClick, syncRoute, view} from '../nav.js';
 import {leavePost, loadPlotData, rerenderPlot} from '../plot/tab.js';
 import {batchShown} from './batches.js';
 import {chooseShown, resolveChosen} from './chosen.js';
@@ -29,10 +29,10 @@ import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
 import {askNever} from './never.js';
 import {showRunsAs} from './list.js';
 import {matrixChoose} from './matrix.js';
-import {loadOvAttn, ovAttnItem} from './overview.js';
+import {loadOvAttn, loadOvLog, ovAttnItem} from './overview.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
 import {leaveTab, showRun} from './runtabs.js';
-import {bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runSettled, studyTitle} from './study.js';
+import {bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runSettled, runToml, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -83,7 +83,7 @@ export async function showRunTab(tab) {
   }
   if (tab === 'runs') { renderRun(); if (app.tabScroll.runs != null) window.scrollTo(0, app.tabScroll.runs); return true; }
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
-  if (tab === 'overview') { renderRun(); await Promise.all([loadVerify(false), loadOvAttn()]); renderRun(); return true; }  // (its Verify line, Needs attention: as they are now)
+  if (tab === 'overview') { renderRun(); await Promise.all([loadVerify(false), loadOvAttn(), loadOvLog(app.runSel, true)]); renderRun(); return true; }  // (its Verify line, Needs attention, its log: as they are now)
   renderRun();
   if (tab === 'process' || tab === 'results') await loadDataTab();  // (the runs chosen meanwhile, in another tab)
   return true;
@@ -215,6 +215,13 @@ export function wireRunView() {
       await attnAct(ox, oa.dataset.ovattn, oa);
       await loadOvAttn(true);
       return renderRun();
+    }
+    if (t.closest('[data-ovseen]')) { await ovSeenNow(t.closest('[data-ovseen]')); return renderRun(); }  // (Since you last looked: seen now)
+    if (t.closest('a[data-ovhist]') && plainClick(ev)) {  // (all of its history: Settings → History)
+      ev.preventDefault();
+      app.runHistOpen = app.runSel;
+      if (app.runFormFor === app.runSel && runToml && runToml.name === app.runSel) { app.runHistOpen = null; runToml.hist = true; runToml.on = false; }
+      return showRunTab('settings');
     }
     const om = t.closest('a[data-ovon]');
     if (om && plainClick(ev)) { ev.preventDefault(); app.runOn = om.dataset.ovon; return showRunTab('runs'); }  // (By machine: Runs, that one only)

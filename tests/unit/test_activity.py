@@ -41,6 +41,23 @@ class UnreadTest(Base):
     self.assertEqual(self.y.unread(), {"study": {}, "machine": {}, "code": {}})
     self.assertEqual(self.y.events_mark(a)["left_off"], b)
     self.assertEqual(self.y.events_of()["left_off"], b)
+    self.assertNotIn("mark", self.y.events_of())
+
+  def test_the_log_of_one_says_its_mark(self):
+    """The log of a study, machine or code: its own mark (the Overview's line where you left off) and when it or all were last
+    seen; none yet: 0, when all were."""
+    a = self.shipyard()
+    self.y.set_setting("events_seen_at", "100.0")
+    got = self.y.events_of(kind="study", subject="demo")
+    self.assertEqual((got["mark"], got["seen_at"], [e["id"] for e in got["events"]][:1]), (0, 100.0, [a]))
+    t = time.time()
+    self.y.events_mark(a, "study", "demo")
+    got = self.y.events_of(kind="study", subject="demo")
+    self.assertEqual(got["mark"], a)
+    self.assertGreaterEqual(got["seen_at"], t)
+    self.y.events_mark(a, "machine", "local%default")
+    self.assertEqual(self.y.events_of(kind="machines", subject="local%default")["mark"], a)  # (a target: its machine's)
+    self.assertEqual(self.y.events_of(kind="code", subject="demo")["mark"], 0)
     with self.assertRaises(ValueError):
       self.y.events_mark(None, "build", "1")
 

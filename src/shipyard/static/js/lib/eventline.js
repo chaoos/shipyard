@@ -25,6 +25,7 @@ const MARK = {run: '▶', try: '▶', again: '▶', cancel: '■', delete: '✕'
   build: '⚒', configure: '⚒', compile: '⚒', install: '⚒', clean: '⚒', test: '⚒', connect: '⇄', disconnect: '⇄', name_version: '✎', copy: '⧉',
   batch_done: '●', rename: '✎'};
 export const eventIcon = e => MARK[e.what] || (e.group === 'outcome' ? '●' : e.group === 'change' ? '✎' : '•');
+export const WHO_SAID = {you: 'by you', shipyard: 'by shipyard', outside: 'noticed (outside shipyard)'};
 // who it is about, said before its line where that is not the thing whose log it is in (kind, name: that one; the line has no
 // subject of its own): 'study 2: ', 'machine Daint: '; '' of the thing itself or of none
 export function eventAbout(e, kind, name) {

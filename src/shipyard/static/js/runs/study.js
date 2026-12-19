@@ -21,7 +21,7 @@ import {loadDataTab, loadResults} from './data.js';
 import {chosenIn, chosenSave, resolveChosen} from './chosen.js';
 import {RUN_FAILED} from './facts.js';
 import {fetchAsked} from './fetch.js';
-import {loadOvAttn, ovAttnTag} from './overview.js';
+import {loadOvAttn, loadOvLog, ovAttnTag, ovLogTag} from './overview.js';
 import {headNow, keepPlan, keepPlansOf, part, workingOf, workingTip} from './parts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
@@ -125,7 +125,7 @@ export async function loadRun(now) {
   const plan = part('plan', apiKept(of, fresh), (r, e) => planIn(turn, r, e));
   const parts = [head, plan.then(form), form(), list.then(form)];
   if (app.runTab === 'verify' || app.runTab === 'overview') parts.push(part('verify', loadVerify(false, fresh.now && app.runTab === 'verify'), () => drawStudy(turn)));  // (built since, the job script changed: outdated; the Overview's line)
-  if (app.runTab === 'overview') parts.push(part('attn', loadOvAttn(fresh.now), () => drawStudy(turn)));  // (Needs attention: when it changed)
+  if (app.runTab === 'overview') parts.push(part('attn', loadOvAttn(fresh.now), () => drawStudy(turn)), part('since', loadOvLog(want, fresh.now), () => drawStudy(turn)));  // (Needs attention, its log: when they changed)
   if (app.runTab === 'results') parts.push(part('results', loadResults(fresh.now), () => drawStudy(turn)));  // (of the runs chosen: Data)
   if (app.runPick && app.runTab === 'run' && outBusy !== app.runPick) {  // (the run tab shown: its output; not waited for: its machine may not answer)
     const pick = outBusy = app.runPick, files = async () => { if (app.runPick === pick && app.runTab === 'run' && app.runBr && app.runBr.run === pick) await brRefresh(); };
@@ -193,7 +193,7 @@ function drawStudy(turn, {main = false, form = false} = {}) {
   if (app.runNew || formBusy && !form && shown) return;  // (the form loaded again: drawn with it)
   if (now === true && app.runData && !turn.planned) return;  // (an action's outcome, not before it is in)
   const ae = document.activeElement, V = app.runVerify, R = app.runRes, d = app.runData;
-  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d && !isFailed(d) ? 0 : app.runHead, app.runLog, app.runLogErr, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000), app.runTab === 'overview' && ovAttnTag()]);  // (Verify: its 'checked … ago')
+  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d && !isFailed(d) ? 0 : app.runHead, app.runLog, app.runLogErr, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000), app.runTab === 'overview' && [ovAttnTag(), ovLogTag()]]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = d && d.runs && [...d.runs, ...(d.gone || [])].some(r => r.run && r.run.state === 'running');
   // (a failure drawn in place of Post-process or Plot, as the poll found it, and they again once it is over: unless changes

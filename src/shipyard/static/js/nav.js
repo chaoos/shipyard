@@ -25,6 +25,7 @@ import {saveNote} from './runs/batches.js';
 import {chosenLoad} from './runs/chosen.js';
 import {RUN_TAB_LABELS} from './runs/head.js';
 import {runsAs} from './runs/list.js';
+import {ovLogMarked, ovLogNewest} from './runs/overview.js';
 import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList} from './runs/study.js';
@@ -53,18 +54,49 @@ export function unreadHtml(kind, name) {
   if (!n && !a) return '';
   return `<span class="ucount${a ? ' att' : ''}" title="${esc([n && `${n} new in the log since you last looked (Activity)`, need].filter(Boolean).join('\n'))}">${n || '!'}</span>`;
 }
-// What a visible page shows is seen: the study open in Runs (its events, its runs finished since), the machine or code in its
-// editor; said to the server (POST /api/activity/seen) once per what is new of it, so every page and browser has it
+// What a visible page shows is seen: a study's Overview (its events, its runs finished since), the machine or code in its
+// editor; said to the server (POST /api/activity/seen) once per what is new of it, so every page and browser has it. The
+// Overview's once it is left (another tab, study or view; the page closed) or by its Mark as seen: what was new stays bold while
+// it is read
 let marked = '', openNew = 0;  // (the runs of the study open finished since, as the server said before they were taken as seen)
+let ovSeen = null;  // (the Overview shown: {study, fresh: something new was there})
+const onOverview = () => view === 'run' && app.runSel && !app.runNew && app.runTab === 'overview';
 function markShown() {
-  if (document.hidden || !state || !state.events) return;
-  const s = app.cfgSel, [kind, name] = view === 'run' && app.runSel && !app.runNew ? ['study', app.runSel]
-    : view === 'config' && s && s.name ? [s.kind === 'machines' ? 'machine' : 'code', s.name] : [];
+  if (!state || !state.events) return;
+  ovLeft();
+  if (document.hidden) return;
+  if (onOverview()) {
+    if (!ovSeen) ovSeen = {study: app.runSel, fresh: 0};
+    ovSeen.fresh = ovSeen.fresh || unreadOf('study', app.runSel) || openNew;
+    return;
+  }
+  const s = app.cfgSel, [kind, name] = view === 'config' && s && s.name ? [s.kind === 'machines' ? 'machine' : 'code', s.name] : [];
   if (!kind) return;
-  const fresh = unreadOf(kind, name) || (kind === 'study' && openNew), key = `${kind}:${name}:${state.events.newest}:${fresh}`;
+  const fresh = unreadOf(kind, name), key = `${kind}:${name}:${state.events.newest}:${fresh}`;
   if (!fresh || key === marked) return;
   marked = key;
   api('/api/activity/seen', {[kind]: name, id: state.events.newest}).catch(() => { marked = ''; });
+}
+// (the Overview left, or the page closed: what it showed seen, up to the newest of its log)
+function ovLeft(closing = false) {
+  const s = ovSeen;
+  if (!s || !closing && onOverview() && app.runSel === s.study) return;
+  ovSeen = null;
+  if (s.fresh || unreadOf('study', s.study)) seenOf(s.study, closing);
+}
+function seenOf(study, closing = false) {
+  const upto = ovLogNewest(study) || 0;
+  ovLogMarked(study, upto);
+  return api('/api/activity/seen', {study, id: upto}, {keepalive: closing}).catch(() => null);
+}
+// Mark as seen (the Overview's): what it shows seen now; it stays shown
+export async function ovSeenNow(b) {
+  const S = app.runSel;
+  if (!S || ovLogNewest(S) == null) return;
+  b.classList.add('busy');
+  await seenOf(S);
+  if (ovSeen && ovSeen.study === S) ovSeen.fresh = 0;
+  b.classList.remove('busy');
 }
 let unreadDrawn = '';  // (the counts the lists were drawn with: anew when they change)
 // the number beside a tab (a button: it shows what is under way, in Activity; the tab is a link of its own)
@@ -102,7 +134,7 @@ export function renderNav() {
 export function countTitle(activity, ended) {
   syncSeen(ended); openNew = 0;
   for (const [n, s] of Object.entries((activity || {}).studies || {}))  // (the study open in a visible page: looked at; the server's mark follows)
-    if (!document.hidden && view === 'run' && app.runSel === n) { openNew = sumOf(s.new); s.new = {}; }
+    if (!document.hidden && onOverview() && app.runSel === n) { openNew = sumOf(s.new); s.new = {}; }
   const n = tabCounts(activity, ended, unseen);
   titleRunning = n.builds.running + n.runs.running; titleFailed = n.builds.failed + n.runs.failed;
   setTitle();
@@ -175,7 +207,7 @@ export function go(r, {push = true, merge = false, apply = true, load = true} = 
   const url = h === '#' ? location.pathname + location.search : h;
   if (push) history.pushState({n: ++app.histN}, '', url); else history.replaceState({...history.state, n: app.histN}, '', url);
   app.lastHash = location.hash;
-  if (!apply) setTitle();
+  if (!apply) { setTitle(); if (state) markShown(); }  // (another tab: the Overview left)
   if (!apply && view === 'builds') $('#nav-builds').setAttribute('href', h);  // (back to Builds: as it was left)
   if (apply) { app.cfgDirty = false; applyRoute(parseRoute(h), {load}); }  // (discarded: not asked again before it is drawn anew)
   return true;
@@ -398,4 +430,5 @@ export function startNav() {
   window.addEventListener('popstate', onNavigate);
   window.addEventListener('hashchange', onNavigate);
   document.addEventListener('click', onLink);  // (after the views' own: one that took the click has prevented it)
+  window.addEventListener('pagehide', () => ovLeft(true));
 }

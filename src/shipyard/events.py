@@ -376,7 +376,7 @@ class Events:
   def events_of(self, since=None, before=None, kind=None, subject=None, who=None, group=None, limit=100) -> dict:
     """{events: [{id, at, who, what, group, kind, subject, summary, detail, refs, attention, of: {study: [ids], machine,
     code}, gone (events_gone)}] newest first, more (older ones there), newest (the log's newest id), left_off (events_seen: what was seen
-    up to)}. since, before: an id, or a time (a number over 10^9); kind (study, machine, code) and subject: of it;
+    up to); of one (kind and subject): mark (its own: seen up to), seen_at (when it, or all, were last seen)}. since, before: an id, or a time (a number over 10^9); kind (study, machine, code) and subject: of it;
     who, group (change, action, outcome): one, or several (a list, or separated by commas)."""
     where, args = [], []
     for v, op in ((since, ">"), (before, "<")):
@@ -417,7 +417,12 @@ class Events:
                "refs": json.loads(r["refs"] or "{}"), "attention": bool(r["attention"]), "of": of.get(r["id"], {})} for r in rows]
     self.events_gone(events)
     newest = self.q("SELECT MAX(id) AS n FROM events")[0]["n"] or 0
-    return {"events": events, "more": more, "newest": newest, "left_off": int(self.setting("events_seen") or 0)}
+    out = {"events": events, "more": more, "newest": newest, "left_off": int(self.setting("events_seen") or 0)}
+    if kind in KINDS and subject not in (None, ""):  # (of one: its own mark too, and when it or all were last seen)
+      m = self.q("SELECT at, event FROM event_seen WHERE key=?", (f"{kind}:{base_of(str(subject)) if kind == 'machine' else subject}",))
+      out["mark"] = int(m[0]["event"] or 0) if m else 0
+      out["seen_at"] = max((m[0]["at"] or 0) if m else 0, float(self.setting("events_seen_at") or 0)) or None
+    return out
 
   # what is unread: the log's events over where you left off (events_seen: Mark all as seen) and over the mark of the
   # study, machine or code they are about (event_seen kind:name: its Runs view or its editor shown), not yours

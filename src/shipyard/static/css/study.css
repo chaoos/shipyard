@@ -207,6 +207,12 @@ ul.att .acts { display: flex; gap: 6px; flex: none; }
 #ov .uw { display: grid; grid-template-columns: minmax(70px, max-content) minmax(60px, 150px) minmax(0, 1fr); gap: 0 12px; align-items: center; font-size: 13px; padding: 4px 0; }
 #ov .uw .pbar { margin: 0; }
 #ov .uw .meta { overflow-wrap: anywhere; }  /* (all it says, in as many lines as it takes) */
+#ov ul.ovlog { font-size: 13px; }
+#ov ul.ovlog li { padding: 3px 0; }
+#ov ul.ovlog .evt { min-width: 92px; white-space: nowrap; font-size: 12px; font-weight: 400; }
+#ov ul.ovlog li.unread .evt::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--new); margin-right: 5px; vertical-align: middle; }
+#ov ul.ovlog li:not(.unread) .evt { padding-left: 11px; }
+#ov p.ovhist { margin-top: 6px; }
 #ov .bv { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 0 12px; align-items: baseline; font-size: 12.5px; padding: 3px 0; }
 #ov table.bym { border-collapse: collapse; font-size: 12.5px; width: 100%; }
 #ov table.bym td { padding: 3px 6px 3px 0; vertical-align: top; }

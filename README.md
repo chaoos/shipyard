@@ -360,8 +360,11 @@ and code), newest first, by day, a line *where you left off*; *Mark all as seen*
 kept by the server, the same in every browser; your own actions are never new. Filtered by a study, machine or code and by
 whom (*you*, *shipyard*, *outside*), in the URL (`#/activity?study=2&who=shipyard`); *older…* the ones before. Nothing
 configured yet: the first steps there. Beside each study (the list of Runs), machine and code (Configuration) a small number:
-its events in the log since you last looked; opening the study, or the machine's or code's editor, takes them as seen, in
-every browser (`POST /api/activity/seen`); opening Activity takes nothing as seen by itself.
+its events in the log since you last looked; the study's Overview (once you leave it, or its *Mark as seen*), or the machine's
+or code's editor, takes them as seen, in every browser (`POST /api/activity/seen`); opening Activity takes nothing as seen by
+itself. A study's Overview has its own *Since you last looked*: its events, those new bold above the line where you left off
+(until you leave it: what was new stays bold while you read), a few seen before them, *All of the study's history →*
+(Settings → History).
 
 *Notify me on this computer* (Activity's head) asks the browser for desktop notifications, then is a toggle, per browser:
 while a shipyard tab is open, also in the background, a Try or Run done, a build done or failed, something new in *Needs
@@ -384,7 +387,7 @@ A cell opens its live log, scripts, fingerprint, warnings and history. A cell wh
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).
 The tabs *Builds* and *Runs* show what is running (▶) and queued (◷), and how many finished since you
 last looked (✓ done, ✕ failed): for builds, the cells with a yellow border; for runs, the studies marked in
-the list of studies until you open them (kept by the server, as where you left off: *Mark all as seen* counts them seen too).
+the list of studies until you look at their Overview (kept by the server, as where you left off: *Mark all as seen* counts them seen too).
 A click on these numbers shows *Under way now*. A study with all the data it asks for is marked *✓* in the list,
 *✓ done* in its header: each point on each machine has its repeats (but the warm-up ones) of completed runs
 that count (*Run…* would add none; runs under way do not make it done).

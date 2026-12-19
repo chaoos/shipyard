@@ -1,17 +1,18 @@
 // A study's Overview, the tab it opens on: its description; what needs you of it (Needs attention's items, its settings'
 // problems), its Tries and Runs under way; its builds and Verify, how it went on each machine, its Tries and Runs, its
-// node-hours, what it is (folded). Drawn at once from what is known (h: headNow), a grey bar (.ph) where what needs its plan
-// (d) comes
+// node-hours, what it is (folded); since you last looked: its events. Drawn at once from what is known (h: headNow), a grey bar
+// (.ph) where what needs its plan (d) comes
+import {WHO_SAID, eventAbout, eventIcon, eventLink} from '../lib/eventline.js';
 import {isFailed} from '../lib/load.js';
 import {buildT, cT, mT, tT} from '../lib/names.js';
 import {mdBlock} from '../lib/md.js';
 import {formatRoute} from '../lib/route.js';
-import {api, esc, fmtH, fmtWhen, pathCopy, shPath} from '../lib/util.js';
+import {api, esc, fmtH, fmtWhen, fmtWhenS, pathCopy, q, shPath} from '../lib/util.js';
 import {state} from '../live.js';
 import {estText} from '../underway.js';
 import {batchLabel, countChips, countingText, machineBadge, machineText} from './chips.js';
 import {nodeHours, runsN, studyRuns} from './facts.js';
-import {attnOfStudy, batchNow, buildsSaid, goingOn, machineOf, targetShort, underWayOf, verifySaid} from './glance.js';
+import {attnOfStudy, batchNow, buildsSaid, goingOn, machineOf, sinceOf, targetShort, underWayOf, verifySaid} from './glance.js';
 import {runGroupsText} from './study.js';
 import {verifyKnown} from './verify.js';
 const ph = w => `<span class="ph" style="width:${w}"></span>`;
@@ -24,6 +25,7 @@ export function studyOverviewHtml(h, d, failed = false) {
     <div class="ov"><div>
     ${attnHtmlOf(h, d)}
     <h4>Under way now</h4>${d ? underHtmlOf(h, d) : `<p class="meta">${failed ? 'Its runs could not be loaded' : ph('40%')}</p>`}
+    ${sinceHtmlOf(h)}
     </div><div>
     <h4>Builds and Verify</h4>${buildsLine(h, d, failed)}${verifyLine(h)}
     <h4>By machine</h4>${bymHtml(h, d)}
@@ -69,6 +71,52 @@ function attnLine(x) {
   const text = esc(x.text).replace(/^((?:Try|Run) )?#\d+/, m => x.href ? `<a href="${esc(x.href)}" title="Its runs">${m}</a>` : m);
   const whose = ['build', 'builds', 'machine'].includes(x.kind) && x.title ? `${esc(x.title)}: ` : '';
   return `<li data-ovitem="${esc(x.item)}"><span class="mk ${c}" aria-hidden="true">${mk}</span><span class="tx">${whose}${text}</span><span class="acts">${x.acts.map(a => `<button type="button" class="small" data-ovattn="${esc(a.act)}" title="${esc(ACT_TIP[a.act] || '')}">${esc(a.label)}</button>`).join('')}</span></li>`;
+}
+
+// --- Since you last looked: the study's events (GET /api/activity of it), newest first; those since where you left off (the
+// log's or the study's own mark) above its line, the new ones bold, a few seen before under it; Mark as seen. Seen once the
+// Overview was shown: marked when it is left (nav.js ovLeft), so what was new stays bold while it is read
+const SINCE_ASKED = 30;
+let ovLog = null, ovWant = null;  // ({study, events, more, newest, left_off, mark, seen_at}, or {study, failed}; the study last asked of)
+const ovUpto = () => Math.max(ovLog.left_off || 0, ovLog.mark || 0, (state && state.events && state.events.left_off) || 0);
+// asked when the Overview is shown, then when the log has more (its newest), or the study's count of new ones is not what it shows
+// (seen elsewhere meanwhile)
+export async function loadOvLog(name, force = false) {
+  const ev = state && state.events, had = ovLog && ovLog.study === name && !ovLog.failed ? ovLog : null;
+  if (!force && had && (!ev || ev.newest <= had.newest) && !countMoved(had)) return;
+  ovWant = name;
+  let r;
+  try { r = {study: name, ...await api('/api/activity?' + q({kind: 'study', subject: name, limit: SINCE_ASKED}))}; } catch (e) { r = {study: name, failed: e}; }
+  if (ovWant === name) ovLog = r;
+}
+function countMoved(L) {
+  if (!state || !state.unread) return false;
+  const n = (state.unread.study || {})[L.study] || 0, s = sinceOf(L.events, ovUpto());
+  return n !== s.fresh && !(L.more && s.above.length === L.events.length);
+}
+export const ovLogTag = () => ovLog && (ovLog.failed ? 'failed' : `${ovLog.study}:${ovLog.newest}:${ovUpto()}`);
+export const ovLogNewest = name => ovLog && ovLog.study === name && !ovLog.failed ? ovLog.newest : null;  // (what the Overview shows is seen up to)
+export function ovLogMarked(name, upto) {  // (said to the server: seen up to upto, now)
+  if (ovLog && ovLog.study === name && !ovLog.failed) ovLog = {...ovLog, mark: Math.max(ovLog.mark || 0, upto), seen_at: Date.now() / 1000};
+}
+const evWhen = t =>  // (today: its time)
+  new Date(t * 1000).toDateString() === new Date().toDateString() ? new Date(t * 1000).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'}) : fmtWhen(t);
+function sinceLine(e, name, upto) {
+  const [href, label] = eventLink(e), text = esc(e.summary), fresh = e.id > upto && e.who !== 'you', about = eventAbout(e, 'study', name);
+  return `<li class="ev ev-${e.group}${fresh ? ' unread' : ''}" data-ev="${e.id}" title="${esc(`${WHO_SAID[e.who] || ''}, ${fmtWhenS(e.at)}`)}"><span class="evmark" aria-hidden="true">${esc(eventIcon(e))}</span>`
+    + `<span class="meta evt">${esc(evWhen(e.at))}</span><span class="evs">${about ? `<span class="evabout">${esc(about)}</span>` : ''}${href ? `<a href="${esc(href)}" title="${esc(label ? `Open ${label}` : 'Open it')}">${text}</a>` : text}</span></li>`;
+}
+function sinceHtmlOf(h) {
+  const head = (more = '') => `<h4>Since you last looked${more}</h4>`;
+  if (!ovLog || ovLog.study !== h.name) return head() + '<p class="meta pulse" role="status">loading…</p>';
+  if (ovLog.failed) return head() + `<p class="bad">${esc(ovLog.failed.message)}</p>`;
+  const upto = ovUpto(), {above, fresh, before} = sinceOf(ovLog.events, upto), ul = xs => `<ul class="evlog ovlog">${xs.map(e => sinceLine(e, h.name, upto)).join('')}</ul>`;
+  const when = ovLog.seen_at ? ` <span class="meta" title="When you last looked at it (its Overview, or Activity's Mark all as seen)">${esc(fmtWhen(ovLog.seen_at))}</span>` : '';
+  const mark = fresh ? '<span class="r"><button type="button" class="small" data-ovseen title="What is new here seen: no longer bold, its count beside the study gone (in every browser; leaving the Overview does so too)">Mark as seen</button></span>' : '';
+  const hist = `<p class="meta ovhist"><a href="${esc(route(h, {tab: 'settings'}))}" data-ovhist title="Settings → History: each of its versions, what was done and what came of it">All of the study's history →</a></p>`;
+  if (!ovLog.events.length) return head(when) + '<p class="meta">Nothing in its log yet: what you do with it and what comes of it is written there.</p>' + hist;
+  return head(when + mark) + (above.length ? ul(above) : '<p class="meta">Nothing since you last looked.</p>')
+    + (above.length && before.length ? '<p class="leftoff" role="separator"><span>where you left off</span></p>' : '') + (before.length ? ul(before) : '') + hist;
 }
 
 // --- Under way now: each Try and Run with a run under way, how far (ended of all), a link to its runs

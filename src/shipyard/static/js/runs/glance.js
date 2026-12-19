@@ -93,3 +93,10 @@ export function verifySaid(units) {
   }
   return out;
 }
+// Since you last looked, of the study's log (GET /api/activity of it, newest first) seen up to upto (where you left off: the
+// log's, or the study's own mark, the later): above, what came since (fresh: how many of them are new: not your own, those are
+// never news), then before: a few seen already, under the line where you left off
+export function sinceOf(events, upto, seenShown = 3) {
+  const i = events.findIndex(e => e.id <= upto), above = i < 0 ? events : events.slice(0, i);
+  return {above, fresh: above.filter(e => e.who !== 'you').length, before: i < 0 ? [] : events.slice(i, i + seenShown)};
+}
