@@ -187,7 +187,7 @@ table.runs.runlist tr[data-ct]:not([data-rid]) { cursor: pointer; }
 table.runs.runlist input.cb { margin: 2px 0 0; } table.runs.runlist input.cb:not(:checked) { opacity: .5; } table.runs.runlist tr:hover input.cb, table.runs.runlist input.cb:focus-visible { opacity: 1; }
 table.runs.runlist td.oth button { border: 0; background: none; color: var(--accent); padding: 0 2px; font: inherit; font-size: 12px; text-align: left; white-space: normal; } table.runs.runlist td.oth button:hover { text-decoration: underline; }
 table.runs.runlist td.oth .nvadd { opacity: 1; color: var(--muted); } table.runs.runlist td.oth .fl { color: var(--err); }
-@media (min-width: 1200px) { table.runs.runlist td:is(.mach, .oth), table.runs.runlist td.oth button { white-space: nowrap; } }  /* (room: the machine, its others in a line) */
+@media (min-width: 1200px) { table.runs.runlist td:is(.mach, .oth), table.runs.runlist td.oth button, table.runs.runlist td.val > .meta { white-space: nowrap; } table.runs.runlist td.inf { min-width: 13em; } }  /* (room: the machine, its others, 'in Results' in a line; a word of its info (QOSMaxJobsPerUserLimit) whole) */
 table.runs.runlist td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }
 /* the Overview: its description, then two columns (what needs you, what is under way | the rest); one under 900px */
 #ov .sdesc .md { font-size: 13.5px; }
