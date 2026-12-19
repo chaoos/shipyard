@@ -168,6 +168,27 @@ table.runs.fit > tbody > tr > td.chosen { box-shadow: inset 0 0 0 2px var(--acce
 .runs th.ck, .runs td.ck { width: 14px; padding-left: 6px; padding-right: 0; }  /* (a run's tick: narrow, its table wrapping within a band) */
 .cmdbar .said .newer { color: var(--warn); }
 table.runs.fit > tbody > tr > td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }  /* (gone to by Shift+Tab: below the head and the bar) */
+/* Runs as a list (runs/list.js): a row per point on a machine, grouped by point, wrapping, never sideways; Matrix | List at
+   the end of the line above */
+.batchbar .asseg { margin-left: auto; }
+table.runs.runlist > thead th { position: static; }
+table.runs.runlist > * > tr > :is(th, td) { padding: 4px 8px; }
+table.runs.runlist > * > tr > .ck { width: 14px; padding-left: 6px; padding-right: 0; }
+table.runs.runlist tr.grp > td { background: color-mix(in srgb, var(--code) 70%, var(--panel)); font-size: 12.5px; padding-top: 5px; padding-bottom: 5px; }
+table.runs.runlist .lfold { border: 0; background: none; padding: 0 4px 0 0; font: inherit; color: var(--fg); cursor: pointer; } table.runs.runlist .lfold .gv { font-weight: 600; }
+table.runs.runlist tr.grp .chips { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: 8px; vertical-align: 1px; } table.runs.runlist tr.grp .chips .badge { font-size: 10.5px; padding: 0 5px; }
+table.runs.runlist .rc { white-space: normal; } table.runs.runlist td.nw { white-space: nowrap; } table.runs.runlist td:is(.inf, .val) { overflow-wrap: anywhere; } table.runs.runlist td.inf { min-width: 6em; } table.runs.runlist td.st .badge { white-space: normal; }  /* (a node list, values, long badges: wrapping, never sideways) */
+table.runs.runlist td :is(.why, .bad) { display: inline; max-width: none; overflow: visible; white-space: normal; }
+table.runs.runlist tr.chosen > td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); } table.runs.runlist tr.chosen > td:first-child { box-shadow: inset 3px 0 var(--accent); }
+table.runs.runlist tr.lsub > td { background: color-mix(in srgb, var(--code) 45%, transparent); font-size: 12px; } table.runs.runlist tr.lsub td.mach { padding-left: 28px; }
+table.runs.runlist tr.lsub.chosen > td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+table.runs.runlist tr.nvr > td { color: var(--none); } table.runs.runlist tr.nvr > td.st { background: var(--none-bg); }
+table.runs.runlist tr[data-ct]:not([data-rid]) { cursor: pointer; }
+table.runs.runlist input.cb { margin: 2px 0 0; } table.runs.runlist input.cb:not(:checked) { opacity: .5; } table.runs.runlist tr:hover input.cb, table.runs.runlist input.cb:focus-visible { opacity: 1; }
+table.runs.runlist td.oth button { border: 0; background: none; color: var(--accent); padding: 0 2px; font: inherit; font-size: 12px; text-align: left; white-space: normal; } table.runs.runlist td.oth button:hover { text-decoration: underline; }
+table.runs.runlist td.oth .nvadd { opacity: 1; color: var(--muted); } table.runs.runlist td.oth .fl { color: var(--err); }
+@media (min-width: 1200px) { table.runs.runlist td:is(.mach, .oth), table.runs.runlist td.oth button { white-space: nowrap; } }  /* (room: the machine, its others in a line) */
+table.runs.runlist td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }
 /* the Overview: its description, then two columns (what needs you, what is under way | the rest); one under 900px */
 #ov .sdesc .md { font-size: 13.5px; }
 #ov .ov { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 4px 28px; margin-top: 4px; }

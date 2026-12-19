@@ -164,7 +164,7 @@ class CmdBarPageTest(PageTest):
     self.sb.post(f"/api/study/{self.name}/submit", {"mode": "try", "on": [CPU], "points": [P1]})
     b = self.sb.get(f"/api/study/{self.name}")["batches"][0]["id"]
     pg = self.open(f"#/runs/{self.name}/runs?batch={b}", wait="#run-view td.rc")
-    expect(pg.locator("#run-view .batchbar button")).to_have_count(0)  # (its commands: in the bar)
+    expect(pg.locator("#run-view .batchbar button:not([data-runsas])")).to_have_count(0)  # (its commands: in the bar; Matrix | List there)
     expect(self.btn(pg, "delete")).to_have_attribute("title", re.compile(rf"^Delete runs of Try #{b}"))
 
 

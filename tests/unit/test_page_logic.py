@@ -297,7 +297,7 @@ class RouteTest(unittest.TestCase):
     self.assertEqual([self.parse(h)["view"] for h in ("#/builds", "#?q=quda", "#?st=failed", "#?m=local", "#/build/3", "#demo@local%25default")], ["builds"] * 6)
     self.assertEqual(self.parse("#?q=quda")["q"], "quda")
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None, "open": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None, "open": None, "as": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")

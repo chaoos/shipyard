@@ -27,6 +27,7 @@ import {deleteRuns} from './delete.js';
 import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
 import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
 import {askNever} from './never.js';
+import {showRunsAs} from './list.js';
 import {matrixChoose} from './matrix.js';
 import {loadOvAttn, ovAttnItem} from './overview.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
@@ -387,7 +388,9 @@ export function wireRunView() {
     if (t.closest('[data-runhist]')) { app.runHist = !app.runHist; if (app.runHistOf && app.runHistOf.err) app.runHistOf = null; return renderRun(); }  // (a run's history, open or closed: for all runs; one that failed asked again)
     const rc = t.closest('[data-rid]'), ln = t.closest('a[href]:not(.rclink)');
     if (rc && ln && rc.contains(ln)) return;  // (a link in a run's cell, to its build: it goes there, the run not opened)
-    const ol = t.closest('[data-older]');
+    const ol = t.closest('[data-older]'), lf = t.closest('[data-lfold]'), ra = t.closest('[data-runsas]');
+    if (lf) { const p = lf.dataset.lfold; if (!app.runFolded.delete(p)) app.runFolded.add(p); return renderRun(); }  // (a point's rows in the list, shown or folded)
+    if (ra) return showRunsAs(ra.dataset.runsas);
     if (ol) { const k = ol.dataset.older; if (!app.runOlder.delete(k)) app.runOlder.add(k); return renderRun(); }  // (the older runs of a point, shown or hidden)
     if (rc && t.closest('a.rclink')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (another tab or window: the link's own)
     if (rc) {  // (its tab; by its badge 'N steps failed': its errors shown, open)

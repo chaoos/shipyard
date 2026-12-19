@@ -256,9 +256,10 @@ class BatchesPageTest(PageTest):
     self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 420)
 
   def test_h_nothing_run(self):
-    """No bar, no badges while nothing was ever run."""
+    """No Show, no note, no badges while nothing was ever run (the line: Matrix | List only)."""
     pg = self.open("#/runs/demo/runs", wait="#run-view table.runs")
-    expect(pg.locator(".batchbar, #ov table.bym .badge")).to_have_count(0)
+    expect(pg.locator("#run-batch, #batch-note, #ov table.bym .badge")).to_have_count(0)
+    expect(pg.locator("#run-view .batchbar")).to_have_text("MatrixList")
     pg.locator('#run-view [data-rtab="overview"]').click()
     expect(pg.locator("#run-view details.about")).to_be_visible()
     expect(pg.locator(".batchbar, #ov table.bym .badge")).to_have_count(0)

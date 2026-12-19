@@ -2,7 +2,8 @@
 // its row; the runs no longer in the study below it. It fits the page, never sideways: the machine over its environments by
 // their shortest names, the values the same in every point in the line above it (matrixLine), the cells wrapping; a column
 // no narrower than COL_FLOOR, else bands of whole machines under one another, each a table of its own with the same rows.
-// Its ticks choose cells (a cell's, a row's, a column's, all), and runs of a cell's others (runs/chosen.js)
+// Its ticks choose cells (a cell's, a row's, a column's, all), and runs of a cell's others (runs/chosen.js); the list's too
+// (runs/list.js: the same ticks, a row a cell)
 import {app} from '../app.js';
 import {buildsT, instT, mT, shownNames, shownVal, tT, valueTitle} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
@@ -15,6 +16,7 @@ import {cellItem, chooseCells, chooseRun, isRunChosen, rectOf} from './chosen.js
 import {machineBadge, machineText} from './chips.js';
 import {batchText, buildsByPoint, ofBatch, pointRows, setAside} from './facts.js';
 import {fetchBtn} from './fetch.js';
+import {listCells, listRange} from './list.js';
 import {machineOf, targetShort} from './glance.js';
 import {chosenKept} from './study.js';
 import {onFilter, renderRun} from './view.js';
@@ -42,7 +44,7 @@ function sameOf(texts, names) {
 // (a left column's width, px: its widest text, of the header and its values; long ones wrap)
 const colPx = (head, texts, mono = true) => Math.min(220, Math.ceil(Math.max(head.length * 7, ...texts.map(t => String(t).length * (mono ? 7.3 : 6.9)))) + 14);
 // what the table shows of the study (of the Try or Run shown, of the machine chosen): its rows, columns, what is the same
-function matrixOf(study) {
+export function matrixOf(study) {
   const b = batchShown(study), d = ofBatch(study, b);
   const every = [...new Set(d.runs.map(r => r.target))], targets = every.filter(t => !app.runOn || t === app.runOn), axes = Object.keys(d.axes);
   const all = pointRows(d.runs), rows = all.filter(row => targets.some(t => row.by[t]));
@@ -73,16 +75,17 @@ function roomOf(left) {
 }
 // the cells of rows on targets ([target, point]), those there; a tick of them: ticked when all are chosen, some: data-some
 // (made indeterminate once drawn: runs/view.js)
-const cellsIn = (rows, ts) => rows.flatMap(row => ts.filter(t => row.by[t]).map(t => [t, row.slug]));
-function tickOf(cells, attrs) {
+export const cellsIn = (rows, ts) => rows.flatMap(row => ts.filter(t => row.by[t]).map(t => [t, row.slug]));
+export function tickOf(cells, attrs) {
   const k = cells.filter(([t, p]) => app.runChosen.has(cellItem(t, p))).length;
   return `<input type="checkbox" ${attrs}${cells.length && k === cells.length ? ' checked' : ''}${k && k < cells.length ? ' data-some' : ''}${cells.length ? '' : ' disabled'}>`;
 }
-// A tick clicked, a cell without a run clicked, or one with a run Ctrl/Cmd-clicked: chosen or not (Shift: from the last one
-// clicked, a rectangle of cells, or the rows between); false: none of these (the click goes on)
+// A tick clicked, a cell without a run clicked, or one with a run Ctrl/Cmd-clicked (of the list: its row): chosen or not
+// (Shift: from the last one clicked, a rectangle of cells, the list's in its order, or the rows between); false: none of
+// these (the click goes on)
 export function matrixChoose(ev) {
   const t = ev.target, d = app.runData, box = t.closest('input[data-csel], input[data-ptsel], input[data-ptsel-all], input[data-colsel], input[data-rsel]');
-  const td = t.closest('td[data-ct]'), tr = !box && t.closest('#rt tr.rc[data-rid]'), mod = ev.ctrlKey || ev.metaKey;
+  const td = t.closest('td[data-ct], tr[data-ct]'), tr = !box && !td && t.closest('#rt tr.rc[data-rid]'), mod = ev.ctrlKey || ev.metaKey;
   const free = !t.closest('a, button, input, select, summary, [role=button], .stepsb');  // (not a link, a button, a badge that opens what it is of)
   if (!d || isFailed(d) || !(box || td && free && (mod || ev.shiftKey || !td.dataset.rid) || tr && free && mod)) return false;
   if (!box) ev.preventDefault();
@@ -98,7 +101,7 @@ export function matrixChoose(ev) {
     app.runPtLast = p;
   } else {  // (a cell: its tick, or itself)
     const c = [td.dataset.ct, td.dataset.cp], on = box ? box.checked : !sel.has(cellItem(...c)), from = app.runCellLast;
-    chooseCells(sel, s.d, ev.shiftKey && from ? rectOf(slugs, s.targets, from, c) : [c], on);
+    chooseCells(sel, s.d, !ev.shiftKey || !from ? [c] : td.matches('tr') ? listRange(listCells(s.rows, s.targets, app.runFolded), from, c) : rectOf(slugs, s.targets, from, c), on);
     app.runCellLast = c;
   }
   chosenKept(); renderRun();
@@ -140,7 +143,7 @@ export function wireRunsFit() {
   window.addEventListener('resize', refit);
 }
 // the runs kept that are not the study's now (a point, machine or run group it no longer has): apart, each with why
-function goneHtml(d) {
+export function goneHtml(d) {
   const g = d.gone || [];
   if (!g.length) return '';
   return `<div class="subhead" style="margin-top:14px">Runs no longer in the study (${g.length}${(n => n ? `, ${n} of them not to count` : '')(g.filter(setAside).length)}) <span class="help">runs of a point, a machine or a run group the study does not have now (it changed since they ran, e.g. a value was added that they were given none of): not in results.csv (Results, Post-process and Plot take them when chosen there: Data); click one for its output, its files and Delete. The study as it is now: <b>Run…</b></span>${giveBtn(g)}${fetchBtn(g)}</div>

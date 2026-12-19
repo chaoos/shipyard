@@ -83,7 +83,7 @@ class DeletePageTest(PageTest):
     self.ran("db")
     pg, said = self.open(f"#/runs/{self.name}?batch={self.old}", wait="#run-view td.rc"), []
     pg.on("dialog", lambda d: (said.append(d.message), d.accept()))
-    expect(pg.locator(".batchbar button")).to_have_count(0)  # (its commands: the bar's)
+    expect(pg.locator(".batchbar button:not([data-runsas])")).to_have_count(0)  # (its commands: the bar's; Matrix | List there)
     btn = pg.locator('#run-view .cmdbar [data-cmd="delete"]')
     expect(btn).to_have_text("Delete…2")
     btn.click()

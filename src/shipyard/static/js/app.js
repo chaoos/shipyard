@@ -66,6 +66,8 @@ export const app = {
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/cell.js)
   runChosen: new Map(),  // (the cells and runs chosen on Runs, by their ticks: runs/chosen.js; per study in sessionStorage)
+  runAs: null,  // (Runs as a matrix or a list, as the URL says (as=list); null: the last choice in this browser, runs/list.js)
+  runFolded: new Set(),  // (the points of Runs' list whose rows are folded: their slugs)
   runPtLast: null, runCellLast: null,  // (the point whose row's box was clicked last, the cell ([target, point]): a shift-click chooses from it)
   runReps: null,  // (as ticked, not saved yet; null: as saved)
   dataOf: {},  // (which runs Results, Post-process and Plot take, by study: a selection's text or the name of a saved one; none: the current ones. runs/data.js)

@@ -24,6 +24,7 @@ import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
 import {chosenLoad} from './runs/chosen.js';
 import {RUN_TAB_LABELS} from './runs/head.js';
+import {runsAs} from './runs/list.js';
 import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
 import {loadRun, runBuildSel, runList} from './runs/study.js';
@@ -147,7 +148,7 @@ function currentRoute() {
     const st = app.runSel;
     return {view: 'runs', study: st, isNew: !st && app.runNew, tab: app.runTab, step: app.runTab === 'settings' ? app.runFormTab : null,
             run: st && app.runTab === 'run' ? app.runPick : null, batch: st && ['runs', 'run'].includes(app.runTab) ? app.runBatch : null, data: st && DATA_TABS.includes(app.runTab) ? app.dataOf[st] : null,
-            open: st ? app.runOpen : null};
+            open: st ? app.runOpen : null, as: st && app.runTab === 'runs' && runsAs() === 'list' ? 'list' : null};
   }
   if (view === 'config') {
     const s = app.cfgSel;
@@ -228,7 +229,7 @@ function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
     const was = app.runKept.get(r.study);  // (seen before: as it was then, till it is worked out anew)
     leaveTab();  // (its run tab shown: as it is, for when it is shown again)
-    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runOpen = []; app.runMore = false; app.tabScroll = {}; app.runBatch = null; app.runChosen = chosenLoad(r.study); app.runOlder.clear(); app.runPtLast = null; app.runCellLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runOpen = []; app.runMore = false; app.tabScroll = {}; app.runBatch = null; app.runChosen = chosenLoad(r.study); app.runOlder.clear(); app.runFolded.clear(); app.runPtLast = null; app.runCellLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;
@@ -278,6 +279,7 @@ function applyRoute(r, {load = true, exact = false} = {}) {
     if (r.study) {
       routeTabs(r, {exact, switched});
       if (['runs', 'run'].includes(r.tab)) app.runBatch = r.batch;
+      if (r.tab === 'runs') app.runAs = r.as;  // (none: the last choice)
       if (DATA_TABS.includes(app.runTab)) { if (r.data) app.dataOf[r.study] = r.data; else delete app.dataOf[r.study]; }
       if (r.tab === 'settings') app.runFormTab = r.step || 'where';
     }
@@ -301,7 +303,7 @@ function applyRoute(r, {load = true, exact = false} = {}) {
   if (view === 'config' && app.cfgPage === 'cleanup') cleanOpen();  // (Clean up: as it is now, the machines not looked at yet looked at)
   if (view === 'activity') renderActivity();  // (with what is known; asked anew below)
   if (view === 'run' && app.runSel && !app.runNew) {  // (the run tabs open, written; a run closed since: Runs)
-    const tabs = {tab: app.runTab, run: app.runTab === 'run' ? app.runPick : null, open: app.runOpen};
+    const tabs = {tab: app.runTab, run: app.runTab === 'run' ? app.runPick : null, open: app.runOpen, as: app.runTab === 'runs' && runsAs() === 'list' ? 'list' : null};
     if (formatRoute({...r, ...tabs}) !== formatRoute(r)) go(tabs, {push: false, merge: true, apply: false});
   }
   if (state) renderNav(); else setTitle();

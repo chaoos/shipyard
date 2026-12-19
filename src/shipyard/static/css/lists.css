@@ -221,11 +221,11 @@ details.envnames > summary { color: var(--muted); font-size: 12px; cursor: point
 .mbar.mfilt { flex-direction: column; align-items: stretch; gap: 5px; }
 .mbar .mflabel { font-size: 12px; color: var(--muted); min-width: 82px; display: inline-flex; align-items: center; }
 .mbar .chip .nic { width: 11px; height: 11px; margin-right: 3px; color: inherit; }
-.mbar .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
-.mbar .seg button { padding: 2px 10px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; }
-.mbar .seg button:last-child { border-right: 0; }
-.mbar .seg button:hover { text-decoration: none; color: var(--fg); }
-.mbar .seg button.on { background: var(--code); color: var(--fg); font-weight: 600; }
+:is(.mbar, .batchbar) .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+:is(.mbar, .batchbar) .seg button { padding: 2px 10px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; }
+:is(.mbar, .batchbar) .seg button:last-child { border-right: 0; }
+:is(.mbar, .batchbar) .seg button:hover { text-decoration: none; color: var(--fg); }
+:is(.mbar, .batchbar) .seg button.on { background: var(--code); color: var(--fg); font-weight: 600; }
 /* nothing to build yet (builds/matrix.js renderFirst): its two steps in place of the filter, the chips and the table;
    Recent too while there are no builds */
 #v-builds.unconfigured :is(.mbar, .mlegend, .mwrap), #v-builds.nobuilds :is(#recent-h, #recent-wrap) { display: none; }

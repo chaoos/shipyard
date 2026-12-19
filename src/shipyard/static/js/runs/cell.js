@@ -33,14 +33,16 @@ export function cellKind(c) {
 }
 // a point never run on a machine ([[never]]): grey, why (its runs there are stay, shown); one to run: a rule of its point made there
 const NEVER_CELL = 'a rule of the study (Settings → What runs where: Never run): the machine will not take it; Try and Run leave it out, its runs there are stay';
-const neverBadge = why => `<span class="badge ${cls(NEVER)}" title="${esc(`never run: ${why}\n${NEVER_CELL}`)}">${NEVER}</span>`;
-const neverBtn = (target, slug) => `<button type="button" class="nvadd" data-run="nevercell" data-t="${esc(target)}" data-p="${esc(slug)}" title="Never run this point on ${esc(tT(target))}: a rule of the study that catches it (shown first, to widen there)">never run…</button>`;
-// a point on a machine: the run there that counts (shownOf: one sbatch refused as one that failed), else what is to run, else
-// that it is never run there (why); how many count of those the study wants; the others, how many under way, newer ones that
-// failed (a failure is not hidden behind an older run that counts; its title: how many of them sbatch refused)
-export function pointCell(d, target, row) {
+export const neverBadge = why => `<span class="badge ${cls(NEVER)}" title="${esc(`never run: ${why}\n${NEVER_CELL}`)}">${NEVER}</span>`;
+export const neverBtn = (target, slug) => `<button type="button" class="nvadd" data-run="nevercell" data-t="${esc(target)}" data-p="${esc(slug)}" title="Never run this point on ${esc(tT(target))}: a rule of the study that catches it (shown first, to widen there)">never run…</button>`;
+// What a cell of a point on a machine shows (row: of pointRows; none there: null): the run there that counts (shownOf: one sbatch
+// refused as one that failed), else what is to run, else that it is never run there (why); how many count of those the study
+// wants (count); the others (more: ' · N others (…) ▸', how many under way, newer ones that failed: a failure is not hidden
+// behind an older run that counts; its title: how many of them sbatch refused); its tick, what it is read out as. The
+// matrix's cell (pointCell) and the list's row (runs/list.js) of it
+export function cellOf(d, target, row) {
   const c = row.by[target];
-  if (!c) return '<td></td>';
+  if (!c) return null;
   const x = c.runs.length ? shownOf(c.runs) : null, r = x || c.todo[0] || c.nv, k = olderKey(target, row.slug), open = app.runOlder.has(k), problem = c.todo.map(t => t.problem).find(Boolean);
   const {n, of, warm, each} = countsOf(r, d), todo = c.todo.length, hours = c.todo.reduce((a, t) => a + (t.node_hours || 0), 0);
   const some = neverSome(d, target, row.slug);  // (of a run of several points: those of them never run)
@@ -51,16 +53,22 @@ export function pointCell(d, target, row) {
   for (const o of others) (w => { whys[w] = (whys[w] || 0) + 1; })(whyNotShown(o, x));
   const also = [busy.length ? `${busy.length} under way` : '', failed.length ? `<span class="fl"${sf.length ? ` title="${esc(`${sf.length === failed.length ? (sf.length > 1 ? 'all' : 'it') : `${sf.length} of them`}: submission failed (sbatch refused ${sf.length > 1 ? 'them' : 'it'}: ${refusedWhy(sf[0].run)})`)}"` : ''}>${failed.length} failed</span>` : ''].filter(Boolean);
   const count = `<span title="${esc(tip)}">${n}/${of}</span>`;
-  const bad = problem ? `${runBadge('problem')}<span class="bad" title="${esc(msgT(problem))}">${errHtml(problem)}</span>` : '';
   const more = others.length ? ` · <button type="button" data-older="${esc(k)}" aria-expanded="${open}" title="${esc(`${open ? 'Hide' : 'Show'} the runs of this point there: the one shown first, then the newest first\nnot shown: ${Object.entries(whys).map(([w, m]) => `${m} ${w}`).join(', ')}`)}">${others.length} other${others.length > 1 ? 's' : ''}${also.length ? ` (${also.join(', ')})` : ''} ${open ? '▾' : '▸'}</button>` : '';
   const kind = cellKind(c), on = app.runChosen.has(cellItem(target, row.slug)), est = hours ? `~${fmtH(hours)} nh` : '';
   const say = `${tT(target)}, ${row.slug}: ${x ? (mixedSteps(x.run) ? MIXED : runStateLabel(x.run.state)) : kind === 'N' ? NEVER : problem ? 'cannot run' : ['to run', est].filter(Boolean).join(', ')}${on ? ', chosen' : ''}`;
   const tick = `<input type="checkbox" class="cb" data-csel${on ? ' checked' : ''} aria-label="${esc(`choose ${tT(target)}, ${row.slug}`)}" title="${esc(x ? 'Choose this cell: with the run it shows now (the commands act on that one)' : 'Choose this cell: its point on this machine (a click on it does too)')}">`;
+  const sel = c.runs.some(o => o.run.id === app.runPick && (o === x || !open));
+  return {c, x, k, open, problem, todo, hours, count, more, kind, on, say, tick, sel};
+}
+export function pointCell(d, target, row) {
+  const f = cellOf(d, target, row);
+  if (!f) return '<td></td>';
+  const {c, x, problem, todo, hours, count, more, kind, on, say, tick} = f;
+  const bad = problem ? `${runBadge('problem')}<span class="bad" title="${esc(msgT(problem))}">${errHtml(problem)}</span>` : '';
   const td = (c2, more2 = '') => `<td${(k2 => k2 ? ` class="${k2}"` : '')([c2, on ? 'chosen' : ''].filter(Boolean).join(' '))} data-ct="${esc(target)}" data-cp="${esc(row.slug)}" aria-selected="${on}" aria-label="${esc(say)}"${more2}>${tick}`;
   if (kind === 'N') return `${td('nv')}${neverBadge(c.never)} <span class="why">${esc(c.never)}</span>${more ? `<span class="rcnt">${more.slice(3)}</span>` : ''}</td>`;
   if (!x) return `${td('')}${bad || `${runBadge('new')}${hours ? ` <span class="meta" title="estimate${todo > 1 ? ` of ${todo} runs` : ''}: time limit × nodes">${esc(fmtH(hours, '~'))} nh</span>` : ''}`}<span class="rcnt">${count}${more}</span>${problem ? '' : neverBtn(target, row.slug)}</td>`;
-  const sel = c.runs.some(o => o.run.id === app.runPick && (o === x || !open));
-  return `${td(`rc${sel ? ' sel' : ''}`, ` data-rid="${x.run.id}" title="${esc(runTip(x.run))}"`)}${stateHtml(x)}${c.never ? ' ' + neverBadge(c.never) : ''}${valuesHtml(x)}${bad}
+  return `${td(`rc${f.sel ? ' sel' : ''}`, ` data-rid="${x.run.id}" title="${esc(runTip(x.run))}"`)}${stateHtml(x)}${c.never ? ' ' + neverBadge(c.never) : ''}${valuesHtml(x)}${bad}
     <span class="rcnt">${runLink(x)} · ${count}${more}</span></td>`;
 }
 // a run's tick, of a cell's others or no longer in the study (on: chosen)
@@ -82,13 +90,14 @@ export function pointRunsHtml(d, r) {
   return `<details class="sub ptruns" data-k="ptruns" open><summary class="meta" title="the one its cell shows first, then the newest first">Runs of this point on ${esc(whereShort(d, r.target))} (${runs.length})</summary><div class="ptwrap">${olderHtml(d, r.target, {slug: r.slug, by: {[r.target]: {runs}}}, null, false)}</div></details>`;
 }
 // why a run is not the one its point's cell shows (shown: that one, said so), what is behind it in its title
-function whyCell(r, shown) {
+export function whyOf(r, shown) {  // ([why, its title]: '' the one shown)
   const w = whyNotShown(r, shown), x = r.run;
   const tip = !w ? 'the run the point\'s cell shows: the newest that counts (else the newest)' : w === 'outdated' ? outdatedOf(r).join('\n') : w === 'does not count' ? noCountWhy(r)
     : refused(x) ? `sbatch refused it: ${refusedWhy(x)}${r.never ? `; its point is never run there: ${r.never}` : ''}; why, in its view (a click)`
     : RUN_FAILED.includes(x.state) && w === runStateLabel(x.state) ? `${w}: why, in its view (a click)` : w.startsWith('counts too') ? `it counts too, but ${repSay(shown)} is newer` : w;
-  return `<td class="meta" data-why title="${esc(tip)}">${esc(w || 'shown')}</td>`;
+  return [w, tip];
 }
+const whyCell = (r, shown) => (([w, tip]) => `<td class="meta" data-why title="${esc(tip)}">${esc(w || 'shown')}</td>`)(whyOf(r, shown));
 // what a run waiting for its builds waits for (waits: of the server): each build, its state (building: how far),
 // linked to it in Builds; once they are done, the warm-up runs of its point it waits for
 // (after); long: a sentence (the run's view), else short (its cell)
@@ -127,7 +136,7 @@ export function stepsBadge(x, attrs = '') {  // (attrs: of the badge; in the run
 }
 // What a run is against the study as it is now, where that is not simply current: outdated (why; a click: what changed), accepted,
 // files missing (of one outdated, or not in the study, its view says it), or not to count; job steps that failed
-function nowHtml(r) {
+export function nowHtml(r) {
   const x = r.run, n = x.current === 'files missing' ? x.missing.length : 0;
   return [stepsBadge(x).trim(), outdatedOf(r).length ? oldBadge(x.id, outdatedOf(r)) : '', acceptedOf(r) ? accBadge(x.id, acceptedOf(r)) : '',
     n ? missBadge(x) : '',
@@ -137,7 +146,7 @@ export const stateHtml = r => `${runBadge(r.run.state, r.run)}${warmBadge(r)}${(
     ${infoHtml(r)}`;
 const FETCHING = 'fetching its missing files…';
 // how far a run is, how long it took (beside its state); of one that failed nothing but its files being copied back (saysWhy)
-function infoHtml(r) {
+export function infoHtml(r) {
   const x = r.run;
   if (x.state === 'waiting') return `<span class="why waits">${waitsHtml(x.waits, false, x.after)}</span>`;
   const info = copyingBack(x) ? `copying its files back… (${fmtSecs(Date.now() / 1000 - x.copying)})`

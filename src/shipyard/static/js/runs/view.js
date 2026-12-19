@@ -34,6 +34,7 @@ import {fetchBtn1, missBadge} from './fetch.js';
 import {guideHtml} from './guide.js';
 import {buildsBarHtml, headHtml} from './head.js';
 import {matrixLine, runsTable} from './matrix.js';
+import {asSegHtml, runsAs, runsList} from './list.js';
 import {studyOverviewHtml} from './overview.js';
 import {headNow, planOld} from './parts.js';
 import {fitRunTabs, missingRunHtml} from './runtabs.js';
@@ -215,7 +216,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   else if (failed && app.runTab !== 'settings') body = failedHtml(failed, 'studies');
   else if (!d && app.runTab !== 'settings' && !(app.runTab === 'verify' && h.codes)) body = loadingHtml({runs: 'the runs', run: `run ${app.runPick}`, builds: 'the builds', verify: ''}[app.runTab] ?? 'the values');  // (one sign: said once)
   else if (app.runTab === 'run') body = runById(d, app.runPick) ? runLogHtml(d) : planOld() ? loadingHtml(`run ${app.runPick}`) : missingRunHtml(app.runPick);  // (the last known has it not: the one being worked out may)
-  else if (app.runTab === 'runs') body = runsTable(d);
+  else if (app.runTab === 'runs') body = runsAs() === 'list' ? runsList(d) : runsTable(d);
   else if (app.runTab === 'builds') body = (multiB => `${buildsBarHtml(d)}<table class="runs blist"><tr><th>${(n => n ? `<input type="checkbox" data-bsel-all ${d.builds.filter(b => bOn(b) && needsBuild(b)).every(b => runBuildSel.has(bselKey(b))) ? 'checked' : ''} title="tick all ${n} that are not built (or untick all)">` : '')(d.builds.filter(b => bOn(b) && needsBuild(b)).length)}</th>${multiB ? '<th>code</th>' : ''}<th>${onFilter(d.builds, 'builds')}</th><th>changes to the build</th><th>state</th><th class="num">runs</th><th></th></tr>${d.builds.filter(bOn).map(b => {
     const id = ((b.active || [])[0] || b.last || {}).id;  // (its log, scripts, diagnostics: in the Builds view)
     return `<tr><td>${b.state === 'error' ? '' : `<input type="checkbox" data-bsel="${esc(bselKey(b))}" aria-label="${esc(`build ${cT(b.code || d.code)}:${b.variant} on ${tT(b.target)}${b.params ? ', ' + b.params : ''}`)}" ${runBuildSel.has(bselKey(b)) ? 'checked' : ''} title="Build: only the builds ticked here${needsBuild(b) ? '' : ` (this one is ${esc(b.state)}: Build leaves it)`}">`}</td>${multiB ? `<td class="mono">${esc(cT(b.code || d.code))}</td>` : ''}<td>${esc(tT(b.target))}</td><td class="mono">${esc(b.params)}</td><td>${buildBadge(b.state, b.code || d.code, b.target, b.variant, b.reasons)} ${buildInfo(b)}</td><td class="num">${b.runs}</td>
@@ -228,7 +229,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   const done = h.done || Array.isArray(runList) && runList.some(x => x.name === h.name && x.done);
   return `<div class="detail sv">
     ${headHtml(h, d, {done, failed: !!failed})}
-    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : app.runTab === 'run' && d ? body : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : app.runTab === 'runs' ? `${batchBarHtml(d, matrixLine(d))}${runsBarHtml(d)}<div id="rt">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : app.runTab === 'run' && d ? body : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : app.runTab === 'runs' ? `${batchBarHtml(d, matrixLine(d) + asSegHtml())}${runsBarHtml(d)}<div id="rt">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     </div>`;
 }
 export function wireRunList() {
