@@ -110,7 +110,7 @@ export async function loadRun(now) {
   const gone = () => isFailed(app.runData) && app.runData.failed.status === 404 && app.runData.for === want;
   const listed = () => Array.isArray(runList) && runList.some(s => s.name === want);
   const list = part('list', apiKept('/api/studies', fresh), (r, e) => listIn(turn, r, e), {any: true});
-  if (app.runNew || !want) return list;
+  if (app.runNew || !want || app.runDeleting === want) return list;  // (one being deleted: not asked for meanwhile, 404 once it is)
   if (gone()) { await list; if (app.runSel !== want || !listed()) return; }
   // (its form, as soon as the tab is Settings or the study does not read: asked for again when its files changed, by the list)
   const form = async () => {
