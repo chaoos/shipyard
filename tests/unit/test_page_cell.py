@@ -69,7 +69,8 @@ class CellTest(unittest.TestCase):
     """The run shown (its id, state, values, place r1, 1/1 that count), its others with how many failed."""
     html = self.cell([entry(run=run(4, "completed", counts=True, metrics={"t": 1.234567}), rep=1, have={"": 1}),
                       entry(run=run(5, "failed"))])
-    self.assertIn('class="rc" data-rid="4"', html)
+    self.assertIn('<td class="rc" data-ct="daint%gpu" data-cp="n=1" aria-selected="false" aria-label="daint%gpu, n=1: completed" data-rid="4"', html)
+    self.assertIn('<input type="checkbox" class="cb" data-csel aria-label="choose daint%gpu, n=1"', html)  # (its tick: runs/chosen.js)
     self.assertIn(">completed</span>", html)
     self.assertIn("t=1.2346", html)
     self.assertIn(">r1</a> · <span", html)
@@ -85,7 +86,7 @@ class CellTest(unittest.TestCase):
     self.assertIn(">0/1</span>", todo)
     self.assertIn('data-run="nevercell" data-t="daint%gpu" data-p="n=1"', todo)
     nv = self.cell([entry(never="QOSMaxNodePerJobLimit")])
-    self.assertTrue(nv.startswith('<td class="nv">'), nv)
+    self.assertTrue(nv.startswith('<td class="nv" data-ct="daint%gpu" data-cp="n=1" aria-selected="false" aria-label="daint%gpu, n=1: never run"><input type="checkbox" class="cb" data-csel'), nv)
     self.assertIn('<span class="why">QOSMaxNodePerJobLimit</span>', nv)
     bad = self.cell([entry(problem="no value of size")])
     self.assertIn("no value of size", bad)
