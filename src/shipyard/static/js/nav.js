@@ -85,7 +85,8 @@ function ovLeft(closing = false) {
   if (s.fresh || unreadOf('study', s.study)) seenOf(s.study, closing);
 }
 function seenOf(study, closing = false) {
-  const upto = ovLogNewest(study) || 0;
+  const upto = ovLogNewest(study);
+  if (upto == null) return Promise.resolve(null);  // (its log not shown (not in yet, failed): nothing of it seen, its runs finished since not either)
   ovLogMarked(study, upto);
   return api('/api/activity/seen', {study, id: upto}, {keepalive: closing}).catch(() => null);
 }

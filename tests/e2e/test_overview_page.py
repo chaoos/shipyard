@@ -149,7 +149,7 @@ class SinceTest(PageTest):
 
   @classmethod
   def prepare(cls, sb):
-    for n in ("s1", "s2", "s3", "other"):
+    for n in ("s1", "s2", "s3", "s4", "other"):
       sb.add_study(n)
 
   def events(self, *evs):
@@ -234,6 +234,23 @@ class SinceTest(PageTest):
     self.assertEqual(self.unread("s3"), 1)
     pg.goto("about:blank")
     self.sb.wait_for(lambda: self.unread("s3") == 0, 10, msg="s3 seen once its page was closed")
+
+  def test_log_not_shown_marks_nothing(self):
+    """Left before its log came (or it failed): nothing of it seen, not even its runs finished since (no mark sent)."""
+    self.sb.post("/api/activity/seen", {})
+    self.events(("s4", "shipyard"))
+    seen = []
+    def setup(pg):
+      pg.on("request", lambda r: seen.append(r.post_data) if r.url.endswith("/api/activity/seen") else None)
+      pg.route(re.compile(r"/api/activity\?.*subject=s4"), lambda route: None)  # (never answered)
+    pg = self.open("#/runs/s4", wait="#ov", setup=setup)
+    expect(pg.locator("#ov")).to_contain_text("loading…")
+    expect(pg.locator('#run-list a.item[href="#/runs/s4"] .ucount')).to_have_text("1")
+    pg.locator('#run-view [data-rtab="runs"]').click()
+    expect(pg.locator("#rt")).to_be_visible()
+    pg.wait_for_timeout(500)
+    self.assertEqual(seen, [])
+    self.assertEqual(self.unread("s4"), 1)
 
   def test_all_of_its_history(self):
     pg, _ = self.since("other")
