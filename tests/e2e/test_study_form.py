@@ -2207,7 +2207,8 @@ class StudyFormTest(PageTest):
   def test_delete_study(self):
     """Delete in the form asks first (no: nothing removed); yes: the study's directory gone, the page at the studies,
     the study no longer listed. Its preview asked, not answered yet: deleted once it is (asked of a study deleted: 404).
-    Deleted, its answer late: the study not asked for meanwhile (a poll of it then: 404, failed now and then)."""
+    Its plan asked, not answered yet: the same. Deleted, its answer late: the study not asked for meanwhile (a poll of it
+    then: 404, failed now and then)."""
     d, held = self.sb.studies / "gone", []
     pg = self.open("#/runs/gone/runs", setup=lambda pg: pg.route("**/api/studies/preview", lambda r: held.append(r)))
     pg.locator('[data-rtab="settings"]').first.click()
@@ -2224,11 +2225,21 @@ class StudyFormTest(PageTest):
       pg.wait_for_timeout(3000)
       r.fulfill(response=got)
     pg.route("**/api/study/gone/delete", late)
+    plans = []
+    pg.route("**/api/study/gone?**", lambda r: plans.append(r) if r.request.method == "GET" else r.fallback())
+    pg.locator('#run-view [data-run="poll"]').first.click()
+    while not plans:  # (its plan asked anew)
+      pg.wait_for_timeout(20)
     pg.once("dialog", lambda dl: dl.accept())
     delete.click()
     pg.wait_for_timeout(500)
     self.assertTrue((d / "study.toml").exists())  # (its preview first)
     held.pop().continue_()
+    pg.wait_for_timeout(1000)
+    self.assertTrue((d / "study.toml").exists())  # (its plan first)
+    pg.unroute("**/api/study/gone?**")
+    for r in plans:
+      r.continue_()
     pg.wait_for_function("() => location.hash === '#/runs'", timeout=20000)
     self.sb.wait_for(lambda: not d.exists(), 20, msg="the study's directory removed")
     expect(pg.locator('#run-list a[href="#/runs/gone"]')).to_have_count(0)

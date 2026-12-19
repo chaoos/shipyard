@@ -31,7 +31,7 @@ import {matrixChoose} from './matrix.js';
 import {loadOvAttn, ovAttnItem} from './overview.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
 import {leaveTab, showRun} from './runtabs.js';
-import {bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, studyTitle} from './study.js';
+import {bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runSettled, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
@@ -379,7 +379,7 @@ export function wireRunView() {
     }
     if (t.closest('[data-sdelete]')) {
       if (!confirm(`Delete the study ${studyTitle()}? Its directory goes, with the results and the outputs copied back (${app.runFormInfo.path || ''}). The runs' directories on the machines stay, and what Verify left there (verify/).`)) return;
-      try { app.runDeleting = app.runSel; await stopPreview(); await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); go({view: 'runs'}, {push: false}); }
+      try { app.runDeleting = app.runSel; await stopPreview(); await runSettled(); await api(`/api/study/${encodeURIComponent(app.runSel)}/delete`, {}); app.runFormDirty = false; toast(`${studyTitle()} deleted`); go({view: 'runs'}, {push: false}); }
       catch (e) { toastError(e); }
       finally { app.runDeleting = null; }
       return;

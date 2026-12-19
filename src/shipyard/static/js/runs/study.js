@@ -88,6 +88,9 @@ export function worked(key, r = {}) {
 }
 let runSoon = null, runOwed = false;  // (owed: what the user asked for was drawn of the last known)
 let formBusy = false, outBusy = null;  // (the form is being loaded; the run whose output is)
+const runAsked = new Set();  // (what loadRun asked, till it is answered)
+// (none of the study asked for any more: its answers waited for, 10 s at most (a study being deleted, app.runDeleting: 404 once it is))
+export const runSettled = () => Promise.race([Promise.allSettled([...runAsked]), new Promise(res => setTimeout(res, 10000))]);
 const FORM = '#study-form, #study-toml, #study-hist';
 // The list of studies, the study chosen and what its tab shows, asked for beside each other, each drawn when it is in
 // (runs/parts.js). now: the user asked for it: drawn now, also its form; 'open': only opened (what is known will do, told when it
@@ -128,7 +131,9 @@ export async function loadRun(now) {
     const pick = outBusy = app.runPick, files = async () => { if (app.runPick === pick && app.runTab === 'run' && app.runBr && app.runBr.run === pick) await brRefresh(); };
     part('log', loadRunLog(plan).then(files), () => drawStudy(turn)).finally(() => { if (outBusy === pick) outBusy = null; });
   }
-  await Promise.all(parts);
+  const all = Promise.all(parts);
+  runAsked.add(all);
+  try { await all; } finally { runAsked.delete(all); }
 }
 function listIn(turn, r, e) {
   const {now} = turn;
