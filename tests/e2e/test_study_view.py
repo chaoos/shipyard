@@ -37,6 +37,10 @@ class StudyViewTest(PageTest):
     finally:
       y.db.close()
 
+  def box(self, loc):
+    """Its box, once it has one (drawn anew meanwhile, by a part come in: none for a moment)."""
+    return self.sb.wait_for(loc.bounding_box, 5, every=0.1, msg="a box")
+
   def tab(self, pg, k):
     pg.locator(f'#run-view [data-rtab="{k}"]').click()
     expect(pg.locator(f'#run-view [data-rtab="{k}"]')).to_have_class(ON)
@@ -88,12 +92,12 @@ class StudyViewTest(PageTest):
     expect(head.locator('[data-run="try"]')).to_be_enabled()
     expect(head.locator('[data-run="run"]')).to_have_text("Run 15…")
     expect(pg.locator('#run-view [data-run="cancel"], #run-view [data-run="delruns"]')).to_have_count(0)
-    copy = head.locator("[data-scopy]").bounding_box()
+    copy = self.box(head.locator("[data-scopy]"))
     self.tab(pg, "runs")
     expect(head.locator('[data-run="try"], [data-run="run"]')).to_have_count(0)
     expect(head.locator("button.held")).to_have_text(["Try…", "Run 15…"])
     self.assertEqual([b.evaluate("e => getComputedStyle(e).visibility") for b in head.locator("button.held").all()], ["hidden", "hidden"])
-    self.assertEqual(head.locator("[data-scopy]").bounding_box(), copy)
+    self.assertEqual(self.box(head.locator("[data-scopy]")), copy)
     bar = pg.locator("#run-view .cmdbar")
     expect(bar).to_contain_text("Nothing chosen: tick cells or runs")
     expect(bar.locator(".cmds > button")).to_have_text(["Run…15", "Try…", "Run again", "Cancel", "Count", "Don't count", "Accept…", "Fetch…", "Never run…", "Delete…"])
@@ -109,7 +113,7 @@ class StudyViewTest(PageTest):
     dl.locator('button[value="no"]').click()
     self.tab(pg, "overview")
     expect(head.locator('[data-run="run"]')).to_have_text("Run 1…")  # (of the chosen, as its title says)
-    self.assertEqual(head.locator("[data-scopy]").bounding_box(), copy)
+    self.assertEqual(self.box(head.locator("[data-scopy]")), copy)
 
   def test_build_in_builds(self):
     """Build: in the bar of the tab Builds (what the runs need, else the builds ticked); in ⋯ of Runs' (what they need); in no other tab."""
