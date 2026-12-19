@@ -213,7 +213,7 @@ class SinceTest(PageTest):
     pg.locator("#ov [data-ovseen]").click()
     expect(pg.locator("#ov ul.ovlog li.unread")).to_have_count(0)
     expect(pg.locator("#ov [data-ovseen]")).to_have_count(0)
-    self.assertEqual(self.unread("s2"), 0)
+    self.sb.wait_for(lambda: self.unread("s2") == 0, 10, msg="s2 seen by Mark as seen")  # (the bold goes at once, the server's answer after)
     self.assertEqual(pg.evaluate("location.hash"), "#/runs/s2")  # (it stays shown)
     expect(pg.locator('#run-list a.item[href="#/runs/s2"] .ucount')).to_have_count(0)
     self.assertNoPageErrors(pg)
