@@ -188,6 +188,60 @@ CREATE TABLE IF NOT EXISTS event_seen (key TEXT PRIMARY KEY, at REAL, event INTE
 CREATE TABLE IF NOT EXISTS dismissed (item TEXT PRIMARY KEY, sig TEXT, at REAL);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
+# A study of data points (../docs/plan/40-data-points.md): its Collects are batches (kind collect: their numbers go on);
+# each job (a Slurm job, an array task of repeats, a shell job) carries attempts, one job step each; an attempt is one
+# execution of a repeat of a data point (its slot rep: the first `warmup` the warm-ups). Ids of attempts go on from those of
+# runs (POINT_SEQ): #ID names one or the other.
+POINT_TABLES = [
+  """CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT NOT NULL, target TEXT NOT NULL,
+  batch INTEGER,           -- its Collect
+  kind TEXT,               -- warm: the warm-ups (each with its r1 after it); repeat: a repeat of each data point; run: a run of before
+  shape TEXT,              -- JSON [the sbatch options of its allocation, as filled]
+  after INTEGER,           -- the job it waits for (afterany): its warm-up job
+  array INTEGER, task INTEGER,  -- of an array of repeat jobs: the array's first job (its id here) and its task
+  job TEXT,                -- the scheduler's id (JOB, JOB_TASK); NULL: not submitted (yet); '': it did not go in
+  dir TEXT,                -- its directory on the machine
+  state TEXT, reason TEXT, est_start TEXT, time_limit TEXT,
+  queued REAL, submitted REAL, started REAL, finished REAL, exit_code TEXT, nodelist TEXT, nnodes INTEGER,
+  elapsed REAL, node_hours REAL, error TEXT, settings INTEGER,
+  old_run INTEGER)         -- the run of before it was (a study converted: runs/topoints.py)""",
+  """CREATE TABLE IF NOT EXISTS attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT NOT NULL, target TEXT NOT NULL, pkey TEXT NOT NULL,
+  slug TEXT, point TEXT,   -- its data point: the key, its name, JSON of its values
+  rep INTEGER NOT NULL,    -- its slot (1, 2 …), the {repeat} it ran with
+  warm INTEGER,            -- 1: a warm-up
+  job INTEGER, seq INTEGER,  -- the job it is a step of (jobs.id), its place there (0, 1 …)
+  after INTEGER,           -- the warm-up attempt it runs after (its exit 0 first)
+  replaces INTEGER,        -- a Rerun: the attempt it replaces once it succeeds
+  variant TEXT, build INTEGER,  -- the build it runs: a study build (VARIANT[...]) or the variant
+  state TEXT,              -- waiting, submitting, queued, running, completed, failed, timeout, oom, not run, …
+  reason TEXT, exit_code TEXT, started REAL, finished REAL, elapsed REAL, node_hours REAL,
+  dir TEXT,                -- its directory on the machine
+  local TEXT,              -- its directory here, of the study's (none: runs/TARGET/SLUG/ID)
+  run_env TEXT,            -- JSON: what it ran (its step script, setup, run environment, sbatch options, build) as submitted
+  settings INTEGER,        -- the study's version it ran with
+  computed TEXT, metrics TEXT, problems TEXT, error TEXT,
+  dont_count INTEGER, do_count INTEGER,  -- not to count; to count though its Collect does not
+  assumed TEXT, asked TEXT, fetched TEXT, dir_gone INTEGER,  -- as of runs
+  copying REAL, fetching REAL, copied TEXT, copied_at REAL, times TEXT)""",
+  "CREATE INDEX IF NOT EXISTS attempts_point ON attempts (study, target, pkey)",
+  "CREATE INDEX IF NOT EXISTS attempts_job ON attempts (job)",
+  "CREATE INDEX IF NOT EXISTS attempts_state ON attempts (state)",
+  "CREATE INDEX IF NOT EXISTS jobs_study ON jobs (study, batch)",
+  # a change accepted for an attempt (Accept as current), as accepted is of runs
+  "CREATE TABLE IF NOT EXISTS attempt_accepted (attempt INTEGER, fp_then TEXT, fp_now TEXT, at REAL, PRIMARY KEY (attempt, fp_now))",
+  # an attempt's history, as run_events is a run's (POINT_TRIGGERS)
+  """CREATE TABLE IF NOT EXISTS attempt_events (
+  id INTEGER PRIMARY KEY, attempt INTEGER NOT NULL, at REAL NOT NULL, seen REAL NOT NULL, what TEXT NOT NULL, text TEXT)""",
+  "CREATE INDEX IF NOT EXISTS attempt_events_attempt ON attempt_events (attempt)"]
+SCHEMA += "".join(f"{x}\n;\n" for x in POINT_TABLES)
+# (each time the database is opened: a new attempt's id after every run's and attempt's, a new run's too: #ID is one of them)
+POINT_SEQ = [f"""INSERT INTO sqlite_sequence (name, seq) SELECT '{t}', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = '{t}')"""
+             for t in ("runs", "attempts")] + [
+  f"""UPDATE sqlite_sequence SET seq = max(seq, coalesce((SELECT max(id) FROM runs), 0), coalesce((SELECT max(id) FROM attempts), 0))
+  WHERE name IN ('runs', 'attempts')"""]
+
 # Printed on the machine after its environment is loaded: what a build was made with.
 COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back since (NULL: not, or done)
            ("runs", "fetching", "REAL"),  # Fetch is at its missing files since (NULL: not, or done)
@@ -288,3 +342,41 @@ TRIGGERS = [
   {_EV} VALUES (OLD.run, {_NOW}, {_NOW}, 'not accepted', NULL); END""",
   "CREATE TRIGGER IF NOT EXISTS run_gone AFTER DELETE ON runs BEGIN DELETE FROM run_events WHERE run = OLD.id; END",
   "CREATE TRIGGER IF NOT EXISTS run_steps_gone AFTER DELETE ON runs BEGIN DELETE FROM run_steps WHERE run = OLD.id; END"]
+
+# An attempt's history, as a run's (its states: queued, running, how it ended; copied back, fetched, to count, accepted …).
+_QUEUED = "NEW.state NOT IN ('waiting', 'submitting', 'queued', 'running')"
+_AEV = "INSERT INTO attempt_events (attempt, at, seen, what, text)"
+_AFAIL = """coalesce(NEW.error, CASE WHEN NEW.exit_code IS NULL OR NEW.exit_code IN ('', '0', '0:0') THEN NEW.reason
+           WHEN NEW.exit_code LIKE '%:0' THEN 'exit ' || substr(NEW.exit_code, 1, length(NEW.exit_code) - 2) ELSE 'exit ' || NEW.exit_code END)"""
+POINT_TRIGGERS = [
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_made AFTER INSERT ON attempts BEGIN
+  {_AEV} VALUES (NEW.id, {_NOW}, {_NOW}, 'asked', NULL);
+  {_AEV} SELECT NEW.id, {_NOW}, {_NOW}, NEW.state, NEW.reason WHERE NEW.state IS NOT NULL; END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_state AFTER UPDATE OF state ON attempts WHEN NEW.state IS NOT OLD.state AND NEW.state IS NOT NULL BEGIN
+  {_AEV} SELECT NEW.id, NEW.started, {_NOW}, 'running', NULL
+    WHERE {_QUEUED} AND OLD.state IS NOT 'running' AND NEW.started IS NOT NULL AND NEW.state IS NOT 'not run';
+  {_AEV} VALUES (NEW.id,
+    CASE WHEN NEW.state = 'running' THEN coalesce(NEW.started, {_NOW}) WHEN {_QUEUED} THEN coalesce(NEW.finished, {_NOW}) ELSE {_NOW} END,
+    {_NOW}, NEW.state, CASE WHEN {_QUEUED} THEN {_AFAIL} ELSE NEW.reason END); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_copied AFTER UPDATE OF copied_at ON attempts
+  WHEN NEW.copied_at IS NOT OLD.copied_at AND NEW.copied_at IS NOT NULL BEGIN
+  {_AEV} VALUES (NEW.id, NEW.copied_at, {_NOW}, 'copied back', CASE WHEN NEW.copied IS NULL THEN NULL WHEN NEW.copied = '{{}}' THEN 0
+    ELSE (length(NEW.copied) - length(replace(NEW.copied, '], "', ''))) / 4 + 1 END); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_fetched AFTER UPDATE OF fetched ON attempts
+  WHEN NEW.fetched IS NOT OLD.fetched AND NEW.fetched IS NOT NULL BEGIN
+  {_AEV} VALUES (NEW.id, {_NOW}, {_NOW}, 'fetched', NEW.fetched); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_counts AFTER UPDATE OF dont_count, do_count ON attempts
+  WHEN NEW.dont_count IS NOT OLD.dont_count OR NEW.do_count IS NOT OLD.do_count BEGIN
+  {_AEV} VALUES (NEW.id, {_NOW}, {_NOW}, CASE WHEN NEW.do_count IS NOT NULL THEN 'to count' WHEN NEW.dont_count IS NOT NULL
+    THEN 'not to count' ELSE 'as its Collect' END, NULL); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_assumed AFTER UPDATE OF assumed ON attempts WHEN NEW.assumed IS NOT OLD.assumed BEGIN
+  {_AEV} VALUES (NEW.id, {_NOW}, {_NOW}, 'assumed', NEW.assumed); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_replaced AFTER UPDATE OF replaces ON attempts WHEN NEW.replaces IS NOT OLD.replaces BEGIN
+  {_AEV} VALUES (NEW.id, {_NOW}, {_NOW}, 'replaces', NEW.replaces); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_accepted_made AFTER INSERT ON attempt_accepted BEGIN
+  {_AEV} VALUES (NEW.attempt, coalesce(NEW.at, {_NOW}), {_NOW}, 'accepted', NULL); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS attempt_unaccepted AFTER DELETE ON attempt_accepted WHEN EXISTS (SELECT 1 FROM attempts WHERE id = OLD.attempt) BEGIN
+  {_AEV} VALUES (OLD.attempt, {_NOW}, {_NOW}, 'not accepted', NULL); END""",
+  """CREATE TRIGGER IF NOT EXISTS attempt_gone AFTER DELETE ON attempts BEGIN
+  DELETE FROM attempt_events WHERE attempt = OLD.id; DELETE FROM attempt_accepted WHERE attempt = OLD.id; END"""]
+TRIGGERS += POINT_TRIGGERS

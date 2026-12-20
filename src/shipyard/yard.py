@@ -14,7 +14,7 @@ from .asks import Asks
 from .attention import Attention
 from .cleanup import Cleanup
 from .clones import clone_root, snapshot_look
-from .common import COLUMNS, SCHEMA, SNAPSHOT_TTL, TRIGGERS, VERSION
+from .common import COLUMNS, POINT_SEQ, SCHEMA, SNAPSHOT_TTL, TRIGGERS, VERSION
 from .config import Config
 from .editing import Editing
 from .events import Events
@@ -78,6 +78,8 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     for sql in TRIGGERS:  # (a run's history: they name columns of COLUMNS)
+      self.db.execute(sql)
+    for sql in POINT_SEQ:
       self.db.execute(sql)
     if self.db.execute("PRAGMA user_version").fetchone()[0] < VERSION:  # (a new one)
       self.db.execute(f"PRAGMA user_version={VERSION}")
