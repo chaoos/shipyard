@@ -99,7 +99,7 @@ class Base(unittest.TestCase):
     cls.sb.close()
 
   def setUp(self):
-    for t in ("attempts", "jobs", "runs", "run_steps", "batches"):
+    for t in ("attempts", "jobs", "runs", "run_steps", "batches", "events"):
       with self.sb.patched_env():
         self.sb.yard().x(f"DELETE FROM {t}")
 
@@ -276,6 +276,20 @@ class ConvertCommandTest(Base):
       self.assertTrue(out["done"] and out["again"])
       self.assertEqual(y.q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 4)  # (none twice)
       self.assertTrue(Study(d / "study.toml", y.config()).data_points)
+
+  def test_its_version_is_the_conversions(self):
+    """study.toml as converted: a version of its own (History, the log), not one changed outside shipyard."""
+    y, d = self.convert("ver", OLD.replace('name = "old"', 'name = "ver"'), JOB)
+    with self.sb.patched_env():
+      y.history_sync("studies", "ver")
+      y.convert_to_points("ver", write=True)
+      y.history_sync("studies", "ver")  # (as the server looks: nothing else found)
+      vs = y.q("SELECT n, origin FROM versions WHERE kind='studies' AND name='ver' ORDER BY n")
+      ev = y.q("SELECT what, summary FROM events WHERE subject='ver' ORDER BY id")
+    self.assertEqual([v["origin"] for v in vs], ["found", "convert"])
+    self.assertEqual([(e["what"], e["summary"]) for e in ev][-1:], [("convert", "converted to step scripts: 0 runs → 0 attempts")])  # (one event: the version's)
+    from shipyard.events import version_said
+    self.assertEqual(version_said("convert", None, 2, ["setup"]), "converted to data points, v2: setup")
 
   def test_a_study_of_data_points_is_not_converted(self):
     y, d = self.convert("dp", 'code = "demo"\ntargets = ["local%default"]\n[axes]\nn = [1]\n[[step]]\nname = "a"\ntime = "00:05:00"\n'

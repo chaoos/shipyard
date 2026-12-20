@@ -333,17 +333,22 @@ class ToPoints:
       have = {(x["old_run"], x["seq"]): x["id"] for x in self.q(
         "SELECT j.old_run, t.seq, t.id FROM attempts t JOIN jobs j ON j.id = t.job WHERE t.study=? AND j.old_run IS NOT NULL", (name,))}
       ids = [have.get((plan["jobs"][a["job"]]["old_run"], a["seq"])) for a in plan["attempts"]]
+    summary = f"converted to step scripts: {len(plan['jobs'])} runs → {len(plan['attempts'])} attempts"
+    detail, said = {"counts": plan["counts"], "backup": backup.name}, []
     if new is None:
-      part = s.path.with_name(f".{s.path.name}.converting")
-      part.write_text(after)
-      part.replace(s.path)
+      with self.history_hold("studies", name):  # (its version the conversion's event: not one changed outside shipyard)
+        self.history_sync("studies", name)
+        with self.event_as("convert", "you", summary, detail) as said:
+          part = s.path.with_name(f".{s.path.name}.converting")
+          part.write_text(after)
+          part.replace(s.path)
+          self.history_saved("studies", name, "convert")
       new = Study(s.path, self.config())
     out["linked"] = self.link_attempts(new, plan, ids)
     out["done"], out["again"] = True, converted
     self.changed()
-    if not converted:
-      self.event("convert", "study", name, f"converted to step scripts: {len(plan['jobs'])} runs → {len(plan['attempts'])} attempts",
-                 detail={"counts": plan["counts"], "backup": backup.name})
+    if not converted and not said:  # (no version written: an event of its own)
+      self.event("convert", "study", name, summary, detail=detail)
     return out
 
   def backup_db(self) -> Path:

@@ -118,6 +118,8 @@ def version_said(origin, note, n, changes: list[str]) -> str:
     return "created"
   if origin in ("restore", "copied") and note:
     return note.split("; ")[0]
+  if origin == "convert":
+    return f"converted to data points, v{n}" + (f": {listed}" if listed else "")
   if origin == "outside":
     return f"changed outside shipyard, v{n}" + (f": {listed}" if listed else "")
   return f"saved v{n}" + (f": {listed}" if listed else "")
