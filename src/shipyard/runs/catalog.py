@@ -164,7 +164,8 @@ class Catalog:
     form["name"] = name
     return {"form": form, "raw": raw, "toml_error": parse, "base": self.study_base(name), "mtime": study_mtime(s),
             "error": None if isinstance(s, Study) else s["error"], "path": str(f), "dir": str(f.parent),
-            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,))), "runs_had": self.runs_had(name)}
+            "has_runs": bool(self.q("SELECT 1 FROM runs WHERE study=? UNION ALL SELECT 1 FROM attempts WHERE study=? LIMIT 1", (name, name))),
+            "runs_had": self.runs_had(name)}
 
   def study_base(self, name) -> str:
     """What a page had when it opened a study: the first 16 hex digits of the sha256 of its study.toml and of the files
@@ -197,7 +198,7 @@ class Catalog:
   def new_study_id(self, loc: dict) -> str:
     """The next number not taken in location loc, nor by any study (its id and directory: 1, 2, …)."""
     taken = set(self.studies()) | {p.name for p in Path(loc["dir"]).glob("*")} | set(
-      r["study"] for r in self.q("SELECT DISTINCT study FROM runs"))
+      r["study"] for r in self.q("SELECT DISTINCT study FROM runs UNION SELECT DISTINCT study FROM attempts"))
     n = 1 + max((int(x) for x in taken if x.isdigit()), default=0)
     while str(n) in taken:
       n += 1
@@ -384,15 +385,15 @@ class Catalog:
 
   def activity(self, seen: dict | None = None) -> dict:
     """What is under way, and what finished since it was looked at (the page's tabs): the builds by state (queued,
-    starting, running); each study's runs under way by state, when its last one finished, and its runs finished after
+    starting, running); each study's runs (attempts: batch_items) under way by state, when its last one finished, and its runs finished after
     it was looked at, by state: seen None, when the server says (seen_times: its Runs view shown, or Mark all as seen);
     else {study: that time} (a page of before: as it last looked, in its browser)."""
     qs = lambda xs: ",".join("?" * len(xs))
     studies = defaultdict(lambda: {"active": {}, "last": 0, "new": {}})
-    for r in self.q(f"SELECT study, state, COUNT(*) AS n FROM runs WHERE state IN ({qs(UNDER_WAY)}) GROUP BY study, state", UNDER_WAY):
+    for r in self.q(f"SELECT study, state, COUNT(*) AS n FROM batch_items WHERE state IN ({qs(UNDER_WAY)}) GROUP BY study, state", UNDER_WAY):
       a = studies[r["study"]]["active"]
       a[r["state"]] = a.get(r["state"], 0) + r["n"]
-    for r in self.q(f"SELECT study, MAX(finished) AS t FROM runs WHERE finished IS NOT NULL AND state NOT IN ({qs(UNDER_WAY)}) "
+    for r in self.q(f"SELECT study, MAX(finished) AS t FROM batch_items WHERE finished IS NOT NULL AND state NOT IN ({qs(UNDER_WAY)}) "
                     "GROUP BY study", UNDER_WAY):
       studies[r["study"]]["last"] = r["t"] or 0
     if seen is None:
@@ -400,7 +401,7 @@ class Catalog:
       seen = {n: max(marks.get(n) or 0, every) for n in studies}
     for name, t in (seen or {}).items():
       if isinstance(t, (int, float)) and name in studies:
-        for r in self.q(f"SELECT state, COUNT(*) AS n FROM runs WHERE study=? AND finished > ? AND state NOT IN ({qs(UNDER_WAY)}) "
+        for r in self.q(f"SELECT state, COUNT(*) AS n FROM batch_items WHERE study=? AND finished > ? AND state NOT IN ({qs(UNDER_WAY)}) "
                         "GROUP BY state", (name, t, *UNDER_WAY)):
           studies[name]["new"][r["state"]] = r["n"]
     builds = {r["state"]: r["n"] for r in self.q(f"SELECT state, COUNT(*) AS n FROM builds WHERE state IN ({qs(ACTIVE)}) GROUP BY state", ACTIVE)}
@@ -408,7 +409,7 @@ class Catalog:
 
   def under_way(self, limit=UNDER_WAY_SHOWN) -> dict:
     """What is under way (Activity's Under way now: GET /api/active), from the database, no machine asked: the
-    runs, running first, then pending, submitting, waiting, each the longest under way first, at most limit (more: how
+    runs and attempts (batch_items; slot: an attempt's repeat), running first, then pending, submitting, waiting, each the longest under way first, at most limit (more: how
     many besides), each with its study's title (None: it does not read, or is gone) and since when it is in its state;
     groups: all the runs not running, counted by study, target and state; the builds, running first; batches: each with a run
     under way, its runs by state, Slurm's earliest estimated start of those pending, its machines; titles: of the studies
@@ -423,11 +424,11 @@ class Catalog:
     since = ("CASE state WHEN 'running' THEN COALESCE(started, submitted, queued) WHEN 'waiting' THEN queued "
              "ELSE COALESCE(submitted, queued) END")
     runs = [{**r, "title": title(r["study"]), "steps": loads(r["steps"])}
-            for r in self.q(f"SELECT id, study, slug, target, state, {since} AS since, steps, batch FROM runs WHERE state IN ({qs}) "
+            for r in self.q(f"SELECT id, study, slug, target, state, {since} AS since, steps, batch, slot FROM batch_items WHERE state IN ({qs}) "
                             f"ORDER BY {rank}, since IS NULL, since, id LIMIT ?", (*UNDER_WAY, limit))]
-    n = self.one(f"SELECT COUNT(*) AS n FROM runs WHERE state IN ({qs})", UNDER_WAY)["n"]
+    n = self.one(f"SELECT COUNT(*) AS n FROM batch_items WHERE state IN ({qs})", UNDER_WAY)["n"]
     groups = [{**r, "title": title(r["study"])} for r in self.q(
-      f"SELECT study, target, state, COUNT(*) AS n, MIN({since}) AS since FROM runs WHERE state IN ({qs}) AND state != 'running' "
+      f"SELECT study, target, state, COUNT(*) AS n, MIN({since}) AS since FROM batch_items WHERE state IN ({qs}) AND state != 'running' "
       f"GROUP BY study, target, state ORDER BY study, target, {rank}", UNDER_WAY)]
     qa = ",".join("?" * len(ACTIVE))
     builds = [dict(brief(b), code=b["code"], machine=b["machine"], variant=b["variant"], progress=self.progress_of(b))
@@ -438,7 +439,7 @@ class Catalog:
           SUM(r.state NOT IN ({qs}) AND r.state NOT IN ('completed', 'cancelled')) AS failed, SUM(r.state = 'running') AS running,
           SUM(r.state = 'pending') AS pending, SUM(r.state IN ('waiting', 'submitting')) AS waiting,
           MIN(CASE WHEN r.state = 'pending' THEN r.est_start END) AS est_start, group_concat(DISTINCT r.target) AS targets
-        FROM runs r JOIN batches b ON b.id = r.batch WHERE r.batch IN (SELECT batch FROM runs WHERE state IN ({qs}))
+        FROM batch_items r JOIN batches b ON b.id = r.batch WHERE r.batch IN (SELECT batch FROM batch_items WHERE state IN ({qs}))
         GROUP BY r.batch ORDER BY r.batch""", (*UNDER_WAY, *UNDER_WAY))]
     return {"runs": runs, "more": n - len(runs), "groups": groups, "builds": builds, "batches": batches, "titles": titles}
 
@@ -496,7 +497,7 @@ class Catalog:
       return {"name": name, "error": s["error"]}
     a, old = self.known(f"summary:{name}")
     was = json.loads(a.data) if a else {}
-    return {**self.study_is(s), "ran": bool(self.q("SELECT 1 FROM runs WHERE study=? LIMIT 1", (name,))),
+    return {**self.study_is(s), "ran": bool(self.q("SELECT 1 FROM runs WHERE study=? UNION ALL SELECT 1 FROM attempts WHERE study=? LIMIT 1", (name, name))),
             "counts": was.get("counts"), "done": was.get("done"), "at": a.at if a else None, "working": old if a else None}
 
   def study_done(self, s: Study) -> bool:

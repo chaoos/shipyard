@@ -1,7 +1,7 @@
 """Activity, the start page (events.py, runs/catalog.py, web.py): what is unread of each study, machine and code (the log
 over where you left off and over its own mark, not your own actions), the marks (Mark all as seen, a study's Runs view or
-an editor shown), never back, along with a rename; the runs finished since a study was looked at by the server's marks
-(a page of before: by its own); what is under way by batch; /api/state's counts and POST /api/activity/seen."""
+an editor shown), never back, along with a rename; the attempts finished since a study was looked at by the server's marks
+(a page of before: by its own); what is under way by Collect; /api/state's counts and POST /api/activity/seen."""
 
 import contextlib
 import json
@@ -11,6 +11,7 @@ import unittest.mock
 import urllib.parse
 
 from tests.support import Sandbox
+from tests.pointcase import POINTS, STEP
 from tests.unit.test_events import Base
 
 
@@ -80,36 +81,44 @@ class UnreadTest(Base):
 
 
 class SeenRunsTest(Base):
-  """What finished since a study was looked at (the numbers beside Runs): when, the server's."""
+  """What finished since a study was looked at (the numbers beside Runs): when, the server's; of a study of data points
+  its attempts."""
+
+  def setUp(self):
+    super().setUp()
+    self.sb.add_study("dp", POINTS.format("dp", "repeats = 3", "n = [1, 2]", "", STEP))
+    self.rep = 0
 
   def finished(self, slug, at, state="completed"):
-    return self.sb.add_run(self.y, "demo", slug, state, finished=at)
+    self.rep += 1
+    return self.sb.add_attempt(self.y, "dp", f"step=a_{slug}", self.rep, state, finished=at)
 
   def test_by_the_marks(self):
     self.finished("n=1", time.time() - 100)  # (before the page first asked: not new)
     t0 = time.time()
-    self.assertEqual(self.y.activity()["studies"]["demo"]["new"], {})
+    self.assertEqual(self.y.activity()["studies"]["dp"]["new"], {})
     self.assertGreaterEqual(float(self.y.setting("events_seen_at")), t0)  # (from now on)
     self.finished("n=2", time.time() + 1)
     self.finished("n=1", time.time() + 1, "failed")
-    self.assertEqual(self.y.activity()["studies"]["demo"]["new"], {"completed": 1, "failed": 1})
+    self.assertEqual(self.y.activity()["studies"]["dp"]["new"], {"completed": 1, "failed": 1})
     # a page of before: as its browser looked
-    self.assertEqual(self.y.activity({"demo": 0})["studies"]["demo"]["new"], {"completed": 2, "failed": 1})
-    self.assertEqual(self.y.activity({})["studies"]["demo"]["new"], {})
+    self.assertEqual(self.y.activity({"dp": 0})["studies"]["dp"]["new"], {"completed": 2, "failed": 1})
+    self.assertEqual(self.y.activity({})["studies"]["dp"]["new"], {})
     # looked at: none new; then Mark all as seen counts for every study too
     time.sleep(0.01)
     with unittest.mock.patch("time.time", return_value=time.time() + 2):
-      self.y.events_mark(None, "study", "demo")
-    self.assertEqual(self.y.activity()["studies"]["demo"]["new"], {})
+      self.y.events_mark(None, "study", "dp")
+    self.assertEqual(self.y.activity()["studies"]["dp"]["new"], {})
     self.finished("n=2", time.time() + 3, "failed")
-    self.assertEqual(self.y.activity()["studies"]["demo"]["new"], {"failed": 1})
+    self.assertEqual(self.y.activity()["studies"]["dp"]["new"], {"failed": 1})
     with unittest.mock.patch("time.time", return_value=time.time() + 4):
       self.y.events_mark()
-    self.assertEqual(self.y.activity()["studies"]["demo"]["new"], {})
+    self.assertEqual(self.y.activity()["studies"]["dp"]["new"], {})
 
 
 class BatchesTest(unittest.TestCase):
-  """Under way now: each Try and Run with a run under way, its runs by state, its machines, Slurm's earliest start."""
+  """Under way now: each Collect (Try, Run of before) with an attempt under way, its attempts by state (queued: pending
+  while its job is), its machines, Slurm's earliest start."""
 
   def setUp(self):
     self.sb = Sandbox(study=False)
@@ -117,27 +126,31 @@ class BatchesTest(unittest.TestCase):
     stack = contextlib.ExitStack()
     stack.enter_context(self.sb.patched_env())
     self.addCleanup(stack.close)
-    self.sb.add_study("a")
+    self.sb.add_study("a", POINTS.format("a", "", "n = [1, 2]", "", STEP))
     self.y = self.sb.yard()
     self.addCleanup(self.y.db.close)
 
-  def batch(self, kind):
+  def batch(self, kind="collect"):
     return self.y.x("INSERT INTO batches (study, kind, created) VALUES ('a', ?, 1)", (kind,))[0]
 
-  def run_(self, batch, state, target="local%default", **cols):
-    row = {"study": "a", "target": target, "pkey": "k", "rep": 1, "slug": "n=1", "state": state, "batch": batch, **cols}
-    return self.y.x(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))[0]
+  def att(self, batch, state, target="local%default", est_start=None):
+    """An attempt (pending: queued, its job pending)."""
+    job = {"pending": "queued", "running": "running", "waiting": "waiting"}.get(state, "completed")
+    j = self.y.x("INSERT INTO jobs (study, target, batch, kind, state, est_start) VALUES ('a', ?, ?, 'repeat', ?, ?)", (target, batch, job, est_start))[0]
+    row = {"study": "a", "target": target, "pkey": "k", "rep": 1, "slug": "step=a_n=1", "state": "queued" if state == "pending" else state, "job": j}
+    return self.y.x(f"INSERT INTO attempts ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))[0]
 
   def test_batches(self):
-    run, done = self.batch("run"), self.batch("try")
+    run, done = self.batch(), self.batch()
     for st in ("running", "pending", "pending", "waiting", "completed", "failed", "timeout", "cancelled"):
-      self.run_(run, st, est_start="2026-12-18T14:05:00" if st == "pending" else None)
-    self.run_(run, "pending", "other%gpu", est_start="2026-12-18T13:00:00")
-    self.run_(done, "completed")
+      self.att(run, st, est_start="2026-12-18T14:05:00" if st == "pending" else None)
+    self.att(run, "pending", "other%gpu", est_start="2026-12-18T13:00:00")
+    self.att(done, "completed")
     x = self.y.under_way()
-    self.assertEqual(x["batches"], [{"id": run, "study": "a", "kind": "run", "n": 9, "done": 1, "cancelled": 1, "failed": 2, "running": 1,
+    self.assertEqual(x["batches"], [{"id": run, "study": "a", "kind": "collect", "n": 9, "done": 1, "cancelled": 1, "failed": 2, "running": 1,
                                      "pending": 3, "waiting": 1, "est_start": "2026-12-18T13:00:00", "machines": ["local", "other"]}])
-    self.assertEqual([r["batch"] for r in x["runs"] if r["state"] == "running"], [run])
+    self.assertEqual([(r["batch"], r["slot"], r["slug"]) for r in x["runs"] if r["state"] == "running"], [(run, 1, "step=a_n=1")])
+    self.assertEqual(self.y.activity()["studies"]["a"]["active"], {"running": 1, "pending": 3, "waiting": 1})
 
 
 class StateTest(unittest.TestCase):
@@ -156,7 +169,8 @@ class StateTest(unittest.TestCase):
         y = sb.yard()
         try:
           e = y.event("batch_done", "study", "demo", "#1 done: 1 ✓", who="shipyard")
-          sb.add_run(y, "demo", "n=1", finished=time.time() + 5)
+          sb.add_study("demo", POINTS.format("demo", "", "n = [1, 2]", "", STEP))  # (made a study of data points)
+          sb.add_attempt(y, "demo", "step=a_n=1", finished=time.time() + 5)
         finally:
           y.db.close()
       st = sb.get("/api/state?light=1")

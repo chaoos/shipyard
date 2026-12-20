@@ -206,7 +206,8 @@ export function summaryHtml(f = readStudyForm()) {
   </table>`;
   const ch = formChanges(f);
   const changes = app.runNew ? '<p class="meta">A new study: nothing is saved yet. <b>Create</b> writes it (its study.toml, job script and files); nothing is submitted.</p>'
-    : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${app.runFormInfo.has_runs ? '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>' : ''}`
+    : ch.length ? `<table class="kv">${ch.map(changeHtml).join('')}</table>${app.runFormInfo.has_runs ? (f.points ? '<p class="meta">It has attempts already: those stay as they ran (outdated where what they ran changed); the changes apply to what is collected from now on.</p>'
+      : '<p class="meta">It has runs already: those stay as they ran; the changes apply to what is submitted from now on.</p>') : ''}`
     : '<p class="meta">None: the form is as it was saved.</p>';
   const vs = formPlaces(f), unused = asking(f) ? [] : unusedValues(f, vs), byJob = asking(f) ? [] : unusedByJob(f, vs);
   const warn = unused.length ? `<div class="banner warn">Not used anywhere: ${unused.map(x => `<a${asBtn()} data-sftab="varies" title="${esc(x.what)}">${x.names.map(m => `{${esc(m)}}`).join(' or ')}</a>${x.via.length ? ` <span class="meta">(only via ${x.via.map(c => `{${esc(c)}}`).join(', ')})</span>` : ''}`).join(', ')}.
