@@ -56,6 +56,14 @@ class PointTablesTest(unittest.TestCase):
     self.assertEqual(self.events(y, aid)[-1], ("not run", "warm-up failed"))
     self.assertNotIn(("running", None), self.events(y, aid))
 
+  def test_one_numbering_of_runs_and_attempts_while_open(self):
+    y = self.yard()
+    a = y.x("INSERT INTO attempts (study, target, pkey, rep) VALUES ('demo', 'local%default', 'k', 1)")[0]
+    r = self.sb.add_run(y, "demo", "n=1")
+    b = y.x("INSERT INTO attempts (study, target, pkey, rep) VALUES ('demo', 'local%default', 'k', 2)")[0]
+    self.assertLess(a, r)
+    self.assertLess(r, b)
+
   def test_an_older_database_gets_them_with_its_runs_as_they_were(self):
     y = self.yard()
     rid = self.sb.add_run(y, "demo", "n=1")

@@ -378,5 +378,10 @@ POINT_TRIGGERS = [
   f"""CREATE TRIGGER IF NOT EXISTS attempt_unaccepted AFTER DELETE ON attempt_accepted WHEN EXISTS (SELECT 1 FROM attempts WHERE id = OLD.attempt) BEGIN
   {_AEV} VALUES (OLD.attempt, {_NOW}, {_NOW}, 'not accepted', NULL); END""",
   """CREATE TRIGGER IF NOT EXISTS attempt_gone AFTER DELETE ON attempts BEGIN
-  DELETE FROM attempt_events WHERE attempt = OLD.id; DELETE FROM attempt_accepted WHERE attempt = OLD.id; END"""]
+  DELETE FROM attempt_events WHERE attempt = OLD.id; DELETE FROM attempt_accepted WHERE attempt = OLD.id; END""",
+  # (one numbering: a new run's or attempt's id after each of both, also while the database is open: #ID is one of them)
+  """CREATE TRIGGER IF NOT EXISTS attempt_id_shared AFTER INSERT ON attempts BEGIN
+  UPDATE sqlite_sequence SET seq = max(seq, NEW.id) WHERE name = 'runs'; END""",
+  """CREATE TRIGGER IF NOT EXISTS run_id_shared AFTER INSERT ON runs BEGIN
+  UPDATE sqlite_sequence SET seq = max(seq, NEW.id) WHERE name = 'attempts'; END"""]
 TRIGGERS += POINT_TRIGGERS
