@@ -1,0 +1,239 @@
+"""The plan of a Collect (runs/pack.py, docs/plan/40-data-points.md §3): shapes, chunks by job_time, the first job (warm-ups,
+each with its r1 after it), the array of the other repeats after it, warm-ups there already or waited for, left out and why;
+`shipyard study plan` of a study of data points. The rules over random studies: no repeat before its warm-up exited 0,
+never two slots of a data point in one job but its warm-ups and r1, job_time respected."""
+
+import json
+import random
+import unittest
+
+from shipyard.runs.pack import chunked, hms, plan_text, shape_options
+from tests.support import Sandbox
+from tests.unit.test_repeats import STUDY, T
+
+
+def steps_of(p):
+  """[(job kind, chunk, task, step)] of a plan."""
+  out = []
+  for sh in p["shapes"]:
+    for i, ch in enumerate(sh["chunks"]):
+      out += [("first", (sh["target"], tuple(sh["sbatch"]), sh["after"], i), None, x) for x in (ch["first"]["steps"] if ch["first"] else [])]
+      for k, tk in enumerate(ch["array"]["tasks"] if ch["array"] else []):
+        out += [("task", (sh["target"], tuple(sh["sbatch"]), sh["after"], i), k, x) for x in tk]
+  return out
+
+
+class PureTest(unittest.TestCase):
+  def test_shape_options_leave_shipyards_out(self):
+    self.assertEqual(shape_options(["--nodes=2", "--time=01:00:00", "-t 5", "--job-name=x", "--partition=gpu", "-o out"]),
+                     ("--nodes=2", "--partition=gpu"))
+
+  def test_hms_rounds_up_to_the_minute(self):
+    self.assertEqual(hms(61), "00:02:00")
+    self.assertEqual(hms(0), "00:01:00")
+    self.assertEqual(hms(25 * 3600), "1-01:00:00")
+
+  def test_chunks_fit_the_limit_one_longer_alone(self):
+    us = [{"first": 10, "task": 5}, {"first": 10, "task": 5}, {"first": 30, "task": 5}, {"first": 5, "task": 5}]
+    self.assertEqual([len(c) for c in chunked(us, 25)], [2, 1, 1])
+    self.assertEqual([len(c) for c in chunked(us, None)], [4])
+
+
+class PackTest(unittest.TestCase):
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.sb.close()
+
+  def setUp(self):
+    self.use(STUDY)
+
+  def use(self, toml):
+    self.sb.add_study("dp", toml)
+    with self.sb.patched_env():
+      self.y = self.sb.yard()
+    self.y.x("DELETE FROM attempts")
+    self.y.x("DELETE FROM jobs")
+
+  def point(self, slug):
+    return next(p for p in self.y.data_points(self.y.study("dp"))[0] if p["slug"] == slug)
+
+  def attempt(self, slug, rep, state="completed", **cols) -> int:
+    p = self.point(slug)
+    cols = {"study": "dp", "target": T, "pkey": p["key"], "slug": slug, "point": json.dumps(p["values"]), "rep": rep, "warm": int(rep == 1),
+            "state": state, "run_env": json.dumps({"fp": p["fp"]}), **cols}
+    return self.y.x(f"INSERT INTO attempts ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(cols.values()))[0]
+
+  def plan(self, **kw):
+    with self.sb.patched_env():
+      return self.y.collect_plan("dp", **kw)
+
+  def test_warm_ups_with_r1_then_an_array_of_the_others_after_them(self):
+    p = self.plan()
+    self.assertEqual((p["warmups"], p["repeats"], p["points"], p["jobs"]), (4, 8, 4, 2))
+    [sh] = p["shapes"]
+    [ch] = sh["chunks"]
+    self.assertEqual([(x["slug"], x["rep"]) for x in ch["first"]["steps"]],
+                     [("step=a_n=1", 1), ("step=a_n=1", 2), ("step=a_n=2", 1), ("step=a_n=2", 2),
+                      ("step=b_n=1", 1), ("step=b_n=1", 2), ("step=b_n=2", 1), ("step=b_n=2", 2)])
+    self.assertEqual([[(x["slug"], x["rep"]) for x in tk] for tk in ch["array"]["tasks"]],
+                     [[("step=a_n=1", 3), ("step=a_n=2", 3), ("step=b_n=1", 3), ("step=b_n=2", 3)]])
+    self.assertTrue(ch["warm"])
+    self.assertEqual(ch["first"]["time"], 8 * 600)  # (no time measured: each its step's limit)
+    self.assertEqual(ch["array"]["time"], 4 * 600)
+    self.assertEqual([b["state"] for b in p["builds"]], ["never built"])
+    text = plan_text(p)
+    self.assertIn("Collect 12 repeats of 4 data points on 1 machine: 4 warm-ups, 8 repeats; 2 jobs", text[0])
+    self.assertIn("warm-up + r1", text[2])
+    self.assertIn("after the job above", text[3])
+
+  def test_a_collected_warm_up_is_not_run_again_its_r1_alone(self):
+    self.attempt("step=a_n=1", 1)
+    p = self.plan(points=["step=a_n=1"])
+    [ch] = p["shapes"][0]["chunks"]
+    self.assertEqual([(x["rep"], x["warm"]) for x in ch["first"]["steps"]], [(2, False)])
+    self.assertFalse(ch["warm"])  # (nothing to wait for: the array goes at once)
+    self.assertEqual(p["left"], {"collected already": 1})
+
+  def test_a_warm_up_under_way_elsewhere_is_waited_for(self):
+    wid = self.attempt("step=a_n=1", 1, state="queued")
+    p = self.plan(points=["step=a_n=1"])
+    [sh] = p["shapes"]
+    self.assertEqual(sh["after"], wid)
+    [ch] = sh["chunks"]
+    self.assertIsNone(ch["first"])
+    self.assertEqual([[x["rep"] for x in tk] for tk in ch["array"]["tasks"]], [[2], [3]])
+    self.assertEqual(p["left"], {"under way": 1})
+
+  def test_only_the_next_of_each_warm_up_first(self):
+    self.attempt("step=a_n=1", 1)
+    p = self.plan(only_next=True)
+    st = steps_of(p)
+    self.assertEqual(sorted((x["slug"], x["rep"]) for _, _, _, x in st),
+                     [("step=a_n=1", 2), ("step=a_n=2", 1), ("step=b_n=1", 1), ("step=b_n=2", 1)])
+    self.assertTrue(all(kind == "first" for kind, *_ in st))
+
+  def test_left_out_collected_and_never_run(self):
+    self.use(STUDY + '[[never]]\nwhen = \'step == "b"\'\nwhy = "not b"\n')
+    self.attempt("step=a_n=1", 1)
+    p = self.plan()
+    self.assertEqual(p["left"], {"never run (not b)": 6, "collected already": 1})
+    self.assertEqual(p["points"], 2)
+    p = self.plan(states=["collected"])
+    self.assertEqual(p["repeats"] + p["warmups"], 1)  # (asked: collected again)
+    self.assertEqual(self.plan(states=["collected", "to do"], points=["step=a_n=1"])["left"], {})
+
+  def test_a_rerun_of_an_attempt_replaces_it(self):
+    aid = self.attempt("step=a_n=1", 1)
+    p = self.plan(attempts=[aid])
+    [x] = [x for *_, x in steps_of(p)]
+    self.assertEqual((x["rep"], x["replaces"]), (1, aid))
+    with self.assertRaises(ValueError) as e:
+      self.plan(attempts=[99999])
+    self.assertIn("no attempt #99999", str(e.exception))
+
+  def test_the_time_measured_last_times_one_and_a_half(self):
+    self.attempt("step=a_n=1", 1, elapsed=60)
+    self.attempt("step=a_n=1", 2, elapsed=100)
+    p = self.plan(points=["step=a_n=1"])
+    [ch] = p["shapes"][0]["chunks"]
+    self.assertEqual(ch["first"]["steps"][0]["exp"], 150)
+
+  def test_shapes_by_their_options_steps_of_one_shape_together(self):
+    self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\nsbatch = ["--nodes={n}"]\n'))
+    p = self.plan()
+    self.assertEqual(sorted((sh["sbatch"], sh["points"]) for sh in p["shapes"]), [(["--nodes=1"], 2), (["--nodes=2"], 2)])
+    self.assertEqual({sh["nodes"] for sh in p["shapes"]}, {1, 2})
+    for sh in p["shapes"]:  # (steps a and b of one n share their jobs)
+      self.assertEqual({x["point"]["step"] for x in sh["chunks"][0]["first"]["steps"]}, {"a", "b"})
+
+  def test_chunks_by_job_time_one_longer_alone_said(self):
+    self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\njob_time = "00:25:00"\n'))
+    p = self.plan()
+    [sh] = p["shapes"]
+    self.assertEqual(len(sh["chunks"]), 4)  # (warm-up + r1: 20 minutes each data point)
+    for ch in sh["chunks"]:
+      self.assertLessEqual(ch["first"]["time"], 25 * 60)
+      self.assertLessEqual(ch["array"]["time"], 25 * 60)
+    self.assertEqual(p["long"], [])
+    self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\njob_time = "00:15:00"\n'))
+    p = self.plan()
+    self.assertEqual(len(p["long"]), 4)
+    self.assertIn("longer than job_time (00:15:00)", p["long"][0])
+
+  def test_an_attempt_runs_its_step_named_and_limited(self):
+    with self.sb.patched_env():
+      s = self.y.study("dp")
+      rr = self.y.resolve_point(s, self.point("step=b_n=2"), "/R", aid=77, rep=2)
+    self.assertIn("srun --job-name=sy77 --time=00:10:00 ", rr["script"])
+    self.assertIn("bin/demo -m 2", rr["script"])
+    self.assertIn("source '/R/snapshots/", rr["script"])
+    self.assertEqual(rr["run_dir"], "/R/studies/dp/runs/local@default/step=b_n=2/77")
+
+  def test_not_a_study_of_data_points(self):
+    with self.assertRaises(ValueError) as e, self.sb.patched_env():
+      self.y.collect_plan("demo") if "demo" in self.y.studies() else self.y.collect_plan(next(n for n, s in self.y.studies().items() if n != "dp"))
+    self.assertIn("not a study of data points", str(e.exception))
+
+  def test_the_rules_over_random_studies(self):
+    rnd = random.Random(7)
+    for case in range(12):
+      w = rnd.randint(0, 2)
+      n = rnd.randint(w + 1, w + 3)
+      jt = rnd.choice([None, "00:25:00", "00:45:00", "01:30:00"])
+      self.use(STUDY.replace("repeats = 3\nwarmup = 1\n", f"repeats = {n}\nwarmup = {w}\n" + (f'job_time = "{jt}"\n' if jt else "")))
+      for slug in ("step=a_n=1", "step=a_n=2", "step=b_n=1", "step=b_n=2"):
+        for rep in range(1, n + 1):
+          st = rnd.choice([None, None, "completed", "failed", "queued"])
+          if st:
+            self.attempt(slug, rep, state=st, warm=int(rep <= w))
+      p = self.plan(only_next=rnd.random() < 0.2)
+      st = self.y.repeat_states(self.y.study("dp"))["points"]
+      by_job = {}
+      for kind, chunk, task, x in steps_of(p):
+        by_job.setdefault((kind, chunk, task), []).append(x)
+      shapes = {(sh["target"], tuple(sh["sbatch"]), sh["after"]): sh for sh in p["shapes"]}
+      for (kind, chunk, task), xs in by_job.items():
+        mine = {}
+        for x in xs:
+          mine.setdefault(x["key"], []).append(x)
+        for key, ys in mine.items():
+          if kind == "task":  # (rule 2: one slot of a data point in an array task)
+            self.assertEqual(len(ys), 1, (case, ys))
+          else:  # (its warm-ups, then at most one repeat)
+            self.assertLessEqual(sum(not y["warm"] for y in ys), 1, case)
+            self.assertEqual([y["warm"] for y in ys], sorted((y["warm"] for y in ys), reverse=True), case)
+          # rule 1: a repeat only after a warm-up that will run before it, or one collected, or one waited for
+          slots = st[(T, key)]["slots"]
+          for y in ys:
+            if y["warm"] or not w:
+              continue
+            collected = any(z["warm"] and z["state"] in ("collected", "files missing") for z in slots)
+            sh = shapes[chunk[:3]]
+            ch = sh["chunks"][chunk[3]]
+            warm_first = bool(ch["first"]) and any(z["warm"] and z["key"] == key for z in ch["first"]["steps"])
+            self.assertTrue(collected or sh["after"] or (warm_first and (kind == "first" or ch["warm"])), (case, y["slug"], y["rep"]))
+      if jt:  # (job_time: but a data point longer alone)
+        lim = int(jt[:2]) * 3600 + int(jt[3:5]) * 60
+        for sh in p["shapes"]:
+          for ch in sh["chunks"]:
+            keys = {x["key"] for x in (ch["first"]["steps"] if ch["first"] else []) + [y for tk in (ch["array"]["tasks"] if ch["array"] else []) for y in tk]}
+            if len(keys) > 1:
+              self.assertLessEqual(ch["first"]["time"] if ch["first"] else 0, lim, case)
+              self.assertLessEqual(ch["array"]["time"] if ch["array"] else 0, lim, case)
+
+  def test_cli_plan_of_data_points_and_of_runs(self):
+    r = self.sb.cli("study", "plan", "dp", "--next")
+    self.assertIn("Collect 4 repeats of 4 data points", r.stdout)
+    r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=1", "--state", "to do")
+    self.assertIn("Collect 3 repeats of 1 data point on 1 machine: 1 warm-up, 2 repeats; 2 jobs", r.stdout)
+    other = next(n for n in self.y.studies() if n != "dp")
+    r = self.sb.cli("study", "plan", other, "--next", check=False)
+    self.assertNotEqual(r.returncode, 0)
+    self.assertIn("a study of runs", r.stdout + r.stderr)
+
+if __name__ == "__main__":
+  unittest.main()

@@ -308,6 +308,8 @@ class Resolving:
     merged, options = settings["run"], option_values(settings["options"])
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
+    if run.get("step_name") and launcher == "slurm" and posixpath.basename((srun or "").split()[0] if (srun or "").split() else "") == "srun":
+      srun = f"{srun} --job-name={run['step_name']} --time={run['step_time']}"  # (an attempt's step: sacct lists it by its name; its limit Slurm's)
 
     def uses(text):
       names, todo = set(), ph_names(text or "")
@@ -477,6 +479,8 @@ class Resolving:
     merged, merged_of = g["runs"][0], dict(zip(renders, g["runs"]))
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
+    if run.get("step_name") and launcher == "slurm" and posixpath.basename((srun or "").split()[0] if (srun or "").split() else "") == "srun":
+      srun = f"{srun} --job-name={run['step_name']} --time={run['step_time']}"  # (an attempt's step: sacct lists it by its name; its limit Slurm's)
     values["launcher"] = ""  # (filled with the job script: {nodes}, {ntasks} of the job's options, e.g. mpirun -n {ntasks})
     # run vars ([... .run] vars of the machine, environment, codes): over a build var of the name, not over shipyard's own
     own = (set(values) - set(r["var_src"])) | {"nodes", "ntasks", "args", "profile"}

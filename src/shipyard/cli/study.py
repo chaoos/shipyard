@@ -19,6 +19,7 @@ from ..runs.steps import mixed_steps, step_no
 from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
 from .text import MIXED, batch_text, change_lines, counts_text, day_time, first_line, gb, mpaint, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
+from .points import cmd_points_plan, sel_args
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -51,6 +52,10 @@ def cmd_study_list(y: Yard, args):
 
 
 def cmd_study_plan(y: Yard, args):
+  if y.study(args.study).data_points:
+    return cmd_points_plan(y, args)
+  if args.attempt or args.point or args.on or args.collect or args.state or args.values or args.next:
+    raise SystemExit(f"{args.study}: a study of runs: its plan is all of it (SEL, --next: of a study of data points)")
   with y.one_answer():
     p, titles = y.study_plan(args.study), y.config().titles()
   print(f"{p['name']}: {label(titles, 'codes', p['code'])}:{', '.join(p['variants'])} on "
@@ -673,8 +678,11 @@ def add_study_parser(sub):
   ss = p.add_subparsers(dest="scmd", required=True)
   q = ss.add_parser("list", help="The studies the configuration registers (studies = [globs]), with their runs.")
   q.set_defaults(fn=cmd_study_list)
-  q = ss.add_parser("plan", help="Its runs, the builds they need, node-hours, problems (submits nothing).")
+  q = ss.add_parser("plan", help="Its runs, the builds they need, node-hours, problems (submits nothing). Of a study of data "
+                    "points: what Collect… of the repeats chosen would do (default: those to do, failed or not run): shapes, jobs, times.")
   q.add_argument("study")
+  sel_args(q)
+  q.add_argument("--next", action="store_true", help="Of each data point only the next repeat (its warm-up first).")
   q.set_defaults(fn=cmd_study_plan)
   q = ss.add_parser("submit", help="Build what its runs need and submit them as their builds finish: each point up to "
                     "the study's repeats of runs that count (under way, or completed and not outdated; a Try's too). The runs "
