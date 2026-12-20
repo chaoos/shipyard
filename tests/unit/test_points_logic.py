@@ -42,3 +42,17 @@ class PointsLogicTest(unittest.TestCase):
     chips = run_js("points/facts.js", "m.stateChips({'to do': 5, collected: 1200, failed: 0})")
     self.assertRegex(chips, r"1,200 collected.*5 to do")
     self.assertNotIn("failed", chips)
+
+  def test_what_each_command_does_of_the_chosen(self):
+    q = {"attempts": {"1": {"state": "completed", "counts": True}, "2": {"state": "failed"}, "3": {"state": "completed", "counts": False},
+                      "4": {"state": "queued"}, "5": {"state": "completed", "counts": True}}}
+    a, b = pt("m%a", 1, "x"), pt("m%a", 2, "x")
+    chosen = [[a, {"rep": 1, "state": "collected", "attempt": 1, "newest": 1}], [a, {"rep": 2, "state": "failed", "newest": 2}],
+              [a, {"rep": 3, "state": "to do", "newest": 3, "why": "#3 not to count"}], [b, {"rep": 1, "state": "queued", "newest": 4}],
+              [b, {"rep": 2, "state": "to do"}], [b, {"rep": 3, "state": "files missing", "attempt": 5, "newest": 5}]]
+    got = run_js("points/facts.js", f"m.cmdCounts({json.dumps(q)}, {json.dumps(chosen)})")
+    self.assertEqual(got["collect"], {"n": 3, "of": "repeats", "left": {"collected: Rerun… them": 1, "under way": 1, "files missing: Rerun… them": 1}})
+    self.assertEqual(got["rerun"], {"n": 4, "of": "repeats", "left": {"under way": 1, "to do, never tried: Collect… them": 1}})
+    self.assertEqual((got["more"]["n"], got["never"]["n"]), (2, 2))
+    self.assertEqual((got["dont_count"]["n"], got["count"]["n"], got["cancel"]["n"], got["fetch"]["n"], got["accept"]["n"]), (2, 1, 1, 1, 0))
+    self.assertEqual(got["delete"], {"n": 4, "of": "attempts", "left": {"under way: Cancel them first": 1, "no attempt": 1}})

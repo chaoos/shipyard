@@ -5,7 +5,7 @@ machines when the page is narrow; a link to Runs of before lands on it; a study 
 
 import re
 
-from tests.e2e.base import PageTest, expect
+from tests.e2e.base import PageTest, expect, page_modules
 
 NAME = "dp"
 ENVS = ["default", "e2", "e3", "e4", "e5"]
@@ -129,3 +129,87 @@ class PointsGridTest(PageTest):
     self.assertNotIn("Data points", tabs)
     p = next(x for x in self.sb.get(f"/api/study/{NAME}/points")["points"] if x["slug"] == "step=a_n=1" and x["target"] == "local%default")
     self.assertEqual([x["state"] for x in p["slots"]], ["collected", "collected", "failed"])
+
+
+class PointsChooseTest(PageTest):
+  """Choosing on the grid and the command bar (static/js/points/choose.js, cmdbar.js): a square, a cell, a row's and a
+  machine's tick, a state's chip, a Collect, Shift's rectangle; each command with how many it does and what it leaves out;
+  Collect… with its plan, kept through a reload; Don't count and Count done."""
+  viewport = {"width": 1500, "height": 1000}
+
+  @classmethod
+  def prepare(cls, sb):
+    PointsGridTest.prepare.__func__(cls, sb)
+
+  def grid(self):
+    pg = self.open(f"#/runs/{NAME}/points", wait="table.pgrid")
+    page_modules(pg)  # (a page of its own: its choice kept for it alone)
+    return pg
+
+  def sq(self, pg, slug, rep, env="default"):
+    i = pg.evaluate(f"shipyard.app.ptData.data.points.findIndex(p => p.slug === {slug!r} && p.target === 'local%{env}')")
+    return pg.locator(f"table.pgrid .q[data-sq='{i}:{rep}']")
+
+  def bar(self, pg):
+    return pg.locator(".ptbar")
+
+  def test_a_square_a_cell_a_state_and_what_the_commands_do(self):
+    pg = self.grid()
+    expect(self.bar(pg)).to_contain_text("Choose repeats")
+    self.sq(pg, "step=a_n=1", 3).click()  # (failed)
+    expect(self.bar(pg)).to_contain_text("1 repeat chosen of 1 data point")
+    expect(self.sq(pg, "step=a_n=1", 3)).to_have_class(re.compile(r"\bon\b"))
+    expect(pg.locator(".ptbar [data-ptact='collect']")).to_have_text("Collect 1…")
+    expect(pg.locator(".ptbar [data-ptact='rerun']")).to_have_text("Rerun 1…")
+    expect(pg.locator(".ptbar [data-ptact='cancel']")).to_be_disabled()
+    self.assertIn("left out: 1 not under way", pg.locator(".ptbar [data-ptact='cancel']").get_attribute("title"))
+    pg.locator("table.pgrid td.pc").first.click(position={"x": 70, "y": 6})  # (beside the squares: the cell, all its repeats)
+    expect(self.bar(pg)).to_contain_text("3 repeats chosen of 1 data point")  # (r2 chosen already: all three now)
+    expect(pg.locator(".ptbar [data-ptact='dont_count']")).to_have_text("Don't count 2")
+    pg.locator(".ptline [data-ptstate='not run']").click()
+    expect(self.bar(pg)).to_contain_text("5 repeats chosen of 2 data points")
+    expect(pg.locator(".svhead [data-ptact='collect']")).to_have_text("Collect 3…")  # (the head's: of the chosen)
+    pg.locator(".ptbar [data-ptact='clear']").click()
+    expect(self.bar(pg)).to_contain_text("Choose repeats")
+    expect(pg.locator(".svhead [data-ptact='collect']")).to_have_text("Collect 88…")  # (all to collect: 84 to do, 2 failed, 2 not run)
+
+  def test_ticks_a_collect_and_shift(self):
+    pg = self.grid()
+    pg.locator("table.pgrid input[data-ptcol='local%e2']").check()
+    expect(self.bar(pg)).to_contain_text("18 repeats chosen of 6 data points")
+    pg.locator("table.pgrid input[data-ptrow='0']").check()
+    expect(self.bar(pg)).to_contain_text("30 repeats chosen of 10 data points")  # (row 0: 15, 3 of them on e2 chosen already)
+    expect(pg.locator("table.pgrid input[data-ptall]")).to_have_js_property("indeterminate", True)
+    pg.locator(".ptbar [data-ptact='clear']").click()
+    pg.select_option("select[data-ptcollect]", str(self.batch))
+    expect(self.bar(pg)).to_contain_text("6 repeats chosen of 2 data points")
+    pg.locator(".ptbar [data-ptact='clear']").click()
+    self.sq(pg, "step=a_n=1", 2, "e2").click()
+    self.sq(pg, "step=b_n=2", 3, "e3").click(modifiers=["Shift"])  # (rows 0 to 3 × e2, e3 × r1, r2)
+    expect(self.bar(pg)).to_contain_text("16 repeats chosen of 8 data points")
+    pg.reload()
+    pg.wait_for_selector("table.pgrid")
+    page_modules(pg)
+    expect(self.bar(pg)).to_contain_text("16 repeats chosen of 8 data points")  # (kept for the browser tab)
+
+  def test_collect_shows_its_plan(self):
+    pg = self.grid()
+    self.sq(pg, "step=b_n=3", 1, "e5").click()
+    self.sq(pg, "step=b_n=3", 2, "e5").click()
+    pg.locator(".ptbar [data-ptact='collect']").click()
+    dl = pg.locator("dialog")
+    expect(dl.locator("pre.ptplan")).to_contain_text("Collect 2 repeats of 1 data point on 1 machine: 1 warm-up, 1 repeat; 1 job")
+    expect(dl.locator("[data-pcgo]")).to_have_text("Collect 2")
+    dl.locator("[data-pcnext]").check()  # (only the next: its warm-up)
+    expect(dl.locator("pre.ptplan")).to_contain_text("Collect 1 repeat of 1 data point")
+    dl.locator("button[value='no']").click()
+
+  def test_dont_count_then_count(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=1", 2).click()
+    pg.locator(".ptbar [data-ptact='dont_count']").click()
+    expect(self.sq(pg, "step=a_n=1", 2)).to_have_class(re.compile(r"s-to-do"))
+    self.assertIn("not to count", self.sq(pg, "step=a_n=1", 2).get_attribute("title"))
+    expect(pg.locator(".ptbar [data-ptact='count']")).to_have_text("Count 1")
+    pg.locator(".ptbar [data-ptact='count']").click()
+    expect(self.sq(pg, "step=a_n=1", 2)).to_have_class(re.compile(r"s-collected"))

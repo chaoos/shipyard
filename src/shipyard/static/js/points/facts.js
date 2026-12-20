@@ -47,11 +47,43 @@ export function slotTip(P, p, x, warmup) {
     a ? `#${id}${a.collect ? ` of Collect #${a.collect}` : ''}${a.job ? `, job ${a.job}` : ''}${a.finished ? `, ${fmtWhen(a.finished)}` : ''}` : '',
     n > 1 ? `${n} attempts` : ''].filter(Boolean).join('\n');
 }
-// the counts of repeats by state as chips (the list of studies, the head, the grid's line); href: each a link there; small: the list's
-export function stateChips(counts, {href = '', small = false, old = false} = {}) {
+// the counts of repeats by state as chips (the list of studies, the head, the grid's line); href: each a link there; small: the
+// list's; pick: each a button choosing them (the grid's)
+export function stateChips(counts, {href = '', small = false, old = false, pick = false} = {}) {
   const chip = ([k, n]) => {
     const inner = `${n.toLocaleString('en-US')} ${esc(k)}`, tip = `${n} repeat${n === 1 ? '' : 's'} ${k}: ${P_TIPS[k] || ''}`;
+    if (pick) return `<button type="button" class="badge ${cls(k)}" data-ptstate="${esc(k)}" title="${esc(tip)}&#10;(a click: choose them, or none of them)">${inner}</button>`;
     return href ? `<a href="${esc(href)}" class="badge ${cls(k)}" title="${esc(tip)}&#10;(a click: Data points)">${inner}</a>` : `<span class="badge ${cls(k)}" title="${esc(tip)}">${inner}</span>`;
   };
   return `<span class="chips counts${small ? ' small' : ''}${old ? ' old' : ''}">${P_STATES.filter(k => (counts || {})[k]).map(k => chip([k, counts[k]])).join('')}</span>`;
+}
+// a square's key, as chosen: its target, data point (slug) and repeat
+export const sqKey = (t, slug, rep) => `${t}\t${slug}\t${rep}`;
+const UNDER = ['queued', 'running'], TO_COLLECT = ['to do', 'failed', 'not run'];
+const idsOf = x => [...new Set([x.attempt, x.newest, ...(x.attempts || [])].filter(Boolean))];
+// What each command of the bar does of the repeats chosen ([[data point, slot]]): {act: {n: how many it does (repeats,
+// attempts or data points), of: what they are, left: {why: n} of those it leaves}}
+export function cmdCounts(P, chosen) {
+  const out = {}, pts = new Set(chosen.map(([p]) => `${p.target}\t${p.key}`)).size;
+  const of = (act, what, ok, why) => {
+    const left = {};
+    let n = 0;
+    for (const [p, x] of chosen) {
+      const k = ok(x, p);
+      if (k === true) n++; else if (typeof k === 'number') n += k; else { const w = why(x); left[w] = (left[w] || 0) + 1; }
+    }
+    out[act] = {n, of: what, left};
+  };
+  const a = id => P.attempts[id] || {};
+  of('collect', 'repeats', x => TO_COLLECT.includes(x.state) || null, x => x.state === 'never run' ? 'never run: a rule leaves them out' : UNDER.includes(x.state) ? 'under way' : `${x.state}: Rerun… them`);
+  of('rerun', 'repeats', x => idsOf(x).length && !UNDER.includes(x.state) && x.state !== 'never run' || null, x => UNDER.includes(x.state) ? 'under way' : x.state === 'never run' ? 'never run: a rule leaves them out' : 'to do, never tried: Collect… them');
+  out.more = {n: pts, of: 'data points', left: {}};
+  of('dont_count', 'attempts', x => !!x.attempt || null, () => 'none of their attempts counts');
+  of('count', 'attempts', x => !x.attempt && idsOf(x).some(id => a(id).state === 'completed' && !a(id).counts) || null, x => x.attempt ? 'one of their attempts counts already' : 'none of their attempts completed');
+  of('accept', 'repeats', x => x.state === 'outdated' || null, () => 'not outdated');
+  of('fetch', 'repeats', x => x.state === 'files missing' || null, () => 'no files missing');
+  of('cancel', 'repeats', x => UNDER.includes(x.state) || null, () => 'not under way');
+  of('delete', 'attempts', x => idsOf(x).filter(id => !['waiting', 'submitting', 'queued', 'running'].includes(a(id).state)).length || null, x => idsOf(x).length ? 'under way: Cancel them first' : 'no attempt');
+  out.never = {n: pts, of: 'data points', left: {}};
+  return out;
 }

@@ -69,3 +69,45 @@ class PointsViewTest(AttemptCase):
     toml.write_text(toml.read_text().replace("n = [1, 2]", "n = [1, 2]\nm = [3, 4]"))
     said = [x["text"] for x in self.y.study(self.name).unused_values()]
     self.assertEqual(said, ["{m} is not used anywhere: its runs with m = 3, 4 are all the same"])
+
+
+class PointsCommandsTest(AttemptCase):
+  """The page's commands on the squares chosen (sel slots: [[target, slug, rep]]): the plan of Collect… and Collect itself
+  of those to collect, the bar's commands (pointsview.py points_act), each of those chosen only."""
+
+  def test_the_plan_and_collect_of_the_squares_chosen(self):
+    self.run_all(bad=True)
+    t = "local%default"
+    with self.assertRaisesRegex(ValueError, "none of the repeats chosen is to collect .*: 2 collected"):
+      self.y.points_plan(self.name, {"slots": [[t, "step=a_n=1", 1], [t, "step=a_n=1", 2]]})
+    p = self.y.points_plan(self.name, {"slots": [[t, "step=a_n=2", 1], [t, "step=a_n=2", 3], [t, "step=a_n=1", 2]]})
+    self.assertEqual((p["warmups"], p["repeats"]), (1, 1))  # (its warm-up and r2: not r1, not the collected one)
+    self.assertTrue(p["text"][0].startswith("Collect 2 repeats of 1 data point on 1 machine"))
+    r = self.y.points_collect(self.name, {"slots": [[t, "step=a_n=2", 1], [t, "step=a_n=2", 3]]}, note="again")
+    self.assertEqual(r["attempts"], 2)
+    self.assertEqual(self.y.one("SELECT note FROM batches WHERE id=?", (r["batch"],))["note"], "again")
+    self.assertEqual(self.y.points_plan(self.name)["repeats"] + self.y.points_plan(self.name)["warmups"], 1)  # (all to collect: r1, not run, left)
+
+  def test_the_commands_on_the_chosen_only(self):
+    self.run_all()
+    t = "local%default"
+    one = {"slots": [[t, "step=a_n=1", 2]]}
+    r = self.y.points_act(self.name, "dont_count", one)
+    self.assertEqual(r["done"], 1)
+    states = {(p["slug"], x["rep"]): x["state"] for p in self.y.points_view(self.name)["points"] for x in p["slots"]}
+    self.assertEqual(states[("step=a_n=1", 2)], "to do")
+    self.assertEqual(states[("step=a_n=1", 3)], "collected")  # (not chosen: as it was)
+    self.assertEqual(self.y.points_act(self.name, "count", one)["done"], 1)
+    self.assertEqual(self.y.points_act(self.name, "count", one)["done"], 0)  # (it counts: nothing to do)
+    self.assertEqual(self.y.points_act(self.name, "cancel", one)["done"], 0)
+    r = self.y.points_act(self.name, "rerun", {"slots": [[t, "step=a_n=2", 3]]}, note="once more")
+    self.assertEqual((r["done"], r["jobs"]), (1, 1))
+    r = self.y.points_act(self.name, "more", {"slots": [[t, "step=a_n=2", 1]]}, n=2)
+    self.assertEqual(r["done"], 2)
+    self.assertEqual(len(next(p for p in self.y.points_view(self.name)["points"] if p["slug"] == "step=a_n=2")["slots"]), 5)
+    r = self.y.points_act(self.name, "delete", {"slots": [[t, "step=a_n=1", 3]]})
+    self.assertEqual((r["done"], r["kept"]), (1, 0))
+    with self.assertRaisesRegex(ValueError, "no such command: nope"):
+      self.y.points_act(self.name, "nope", one)
+    with self.assertRaisesRegex(ValueError, "nothing chosen"):
+      self.y.points_act(self.name, "count", {})

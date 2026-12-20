@@ -43,6 +43,7 @@ import {wireErrors} from './runs/errors.js';
 import {wireFormFocus, wireRunView} from './runs/events.js';
 import {wireFetch} from './runs/fetch.js';
 import {wireRunsFit} from './runs/matrix.js';
+import {wirePointBar} from './points/cmdbar.js';
 import {wirePointGrid} from './points/grid.js';
 import {wirePost} from './runs/post.js';
 import {wireRunTabs} from './runs/runtabs.js';
@@ -74,7 +75,8 @@ wireFormKeys();  // (Mod+s: the study form's Save, the TOML's, Post-process's, P
 shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => closeCmd());
 wireRunTabs();  // (Escape: the menu of run tabs closed, else the run tab shown)
 wireRunsFit();  // (the matrix's bands as the pane is wide)
-wirePointGrid();  // (the grid of data points: its bands, its filter)
+wirePointGrid();  // (the grid of data points: its bands, its filter, choosing)
+wirePointBar();  // (its command bar, Collect…)
 shortcut('Escape', () => view === 'builds' && !inEditor() && !!app.sel, () => { if (!closeCell()) $('#mq').focus({preventScroll: true}); });
 // (on the heading of what an item of a list opened: back on the item)
 for (const [v, pane, list] of [['run', 'run-view', '#run-list'], ['config', 'cfg-editor', '#cfg-list']])

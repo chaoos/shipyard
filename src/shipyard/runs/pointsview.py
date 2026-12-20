@@ -4,7 +4,10 @@ machines not connected that have repeats under way (what is last known of those 
 
 from __future__ import annotations
 from ..names import base_of
-from .repeats import STATES, UNDER_WAY
+from .pack import plan_text
+from .repeats import STATES, TO_COLLECT, UNDER_WAY
+
+ACTS = ("rerun", "more", "count", "dont_count", "accept", "unaccept", "fetch", "cancel", "delete", "never")  # (the command bar's)
 
 OFFLINE = ("disconnected", "closed", "error")  # (a connection's states in which nothing of the machine is known now)
 
@@ -76,6 +79,67 @@ class PointsView:
     return {**out, "node_hours": hours, "points": True}
 
 
+  # the page's commands on what is chosen (sel: chosen_slots'; slots: the squares chosen)
+  def collect_sel(self, name, sel: dict | None) -> dict:
+    """collect_plan's selection of the repeats chosen (none: all the study's to collect): those to do, failed or not run."""
+    if not sel:
+      return {}
+    s = self.points_study(name)
+    _, slots = self.chosen_slots(s, sel)
+    chosen = [(*k, x["rep"]) for k, x in slots if x["state"] in TO_COLLECT]
+    if not chosen:
+      said = ", ".join(f"{n} {st}" for st, n in sorted(count_of(x["state"] for _, x in slots).items())) or "none"
+      raise ValueError(f"{name}: none of the repeats chosen is to collect (to do, failed or not run): {said}")
+    return {"chosen": chosen}
+
+  def points_plan(self, name, sel: dict | None = None, only_next=False) -> dict:
+    """Collect…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it."""
+    p = self.collect_plan(name, only_next=only_next, **self.collect_sel(name, sel))
+    return {**p, "text": plan_text(p, self.title_of)}
+
+  def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False) -> dict:
+    """Collect… of the repeats chosen (collect_study)."""
+    return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, **self.collect_sel(name, sel))
+
+  def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="") -> dict:
+    """A command of the command bar on the repeats chosen: rerun, more (n), count, dont_count, accept, unaccept, fetch, cancel,
+    delete (there: on the machines too), never (why). {act, done: how many it did, …what it says}."""
+    if act not in ACTS:
+      raise ValueError(f"no such command: {act} (one of {', '.join(ACTS)})")
+    if not sel:
+      raise ValueError(f"{name}: nothing chosen")
+    if act in ("rerun", "more"):
+      r = self.rerun(name, sel, note) if act == "rerun" else self.more(name, sel, int(n or 1), note)
+      return {"act": act, "done": r["attempts"], **{k: r.get(k) for k in ("batch", "jobs", "builds", "left", "problems")}}
+    if act == "accept" or act == "unaccept":
+      return {"act": act, "done": self.accept_attempts(name, sel, undo=act == "unaccept")}
+    if act == "cancel":
+      r = self.cancel_attempts(name, sel)
+      return {"act": act, "done": r["cancelled"], "jobs": r["jobs"]}
+    if act == "delete":
+      r = self.delete_attempts(name, sel, there=bool(there))
+      return {"act": act, "done": r["deleted"], "kept": r["kept"]}
+    if act == "never":
+      r = self.never_points(name, sel, why or "")
+      if r.get("error"):
+        raise ValueError(r["error"])
+      return {"act": act, "done": r["catches"]}
+    s = self.points_study(name)
+    rs, slots = self.chosen_slots(s, sel)
+    if act == "dont_count":
+      ids = [x["attempt"] for _, x in slots if x["attempt"]]
+    elif act == "count":  # (of each its newest completed attempt that does not count)
+      ids = [a for _, x in slots for a in [next((a for a in reversed(x["attempts"]) if rs["attempts"][a]["counts"] is False
+                                                    and self.one("SELECT state FROM attempts WHERE id=?", (a,))["state"] == "completed"), None)]
+             if a and not x["attempt"]]
+    else:  # (fetch: the attempts with files missing)
+      ids = [a for _, x in slots for a in x["attempts"] if rs["attempts"][a].get("missing")]
+    if not ids:
+      return {"act": act, "done": 0}
+    if act == "fetch":
+      return {"act": act, "done": self.fetch_attempts(name, ids)}
+    return {"act": act, "done": self.count_attempts(name, ids, off=act == "dont_count")}
+
 
 def slot_shown(x: dict) -> dict:
   """A repeat as the page has it: what it needs of it only (6,000 of them in a study)."""
@@ -95,3 +159,10 @@ def axes_of(s, points: list[dict]) -> list[str]:
   names = list(dict.fromkeys(k for p in points for k in p["values"]))
   first = [k for k in getattr(s, "axes", {}) if k in names and k != "step"]
   return [*first, *(k for k in names if k not in first and k != "step"), *(["step"] if "step" in names else [])]
+
+
+def count_of(xs) -> dict:
+  out: dict = {}
+  for x in xs:
+    out[x] = out.get(x, 0) + 1
+  return out

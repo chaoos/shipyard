@@ -38,8 +38,9 @@ class Curating:
 
   def chosen_slots(self, s: Study, sel: dict, rs=None) -> tuple[dict, list]:
     """(repeat_states, [(data point key (target, key), slot)]) of a selection: attempts (their repeats), collect (its
-    attempts'), points (slugs), on, values, states."""
+    attempts'), points (slugs), on, values, states, slots ([[target, slug, rep]]: those repeats, as the page chooses them)."""
     rs = rs or self.repeat_states(s)
+    exact = {(str(t), str(slug), int(rep)) for t, slug, rep in sel["slots"]} if sel.get("slots") is not None else None
     ids = set(sel.get("attempts") or [])
     if sel.get("collect"):
       ks = list(sel["collect"])
@@ -54,6 +55,8 @@ class Curating:
       if sel.get("values") and any(str(p["values"].get(n)) not in {str(v) for v in vs} for n, vs in sel["values"].items()):
         continue
       for x in o["slots"]:
+        if exact is not None and (k[0], p["slug"], x["rep"]) not in exact:
+          continue
         if (ids or sel.get("attempts") is not None) and not ids & set(x["attempts"]):
           continue
         found |= ids & set(x["attempts"])

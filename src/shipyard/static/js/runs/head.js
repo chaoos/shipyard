@@ -10,6 +10,7 @@ import {DONE_CHIP, buildMark, countChips} from './chips.js';
 import {TRY_TIP, barChosen, runTitle} from './cmdbar.js';
 import {buildsOf, toRun} from './facts.js';
 import {isPoints, stateChips} from '../points/facts.js';
+import {collectBtnHtml} from '../points/cmdbar.js';
 import {pointsNow} from '../points/grid.js';
 import {headNow, workingHtml} from './parts.js';
 import {studyTabsHtml} from './runtabs.js';
@@ -35,7 +36,7 @@ function runBtn(d) {
 export function headHtml(h, d, {done = false, failed = false} = {}) {
   const off = (act, label, primary) => btn(act, label, 'Once the study\'s runs are loaded', true, primary);
   const onRuns = app.runTab === 'runs', pts = isPoints(h);
-  const acts = pts ? [] : onRuns ? [held('Try…'), held(d ? runBtn(d).replace(/<[^>]*>/g, '') : 'Run…')]
+  const acts = pts ? [collectBtnHtml()] : onRuns ? [held('Try…'), held(d ? runBtn(d).replace(/<[^>]*>/g, '') : 'Run…')]
     : d ? [tryBtn(!(d.points || []).length), runBtn(d)] : [off('try', 'Try…'), off('run', 'Run…', true)];
   const runsHref = formatRoute({view: 'runs', study: h.name, tab: pts ? 'points' : 'runs'});
   const pc = pts ? (pointsNow() || {}).counts || headNow(runList).counts : null;  // (of a study of data points: its repeats by state)

@@ -11,8 +11,10 @@ import {bandsOf, colPx, roomOf} from '../runs/matrix.js';
 import {machineOf, targetShort} from '../runs/glance.js';
 import {worked} from '../runs/study.js';
 import {onFilter, renderRun} from '../runs/view.js';
-import {gridRows, rowMatch, slotTip, sqCls, stateChips} from './facts.js';
-const SQ = 13;  // (px a square takes, its gap too)
+import {sqKeysOf, ptChosenGone, ptTick, rectKeys, chooseSqs} from './choose.js';
+import {pointsBarHtml} from './cmdbar.js';
+import {gridRows, rowMatch, slotTip, sqCls, sqKey, stateChips} from './facts.js';
+const SQ = 13, PT_TICK = 26;  // (px a square takes, its gap too; the column of the rows' ticks)
 // The study's data points as the server has them now (app.ptData: {name, data} or {name, failed}); now: the user's action, waited for
 export async function loadPoints(now) {
   const want = app.runSel;
@@ -20,7 +22,7 @@ export async function loadPoints(now) {
     const r = await apiKept(`/api/study/${encodeURIComponent(want)}/points`, {now});
     if (app.runSel !== want) return;
     worked('points', r);
-    if (r.data) app.ptData = {name: want, data: r.data};
+    if (r.data) { app.ptData = {name: want, data: r.data}; if (!r.working) ptChosenGone(r.data); }
   } catch (e) { if (app.runSel === want) app.ptData = {name: want, failed: e}; }
 }
 export const pointsNow = () => app.ptData && app.ptData.name === app.runSel && !app.ptData.failed ? app.ptData.data : null;
@@ -44,11 +46,13 @@ export function pointsTabHtml() {
   for (const r of g.rows) for (const t of g.targets) for (const x of (r.by[t] || {slots: []}).slots) counts[x.state] = (counts[x.state] || 0) + 1;
   const n = g.rows.reduce((a, r) => a + g.targets.filter(t => r.by[t]).length, 0);
   const said = g.same.length ? `<span class="meta tnote">${g.same.map(([k, v]) => `<span class="mono">${esc(valueTitle(k))}</span> ${esc(v)}`).join(' · ')} in every data point</span>` : '';
+  const pick = P.collects.length ? `<select data-ptcollect class="tfilter" aria-label="choose by Collect" title="Choose the repeats a Collect made attempts of"><option value="">choose by Collect…</option>${[...P.collects].reverse().map(c => `<option value="${c.id}">#${c.id}${c.note ? ` “${esc(c.note)}”` : ''}${c.created > 1 ? ` · ${esc(fmtWhen(c.created))}` : ''}</option>`).join('')}</select>` : '';
   const line = `<div class="ptline row"><input type="search" id="pt-q" value="${esc(app.ptQ)}" placeholder="filter: NAME=VALUE …" aria-label="filter the data points by their values" title="Only the data points of these values: each word a value (NAME=VALUE: of that name, beginning so), all of them">
-    ${P.targets.length > 1 ? onFilter(P.points, 'data points') : ''}<span class="meta">${n.toLocaleString('en-US')} data point${n === 1 ? '' : 's'}${g.rows.length < g.all.length ? ` (of ${g.all.length} rows: the filter)` : ''}</span>${stateChips(counts)}${said}</div>`;
+    ${P.targets.length > 1 ? onFilter(P.points, 'data points') : ''}<span class="meta">${n.toLocaleString('en-US')} data point${n === 1 ? '' : 's'}${g.rows.length < g.all.length ? ` (of ${g.all.length} rows: the filter)` : ''}</span>${stateChips(counts, {pick: true})}${pick}${said}</div>`;
+  const bar = pointsBarHtml(P, g);
   if (!P.points.length) return `${line}<p class="meta">The study has no data points: Settings → What varies, Steps.</p>`;
-  if (!g.rows.length) return `${line}<p class="meta">No data point matches “${esc(app.ptQ)}”.</p>`;
-  const left = g.names.map(k => colPx(valueTitle(k), g.texts.map(t => t[k]))), leftPx = left.reduce((a, w) => a + w, 0), floor = floorOf(P);
+  if (!g.rows.length) return `${line}${bar}<p class="meta">No data point matches “${esc(app.ptQ)}”.</p>`;
+  const left = [PT_TICK, ...g.names.map(k => colPx(valueTitle(k), g.texts.map(t => t[k])))], leftPx = left.reduce((a, w) => a + w, 0), floor = floorOf(P);
   const bands = g.targets.length ? bandsOf(g.targets, roomOf(leftPx), floor) : [[]];
   gridDrawn = {targets: g.targets, left: leftPx, floor, key: JSON.stringify(bands)};
   const short = targetShort(g.targets), idx = new Map(P.points.map((p, i) => [p, i]));
@@ -56,7 +60,7 @@ export function pointsTabHtml() {
   const cell = (r, t) => {
     const p = r.by[t];
     if (!p) return '<td class="pc none"></td>';
-    const off = offTip(t), sq = x => `<i class="${sqCls(x.state)}${off && ['queued', 'running'].includes(x.state) ? ' stale' : ''}" data-sq="${idx.get(p)}:${x.rep}" title="${esc(slotTip(P, p, x, warmup) + (off && ['queued', 'running'].includes(x.state) ? `\n${off}, last known: ${x.state}` : ''))}"></i>`;
+    const off = offTip(t), sq = x => `<i class="${sqCls(x.state)}${app.ptChosen.has(sqKey(p.target, p.slug, x.rep)) ? ' on' : ''}${off && ['queued', 'running'].includes(x.state) ? ' stale' : ''}" data-sq="${idx.get(p)}:${x.rep}" title="${esc(slotTip(P, p, x, warmup) + (off && ['queued', 'running'].includes(x.state) ? `\n${off}, last known: ${x.state}` : ''))}"></i>`;
     const warm = p.slots.filter(x => x.warm), reps = p.slots.filter(x => !x.warm);
     return `<td class="pc" data-pc="${idx.get(p)}"${p.problem ? ` title="${esc(p.problem)}"` : ''}><span class="sqs">${warm.map(sq).join('')}${warm.length && reps.length ? '<span class="wsep" aria-hidden="true"></span>' : ''}${reps.map(sq).join('')}</span>${p.problem ? '<span class="cellerr">!</span>' : ''}</td>`;
   };
@@ -65,12 +69,12 @@ export function pointsTabHtml() {
     for (const t of ts) { const m = machineOf(t); if (ms.length && ms[ms.length - 1][0] === m) ms[ms.length - 1][1]++; else ms.push([m, 1]); }
     const firstOf = new Set(ts.filter((t, i) => !i || machineOf(ts[i - 1]) !== machineOf(t)));
     const head = `<colgroup>${left.map(w => `<col style="width:${w}px">`).join('')}${ts.map(t => `<col${firstOf.has(t) ? ' class="m1"' : ''}>`).join('')}</colgroup>
-      <thead><tr>${g.names.map(k => `<th class="vcol" rowspan="2">${esc(valueTitle(k))}</th>`).join('')}${ms.map(([m, k]) => `<th class="mh" colspan="${k}">${esc(mT(m))}</th>`).join('')}</tr>
-      <tr>${ts.map(t => { const c = P.by_target[t] || {}, off = offTip(t); return `<th class="eh" data-t="${esc(t)}" title="${esc([tT(t), ...Object.entries(c).map(([k, v]) => `${v} ${k}`), off].filter(Boolean).join('\n'))}"><span class="el">${esc(short[t] || '')}</span>${off ? `<span class="badge s-disconnected">${esc(off)}</span>` : ''}</th>`; }).join('')}</tr></thead>`;
-    const body = g.rows.map((r, i) => `<tr>${g.names.map(k => `<td class="vals mono">${esc(g.texts[i][k])}</td>`).join('')}${ts.map(t => cell(r, t)).join('')}</tr>`).join('');
+      <thead><tr><th class="ck" rowspan="2">${ptTick(sqKeysOf(g.rows.flatMap(r => ts.map(t => r.by[t]).filter(Boolean))), 'data-ptall title="Choose every repeat shown (or none)" aria-label="every repeat shown"')}</th>${g.names.map(k => `<th class="vcol" rowspan="2">${esc(valueTitle(k))}</th>`).join('')}${ms.map(([m, k]) => `<th class="mh" colspan="${k}">${esc(mT(m))}</th>`).join('')}</tr>
+      <tr>${ts.map(t => { const c = P.by_target[t] || {}, off = offTip(t); return `<th class="eh" data-t="${esc(t)}" title="${esc([tT(t), ...Object.entries(c).map(([k, v]) => `${v} ${k}`), off].filter(Boolean).join('\n'))}"><span class="el">${ptTick(sqKeysOf(g.rows.map(r => r.by[t]).filter(Boolean)), `data-ptcol="${esc(t)}" title="Choose every repeat on ${esc(tT(t))} shown (or none)" aria-label="${esc(`choose every repeat on ${tT(t)}`)}"`)}${esc(short[t] || '')}</span>${off ? `<span class="badge s-disconnected">${esc(off)}</span>` : ''}</th>`; }).join('')}</tr></thead>`;
+    const body = g.rows.map((r, i) => `<tr><td class="ck">${ptTick(sqKeysOf(g.targets.map(t => r.by[t]).filter(Boolean)), `data-ptrow="${i}" title="Choose this data point's repeats on every machine shown (or none)" aria-label="choose ${esc(r.slug)}"`)}</td>${g.names.map(k => `<td class="vals mono">${esc(g.texts[i][k])}</td>`).join('')}${ts.map(t => cell(r, t)).join('')}</tr>`).join('');
     return `<table class="runs fit pgrid" aria-label="${esc(`the data points${bands.length > 1 ? ` on ${[...new Set(ts.map(machineOf))].map(mT).join(', ')}` : ''}: a row per data point, a column per machine, a square per repeat`)}">${head}<tbody>${body}</tbody></table>`;
   };
-  return line + bands.map((ts, i) => `${i ? `<div class="bandh">${[...new Set(ts.map(machineOf))].map(m => esc(mT(m))).join(' · ')}</div>` : ''}<div class="mband">${band(ts)}</div>`).join('');
+  return line + bar + bands.map((ts, i) => `${i ? `<div class="bandh">${[...new Set(ts.map(machineOf))].map(m => esc(mT(m))).join(' · ')}</div>` : ''}<div class="mband">${band(ts)}</div>`).join('');
 }
 // (the pane now narrower or wider than the bands drawn are for: drawn anew; the filter typed: drawn as it is typed)
 export function wirePointGrid() {
@@ -81,6 +85,14 @@ export function wirePointGrid() {
   const v = document.querySelector('#run-view');
   if (v) new ResizeObserver(refit).observe(v);
   window.addEventListener('resize', refit);
+  v.addEventListener('click', ev => { if (view === 'run' && app.runTab === 'points' && ptClick(ev)) renderRun(); });
+  v.addEventListener('change', ev => {
+    const c = ev.target.closest('select[data-ptcollect]');
+    if (!c || !c.value) return;
+    const P = pointsNow(), id = +c.value;
+    if (P) chooseSqs(keysOfCollect(P, id), true);
+    renderRun();
+  });
   let typed = null;
   v.addEventListener('input', ev => {
     if (ev.target.id !== 'pt-q') return;
@@ -88,3 +100,34 @@ export function wirePointGrid() {
     clearTimeout(typed); typed = setTimeout(renderRun, 120);
   });
 }
+// a click on the grid that chooses (true: drawn anew): a square, a cell beside its squares, a tick, a state's chip; Shift:
+// the rectangle from the one clicked last
+function ptClick(ev) {
+  const P = pointsNow(), t = ev.target;
+  if (!P) return false;
+  const g = gridOf(P), at = t.closest('.q[data-sq], td.pc[data-pc], input[data-ptrow], input[data-ptcol], input[data-ptall], [data-ptstate]');
+  if (!at || at.closest('a, button:not([data-ptstate])')) return false;
+  if (at.dataset.ptstate !== undefined) {
+    const shown = g.rows.flatMap(r => g.targets.map(x => r.by[x]).filter(Boolean));
+    chooseSqs(shown.flatMap(p => p.slots.filter(x => x.state === at.dataset.ptstate).map(x => sqKey(p.target, p.slug, x.rep))));
+    return true;
+  }
+  const box = t.matches('input') ? t : null;
+  if (box && box.dataset.ptall !== undefined) chooseSqs(sqKeysOf(g.rows.flatMap(r => g.targets.map(x => r.by[x]).filter(Boolean))), box.checked);
+  else if (box && box.dataset.ptcol !== undefined) chooseSqs(sqKeysOf(g.rows.map(r => r.by[box.dataset.ptcol]).filter(Boolean)), box.checked);
+  else if (box && box.dataset.ptrow !== undefined) {
+    const i = +box.dataset.ptrow, j = ev.shiftKey && app.ptLast ? g.rows.findIndex(r => r.key === app.ptLast.row) : -1;
+    chooseSqs(sqKeysOf((j < 0 ? [g.rows[i]] : g.rows.slice(Math.min(i, j), Math.max(i, j) + 1)).flatMap(r => g.targets.map(x => r.by[x]).filter(Boolean))), box.checked);
+    app.ptLast = {row: g.rows[i].key, target: null, rep: null};
+  } else {
+    const sq = at.dataset.sq, p = P.points[+(sq ?? at.dataset.pc).split(':')[0]], rep = sq ? +sq.split(':')[1] : null;
+    if (!p) return false;
+    const here = {row: p.key, target: p.target, rep};
+    if (ev.shiftKey && app.ptLast && app.ptLast.target) chooseSqs(rectKeys(g, app.ptLast, here), true);
+    else chooseSqs(rep ? [sqKey(p.target, p.slug, rep)] : sqKeysOf([p]));
+    app.ptLast = here;
+  }
+  return true;
+}
+// the repeats of a Collect: those with an attempt of it
+const keysOfCollect = (P, id) => P.points.flatMap(p => p.slots.filter(x => [x.attempt, x.newest, ...(x.attempts || [])].some(a => a && (P.attempts[a] || {}).collect === id)).map(x => sqKey(p.target, p.slug, x.rep)));

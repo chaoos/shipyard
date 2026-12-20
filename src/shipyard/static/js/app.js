@@ -65,6 +65,8 @@ export const app = {
   batchNote: null,  // (its note being typed, not saved yet: {study, id, was (its note as it is), text, busy})
   ptData: null,  // (a study of data points: its points view, {name, data} or {name, failed}; points/grid.js)
   ptQ: '',  // (the filter typed above the grid of data points)
+  ptChosen: new Set(),  // (the repeats chosen on it: points/choose.js)
+  ptLast: null,  // (the one clicked last there: {row, target, rep}, Shift's anchor)
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/cell.js)
   runChosen: new Map(),  // (the cells and runs chosen on Runs, by their ticks: runs/chosen.js; per study in sessionStorage)
