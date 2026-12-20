@@ -53,12 +53,13 @@ class Collecting:
     for name, ids in left.items():
       self.copy_apart(name, ids, copies)
     self.fetch_left()
+    polls = self.poll_jobs(force_study)  # (the jobs of Collects: follow.py)
     by_machine = defaultdict(list)
     for r in self.q("SELECT runs.target, runs.state, arrays.launcher FROM runs JOIN arrays ON arrays.id = runs.array "
                     f"WHERE runs.state IN ('pending', 'running'){mine}", args):
       by_machine[base_of(r["target"])].append(r)
     due = self._run_poll_at = getattr(self, "_run_poll_at", {})
-    now, polls = time.time(), []
+    now = time.time()
     for name, rs in by_machine.items():
       if not force_study and now < due.get(name, 0):
         continue

@@ -398,7 +398,7 @@ echo "shell$!" > "$d/job" """)
       except Exception as e:
         log.warning(f"jobs {job}: cancelling the steps cancelled while it went in: {e}")
     self.changed()
-    self._run_poll_at = {**getattr(self, "_run_poll_at", {}), m.name: 0}
+    self._job_poll_at = {**getattr(self, "_job_poll_at", {}), m.name: 0}  # (look soon)
 
   # submissions cut off
   @property
