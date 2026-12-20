@@ -37,6 +37,8 @@ class CollectCase(SubmitCase):
       (self.slurm / f).unlink(missing_ok=True)
 
   def tearDown(self):
+    for th in list(self.y._apart.values()):  # (copies, polls on their threads: done before the database goes)
+      th.join(60)
     (self.slurm / "refuse").unlink(missing_ok=True)
     super().tearDown()
     self.y.x("DELETE FROM attempts")

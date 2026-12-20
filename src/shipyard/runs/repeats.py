@@ -108,7 +108,9 @@ class Repeats:
     if rows is None:
       rows = self.q("SELECT t.*, j.batch FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?", (s.name,))
     aside = {b["id"]: "of a Collect that is not to count" for b in self.q("SELECT id FROM batches WHERE study=? AND counts=0", (s.name,))}
-    return slot_states(s, points, rows, self.accepted_prints(s), missing or {}, aside)
+    if missing is None:  # (an output of a completed attempt's step not here: attcopy.py)
+      missing = self.attempts_missing(s, rows)
+    return slot_states(s, points, rows, self.accepted_prints(s), missing, aside)
 
 
 def attempt_print(a) -> str | None:

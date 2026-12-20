@@ -54,6 +54,7 @@ class Collecting:
       self.copy_apart(name, ids, copies)
     self.fetch_left()
     polls = self.poll_jobs(force_study)  # (the jobs of Collects: follow.py)
+    self.copy_attempts_left(force_study)
     by_machine = defaultdict(list)
     for r in self.q("SELECT runs.target, runs.state, arrays.launcher FROM runs JOIN arrays ON arrays.id = runs.array "
                     f"WHERE runs.state IN ('pending', 'running'){mine}", args):
@@ -366,12 +367,15 @@ class Collecting:
       shutil.rmtree(top, ignore_errors=True)
       self.rmdir_empty(local)
 
-  def collect_run(self, m, s: Study, r, problems: list | None = None) -> Path:
+  def collect_run(self, m, s: Study, r, problems: list | None = None, table="runs", extra=None) -> Path:
     """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/ID/, unpacked as they
     come into a directory of its own beside it (.ID.copying-…), in its place once all are there: a copy that fails
     leaves what was there, as does one of a run whose directory is gone (a scratch emptied, a file system not mounted). problems:
     the files that could not be read or unpacked are added to it."""
-    more, asked = self.collect_now(s, r) if getattr(s, "collect_if", None) else ([], [])  # (an output whose condition is False of all its points: not asked for)
+    if extra is not None:  # (an attempt's: its own files, the outputs it is expected to have of those with a condition)
+      more, asked = extra
+    else:
+      more, asked = self.collect_now(s, r) if getattr(s, "collect_if", None) else ([], [])  # (an output whose condition is False of all its points: not asked for)
     pats = " ".join(shlex.quote(p) for p in dict.fromkeys(ALWAYS_COLLECT + s.collect + more))  # (expanded once, below: a name with spaces stays one)
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
     # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
@@ -385,7 +389,7 @@ class Collecting:
               f"printf '%s\\0' \"${{f[@]}}\" | times\n"
               f"LC_ALL=C tar --format=gnu --ignore-failed-read --null -T <(printf './%s\\0' \"${{f[@]}}\") -cf -\n"
               f"rc=$?; [ $rc -le 1 ] || exit $rc\n")
-    local, missing, times = self.local_run_dir(s, r), [], {}
+    local, missing, times = (self.attempt_local(s, r) if table == "attempts" else self.local_run_dir(s, r)), [], {}
 
     def unpack(out, to):
       there = read_times(out)
@@ -423,7 +427,7 @@ class Collecting:
       if f.is_file() and not f.is_symlink():
         st = f.stat()
         copied[str(f.relative_to(local))] = [st.st_size, int(st.st_mtime)]
-    self.x("UPDATE runs SET copied=?, asked=?, copied_at=?, times=? WHERE id=?",
+    self.x(f"UPDATE {table} SET copied=?, asked=?, copied_at=?, times=? WHERE id=?",
            (json.dumps(copied), json.dumps(s.collect + asked), time.time(), json.dumps({k: v for k, v in times.items() if k in copied}), r["id"]))
     return local
 
@@ -468,6 +472,8 @@ class Collecting:
         turn.release()
 
   def _write_results(self, s: Study, again) -> bool:
+    if s.data_points:  # (a row per attempt that counts: attcopy.py)
+      return self.write_attempt_results(s)
     keep = self.files_kept(s, [r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,)) if not self.local_run_dir(s, r).is_dir()])
 
     def put(src: Path, path: str):

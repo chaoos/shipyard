@@ -103,9 +103,11 @@ class FollowCollectTest(CollectCase):
     self.go(2)
     self.follow()
     self.assertEqual({v for v in self.states().values()}, {("completed", None)})
+    for th in list(self.y._apart.values()):  # (its files copied back: attcopy.py)
+      th.join(30)
     a = self.attempts()[0]
     self.assertGreaterEqual(a["elapsed"], 0)
-    self.assertIsNotNone(a["copying"])  # (its files to copy back)
+    self.assertIsNotNone(a["copied_at"])
     st = self.y.repeat_states(self.y.study(self.name))
     self.assertEqual(st["counts"], {"collected": 6})
 

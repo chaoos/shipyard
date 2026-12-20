@@ -266,6 +266,3 @@ class JobFollowing:
         m.sh(f"{{ scancel {' '.join(shlex.quote(x) for x in slurm)}; }}\ntrue\n", timeout=60)
       except Exception as e:
         log.warning(f"cancelling repeat tasks with nothing left to run: {e}")
-
-  def attempts_ended(self, name, job_ids) -> None:
-    """(collecting their files: attcopy.py; here nothing)"""

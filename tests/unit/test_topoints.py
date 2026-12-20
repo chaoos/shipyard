@@ -259,7 +259,7 @@ class ConvertCommandTest(Base):
       self.assertEqual(y.q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 8)
       self.assertEqual(y.q("SELECT count(*) n FROM events WHERE what='convert' AND subject='old'")[0]["n"], 1)
       st = y.repeat_states(s)
-    self.assertEqual(st["counts"]["collected"], 4)
+    self.assertEqual(st["counts"], {"files missing": 4, "not run": 4, "to do": 16})  # (their outputs: none here in this test)
     again = self.sb.cli("study", "convert", "old").stdout
     self.assertIn("old: converted already", again)
     with self.sb.patched_env():
