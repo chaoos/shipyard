@@ -99,10 +99,12 @@ class PackTest(unittest.TestCase):
     self.assertEqual(p["left"], {"collected already": 1})
 
   def test_a_warm_up_under_way_elsewhere_is_waited_for(self):
-    wid = self.attempt("step=a_n=1", 1, state="queued")
+    jid = self.y.x("INSERT INTO jobs (study, target, state) VALUES ('dp', ?, 'queued')", (T,))[0]
+    wid = self.attempt("step=a_n=1", 1, state="queued", job=jid)
     p = self.plan(points=["step=a_n=1"])
     [sh] = p["shapes"]
-    self.assertEqual(sh["after"], wid)
+    self.assertEqual(sh["after"], jid)
+    self.assertEqual({x["wait"] for *_, x in steps_of(p)}, {wid})
     [ch] = sh["chunks"]
     self.assertIsNone(ch["first"])
     self.assertEqual([[x["rep"] for x in tk] for tk in ch["array"]["tasks"]], [[2], [3]])

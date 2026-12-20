@@ -2,16 +2,21 @@
 # Fake srun (tests only): runs the command here. In a job of the fake sbatch each call is a step of it, kept in
 # $FAKESLURM_STATE/steps_JOB_TASK as sacct prints it (JobID|State|ExitCode|Start|End|NNodes|NTasks|JobName|SubmitLine),
 # while it runs in now_JOB_TASK.N as squeue -s prints it (StepID|Name|Time|Nodes). FAKESLURM_STEP="STATE EXIT": what
-# Slurm says of the step, whatever its command did (CANCELLED 0:6: an abort, as Slurm may say it).
-all="$*"
-while [ "${1#-}" != "$1" ]; do shift; done
+# Slurm says of the step, whatever its command did (CANCELLED 0:6: an abort, as Slurm may say it); $FAKESLURM_STATE/step_NAME
+# ("STATE EXIT"): that of the step named NAME (--job-name), its command not run (TIMEOUT 0:0: its limit past). Its name
+# in sacct and squeue -s: --job-name's, else its program's.
+all="$*"; name=
+while [ "${1#-}" != "$1" ]; do case "$1" in --job-name=*) name=${1#*=} ;; esac; shift; done
 [ -n "$SLURM_JOB_ID" ] && [ -n "$FAKESLURM_STATE" ] || exec "$@"
 j=${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID}${SLURM_ARRAY_TASK_ID:+_$SLURM_ARRAY_TASK_ID}; f=$FAKESLURM_STATE/steps_$j
 n=$(cat "$f" 2>/dev/null | wc -l); start=$(date +%FT%T)
-echo "$j.$n|$(basename "$1")|0:00|fakenode" > "$FAKESLURM_STATE/now_$j.$n"
-"$@"; rc=$?
+name=${name:-$(basename "$1")}
+echo "$j.$n|$name|0:00|fakenode" > "$FAKESLURM_STATE/now_$j.$n"
+said=; [ ! -e "$FAKESLURM_STATE/step_$name" ] || said=$(cat "$FAKESLURM_STATE/step_$name")
+if [ -n "$said" ]; then rc=1; else "$@"; rc=$?; fi
 rm -f "$FAKESLURM_STATE/now_$j.$n"
 st=COMPLETED; [ $rc -eq 0 ] || st=FAILED; ex=$rc:0
 [ -z "$FAKESLURM_STEP" ] || { st=${FAKESLURM_STEP%% *}; ex=${FAKESLURM_STEP#* }; }
-echo "$j.$n|$st|$ex|$start|$(date +%FT%T)|1|1|$(basename "$1")|srun $all" >> "$f"
+[ -z "$said" ] || { st=${said%% *}; ex=${said#* }; }
+echo "$j.$n|$st|$ex|$start|$(date +%FT%T)|1|1|$name|srun $all" >> "$f"
 exit $rc

@@ -2,7 +2,8 @@
 # Fake sbatch (tests only): runs every task of the array at once, here, in the background.
 # State in $FAKESLURM_STATE. Touch $FAKESLURM_STATE/pend (tasks stay pending) or
 # $FAKESLURM_STATE/hold (tasks stay running) to keep tasks from running; $FAKESLURM_STATE/gate: pending until it is gone.
-# --dependency=aftercorr:JOB, afterok:JOB_INDEX[:…] (kept in dep_JOB): pending until those completed, cancelled if one did not.
+# --dependency=aftercorr:JOB, afterok:JOB_INDEX[:…] (kept in dep_JOB): pending until those completed, cancelled if one did not;
+# afterany:JOB[:…]: pending until those ended, however. A job without --array: one job JOB (no tasks).
 D=${FAKESLURM_STATE:?}
 # --test-only: submits nothing; $FAKESLURM_STATE/reject (its text: Slurm's error) rejects it
 for a in "$@"; do if [ "$a" = --test-only ]; then
@@ -13,28 +14,33 @@ fi; done
 if [ -e "$D/refuse" ]; then sed 's/^/sbatch: error: /' "$D/refuse" >&2; exit 1; fi
 script="${@: -1}"; kind=; on=
 for a in "$@"; do case "$a" in --dependency=*) a=${a#*=}; kind=${a%%:*}; on=${a#*:} ;; esac; done
-for j in ${on//:/ }; do compgen -G "$D/run_${j%_*}_*" >/dev/null || compgen -G "$D/done_${j%_*}_*" >/dev/null || { echo "sbatch: error: Batch job submission failed: Job dependency problem" >&2; exit 1; }; done
+for j in ${on//:/ }; do compgen -G "$D/run_${j%_*}*" >/dev/null || compgen -G "$D/done_${j%_*}*" >/dev/null || { echo "sbatch: error: Batch job submission failed: Job dependency problem" >&2; exit 1; }; done
 id=$(( $(cat "$D/next" 2>/dev/null || echo 5000) + 1 )); echo $id > "$D/next"
 [ -z "$kind" ] || echo "$kind:$on" > "$D/dep_$id"
 range=$(grep -m1 '^#SBATCH --array=' "$script" | sed 's/.*=//'); n=${range#*-}; n=${n%%%*}; n=${n:-0}
 out=$(grep -m1 '^#SBATCH --output=' "$script" | sed 's/.*=//'); out=${out:-slurm-%A_%a.out}; out=${out//%A/$id}
-if [ -e "$D/pend" ]; then for i in $(seq 0 $n); do echo "${id}_$i|PENDING|Priority|N/A|" > "$D/run_${id}_$i"; done; echo $id; exit 0; fi
-if [ -e "$D/hold" ]; then for i in $(seq 0 $n); do echo "${id}_$i|RUNNING|None|N/A|fakenode" > "$D/run_${id}_$i"; done; echo $id; exit 0; fi
+tasks=$(seq 0 $n); [ -n "$range" ] || tasks=-   # (- : a job of its own, JOB)
+jid() { [ "$1" = - ] && echo "$id" || echo "${id}_$1"; }
+if [ -e "$D/pend" ]; then for i in $tasks; do echo "$(jid $i)|PENDING|Priority|N/A|" > "$D/run_$(jid $i)"; done; echo $id; exit 0; fi
+if [ -e "$D/hold" ]; then for i in $tasks; do echo "$(jid $i)|RUNNING|None|N/A|fakenode" > "$D/run_$(jid $i)"; done; echo $id; exit 0; fi
 first="RUNNING|None|N/A|fakenode"; [ ! -e "$D/gate" ] || first="PENDING|Priority|N/A|"; [ -z "$kind" ] || first="PENDING|Dependency|N/A|"
-for i in $(seq 0 $n); do echo "${id}_$i|$first" > "$D/run_${id}_$i"; done
-for i in $(seq 0 $n); do
-  ( f=$D/run_${id}_$i; on_i=$on; [ "$kind" != aftercorr ] || on_i=${on}_$i
+for i in $tasks; do echo "$(jid $i)|$first" > "$D/run_$(jid $i)"; done
+for i in $tasks; do
+  ( me=$(jid $i); f=$D/run_$me; on_i=$on; [ "$kind" != aftercorr ] || on_i=${on}_$i
     if [ -n "$kind" ] || [ -e "$D/gate" ]; then
       while [ -e "$D/gate" ]; do [ -e "$f" ] || exit 0; sleep 0.1; done
       for j in ${on_i//:/ }; do
-        while [ ! -s "$D/done_$j" ]; do [ -e "$f" ] || exit 0; sleep 0.1; done
-        grep -q '|COMPLETED|' "$D/done_$j" || { rm -f "$f"; echo "${id}_[$i]|CANCELLED|0:0|None|$(date +%FT%T)|0|None assigned|0" > "$D/done_${id}_$i"; exit 0; }
+        while [ ! -s "$D/done_$j" ] && ! { [ "$kind" = afterany ] && [ -z "$(compgen -G "$D/run_${j}_*")" ] && compgen -G "$D/done_${j}_*" >/dev/null; }; do [ -e "$f" ] || exit 0; sleep 0.1; done
+        [ "$kind" = afterany ] || grep -q '|COMPLETED|' "$D/done_$j" || { rm -f "$f"; echo "${id}_[$i]|CANCELLED|0:0|None|$(date +%FT%T)|0|None assigned|0" > "$D/done_$me"; exit 0; }
       done
       [ -e "$f" ] || exit 0
     fi
-    start=$(date +%s); o=${out//%a/$i}; echo "${id}_$i|RUNNING|None|N/A|fakenode" > "$D/run_${id}_$i"
-    SLURM_ARRAY_TASK_ID=$i SLURM_ARRAY_JOB_ID=$id SLURM_JOB_ID=$id SLURM_JOB_NODELIST=fakenode bash "$script" > "$o" 2>&1; rc=$?; end=$(date +%s)
-    st=COMPLETED; [ $rc -ne 0 ] && st=FAILED
-    echo "${id}_$i|$st|$rc:0|$(date -d @$start +%FT%T)|$(date -d @$end +%FT%T)|$((end-start))|fakenode|1" > "$D/done_${id}_$i"; rm -f "$D/run_${id}_$i" ) </dev/null >/dev/null 2>&1 &
+    start=$(date +%s); o=${out//%a/$i}; echo "$me|RUNNING|None|N/A|fakenode" > "$D/run_$me"
+    if [ "$i" = - ]; then e=$(grep -m1 '^#SBATCH --error=' "$script" | sed 's/.*=//')
+      SLURM_JOB_ID=$id SLURM_JOB_NODELIST=fakenode bash "$script" > "$o" 2> "${e:-$o}"; rc=$?
+    else e=$(grep -m1 '^#SBATCH --error=' "$script" | sed 's/.*=//'); e=${e//%A/$id}; e=${e//%a/$i}
+      SLURM_ARRAY_TASK_ID=$i SLURM_ARRAY_JOB_ID=$id SLURM_JOB_ID=$id SLURM_JOB_NODELIST=fakenode bash "$script" > "$o" 2> "${e:-$o}"; rc=$?; fi
+    end=$(date +%s); st=COMPLETED; [ $rc -ne 0 ] && st=FAILED; [ ! -e "$D/fail_$me" ] || { st=$(cat "$D/fail_$me"); rc=1; }
+    echo "$me|$st|$rc:0|$(date -d @$start +%FT%T)|$(date -d @$end +%FT%T)|$((end-start))|fakenode|1" > "$D/done_$me"; rm -f "$f" ) </dev/null >/dev/null 2>&1 &
 done
 echo $id

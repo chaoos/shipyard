@@ -198,6 +198,7 @@ class Submitting:
     and submit their arrays; if it failed, they fail. Runs left submitting by a submission that is no more (shipyard
     stopped in between, or it died): their job is adopted, or they go in anew (recover_submitting)."""
     self.recover_submitting()
+    self.advance_collects()  # (the jobs of Collects: jobsubmit.py)
     self.results_anew()
     waiting = self.q("SELECT * FROM runs WHERE state='waiting' ORDER BY id")
     groups = defaultdict(list)

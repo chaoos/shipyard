@@ -54,3 +54,54 @@ def cmd_points_plan(y: Yard, args):
   for line in plan_text(p, lambda kind, x: label(titles, kind, x)):
     print(paint(line, "failed") if line.startswith("problem:") else paint(line, "stale") if line.startswith("longer than") else line)
   return 1 if p["problems"] and not (p["repeats"] + p["warmups"]) else 0
+
+
+def cmd_points_collect(y: Yard, args):
+  """Collect…: the plan, then its jobs submitted as their builds finish."""
+  import time
+  from collections import defaultdict
+  from ..common import POLL_SECONDS
+  from .builds import follow, start_engine, waits_for
+  from .study import study_in_background
+  from .text import rpaint
+  r = y.collect_study(args.study, note=args.note, only_next=args.next, **sel_of(y, args))
+  titles = y.config().titles()
+  for line in plan_text(r["plan"], lambda kind, x: label(titles, kind, x)):
+    print(paint(line, "failed") if line.startswith("problem:") else line)
+  if not r["batch"]:
+    return 0
+  print(f"→ #{r['batch']}: {r['attempts']} attempts in {r['jobs']} jobs" + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
+  if args.detach:
+    study_in_background(y, args.study)
+    return 0
+  start_engine(y)
+  try:
+    ids = sorted({i for i in r["builds"] if i} | {a for i in r["builds"] if i for a in waits_for(y, i)})
+    if ids:
+      follow(y, ids)
+    while y.q("SELECT 1 FROM attempts t JOIN jobs j ON j.id = t.job WHERE j.batch=? AND t.state IN ('waiting', 'submitting')", (r["batch"],)):
+      time.sleep(POLL_SECONDS)
+    for t in y.starting:
+      t.join()
+  except KeyboardInterrupt:
+    for t in y.starting:
+      t.join()
+    study_in_background(y, args.study)
+    return 130
+  counts = defaultdict(int)
+  for x in y.q("SELECT t.state FROM attempts t JOIN jobs j ON j.id = t.job WHERE j.batch=?", (r["batch"],)):
+    counts[x["state"]] += 1
+  print("submitted: " + ", ".join(rpaint(f"{n} {k}", k) for k, n in counts.items()) + f" (shipyard study status {args.study}; shipyard serve follows them)")
+  return 0
+
+
+def add_points_parsers(ss):
+  """The commands of a study of data points (§6)."""
+  q = ss.add_parser("collect", help="Collect… of a study of data points: the repeats chosen (default: those to do, failed or "
+                    "not run) as jobs (study plan shows them), submitted as their builds finish.")
+  q.add_argument("study")
+  sel_args(q)
+  q.add_argument("--next", action="store_true", help="Of each data point only the next repeat (its warm-up first).")
+  q.add_argument("--note", help="A note of this Collect (shown with it).")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
+  q.set_defaults(fn=cmd_points_collect)

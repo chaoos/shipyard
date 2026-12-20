@@ -107,7 +107,7 @@ class Packing:
     states, TO_COLLECT, of the data points named: points (slugs), on (targets or machines), values ({name: [values]}));
     attempts: [ids]: the repeats of these attempts (a collected one: again, a Rerun); only_next: of each data point the
     first one (a warm-up first). {name, shapes: [{target, sbatch, nodes, points, chunks: [{first: {steps, time} | None,
-    array: {tasks: [[steps]], time} | None, after: (attempt, job) waited for | None, warm: whether the array waits for
+    array: {tasks: [[steps]], time} | None, after: the job waited for (its warm-ups under way; -ID: an attempt of no job) | None, warm: whether the array waits for
     the first job}]}], repeats, warmups, jobs, node_hours, left: {why: n}, builds: [cells to build], problems, long:
     [data points longer than job_time alone]}. A step: {target, key, slug, rep, warm, exp (s), limit (s), point,
     replaces (a Rerun: the attempt it replaces)}."""
@@ -157,7 +157,7 @@ class Packing:
         continue
       warm = [x for x in slots if x["warm"]]
       reps = [x for x in take if not x["warm"]]
-      after, run_warm = None, [x for x in take if x["warm"]]
+      after, wait_job, run_warm = None, None, [x for x in take if x["warm"]]
       if reps and warm:
         done = any(x["state"] in ("collected", "files missing") for x in warm if x not in run_warm)
         way = next((x for x in warm if x["state"] in ("queued", "running") and x["newest"]), None)
@@ -165,6 +165,7 @@ class Packing:
           pass
         elif way:
           after = way["newest"]
+          wait_job = self.one("SELECT job FROM attempts WHERE id=?", (after,))["job"]
         else:  # (its warm-ups first: those not collected)
           run_warm = [x for x in warm if x["state"] not in ("collected", "files missing")]
       if only_next:
@@ -191,11 +192,11 @@ class Packing:
 
       def step(x):
         return {"target": t, "key": key, "slug": p["slug"], "rep": x["rep"], "warm": x["warm"], "exp": exp, "limit": limit,
-                "point": p, "replaces": x["attempt"] if x["attempt"] is not None else None}
+                "point": p, "replaces": x["attempt"] if x["attempt"] is not None else None, "wait": after}
       first = [step(x) for x in run_warm] + ([step(reps[0])] if reps and after is None else [])
       rest = [step(x) for x in (reps[1:] if after is None else reps)]
       shape = (t, shape_options(rr["sbatch"]))
-      groups[(*shape, after)].append({"point": p, "first": first, "rest": rest, "rr": rr})
+      groups[(*shape, (wait_job or -after) if after else None)].append({"point": p, "first": first, "rest": rest, "rr": rr})
     out_shapes, n_jobs, hours, long = [], 0, 0.0, []
     for (t, sbatch, after), units in groups.items():
       jt = time_hours(s.target_settings(t)["job_time"]) * 3600 if s.target_settings(t)["job_time"] else None
@@ -241,7 +242,7 @@ def plan_text(p: dict, title=lambda kind, x: x) -> list[str]:
   for sh in p["shapes"]:
     opts = " ".join(sh["sbatch"])
     out.append(f"{title('targets', sh['target'])} · {opts or '(no options)'} ({sh['nodes']} node{'s' if sh['nodes'] != 1 else ''}): "
-               f"{sh['points']} data point{'s' if sh['points'] != 1 else ''}" + (f", after attempt #{sh['after']} (a warm-up under way)" if sh["after"] else ""))
+               f"{sh['points']} data point{'s' if sh['points'] != 1 else ''}" + (f", after job j{sh['after']} (its warm-ups under way)" if (sh["after"] or 0) > 0 else f", after attempt #{-sh['after']} (a warm-up under way)" if sh["after"] else ""))
     for ch in sh["chunks"]:
       if ch["first"]:
         f = ch["first"]
