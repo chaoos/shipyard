@@ -234,19 +234,19 @@ POINT_TABLES = [
   # an attempt's history, as run_events is a run's (POINT_TRIGGERS)
   """CREATE TABLE IF NOT EXISTS attempt_events (
   id INTEGER PRIMARY KEY, attempt INTEGER NOT NULL, at REAL NOT NULL, seen REAL NOT NULL, what TEXT NOT NULL, text TEXT)""",
-  "CREATE INDEX IF NOT EXISTS attempt_events_attempt ON attempt_events (attempt)",
-  # what a batch holds, as the log and Needs attention read it (events.py, attention.py): its runs, and a Collect's attempts as runs (their
-  # batch, submit and queue times their job's; queued: pending while their job is, else running: behind steps of their job); slot: an
-  # attempt's repeat (NULL: a run, of no slot)
-  """CREATE VIEW IF NOT EXISTS batch_items AS
+  "CREATE INDEX IF NOT EXISTS attempt_events_attempt ON attempt_events (attempt)"]
+SCHEMA += "".join(f"{x}\n;\n" for x in POINT_TABLES)
+# what a batch holds, as the log and Needs attention read it (events.py, attention.py): its runs, and a Collect's attempts as runs (their
+# batch, submit and queue times their job's; queued: pending while their job is, else running: behind steps of their job); slot: an
+# attempt's repeat (NULL: a run, of no slot). A run of before that became a job (a study converted): its attempts only
+BATCH_ITEMS = """CREATE VIEW batch_items AS
   SELECT id, study, batch, target, pkey, variant, build, point, state, exit_code, error, dont_count, do_count, submitted, queued, finished,
-         node_hours, est_start, NULL AS slot FROM runs
+         node_hours, est_start, NULL AS slot FROM runs WHERE id NOT IN (SELECT old_run FROM jobs WHERE old_run IS NOT NULL)
   UNION ALL
   SELECT t.id, t.study, j.batch, t.target, t.pkey, t.variant, t.build, t.point,
          CASE WHEN t.state = 'queued' THEN CASE WHEN j.state = 'queued' THEN 'pending' ELSE 'running' END ELSE t.state END,
          t.exit_code, t.error, t.dont_count, t.do_count, j.submitted, j.queued, t.finished, t.node_hours, j.est_start, t.rep
-  FROM attempts t JOIN jobs j ON j.id = t.job"""]
-SCHEMA += "".join(f"{x}\n;\n" for x in POINT_TABLES)
+  FROM attempts t JOIN jobs j ON j.id = t.job"""  # (made anew when it differs: yard.py, after COLUMNS)
 # (each time the database is opened: a new attempt's id after every run's and attempt's, a new run's too: #ID is one of them)
 POINT_SEQ = [f"""INSERT INTO sqlite_sequence (name, seq) SELECT '{t}', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = '{t}')"""
              for t in ("runs", "attempts")] + [

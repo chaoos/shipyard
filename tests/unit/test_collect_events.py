@@ -29,7 +29,7 @@ class CollectEventsTest(CurateCase):
     self.assertEqual(len(self.events("batch_done")), 1)  # (once)
     (x,) = self.items()
     self.assertEqual((x["item"], x["kind"]), (f"batch:{bid}", "failed"))
-    self.assertTrue(x["text"].startswith(f"Collect #{bid}: 3 of 6 attempts failed"), x["text"])
+    self.assertEqual(x["text"], f"Collect #{bid}: 1 of 6 attempts failed (exit 3), 2 not run")
     self.assertEqual([a["act"] for a in x["acts"]], ["open", "rerun"])
     self.assertEqual(sorted(x["runs"]), sorted(a["id"] for a in self.attempts() if a["slug"] == N2))
     (self.sb.root / "studies" / self.name / "bad").unlink()
@@ -79,3 +79,25 @@ class CollectEventsTest(CurateCase):
     self.assertTrue(self.events("delete")[-1]["summary"].startswith("deleted 4 attempts (here)"), self.events("delete")[-1]["summary"])
     e = self.events("delete")[-1]
     self.assertIn(("machine", "local"), {(r["kind"], r["name"]) for r in self.y.q("SELECT kind, name FROM event_of WHERE event=?", (e["id"],))})
+
+  def test_batch_items_a_converted_run_once_an_old_view_made_anew(self):
+    from shipyard.common import BATCH_ITEMS
+    self.run_all()
+    bid = self.jobs_()[0]["batch"]
+    self.assertEqual(self.y.one("SELECT sql FROM sqlite_master WHERE name='batch_items'")["sql"], BATCH_ITEMS)  # (as written: compared at open)
+    rid = self.y.x("INSERT INTO runs (study, target, pkey, rep, state, batch) VALUES (?, 'local%default', '{}', 1, 'failed', ?)", (self.name, bid))[0]
+    n = lambda: self.y.one("SELECT COUNT(*) AS n FROM batch_items WHERE batch=?", (bid,))["n"]  # noqa: E731
+    self.assertEqual(n(), 7)
+    self.y.x("UPDATE jobs SET old_run=? WHERE id=?", (rid, self.jobs_()[0]["id"]))  # (it became that job: its attempts only)
+    self.assertEqual(n(), 6)
+    self.y.x("DELETE FROM runs WHERE id=?", (rid,))
+    self.y.db.execute("DROP VIEW batch_items")
+    self.y.db.execute("CREATE VIEW batch_items AS SELECT id, batch FROM runs")
+    self.y.db.commit()
+    with self.sb.patched_env():
+      y2 = self.sb.yard()
+    try:
+      self.assertEqual(y2.one("SELECT sql FROM sqlite_master WHERE name='batch_items'")["sql"], BATCH_ITEMS)
+      self.assertEqual(y2.one("SELECT COUNT(*) AS n FROM batch_items WHERE batch=?", (bid,))["n"], 6)
+    finally:
+      y2.db.close()

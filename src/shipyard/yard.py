@@ -14,7 +14,7 @@ from .asks import Asks
 from .attention import Attention
 from .cleanup import Cleanup
 from .clones import clone_root, snapshot_look
-from .common import COLUMNS, POINT_SEQ, SCHEMA, SNAPSHOT_TTL, TRIGGERS, VERSION
+from .common import BATCH_ITEMS, COLUMNS, POINT_SEQ, SCHEMA, SNAPSHOT_TTL, TRIGGERS, VERSION
 from .config import Config
 from .editing import Editing
 from .events import Events
@@ -79,6 +79,10 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     for sql in TRIGGERS:  # (a run's history: they name columns of COLUMNS)
       self.db.execute(sql)
+    was = self.db.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='batch_items'").fetchone()
+    if not was or was[0] != BATCH_ITEMS:  # (its columns too: of COLUMNS)
+      self.db.execute("DROP VIEW IF EXISTS batch_items")
+      self.db.execute(BATCH_ITEMS)
     for sql in POINT_SEQ:
       self.db.execute(sql)
     if self.db.execute("PRAGMA user_version").fetchone()[0] < VERSION:  # (a new one)
