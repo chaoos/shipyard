@@ -253,7 +253,7 @@ export async function loadStudyForm(sent = {}) {
   }
   catch (e) { if (!late()) { app.runForm = null; app.runFormInfo = {loadError: e.message}; } }
 }
-export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || headNow().title;  // (the name shown; runSel: its id)
+export const studyTitle = () => (app.runData && app.runData.name === app.runSel && app.runData.title) || headNow(runList).title;  // (the name shown; runSel: its id)
 // The study's study.toml as text (Settings → TOML, as a code's or a machine's): comments stay; saved as typed, checked
 // as a whole first. runToml: {name, on (shown instead of the form), text (as typed), orig (as in the file), fromForm
 // (text: the form's changes, as TOML)}
