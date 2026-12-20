@@ -439,6 +439,8 @@ class Catalog:
     every machine, one that cannot run too, its repeats but the warm-up ones of completed runs as they would run now:
     Run… would fill nothing, the runs under way left out; not of the points never run, [[never]]); counts: as its plan's (counts, its runs gone apart);
     node_hours: of all its runs. Kept until the study, the configuration, its runs, the builds or its pins change."""
+    if s.data_points:
+      return self.points_summary(s)
     rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     cfg = self.config()
     sig = (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), id(cfg), cfg.mtime,
@@ -474,7 +476,7 @@ class Catalog:
     """What a study is, none of its runs looked at: the same in its head (study_head) and its plan (study_plan)."""
     return {"name": s.name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "results": str(s.results_dir), "description": s.description,
             "code": s.code, "codes": s.codes, "variants_of": s.variants_of, "targets_of": s.targets_of, "variants": s.variants, "targets": s.targets,
-            "commit": s.commit, "repeats": s.repeats, "warmup": s.warmup, "launcher": s.launcher, "size_alias": s.size_alias,
+            "commit": s.commit, "repeats": s.repeats, "warmup": s.warmup, "launcher": s.launcher, "size_alias": s.size_alias, "data_points": s.data_points,
             "run_groups": [[build_id(*b) for b in g["builds"]] for g in s.groups]}
 
   def study_head(self, name) -> dict:

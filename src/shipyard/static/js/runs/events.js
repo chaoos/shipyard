@@ -35,6 +35,7 @@ import {leaveTab, showRun} from './runtabs.js';
 import {bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runSettled, runToml, studyTitle} from './study.js';
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
+import {loadPoints} from '../points/grid.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
 // meanwhile, which has the change (readStudyForm draws it first). A button pressed: after its click (lib/paint.js).
@@ -81,6 +82,7 @@ export async function showRunTab(tab) {
     renderRun(); await (there ? loadPlotData() : loadPost());
     return true;
   }
+  if (tab === 'points') { renderRun(); await loadPoints(true); renderRun(); return true; }
   if (tab === 'runs') { renderRun(); if (app.tabScroll.runs != null) window.scrollTo(0, app.tabScroll.runs); return true; }
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
   if (tab === 'overview') { renderRun(); await Promise.all([loadVerify(false), loadOvAttn(), loadOvLog(app.runSel, true)]); renderRun(); return true; }  // (its Verify line, Needs attention, its log: as they are now)

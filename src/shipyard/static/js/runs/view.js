@@ -21,6 +21,8 @@ import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, setTitle, unreadHtml, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
+import {isPoints, stateChips} from '../points/facts.js';
+import {pointsTabHtml} from '../points/grid.js';
 import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
 import {givenLine} from './assume.js';
 import {batchBarHtml, batchLink} from './batches.js';
@@ -156,13 +158,13 @@ export function renderRunList({poll = false} = {}) {
 function runItemHtml(st, stop) {
   const codes = (st.codes || [st.code]).filter(Boolean).map(cT), targets = (st.targets || []).map(tT), nw = runsNew(st.name);
   const machines = new Set((st.targets || []).map(t => t.split('%')[0])).size;
-  const ran = Object.keys(st.counts || {}).some(k => k !== 'new');  // (not only runs to run)
+  const ran = Object.keys(st.counts || {}).some(k => !['new', 'to do', 'never run'].includes(k));  // (not only runs to run, repeats to do)
   const newText = sumOf(nw) ? `new: ${Object.entries(nw).map(([k, n]) => `${n} ${k}`).join(', ')} since you last looked` : '';
   const tip = [st.title || st.name, st.title && st.title !== st.name ? st.name : '', ...st.error ? [] : [`codes: ${codes.join(', ')}`, `machines: ${targets.join(', ')}`],
     newText, st.dir || st.path || ''].filter(Boolean).join('\n');
   const ttl = `${ico('study')}${esc(st.title || st.name)}${st.title && st.title !== st.name ? ` <span class="meta mono">${esc(st.name)}</span>` : ''}`;
   return `<a class="item${st.name === app.runSel ? ' on' : ''}${st.done ? ' done' : ''}${newText ? ' new' : ''}" tabindex="${stop ? 0 : -1}"${st.name === app.runSel ? ' aria-current="page"' : ''} href="${esc(formatRoute({view: 'runs', study: st.name}))}" title="${esc(tip)}">${unreadHtml('study', st.name)}<span class="ttl">${st.done ? `<span class="tcut">${ttl}</span>${DONE_MARK}` : ttl}</span>
-    <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? countChips(st.counts, {small: true, done: st.done, old: st.working}) : st.working && !st.counts ? '<span title="its runs are being worked out">…</span>'
+    <span class="meta">${st.error ? `<span class="cellerr">${esc(msgT(st.error))}</span>` : ran || st.done ? st.points ? stateChips(st.counts, {small: true, old: st.working}) : countChips(st.counts, {small: true, done: st.done, old: st.working}) : st.working && !st.counts ? '<span title="its runs are being worked out">…</span>'
       : `${esc(codes.join(', '))} · ${machines} machine${machines > 1 ? 's' : ''}`}</span></a>`;
 }
 // The study drawn anew (paint: the tables and logs stay where they were scrolled to, one at its end follows it; the
@@ -212,7 +214,9 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   }
   if (h.error) return `<div class="detail"><h3>${esc(h.title || h.name)}</h3><div class="banner err" style="margin-top:8px">${errHtml(h.error)}</div>${formHtml(false)}</div>`;
   let body = null;  // (Settings: the form)
+  const pts = isPoints(h);
   if (app.runTab === 'overview') body = (failed ? failedHtml(failed, 'studies') : '') + studyOverviewHtml(h, d, !!failed);  // (what is known of it, the error above)
+  else if (pts && app.runTab === 'points') body = pointsTabHtml();  // (its own answer: not of the plan)
   else if (failed && app.runTab !== 'settings') body = failedHtml(failed, 'studies');
   else if (!d && app.runTab !== 'settings' && !(app.runTab === 'verify' && h.codes)) body = loadingHtml({runs: 'the runs', run: `run ${app.runPick}`, builds: 'the builds', verify: ''}[app.runTab] ?? 'the values');  // (one sign: said once)
   else if (app.runTab === 'run') body = runById(d, app.runPick) ? runLogHtml(d) : planOld() ? loadingHtml(`run ${app.runPick}`) : missingRunHtml(app.runPick);  // (the last known has it not: the one being worked out may)
@@ -229,7 +233,7 @@ function runInnerHtml(formHtml = studyEditorHtml) {
   const done = h.done || Array.isArray(runList) && runList.some(x => x.name === h.name && x.done);
   return `<div class="detail sv">
     ${headHtml(h, d, {done, failed: !!failed})}
-    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : app.runTab === 'run' && d ? body : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : app.runTab === 'runs' ? `${batchBarHtml(d, matrixLine(d) + asSegHtml())}${runsBarHtml(d)}<div id="rt">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
+    ${d && DATA_TABS.includes(app.runTab) ? `<div class="batchbar" id="databar">${dataBarHtml(d)}</div>` : ''}${body === null ? formHtml(false) : app.runTab === 'overview' ? `<div id="ov">${body}</div>` : pts && app.runTab === 'points' ? `<div id="pg">${body}</div>` : app.runTab === 'run' && d ? body : !d && (failed || app.runTab !== 'verify') ? `<div class="wait">${body}</div>` : app.runTab === 'process' ? `<div id="pp">${body}</div>` : app.runTab === 'plot' ? `<div id="pl">${body}</div>` : app.runTab === 'builds' ? `<div id="bt">${body}</div>` : app.runTab === 'runs' ? `${batchBarHtml(d, matrixLine(d) + asSegHtml())}${runsBarHtml(d)}<div id="rt">${body}</div>` : `<div class="wrap" style="max-height:60vh;overflow:auto">${body}</div>`}
     </div>`;
 }
 export function wireRunList() {

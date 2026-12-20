@@ -23,7 +23,7 @@ import {plotsDirty} from './plot/data.js';
 import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
 import {chosenLoad} from './runs/chosen.js';
-import {RUN_TAB_LABELS} from './runs/head.js';
+import {tabLabel} from './runs/head.js';
 import {runsAs} from './runs/list.js';
 import {ovLogMarked, ovLogNewest} from './runs/overview.js';
 import {headNow} from './runs/parts.js';
@@ -262,7 +262,7 @@ function applyRuns(r) {
   if (r.study !== app.runSel || (r.isNew && !app.runNew)) {
     const was = app.runKept.get(r.study);  // (seen before: as it was then, till it is worked out anew)
     leaveTab();  // (its run tab shown: as it is, for when it is shown again)
-    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runOpen = []; app.runMore = false; app.tabScroll = {}; app.runBatch = null; app.runChosen = chosenLoad(r.study); app.runOlder.clear(); app.runFolded.clear(); app.runPtLast = null; app.runCellLast = null; runBuildSel.clear(); app.runOn = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
+    app.runSel = r.study; app.runData = was ? was.data : null; app.runHead = null; app.runWorking = was ? {plan: was.at} : {}; app.sfScriptCode = null; app.runResTarget = ''; app.runReps = null; app.runRes = null; app.runPick = null; app.runOpen = []; app.runMore = false; app.tabScroll = {}; app.runBatch = null; app.runChosen = chosenLoad(r.study); app.runOlder.clear(); app.runFolded.clear(); app.runPtLast = null; app.runCellLast = null; runBuildSel.clear(); app.runOn = ''; app.ptData = null; app.ptQ = ''; app.runForm = null; app.runFormFor = undefined; app.runFormDirty = false; app.runFormErr = null; app.runShown = null;
     if (r.isNew) { startNewStudy(); app.runPost = null; }
     app.runListReveal = true;
     return true;
@@ -359,7 +359,7 @@ export function setTitle() {
     : view === 'builds' ? app.sel && cellWhat()
     : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat()
     : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage === 'cleanup' ? 'Clean up' + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
-  const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'run' && app.runPick !== null ? `#${app.runPick}` : RUN_TAB_LABELS[app.runTab]) : '';
+  const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'run' && app.runPick !== null ? `#${app.runPick}` : tabLabel(app.runTab)) : '';
   const t = pageTitle({view, what: what || '', tab, running: titleRunning, failed: titleFailed});
   if (document.title !== t) document.title = t;
 }

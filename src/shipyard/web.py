@@ -16,6 +16,7 @@ from .logs import project_targets
 from .names import base_of
 from .common import ICONS, INDEX_FILE, STATIC_DIR, static_version
 from .status import AllJobs, brief
+from .web_points import POINTS_ROUTES, PointsRoutes
 from .web_studies import StudyRoutes, nothing, shows
 
 
@@ -36,7 +37,7 @@ def static_file(p: Path) -> tuple[bytes, bytes]:
   return got[2], got[3]
 
 
-class Handler(StudyRoutes, BaseHandler):
+class Handler(StudyRoutes, PointsRoutes, BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
 
@@ -600,5 +601,6 @@ Handler.ROUTES = [
   ("POST", r"/api/config/(machines|codes)/([\w-]+)", Handler.post_config_save),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/delete", Handler.post_config_delete),
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/renamed-hint", Handler.post_renamed_hint),
+  *POINTS_ROUTES,
 ]
 Handler.ROUTES = [(m, pattern, shows(fn) if m == "GET" else fn) for m, pattern, fn in Handler.ROUTES]

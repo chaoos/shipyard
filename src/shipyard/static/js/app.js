@@ -63,6 +63,8 @@ export const app = {
   runBatch: null,  // (the Try or Run whose runs alone the Runs tab shows, ?batch=; null: all)
   runFetchAsk: null,  // (Activity's Fetch…: {study, ids, at}, its dialog opened once the study's plan is in; runs/fetch.js fetchAsked)
   batchNote: null,  // (its note being typed, not saved yet: {study, id, was (its note as it is), text, busy})
+  ptData: null,  // (a study of data points: its points view, {name, data} or {name, failed}; points/grid.js)
+  ptQ: '',  // (the filter typed above the grid of data points)
   runOn: '',  // (the target the actions are limited to, e.g. a machine added later; '': all)
   runOlder: new Set(),  // (the cells of the runs' table whose older runs are shown: 'MACHINE POINT'; runs/cell.js)
   runChosen: new Map(),  // (the cells and runs chosen on Runs, by their ticks: runs/chosen.js; per study in sessionStorage)

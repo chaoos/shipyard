@@ -35,7 +35,8 @@ from .jobsubmit import JobSubmitting
 from .follow import JobFollowing
 from .attcopy import AttemptCopying
 from .curate import Curating
+from .pointsview import PointsView
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating, PointsView):
   """Yard: studies."""

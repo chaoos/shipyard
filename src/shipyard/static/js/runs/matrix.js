@@ -42,7 +42,7 @@ function sameOf(texts, names) {
   return {same, vary};
 }
 // (a left column's width, px: its widest text, of the header and its values; long ones wrap)
-const colPx = (head, texts, mono = true) => Math.min(220, Math.ceil(Math.max(head.length * 7, ...texts.map(t => String(t).length * (mono ? 7.3 : 6.9)))) + 14);
+export const colPx = (head, texts, mono = true) => Math.min(220, Math.ceil(Math.max(head.length * 7, ...texts.map(t => String(t).length * (mono ? 7.3 : 6.9)))) + 14);
 // what the table shows of the study (of the Try or Run shown, of the machine chosen): its rows, columns, what is the same
 export function matrixOf(study) {
   const b = batchShown(study), d = ofBatch(study, b);
@@ -68,7 +68,7 @@ export function matrixLine(study) {
   return `${on}${said.length ? `<span class="meta tnote" id="run-same">${said.join(' · ')}</span>` : ''}`;
 }
 // (the room the targets' columns have, px: the pane's less the left columns; its pane not drawn yet, or hidden: about the window's)
-function roomOf(left) {
+export function roomOf(left) {
   const v = typeof document === 'undefined' ? null : document.querySelector('#run-view .detail.sv') || document.querySelector('#run-view');
   const w = v && v.clientWidth ? v.clientWidth - 30 : (typeof innerWidth === 'number' ? innerWidth : 1440) - 340;
   return w - left - 2;

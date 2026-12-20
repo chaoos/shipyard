@@ -9,12 +9,17 @@ import {esc, ico, itemsHtml} from '../lib/util.js';
 import {DONE_CHIP, buildMark, countChips} from './chips.js';
 import {TRY_TIP, barChosen, runTitle} from './cmdbar.js';
 import {buildsOf, toRun} from './facts.js';
-import {workingHtml} from './parts.js';
+import {isPoints, stateChips} from '../points/facts.js';
+import {pointsNow} from '../points/grid.js';
+import {headNow, workingHtml} from './parts.js';
 import {studyTabsHtml} from './runtabs.js';
-import {bOn, bselKey, needsBuild, runBuildSel, runBusy, runIn} from './study.js';
+import {bOn, bselKey, needsBuild, runBuildSel, runBusy, runIn, runList} from './study.js';
 import {verifyTabLabel} from './verify.js';
 // the study's tabs, always there, in this order, then the run tabs open (runs/runtabs.js; the browser tab's title says the one shown)
-export const RUN_TAB_LABELS = {overview: 'Overview', runs: 'Runs', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
+const RUN_TAB_LABELS = {overview: 'Overview', runs: 'Runs', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
+// (a study of data points: Data points in place of Runs)
+const POINT_TAB_LABELS = {overview: 'Overview', points: 'Data points', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
+export const tabLabel = tab => RUN_TAB_LABELS[tab] || POINT_TAB_LABELS[tab];
 // (Copy… needs nothing of the plan: on at once)
 const COPY = '<button data-scopy title="A new study of this one\'s settings as saved (study.toml and the files it names) and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button>';
 const btn = (act, label, title, dis, primary) => `<button data-run="${act}" class="${primary ? 'primary' : ''}${runBusy.has(act) ? ' busy' : ''}" ${dis || runBusy.has(act) ? 'disabled' : ''} title="${esc(title)}">${label}</button>`;
@@ -29,14 +34,17 @@ function runBtn(d) {
 // h: what is known of the study; d: its plan, null: not in yet (failed: it could not be, the body says why)
 export function headHtml(h, d, {done = false, failed = false} = {}) {
   const off = (act, label, primary) => btn(act, label, 'Once the study\'s runs are loaded', true, primary);
-  const onRuns = app.runTab === 'runs';
-  const acts = onRuns ? [held('Try…'), held(d ? runBtn(d).replace(/<[^>]*>/g, '') : 'Run…')]
+  const onRuns = app.runTab === 'runs', pts = isPoints(h);
+  const acts = pts ? [] : onRuns ? [held('Try…'), held(d ? runBtn(d).replace(/<[^>]*>/g, '') : 'Run…')]
     : d ? [tryBtn(!(d.points || []).length), runBtn(d)] : [off('try', 'Try…'), off('run', 'Run…', true)];
-  const runsHref = formatRoute({view: 'runs', study: h.name, tab: 'runs'});
-  return `<div class="svhead"><div class="row"><h3>${ico('study')}${esc(h.title)}</h3>${h.title !== h.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(h.name)}</span>` : ''}${done ? DONE_CHIP : ''}${h.counts ? countChips(h.counts, {done, href: runsHref}) : '<span class="chips counts"><span class="meta" title="its runs are being worked out">…</span></span>'}${workingHtml()}
+  const runsHref = formatRoute({view: 'runs', study: h.name, tab: pts ? 'points' : 'runs'});
+  const pc = pts ? (pointsNow() || {}).counts || headNow(runList).counts : null;  // (of a study of data points: its repeats by state)
+  const chips = pts ? pc ? stateChips(pc, {href: runsHref}) : '<span class="chips counts"><span class="meta" title="its data points are being worked out">…</span></span>'
+    : h.counts ? countChips(h.counts, {done, href: runsHref}) : '<span class="chips counts"><span class="meta" title="its runs are being worked out">…</span></span>';
+  return `<div class="svhead"><div class="row"><h3>${ico('study')}${esc(h.title)}</h3>${h.title !== h.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(h.name)}</span>` : ''}${done ? DONE_CHIP : ''}${chips}${workingHtml()}
       <span style="margin-left:auto" class="row">
         ${[...acts, COPY, d ? btn('poll', '⟳', 'Ask the machines now how the jobs are', false) : off('poll', '⟳')].join('\n        ')}</span></div>
-    <div class="tabbar">${studyTabsHtml(Object.entries(RUN_TAB_LABELS).map(([k, l]) => [k, k === 'builds' && d ? `Builds (${d.builds.length})` : k === 'verify' ? verifyTabLabel() : l]), d)}</div></div>
+    <div class="tabbar">${studyTabsHtml(Object.entries(pts ? POINT_TAB_LABELS : RUN_TAB_LABELS).map(([k, l]) => [k, k === 'builds' && d ? `Builds (${d.builds.length})` : k === 'verify' ? verifyTabLabel() : l]), d)}</div></div>
     ${d ? problemsHtml(d) : ''}`;
 }
 // what is wrong with the study, what to look at (Try and Run refuse while it has problems): on every tab

@@ -295,13 +295,16 @@ class Attention:
         continue
       out, about, title, of = got[1], got[2], self.title_now("study", name), self.attn_of(("study", name))
       base = {"title": title, "of": of, "study": name, "at": None}  # (since when: not known)
+      pts = about.get("kind") == "points"  # (of a study of data points: repeats, attempts)
       if n := (out.get("counts") or {}).get("outdated"):
         items.append({**base, "item": f"outdated:{name}", "sig": str(n), "kind": "outdated", "red": False,
-                      "text": f"{n} outdated data point{'s' if n > 1 else ''}: completed, but not as {'they' if n > 1 else 'it'} would run now", "href": study_href(name),
-                      "runs": about["outdated"], "acts": [{"act": "plan", "label": "Plan"}], "cmd": f"shipyard study plan {word(name)}"})
+                      "text": f"{n} outdated {'repeat' if pts else 'data point'}{'s' if n > 1 else ''}: collected, but not as {'they' if n > 1 else 'it'} would run now"
+                              if pts else f"{n} outdated data point{'s' if n > 1 else ''}: completed, but not as {'they' if n > 1 else 'it'} would run now", "href": study_href(name),
+                      "runs": about["outdated"], **({"points": True} if pts else {}), "acts": [{"act": "plan", "label": "Plan"}], "cmd": f"shipyard study plan {word(name)}"})
       if ids := about["fetchable"]:
         items.append({**base, "item": f"fetch:{name}", "sig": str(len(ids)), "kind": "fetch", "red": False,
-                      "text": f"files missing of {runs_said(len(ids))}: Fetch can copy them back", "href": study_href(name), "runs": ids,
+                      "text": f"files missing of {runs_said(len(ids), 'collect' if pts else None)}: Fetch can copy them back", "href": study_href(name), "runs": ids,
+                      **({"points": True} if pts else {}),
                       "acts": [{"act": "fetch", "label": "Fetch…"}], "cmd": f"shipyard study fetch {word(name)}"})
       if us := about["verify"]:
         where = listed(self.title_of("targets", u["target"]) + f" ({u['state']})" for u in us)

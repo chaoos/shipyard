@@ -16,7 +16,7 @@ import {belowHead} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, MEANWHILE, agoT, api, apiKept, asBtn, badge, conflictHtml, esc, fmtWhen, ico, same, tagOf} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
-import {dirtyHere, go, setTitle, view} from '../nav.js';
+import {dirtyHere, go, setTitle, syncRoute, view} from '../nav.js';
 import {loadDataTab, loadResults} from './data.js';
 import {chosenIn, chosenSave, resolveChosen} from './chosen.js';
 import {RUN_FAILED} from './facts.js';
@@ -25,6 +25,8 @@ import {loadOvAttn, loadOvLog, ovAttnTag, ovLogTag} from './overview.js';
 import {headNow, keepPlan, keepPlansOf, part, workingOf, workingTip} from './parts.js';
 import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
 import {loadVerify} from './verify.js';
+import {isPoints} from '../points/facts.js';
+import {loadPoints, ptTag} from '../points/grid.js';
 // a warm-up repeat (the study's warmup = N: its first N repeats): runs before the others, e.g. to fill a tune cache;
 // left out of summary.csv and the plots (in results.csv)
 const WARM_TIP = 'a warm-up repeat: runs before the other repeats of its point (e.g. to fill a tune cache); left out of summary.csv and the plots, in results.csv';
@@ -127,6 +129,7 @@ export async function loadRun(now) {
   if (app.runTab === 'verify' || app.runTab === 'overview') parts.push(part('verify', loadVerify(false, fresh.now && app.runTab === 'verify'), () => drawStudy(turn)));  // (built since, the job script changed: outdated; the Overview's line)
   if (app.runTab === 'overview') parts.push(part('attn', loadOvAttn(fresh.now), () => drawStudy(turn)), part('since', loadOvLog(want, fresh.now), () => drawStudy(turn)));  // (Needs attention, its log: when they changed)
   if (app.runTab === 'results') parts.push(part('results', loadResults(fresh.now), () => drawStudy(turn)));  // (of the runs chosen: Data)
+  if (app.runTab === 'points' || isPoints(app.runData) || isPoints(app.runHead)) parts.push(part('points', loadPoints(fresh.now), () => drawStudy(turn)));  // (a study of data points: its own answer)
   if (app.runPick && app.runTab === 'run' && outBusy !== app.runPick) {  // (the run tab shown: its output; not waited for: its machine may not answer)
     const pick = outBusy = app.runPick, files = async () => { if (app.runPick === pick && app.runTab === 'run' && app.runBr && app.runBr.run === pick) await brRefresh(); };
     part('log', loadRunLog(plan).then(files), () => drawStudy(turn)).finally(() => { if (outBusy === pick) outBusy = null; });
@@ -163,6 +166,7 @@ function headIn(turn, r, e) {
   if (e) app.runData = {failed: e, for: turn.want};
   else if (r.error) app.runData = r;
   else app.runHead = r;
+  pointsTab(r);
   setTitle();
   drawStudy(turn, {main: true});
 }
@@ -170,11 +174,16 @@ function planIn(turn, r, e) {
   if (e && connLost(e)) { outage(e); return; }  // (the study as it was)
   worked('plan', r || {});
   if (e) app.runData = {failed: e, for: turn.want};  // (the pane says so: not there, or under its head the error with Retry)
-  else if (r.data) { app.runData = app.runHead = r.data; keepPlan(turn.want, r.data, r.at); if (!r.working) chosenGone(r.data); }
+  else if (r.data) { app.runData = app.runHead = r.data; keepPlan(turn.want, r.data, r.at); if (!r.working) chosenGone(r.data); pointsTab(r.data); }
   else if (isFailed(app.runData)) app.runData = null;
   turn.planned = true;
   drawStudy(turn, {main: true});
   fetchAsked();  // (Activity's Fetch…: its dialog)
+}
+// (a study of data points shown on Runs, a link of before: on Data points; one of runs on Data points: on Runs)
+function pointsTab(h) {
+  const to = isPoints(h) ? app.runTab === 'runs' && 'points' : app.runTab === 'points' && h && !h.error && 'runs';
+  if (to) { app.runTab = to; syncRoute({push: false}); }
 }
 // (of the chosen, the runs deleted and the points no longer in the study: dropped, said once; of a plan worked out, not the
 // last known meanwhile, which may lack runs made since)
@@ -193,7 +202,7 @@ function drawStudy(turn, {main = false, form = false} = {}) {
   if (app.runNew || formBusy && !form && shown) return;  // (the form loaded again: drawn with it)
   if (now === true && app.runData && !turn.planned) return;  // (an action's outcome, not before it is in)
   const ae = document.activeElement, V = app.runVerify, R = app.runRes, d = app.runData;
-  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d && !isFailed(d) ? 0 : app.runHead, app.runLog, app.runLogErr, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000), app.runTab === 'overview' && [ovAttnTag(), ovLogTag()]]);  // (Verify: its 'checked … ago')
+  const key = JSON.stringify([Array.isArray(runList) ? tagOf(runMeta) : runList, tagOf(d), d && !isFailed(d) ? 0 : app.runHead, app.runLog, app.runLogErr, V && {...V, data: tagOf(V.data)}, R && {...R, out: tagOf(R.out)}, app.runTab === 'verify' && Math.floor(Date.now() / 60000), app.runTab === 'overview' && [ovAttnTag(), ovLogTag()], ptTag()]);  // (Verify: its 'checked … ago')
   const typing = ae && $('#run-view').contains(ae) && (ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || (ae.tagName === 'INPUT' && ae.type !== 'checkbox'));
   const running = d && d.runs && [...d.runs, ...(d.gone || [])].some(r => r.run && r.run.state === 'running');
   // (a failure drawn in place of Post-process or Plot, as the poll found it, and they again once it is over: unless changes

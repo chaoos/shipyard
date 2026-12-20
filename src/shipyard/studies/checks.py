@@ -381,6 +381,9 @@ class StudyChecks:
           continue
         sv = j.unit_view(key if isinstance(key, int) else (key,))
         text = sv.script_text if isinstance(sv.script_text, str) else ""
+        if self.data_points:  # (no job script: its step scripts, setup and sbatch options on those machines)
+          text = "\n".join(x for t in ts for x in [*(self.step_for(st["name"], t)["text"] or "" for st in self.steps),
+                                                   self.target_settings(t)["setup"] or "", *self.target_settings(t)["sbatch"]])
         try:
           own = set(ph_names(text)) | block_names(script_blocks(text.splitlines()))
         except ValueError:  # (said where the job script is checked)
