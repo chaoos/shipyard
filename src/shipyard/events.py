@@ -33,8 +33,10 @@ def size_said(kb) -> str:
   return f"{kb / 1048576:.1f} GB" if kb >= 1048576 * 0.95 else f"{kb / 1024:.0f} MB" if kb >= 1024 * 0.95 else f"{kb} kB"
 
 
-def runs_said(n) -> str:
-  return f"{n} run{'s' if n != 1 else ''}"
+def runs_said(n, kind=None) -> str:
+  """'1 run', '3 runs'; of a Collect (kind collect): '3 attempts'."""
+  w = "attempt" if kind == "collect" else "run"
+  return f"{n} {w}{'s' if n != 1 else ''}"
 
 
 def listed(names, most=3) -> str:
@@ -90,9 +92,10 @@ def batch_said(n, states: list[str], why=(), took=None, hours=None, ended=None) 
   submit to its last end, hours: its node-hours, ended: when that was, said if long before it was noticed ('03:12')."""
   ok = sum(s == "completed" for s in states)
   cancelled = sum(s == "cancelled" for s in states)
-  failed = len(states) - ok - cancelled
+  not_run = sum(s == "not run" for s in states)  # (a Collect's: its warm-up failed, its job ended before it)
+  failed = len(states) - ok - cancelled - not_run
   parts = [f"{ok} ✓"] if ok or not states else []
-  parts += [f"{k} {w}" + (f" ({listed(why)})" if w == "failed" and why else "") for k, w in ((failed, "failed"), (cancelled, "cancelled")) if k]
+  parts += [f"{k} {w}" + (f" ({listed(why)})" if w == "failed" and why else "") for k, w in ((failed, "failed"), (not_run, "not run"), (cancelled, "cancelled")) if k]
   parts += [took_said(took)] if took else []
   parts += [f"{hours:.0f} node-hours" if hours >= 9.5 else f"{hours:.1f} node-hours"] if hours and hours >= 0.05 else []
   return f"#{n} done: " + ", ".join(parts) + (f" (ended {ended})" if ended else "")
@@ -181,15 +184,15 @@ class Events:
                   "removed" if v["origin"] == "deleted" else f"v{v['n']} ({how})", {"version": v["id"]}, ()))
     q = ",".join("?" * len(UNDER_WAY))
     ended = [b for b in db.execute(f"""SELECT b.id, b.study, b.created, MAX(coalesce(r.finished, r.submitted, r.queued)) AS at,
-                                        group_concat(r.state, char(10)) AS states FROM batches b JOIN runs r ON r.batch=b.id
+                                        group_concat(r.state, char(10)) AS states FROM batches b JOIN batch_items r ON r.batch=b.id
                                         GROUP BY b.id HAVING SUM(r.state IN ({q})) = 0""", UNDER_WAY)]
     for b in ended:
       states = (b["states"] or "").split("\n")
       if all(s == "cancelled" for s in states):  # (all cancelled: Cancel says it)
         continue
-      of = [("machine", base_of(r[0])) for r in db.execute("SELECT DISTINCT target FROM runs WHERE batch=?", (b["id"],))]
+      of = [("machine", base_of(r[0])) for r in db.execute("SELECT DISTINCT target FROM batch_items WHERE batch=?", (b["id"],))]
       of += [("code", r[0]) for r in db.execute(
-        "SELECT DISTINCT bu.code FROM runs r JOIN builds bu ON bu.id=r.build WHERE r.batch=?", (b["id"],))]
+        "SELECT DISTINCT bu.code FROM batch_items r JOIN builds bu ON bu.id=r.build WHERE r.batch=?", (b["id"],))]
       out.append((b["at"] or b["created"] or 0, "shipyard", "batch_done", "study", b["study"], batch_said(b["id"], states),
                   {"batch": b["id"]}, of))
     for at, who, what, kind, subject, summary, refs, of in sorted(out, key=lambda e: e[0]):
@@ -270,7 +273,7 @@ class Events:
     """The machines and codes runs (ids) are on, as event's of: [(kind, id)]; code: of those whose point names none (a
     study of one code). Never raises (none then)."""
     try:
-      return rows_about(self.q("SELECT target, variant, point FROM runs WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),)), code)
+      return rows_about(self.q("SELECT target, variant, point FROM batch_items WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(list(ids)),)), code)
     except Exception as e:
       log.warning(f"events: {e}")
       return []
@@ -532,12 +535,12 @@ class Events:
     if not open_:
       return
     q = ",".join("?" * len(UNDER_WAY))
-    going = {r["batch"] for r in self.q(f"SELECT DISTINCT batch FROM runs WHERE state IN ({q})", UNDER_WAY)}
+    going = {r["batch"] for r in self.q(f"SELECT DISTINCT batch FROM batch_items WHERE state IN ({q})", UNDER_WAY)}
     ended = [b for b in open_ if b not in going]
     if not ended:
       return
     runs: dict = {}
-    for r in self.q(f"SELECT id, study, batch, state, exit_code, error, target, variant, point, submitted, queued, finished, node_hours FROM runs "
+    for r in self.q(f"SELECT id, study, batch, state, exit_code, error, target, variant, point, submitted, queued, finished, node_hours FROM batch_items "
                     f"WHERE batch IN ({','.join('?' * len(ended))}) ORDER BY id", ended):
       runs.setdefault(r["batch"], []).append(r)
     now = time.time()
@@ -548,7 +551,7 @@ class Events:
         self.event_noted(*mark)
         continue
       bad = [r for r in rows if r["state"] not in ("completed", "cancelled")]
-      why = [failed_why(r["state"], r["exit_code"], r["error"]) for r in bad]
+      why = [failed_why(r["state"], r["exit_code"], r["error"]) for r in bad if r["state"] != "not run"]
       start = min((r["submitted"] or r["queued"] for r in rows if r["submitted"] or r["queued"]), default=None)
       end = max((r["finished"] for r in rows if r["finished"]), default=None)
       hours = sum(r["node_hours"] or 0 for r in rows)
@@ -647,7 +650,7 @@ class Events:
     """The machines with runs or builds under way."""
     from .common import ACTIVE
     from .runs.helpers import UNDER_WAY
-    out = {base_of(r["target"]) for r in self.q(f"SELECT DISTINCT target FROM runs WHERE state IN ({','.join('?' * len(UNDER_WAY))})", UNDER_WAY)}
+    out = {base_of(r["target"]) for r in self.q(f"SELECT DISTINCT target FROM batch_items WHERE state IN ({','.join('?' * len(UNDER_WAY))})", UNDER_WAY)}
     return out | {base_of(r["machine"]) for r in self.q(f"SELECT DISTINCT machine FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))})", ACTIVE)}
 
   def conn_last(self, name) -> dict | None:
@@ -690,8 +693,8 @@ class Events:
 
   def sweep_stuck(self):
     """stuck: a batch with runs pending for over a day, once."""
-    rows = self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est FROM runs "
-                  "WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,))
+    rows = self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est, "
+                  "(SELECT kind FROM batches WHERE id = batch) AS bkind FROM batch_items WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,))
     said = self.__dict__.setdefault("_stuck_said", set())
     rows = [r for r in rows if r["batch"] not in said]
     if not rows:
@@ -699,9 +702,9 @@ class Events:
     there = {r["once"] for r in self.q(f"SELECT once FROM events WHERE once IN ({','.join('?' * len(rows))})", [f"stuck:{r['batch']}" for r in rows])}
     for r in rows:
       if f"stuck:{r['batch']}" not in there:
-        ids = [x["id"] for x in self.q("SELECT id FROM runs WHERE batch=? AND state='pending' ORDER BY id", (r["batch"],))]
+        ids = [x["id"] for x in self.q("SELECT id FROM batch_items WHERE batch=? AND state='pending' ORDER BY id", (r["batch"],))]
         est = r["est"] if r["est"] and r["est"] not in ("N/A", "Unknown") else None
-        self.event("stuck", "study", r["study"], f"#{r['batch']}: {runs_said(r['n'])} pending for {took_said(time.time() - r['since'])}"
+        self.event("stuck", "study", r["study"], f"#{r['batch']}: {runs_said(r['n'], r['bkind'])} pending for {took_said(time.time() - r['since'])}"
                    + (f" (Slurm's estimated start: {est.replace('T', ' ')})" if est else ""), {"batch": r["batch"], "runs": ids},
                    who="shipyard", attention=True, of=self.runs_about(ids, self.code_of_study(r["study"])), once=f"stuck:{r['batch']}", loud=True)
       said.add(r["batch"])

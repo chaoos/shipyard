@@ -136,30 +136,32 @@ class Attention:
       return
     looked = {int(r["key"][6:]) for r in self.q("SELECT key FROM event_seen WHERE key LIKE 'batch:%'") if r["key"][6:].isdigit()}
     runs: dict = {}
-    for r in self.q(f"SELECT id, batch, study, target, pkey, variant, point, state, exit_code, error, dont_count, do_count, finished FROM runs "
+    for r in self.q(f"SELECT id, batch, study, target, pkey, variant, point, state, exit_code, error, dont_count, do_count, finished, slot FROM batch_items "
                     f"WHERE batch IN ({','.join('?' * len(bs))}) ORDER BY id", tuple(bs)):
       runs.setdefault(r["batch"], []).append(r)
     studies = sorted({b["study"] for b in bs.values()})
-    last = {(r["study"], r["target"], r["pkey"]): r["n"] for r in self.q(
-      f"SELECT study, target, pkey, MAX(id) AS n FROM runs WHERE state != 'cancelled' AND study IN ({','.join('?' * len(studies))}) "
-      "GROUP BY study, target, pkey", tuple(studies))}
+    last = {(r["study"], r["target"], r["pkey"], r["slot"]): r["n"] for r in self.q(  # (of an attempt: of its repeat)
+      f"SELECT study, target, pkey, slot, MAX(id) AS n FROM batch_items WHERE state != 'cancelled' AND study IN ({','.join('?' * len(studies))}) "
+      "GROUP BY study, target, pkey, slot", tuple(studies))}
     ok = ("completed", "cancelled", *UNDER_WAY)
     for bid, rows in runs.items():
       b = bs[bid]
       states = [r["state"] for r in rows]
       if all(s == "cancelled" for s in states):  # (Cancel says it)
         continue
-      bad = [r for r in rows if r["state"] not in ok and run_counts(r, b["counts"]) and last.get((r["study"], r["target"], r["pkey"]), 0) <= r["id"]]
+      bad = [r for r in rows if r["state"] not in ok and run_counts(r, b["counts"]) and last.get((r["study"], r["target"], r["pkey"], r["slot"]), 0) <= r["id"]]
       at = max((r["finished"] or 0 for r in rows), default=0) or b["ended"]
-      kind = "Try" if b["kind"] == "try" else "Run"
+      kind = {"try": "Try", "collect": "Collect"}.get(b["kind"], "Run")
       name = b["study"]
       base = {"title": self.title_now("study", name), "at": at, "study": name, "href": study_href(name, batch=bid)}
       if bad:
         why = [w for r in bad if (w := failed_why(r["state"], r["exit_code"], r["error"]))]  # (sbatch refused it: submission failed)
-        said = [(runs_said(len(bad)) if len(bad) == len(rows) else f"{len(bad)} of {runs_said(len(rows))}") + " failed" + (f" ({listed(why)})" if why else "")]
+        said = [(runs_said(len(bad), b["kind"]) if len(bad) == len(rows) else f"{len(bad)} of {runs_said(len(rows), b['kind'])}") + " failed"
+                + (f" ({listed(why)})" if why else "")]
         items.append({**base, "item": f"batch:{bid}", "sig": ",".join(str(r["id"]) for r in bad), "kind": "failed", "red": True,
                       "text": f"{kind} #{bid}: " + ", ".join(said), "of": self.attn_of(("study", name), *rows_about(bad, self.code_of_study(name))),
-                      "acts": [{"act": "open", "label": "Open"}, {"act": "again", "label": "Try again"}], "runs": [r["id"] for r in bad],
+                      "acts": [{"act": "open", "label": "Open"}, {"act": "rerun", "label": "Rerun…"} if b["kind"] == "collect" else {"act": "again", "label": "Try again"}],
+                      "runs": [r["id"] for r in bad],
                       "on": sorted({r["target"] for r in bad}),
                       "batch": bid, "cmd": f"shipyard study status {word(name)} --batch {bid}"})
       elif bid not in looked:
@@ -220,7 +222,7 @@ class Attention:
     """machine:M: not connected (disconnected, closed, or its ssh failing for OFF_AFTER s) with runs or builds under way there."""
     from .runs.helpers import UNDER_WAY
     going: dict = {}
-    for r in self.q(f"SELECT target, COUNT(*) AS n FROM runs WHERE state IN ({','.join('?' * len(UNDER_WAY))}) GROUP BY target", UNDER_WAY):
+    for r in self.q(f"SELECT target, COUNT(*) AS n FROM batch_items WHERE state IN ({','.join('?' * len(UNDER_WAY))}) GROUP BY target", UNDER_WAY):
       going.setdefault(base_of(r["target"]), [0, 0])[0] += r["n"]
     for r in self.q(f"SELECT machine, COUNT(*) AS n FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))}) GROUP BY machine", ACTIVE):
       going.setdefault(base_of(r["machine"]), [0, 0])[1] += r["n"]
@@ -244,11 +246,11 @@ class Attention:
 
   def attn_stuck(self, items):
     """stuck:N: runs of a Try or Run pending for over a day."""
-    for r in self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est FROM runs "
-                    "WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,)):
+    for r in self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est, "
+                    "(SELECT kind FROM batches WHERE id = batch) AS bkind FROM batch_items WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,)):
       est = r["est"] if r["est"] and r["est"] not in ("N/A", "Unknown") else None
       items.append({"item": f"stuck:{r['batch']}", "sig": "stuck", "kind": "stuck", "red": True, "title": self.title_now("study", r["study"]),
-                    "text": f"#{r['batch']}: {runs_said(r['n'])} pending for {took_said(time.time() - r['since'])}"
+                    "text": f"#{r['batch']}: {runs_said(r['n'], r['bkind'])} pending for {took_said(time.time() - r['since'])}"
                             + (f" (Slurm's estimated start: {est.replace('T', ' ')})" if est else ""),
                     "at": r["since"], "of": self.attn_of(("study", r["study"])), "href": study_href(r["study"], batch=r["batch"]),
                     "acts": [{"act": "open", "label": "Open"}], "study": r["study"], "batch": r["batch"],
