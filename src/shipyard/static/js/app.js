@@ -102,6 +102,7 @@ export const app = {
   runFormSeq: 0,  // (one more with each form loaded or begun: what is shown of an earlier one is drawn anew, runs/view.js renderRunAround)
   runConflict: null,  // (the study changed since its form was loaded: what the banner says, Load it or Save mine anyway)
   runFormTab: 'where', runFormOrig: null,  // (the form's tab shown; the form as last saved)
+  sfLit: null,  // (the Summary's row of a value just gone to: {name, until}; drawn anew meanwhile, lit still)
   runLoc: '',
   runRestore: null, runRestoreOf: null,  // (a version loaded into the form or the TOML, not saved: its number; of a removed study: its history's key)
   runPrev: null, runPrevPick: null, runPrevTab: 'script', runTest: null,

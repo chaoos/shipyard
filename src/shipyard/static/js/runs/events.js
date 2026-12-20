@@ -246,7 +246,7 @@ export function wireRunView() {
     if (vr) {  // (Summary, used via {C}: C's row; What varies, and N more: the value's row there)
       if (vr.dataset.sftab && app.runFormTab !== vr.dataset.sftab && $('#study-form')) showFormTab(vr.dataset.sftab);
       const row = [...document.querySelectorAll('#sf-summary tr[data-vname]')].find(r => r.dataset.vname === vr.dataset.vrow);
-      if (row) { row.scrollIntoView({block: 'center'}); row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); }
+      if (row) { row.scrollIntoView({block: 'center'}); row.classList.remove('flash'); void row.offsetWidth; row.classList.add('flash'); app.sfLit = {name: vr.dataset.vrow, until: Date.now() + 1200}; }
       return;
     }
     const sft = t.closest('[data-sftab]');
