@@ -22,12 +22,13 @@ from .points import StudyPoints
 from .build import StudyBuild
 from .old import StudyOld
 from .never import StudyNever
+from .steps import StudySteps
 
 if TYPE_CHECKING:
   from ..config import Config
 
 
-class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNever):
+class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNever, StudySteps):
   """A study as its files define it. Raises ValueError for what is wrong with the definition itself; problems
   of single points (a check that fails, a value that does not divide) are collected in problems."""
 
@@ -186,6 +187,16 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     # the builds (CODE:VARIANT) and those that share runs (run_groups = [[…], …], a run has a build of each; one_run =
     # ["code"] of before: all of them); the others run alone
     self.builds = [(c, v) for c in self.codes for v in self.variants_of[c]]
+    # a study of data points ([[step]], studies/steps.py): step scripts instead of job scripts, groups, values in one run
+    self.data_points, self.steps, self.setup, self.sbatch, self.job_time, self.step_problems = "step" in d, [], "", [], None, {}
+    if self.data_points:
+      self.read_points_kind(d, cfg)
+    else:
+      self.read_runs_kind(d)
+    self.read_rest(d, cfg)
+
+  def read_runs_kind(self, d: dict):
+    """A study of runs (a job script, run groups, values in one run): its job scripts read."""
     sc = d.get("script")
     tg = d.get("run_groups", [])
     if "code" in (d.get("one_run") or []):
@@ -209,6 +220,9 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.job, self.root, self.script_file, self._jobs, self.jobs = 0, None, None, {}, []
     self.jobs = self.check_jobs(d.get("job", []))
     self.read_scripts(sc, f" for {self.job_label(0)}" if self.jobs else "")
+
+  def read_rest(self, d: dict, cfg: Config):
+    """What both kinds have: files, patches, the build, profile, outputs, extracts, plots …"""
     # the files of each run
     self.files = []
     rows = list(d.get("files", []))
@@ -295,6 +309,8 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.hooks = self.load_hooks(d.get("hooks"))
     self.recipes = {}  # (the recipes of the instances worked out: shipyard.runs keeps them)
     self.source_checks = []  # (whether the scripts of the code it uses are in its repository: shipyard.runs looks)
+    if self.data_points:
+      return
     self.one_run_names = [n for n in d.get("one_run", []) if n != "code"] if isinstance(d.get("one_run", []), list) else d.get("one_run")
     self.check_scripts()
     for k in range(1, len(self.jobs) + 1):

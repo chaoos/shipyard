@@ -93,6 +93,8 @@ class Submitting:
     if mode not in ("fill", "again", "try"):
       raise ValueError(f"mode {mode!r}: fill, again or try")
     s = self.study(name)
+    if s.data_points:
+      raise ValueError(f"{name}: a study of data points: Collect… collects it (shipyard study collect), not Try or Run")
     if mode == "try" and runs_ is None and not (only and on) and cells is None:
       raise ValueError("Try: choose the points and the machines")
     if cells is not None:

@@ -290,12 +290,20 @@ class StudyViews:
       out["code"] = list(self.codes)
     if any(len(vs) > 1 for vs in self.variants_of.values()):
       out["variant"] = list(dict.fromkeys(v for c in self.codes for v in self.variants_of[c]))
+    if getattr(self, "steps", None):  # (a study of data points: each step script's, of its code)
+      out["step"] = [s["name"] for s in self.steps]
     return out
 
   def lead_pairs(self) -> list[dict]:
-    """[{code?, variant?}]: each code with each of its variants, as values of the points."""
-    lead = self.lead_values()
-    return [{k: x for k, x in (("code", c), ("variant", v)) if k in lead} for c in self.codes for v in self.variants_of[c]] or [{}]
+    """[{code?, variant?, step?}]: each code with each of its variants (and, of a study of data points, each step script of
+    the code), as values of the points."""
+    lead, steps = self.lead_values(), getattr(self, "steps", None)
+    out = []
+    for c in self.codes:
+      for v in self.variants_of[c]:
+        cv = {k: x for k, x in (("code", c), ("variant", v)) if k in lead}
+        out += [cv | {"step": s["name"]} for s in steps if s["code"] in (None, c)] if steps else [cv]
+    return out or [{}]
 
   def all_values(self) -> dict:
     """{name: its values}: those the points go through (the code and variant of several, the scaling's, the study's
