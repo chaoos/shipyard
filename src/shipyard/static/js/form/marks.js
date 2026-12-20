@@ -7,6 +7,7 @@ import {formCheckOf} from './check.js';
 import {curUnit, errField, formUnits, jobErrs, pointCount, rangeVals, scalingBad, scalingBadText, splitRaw} from './fields.js';
 import {readStudyForm} from './read.js';
 import {errSpot} from './spots.js';
+import {stepFieldOf, stepOfField} from './steps.js';
 let marks = [];  // ([{el (null: only the tab), tab, msg, blocking (Save would refuse it)}] as marked last)
 let fmarkN = 0;  // (the message boxes' ids: ferr-N)
 const clientMarks = [programSpots];  // (the page's own checks, fns of the form: [spot (form/spots.js) with its msg])
@@ -31,6 +32,9 @@ function fieldOfPath(root, path, tab) {
     if (!el) tab = tab || 'build';
   } else if (k === 'jobs' && Number.isInteger(i)) {
     el = root.querySelector(`[data-jcard="${i + 1}"] [data-j="${f}"]`);
+  } else if (k === 'steps' || k === 'machine_rows') {  // (a study of data points: a step's field, shown)
+    el = stepFieldOf(root, path) || null;
+    stepOfField(el);
   } else if (k === 'scripts') {
     el = (e => e && (!e.dataset.unit || e.dataset.unit === i) ? e : null)(root.querySelector('[data-s="script"]'));
   } else if (path.every(x => typeof x === 'string')) {
@@ -119,6 +123,9 @@ export function programSpots(f) {
 // then those of some machines ([[job]]: k, from 1): [{text, css (its field), unit, label, k}]
 export function jobScripts(f) {
   if (!f) return [];
+  if (f.points) return [...(f.steps || []).flatMap((s, i) => [{text: s.script, css: `[data-step="${i}"] [data-st="script"]`, label: `step ${String(s.name || '').trim() || i + 1}`, tab: 'steps'},
+    ...(s.machines || []).map((v, k) => ({text: v.script, css: `[data-step="${i}"] [data-stver="${k}"] [data-r="script"]`, label: `step ${String(s.name || '').trim() || i + 1} for ${(v.machines || []).join(', ') || 'other machines'}`, tab: 'steps'}))]),
+    {text: f.setup || '', css: '[data-s="setup"]', label: 'the setup', tab: 'steps'}, {text: String(f.sbatch || '').split('\n').map(x => x.trim() && '#SBATCH ' + x).join('\n'), css: '[data-s="sbatch"]', label: 'the sbatch options', tab: 'job'}];  // (a study of data points)
   const us = formUnits(f), many = !!f.scripts && us.length > 1 && !f.one_script, cur = curUnit(f), jobs = f.jobs || [];
   const label = u => `the job script of ${u.label}`;
   return [{text: f.script, css: '[data-s="script"]', unit: many ? cur.key : undefined, label: many ? label(cur) : jobs.length ? 'job script 1' : 'the job script'},

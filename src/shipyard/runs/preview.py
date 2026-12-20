@@ -80,6 +80,9 @@ class Previews:
         out["unused"] = self.unused_values(s)  # (the Summary's: values that change nothing in the runs of a job script)
       except ValueError:
         pass
+      if s.data_points:  # (an attempt of a data point: its step.sh, the job it would be in)
+        out.update(self.points_preview(s, pick, dr["old"]))
+        return out
       try:
         run, rr, a, out["runs"], out["problems"] = self.preview_run(s, pick)
       except ValueError as e:
@@ -132,35 +135,40 @@ class Previews:
         mr.update({"launch": r2["values"].get("launcher", ""), "script": r2["script"], "run_sbatch": r2["sbatch"], "res": r2["res"],
                    "slug": o["point"]["slug"], "rep": o["rep"]})
       out["node_hours"] = s.node_hours(rr["res"])
-      shown = set()
-      ph = []
-      def add(group, keys, src=None):
-        for k in keys:
-          if k in rr["values"] and k not in shown:
-            shown.add(k)
-            ph.append({"name": k, "value": value_text(rr["values"][k]), "group": group, **({"where": src[k]} if src else {})})
-      lead = list(s.lead_axes())
-      over = (s.scaling or {}).get("over")
-      add("scaling", [over, f"{over}_grid", "global_size", "size", "local_size"] if over else [])
-      for x in ph if getattr(s, "size_alias", False) else []:  # ({size}: {global_size}'s name of before)
-        if x["name"] == "size":
-          x["alias"] = "global_size"
-      add("point", [k for k in rr["groups"]["point"] if k not in lead])
-      add("computed", rr["groups"]["computed"], {k: f"= {s.computed[k]}" for k in rr["groups"]["computed"]})
-      add("launch", rr["groups"]["launch"])
-      add("run", rr["groups"]["run"])
-      add("build", sorted(rr["groups"]["build"]))
-      add("machine", sorted(rr["groups"]["machine"]))
-      add("machine", sorted(rr["groups"]["options"]), rr["groups"]["options"])
-      add("vars", sorted(rr["groups"]["vars"]), rr["groups"]["vars"])
-      add("runvars", sorted(rr["groups"]["runvars"]), rr["groups"]["runvars"])
-      for x in ph:  # ({env}, {CODE.env}: several lines; in the list what they are)
-        if x["name"] == "env" or x["name"].endswith(".env") and x["value"].startswith("# {"):
-          b = x["value"].split("\n")
-          n = sum(1 for y in b[2:] if not y.startswith(("[ -n", "{ echo")))
-          x["value"] = f"source {b[1].split(' ', 1)[1]} + {n} line{'s' if n != 1 else ''} of the run settings"
-      out["placeholders"] = ph
+      out["placeholders"] = self.preview_placeholders(s, rr)
       return out
+
+  @staticmethod
+  def preview_placeholders(s: Study, rr: dict) -> list[dict]:
+    """The placeholders a run (an attempt) has, in groups, as the page lists them: [{name, value, group, where}]."""
+    shown = set()
+    ph = []
+    def add(group, keys, src=None):
+      for k in keys:
+        if k in rr["values"] and k not in shown:
+          shown.add(k)
+          ph.append({"name": k, "value": value_text(rr["values"][k]), "group": group, **({"where": src[k]} if src else {})})
+    lead = list(s.lead_axes())
+    over = (s.scaling or {}).get("over")
+    add("scaling", [over, f"{over}_grid", "global_size", "size", "local_size"] if over else [])
+    for x in ph if getattr(s, "size_alias", False) else []:  # ({size}: {global_size}'s name of before)
+      if x["name"] == "size":
+        x["alias"] = "global_size"
+    add("point", [k for k in rr["groups"]["point"] if k not in lead])
+    add("computed", rr["groups"]["computed"], {k: f"= {s.computed[k]}" for k in rr["groups"]["computed"]})
+    add("launch", rr["groups"]["launch"])
+    add("run", rr["groups"]["run"])
+    add("build", sorted(rr["groups"]["build"]))
+    add("machine", sorted(rr["groups"]["machine"]))
+    add("machine", sorted(rr["groups"]["options"]), rr["groups"]["options"])
+    add("vars", sorted(rr["groups"]["vars"]), rr["groups"]["vars"])
+    add("runvars", sorted(rr["groups"]["runvars"]), rr["groups"]["runvars"])
+    for x in ph:  # ({env}, {CODE.env}: several lines; in the list what they are)
+      if x["name"] == "env" or x["name"].endswith(".env") and x["value"].startswith("# {"):
+        b = x["value"].split("\n")
+        n = sum(1 for y in b[2:] if not y.startswith(("[ -n", "{ echo")))
+        x["value"] = f"source {b[1].split(' ', 1)[1]} + {n} line{'s' if n != 1 else ''} of the run settings"
+    return ph
 
   def study_check(self, name, form=None, raw=None, location=None, base=None) -> dict:
     """The page's form (raw: its study.toml as typed, of a study there) checked as Save would, nothing written; lighter

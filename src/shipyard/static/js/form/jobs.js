@@ -89,7 +89,7 @@ export async function sharedLoad(del) {
 export function profileHtml(f, k = 0) {  // (of job script k: 0 the first, k the k-th of [[job]]; its fields data-j in its card)
   const jb = k ? jobsOf(f)[k - 1] || {} : f, P = profOf(k);
   const pr = jb.profile || {}, tool = PROFILERS[pr.tool] ? pr.tool : '', T = PROFILERS[tool];
-  const missing = tool && !(jb.script || '').includes('{profile}');
+  const missing = tool && !(f.points && !k ? (f.steps || []).map(s => s.script).join('\n') : jb.script || '').includes('{profile}');
   const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const html = `<div class="subhead">Profiling${jobsOf(f).length ? ` of job script ${k + 1}` : ''} <span class="help">optional: runs with a profiler such as NVIDIA Nsight or AMD ROCprofiler, its reports copied back with the outputs</span></div>
     <div class="fields">${sfld('profiler', '', '', {html: sel})}

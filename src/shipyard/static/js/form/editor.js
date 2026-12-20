@@ -19,7 +19,8 @@ import {sfFileKey, sfFileShown, sfFileSum} from './patch.js';
 import {phBadText} from './phcheck.js';
 import {computedValHtml, outCopiesHtml, outFileSelect, outName, placeholdersHtml, previewHtml, runDirHtml, whenCountHtml, whenNames} from './preview.js';
 import {pointsHtml} from './ptable.js';
-import {FORM_TAB, formChanges, formDirty, matchHtml, readStudyForm} from './read.js';
+import {formChanges, formDirty, formTab, matchHtml, readStudyForm} from './read.js';
+import {jobTabHtml, stepsTabHtml} from './steps.js';
 import {summaryHtml, usedInOf} from './summary.js';
 // help: its text, or [lead, more, key]: the rest folded after the lead
 export const step = (n, title, help, body, extra = '') => `<section class="step"><h4><span class="num">${n}</span>${title}${extra}</h4>${help ? `<div class="help">${Array.isArray(help) ? helpFold(help[2], help[0], help[1]) : help}</div>` : ''}${body}</section>`;
@@ -69,7 +70,7 @@ export function studyEditorHtml(isNew) {
     <span class="vfield"><input type="text" data-r="values" value="${esc(a.values)}" placeholder="cg, gmres, bicgstab  or  4:16:4" spellcheck="false" class="mono" title="its values, separated by commas; whole numbers also as a range, start:stop:step (stop included: 4:16:4 is 4, 8, 12, 16) or start:stop (step 1: 1:4 is 1, 2, 3, 4), alone or among others (1, 2, 8:32:8); &quot;4:16&quot; in quotes: a text"><div data-rng>${rangeNoteHtml(a.values)}</div></span>
     <span class="vextra"><select data-r="zip" class="zipsel${zipOf(a) ? ' on' : ''}" title="Paired: goes through its values together with the others of its group (1st with 1st, 2nd with 2nd …) instead of every combination; the groups (A, B …) are crossed with each other and with the values not paired. E.g. v1, v2 in A and v3, v4 in B: each pair of v1, v2 with each pair of v3, v4">${
       [...new Set(['', 'A', 'B', 'C', 'D', ...(f.axes || []).map(zipOf).filter(Boolean)])].map(g => `<option value="${esc(g)}" ${g === zipOf(a) ? 'selected' : ''}>${g ? 'paired ' + esc(g) : 'not paired'}</option>`).join('')}</select>
-    <label class="onerun${a.one_run ? ' on' : ''}" title="${esc(ONE_TIP)}"><input type="checkbox" data-r="one_run" ${a.one_run ? 'checked' : ''}>in one run</label>
+    ${f.points ? '' : `<label class="onerun${a.one_run ? ' on' : ''}" title="${esc(ONE_TIP)}"><input type="checkbox" data-r="one_run" ${a.one_run ? 'checked' : ''}>in one run</label>`}
     <button class="small" data-srm="axes" data-i="${i}">Remove</button></span>${vused([a.name.trim()])}${hadHtml(f, a.name.trim())}</div>`;
   const computedRow = (c, i) => `<div class="vrow" data-srow="computed"><span class="vdesc"><input type="text" data-r="about" value="${esc(c.about || '')}" placeholder="what it is (optional)" spellcheck="false" title="what the value is: shown with it"></span>
     <span class="vname"><input type="text" data-r="name" value="${esc(c.name)}" placeholder="ranks_grid" spellcheck="false" class="mono" title="a name: {NAME} is its value in the job script and the files"></span>
@@ -78,7 +79,7 @@ export function studyEditorHtml(isNew) {
     <button class="small" data-srm="computed" data-i="${i}">Remove</button></span>${vused([c.name.trim()])}</div>`;
   const fileRow = (x, i) => `<div class="srow fcoll${!x.name || sfFileShown.has(sfFileKey(x.name)) ? '' : ' closed'}" data-srow="files" data-source="${esc(x.source || '')}"><div class="row"><a${foldBtn(!x.name || sfFileShown.has(sfFileKey(x.name)), x.name)} class="subtog" title="open / close: its text">▸</a><input type="text" data-r="name" value="${esc(x.name)}" placeholder="input.txt" spellcheck="false" class="mono" style="max-width:260px" title="its name in the run's directory">
     <label class="meta" title="replace {NAME} by the run's values; off: written exactly as it is"><input type="checkbox" data-r="fill" ${x.fill !== false ? 'checked' : ''}> fill in placeholders</label>
-    ${codeSelHtml(f, x.code, 'the runs of which code get it (all: every code\'s)', true)}
+    ${codeSelHtml(f, x.code, 'the runs of which code get it (all: every code\'s)', true)}${f.points && ((f.steps || []).length > 1 || x.step) ? `<select data-r="step" title="the data points of which step script get it (all: every step's)">${[['', 'every step'], ...(f.steps || []).map(s => [s.name, s.name]), ...(x.step && !(f.steps || []).some(s => s.name === x.step) ? [[x.step, x.step + ' (no such step)']] : [])].map(([v, l]) => `<option value="${esc(v)}" ${v === (x.step || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>` : ''}
     <span class="meta fsum">${sfFileSum(x.text)}</span>
     <span style="margin-left:auto"><button class="small" data-srm="files" data-i="${i}">Remove</button></span></div>
     <textarea data-r="text" data-lang="${langOf(x.name)}"${x.fill !== false ? ' data-hlmark="study"' : ''} class="mono" rows="${Math.min(20, (x.text || '').split('\n').length + 2)}" spellcheck="false" placeholder="global_size = {global_size}\nsolver = {SOLVER}">${esc(x.text || '')}</textarea></div>`;
@@ -131,6 +132,11 @@ export function studyEditorHtml(isNew) {
           : `the same in every run (several: a curve each): <code>{local_size}</code>. Shipyard works out the whole problem: <code>{global_size}</code> = local size × ${esc(over)} (per direction for grids)`,
         '', sc.kind === 'strong' ? 'size' : 'local_size', [sz.given, sz.derived]))(sizeNames(sc))}
     </div>` : ''}`;
+  const STEP_TABS = g => [['steps', 'Steps', 'Step scripts', ["A step script is what one data point runs: its program's launch, one job step (<code>{launcher}</code> is <code>srun</code> with the step's own name and time limit). Its data points are the study's points × its step scripts (<code>{step}</code> a value of them, a column of the results); each is an attempt in its own directory, run there as <code>bash step.sh</code>.",
+      `<ul><li>Before it: the data point's build environment (its env.sh, the run settings), then <i>setup</i>. Shipyard writes the job, its <code>#SBATCH</code> lines (tab Job) and which data points go into it: no <code>{env}</code>, no <code>#SBATCH</code>, no <code># shipyard: for</code> blocks, no <code>cd</code>.</li>
+      <li>Exactly one line launches (<code>{launcher}</code>); lines before it run first (<code>export</code>, <code>mkdir</code>); a line after it is allowed, its failure is not the data point's.</li>
+      <li>A version for other machines: another script where the program differs there (each of its data points there runs it).</li></ul>`, 'steps'], stepsTabHtml(g)],
+    ['job', 'Job', 'Jobs', 'What the jobs ask for. Shipyard makes the jobs of a Collect: per machine and set of sbatch options, as many data points as fit into the longest job (a warm-up first, its repeats after it).', jobTabHtml(g)]];
   const sections = [
     ['where', 'Where', 'What runs where', 'A study runs a program that shipyard builds, on the machines you choose, once for every combination of the values in <i>What varies</i>.', `<div class="fields">
       ${isNew ? sfld('in', '', '', {html: `<select id="sf-location">${L.map(l => `<option value="${esc(l.pattern)}" ${l.pattern === app.runLoc ? 'selected' : ''}>${esc(shPath(l.dir))}/</option>`).join('')}</select>`, hint: 'where shipyard keeps it (its own directory, numbered): results and copied-back outputs go there too'}) : ''}
@@ -145,7 +151,7 @@ export function studyEditorHtml(isNew) {
       ${multi ? sfld('variants', '', '', {html: fc.map(x => `<div class="row" style="gap:8px"><span class="mono" style="min-width:90px">${esc(cT(x))}</span>${checks('variants:' + x, Object.keys((codes[x] || {}).variants || {}).map(v => [v, esc(v), chosenOf(x).includes(v)])) || '<span class="meta">none</span>'}</div>`).join(''),
           hint: 'which builds of each code (several: each is compared)'})
         : sfld('variants', '', '', {html: checks('variants', vs.map(v => [v, esc(v), chosen.includes(v)])) || '<span class="meta">none</span>', hint: 'which builds of it (several: each is compared)'})}
-      ${buildIds(f).length > 1 ? sfld('run group', '', '', {html: runGroupsHtml(f),
+      ${buildIds(f).length > 1 && !f.points ? sfld('run group', '', '', {html: runGroupsHtml(f),
           hint: 'builds with the same number share a run: one job, one job script that runs each (<code>{CODE.env}</code>, <code>{CODE.prefix}</code> of each code; several builds of a code: a <code># shipyard: for CODE</code> block, once per build), a point of each in the results. –: a run of its own (tab Job script: one job script for all, each code’s lines in a <code># shipyard: for CODE</code> block, or a job script each)'}) : ''}
       ${sfld('machines', '', '', {html: checks('targets', tItems) || noTargetsHtml(fc, codes), hint: 'where it runs (where the chosen variants are built)'})}
       ${sfld('commit', '', '', {html: sselect('commit', f.commit, [['pin', 'the commit when first submitted (later changes of the code do not change the study)'], ['follow', 'whatever the code is when a run is submitted']])})}
@@ -155,7 +161,7 @@ export function studyEditorHtml(isNew) {
     <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced: how the runs are launched, hooks</summary><div class="fields">
       ${sfld('scheduler', '', '', {html: sselect('launcher', f.launcher, [['', 'as configured for each machine (default: Slurm)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another']]),
         hint: 'how the runs are queued. How each is started, the launcher (<code>{launcher}</code>: <code>mpirun -n {ntasks}</code>, <code>srun</code> …): Configuration → Runs (the machine\'s or its environment\'s)'})}
-      ${sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
+      ${f.points ? '' : sfld('array limit', 'array_limit', f.array_limit, {mono: true, ph: 'none', hint: 'at most this many runs of a job array at the same time'})}
       ${sfld('hooks (Python)', 'hooks', f.hooks, {area: true, mono: true, rows: 8, lang: 'py', ph: 'def check(p):\n    if p["nodes"] > 8 and p["global_size"] < 1000: return "too small for 8 nodes"', hint: 'optional: point(p) → p (changed values), None, or False (skip the point); check(p) → a problem (text) or None; extract(run_dir, p) → {name: value}'})}
     </div></details>`],
     ['varies', 'What varies', 'What varies between runs', 'Each run is one <i>point</i>: one value of everything that varies. Choose a scaling study and/or add values of your own; every combination is run, except that values <i>paired</i> in a group (A, B …) go through their values together (1st with 1st …), and the groups are crossed with the rest. Each name becomes a placeholder, <code>{NAME}</code>, for the job script and the files.', `
@@ -181,6 +187,7 @@ export function studyEditorHtml(isNew) {
     ['files', 'Input', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,
       (f.files || []).map(fileRow).join('') || '<p class="meta">None.</p>',
       `<button class="small" data-sadd="files">+ File</button><button class="small" data-sexample="file" title="A file with a line for each value">+ Example</button>`],
+    ...(f.points ? STEP_TABS(f) : [
     ['script', 'Job script', 'Job script', ["The script of one run: shipyard fills in the placeholders, writes it into the run's own directory and runs it there, as one task of a Slurm job array.", `<ul><li><code>#SBATCH</code> lines: what the run needs, e.g. <code>--nodes</code>, <code>--ntasks-per-node</code>, <code>--time</code>, <code>--partition</code>. The machine's options (Configuration → Runs) come first and yours win; what only they set counts too (nodes, tasks, time). Shipyard sets <code>--array</code>, <code>--job-name</code> and <code>--output</code> itself.</li>
       <li>Before it runs, the build's environment is loaded (its modules, paths) and the run settings of the machine and code.</li>
       <li><code>{launcher}</code> is the launch command configured for the machine (e.g. <code>srun --cpu-bind=cores</code>; empty without Slurm; its value on each machine: beside, under Placeholders), <code>{prefix}</code> where the build is installed.</li>
@@ -196,8 +203,8 @@ export function studyEditorHtml(isNew) {
       ${profileHtml(f)}</div>
       ${jobCardsHtml(f)}
       <div id="sf-profwarn">${profWarnHtml()}</div>`,
-      `${jobAddHtml(f)}<button class="small" data-sexample="script" title="Replace it with an example that fits the study: its codes and how their builds share runs, the values (in one run or not), the scaling; only the PROGRAM line is yours to fill in">Example</button>`],
-    ['preview', 'Preview and test', 'Preview and test', 'One run as it will be: its job script as shipyard submits it on each machine, with where each part comes from (the #SBATCH options of the machine, its environment, the code, the job script and the study; the run environment; every placeholder), and its files with the values filled in. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
+      `${jobAddHtml(f)}<button class="small" data-sexample="script" title="Replace it with an example that fits the study: its codes and how their builds share runs, the values (in one run or not), the scaling; only the PROGRAM line is yours to fill in">Example</button>`]]),
+    ['preview', 'Preview and test', 'Preview and test', f.points ? 'An attempt of a data point as it will be: its <code>step.sh</code> (the environment, the setup and its step script, each placeholder filled in, <code>{launcher}</code> its own job step), the job it would be in, and its files.' : 'One run as it will be: its job script as shipyard submits it on each machine, with where each part comes from (the #SBATCH options of the machine, its environment, the code, the job script and the study; the run environment; every placeholder), and its files with the values filled in. <b>Test with Slurm</b> asks the machine whether Slurm accepts it (<code>sbatch --test-only</code>: nothing runs).',
       `<div id="sf-preview">${previewHtml()}</div>`],
     ['outputs', 'Output', 'Output files of each run', [`The files each run writes that you want: copied back after each run, to keep and to take values from (in the study's <b>Post-process</b> tab, once runs have finished: text patterns, CSV columns, JSON keys, tried live on their output). They do not exist yet: give each a path, <b>relative to the run's own directory</b>, the directory its job script runs in, one per run (<span data-rundir>${runDirHtml()}</span>), or where the program writes it (<code>$SCRATCH/out.json</code>).`,
       `<ul><li><b>path:</b> <code>timings.json</code>, <code>out/timings.json</code>; wildcards: <code>bench_out/*.csv</code> (<code>*</code> and <code>?</code> within a directory), <code>**/*.csv</code> (in any directory), <code>*</code> (every file the run writes); a directory (<code>bench_out</code>): all of it; the run's values: <code>out_{N}.json</code>; <code>{point_dir}/out.json</code>: each point's own directory (a run of several points, values in one run or a run group: a directory of each in the run's; else the run's own), the same path however the runs are made, written by the job script as <code>&gt; {point_dir}/out.json</code> inside its <code># shipyard: for</code> block (or <code>cd {point_dir}</code> there). Shipyard's own files (<code>job.sh</code>, <code>shipyard.*</code>) and hidden ones are not taken. Below each: what it matches in the last finished run; a file of 100 MB or more is marked (it is copied back after every run)</li>
@@ -221,7 +228,7 @@ export function studyEditorHtml(isNew) {
   if (!sections.some(x => x[0] === app.runFormTab)) app.runFormTab = 'where';
   for (const k in TAB_NUM) delete TAB_NUM[k];
   sections.forEach(([k], i) => { TAB_NUM[k] = i + 1; });
-  const at = sections.findIndex(x => x[0] === app.runFormTab), changed = new Set(ch.map(([k]) => FORM_TAB[k]));
+  const at = sections.findIndex(x => x[0] === app.runFormTab), changed = new Set(ch.map(([k]) => formTab(k)));
   const nav = (i, label) => i >= 0 && i < sections.length ? `<button data-sftab="${sections[i][0]}">${label}</button>` : '';
   return `<div class="editor" id="study-form" style="${isNew ? '' : 'margin-top:8px'}">
     <div class="shead"><div class="row"><h3>${ico('study')}${isNew ? 'New study' : 'Settings'}</h3>${!isNew && runToml ? studyTomlSeg('form') : ''}<span class="unsaved" data-sfdirty>${dirty && !isNew ? NOT_SAVED : ''}</span>
@@ -248,15 +255,16 @@ export function formActsHtml(isNew, dirty, n) {
 // The placeholders a study's form has, and the tab that defines each (from): the panel beside the form and the
 // "defines / can use" of each tab come from this (with the values of the previewed run, once there is one).
 const TAB_NUM = {};  // (tab: its number, as shown)
-export const TAB_NAME = {where: 'What runs where', varies: 'What varies', repeats: 'Repeats', build: 'Build', script: 'Job script', files: 'Input', preview: 'Preview and test', outputs: 'Output', summary: 'Summary', config: 'the configuration'};
+export const TAB_NAME = {where: 'What runs where', varies: 'What varies', repeats: 'Repeats', build: 'Build', script: 'Job script', steps: 'Steps', job: 'Job', files: 'Input', preview: 'Preview and test', outputs: 'Output', summary: 'Summary', config: 'the configuration'};
 export function phCatalog(f) {
   const sc = (f && f.scaling) || {}, over = (sc.over || 'nodes').trim() || 'nodes', out = [];
   const add = (group, from, names) => names.forEach(n => { if (n && !out.some(x => x.name === n)) out.push({name: n, group, from}); });
   if (sc.kind) add('scaling', 'varies', [over, over + '_grid', 'global_size', 'local_size']);
   add('point', 'varies', ((f && f.axes) || []).map(a => a.name.trim()));
   add('computed', 'varies', ((f && f.computed) || []).map(c => c.name.trim()));
+  if (f && f.points) add('point', 'steps', ['step']);  // (a study of data points: its step scripts' names)
   add('launch', 'config', ['launcher']);
-  add('launch', 'script', ['nodes', 'ntasks', 'profile']);
+  add('launch', f && f.points ? 'job' : 'script', ['nodes', 'ntasks', 'profile']);
   add('run', 'repeats', ['repeat']);
   add('run', 'varies', ['point']);
   add('run', 'where', ['study', 'study_dir', 'target', 'run_dir', 'point_dir', 'shared_dir', 'instance']);

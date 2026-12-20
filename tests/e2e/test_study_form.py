@@ -2188,6 +2188,10 @@ class StudyFormTest(PageTest):
         shared: [{scope: 'point', per_build: true}, {scope: 'study', per_build: false}],
         one_script: [false, true],
         build: [{}, {demo: {ref: 'main', markers: [{file: 'a.h', marker: '@N@', text: '{n}'}], scripts: [{src: 'here', lang: 'shell', file: '', args: '', text: 'echo', values: ['n']}], cmake_args: ['-DN={n}'], make_args: []}}],
+        steps: [[{name: 'a', time: '5', code: '', tasks: '', file: '', script: 'x', outputs: [], machines: []}],
+                [{name: 'a', time: '6', code: 'demo', tasks: '', file: '', script: 'y', outputs: [{name: 'o', path: 'o', when: '', about: '', keep: true}], machines: [{machines: ['local'], tasks: '', script: 'z'}]},
+                 {name: 'b', time: '5', code: '', tasks: '', file: 's.sh', script: 'x', outputs: [], machines: []}]],
+        machine_rows: [[], [{machines: ['local'], job_time: '01:00:00', tasks: '', sbatch: '--x', setup: ''}]],
         jobs: [[job('local%default'), job('local%other')], [job('local%default', {machines: ['local%other'], script: '#!/bin/sh', tasks: '4', profile: {tool: 'perf', command: '', setup: 'module load perf'}}), job('local%other', {script: 'x'}), job('local%default')]],
       };
       const rows = Object.keys(FORM_TAB).flatMap(k => (S[k] ? [S[k], [...S[k]].reverse()] : [['', 'x'], ['x', 'y']]).map(([a, b]) => [k, changeHtml([k, a, b])]));

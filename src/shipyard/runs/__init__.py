@@ -31,6 +31,7 @@ from .copying import Copying
 from .repeats import Repeats
 from .topoints import ToPoints
 from .pack import Packing
+from .ptpreview import PointPreviews
 from .jobsubmit import JobSubmitting
 from .follow import JobFollowing
 from .attcopy import AttemptCopying
@@ -41,5 +42,5 @@ from .jobsview import JobsView
 from .attsel import AttemptSelecting
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating, PointsView, AttemptView, JobsView, AttemptSelecting):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating, PointsView, AttemptView, JobsView, AttemptSelecting, PointPreviews):
   """Yard: studies."""

@@ -15,6 +15,7 @@ import {jobToggle, jobsOf} from './jobs.js';
 import {showFormTab} from './preview.js';
 import {formDirty} from './read.js';
 import {errSpot} from './spots.js';
+import {stepFieldOf, stepOfField} from './steps.js';
 export function sfld(label, key, value, o = {}) {
   const ph = o.ph ? ` placeholder="${esc(o.ph)}"` : '';
   const input = o.html !== undefined ? o.html : o.md ? mdField(`<textarea data-s="${key}" class="mdta" rows="${Math.max(3, Math.min(16, String(value || '').split('\n').length + 1))}" spellcheck="true"${ph}>${esc(value)}</textarea>`, value, `study/${app.runNew ? '' : app.runSel}:${key}`, label)
@@ -49,7 +50,8 @@ export function errField(sp) {
   const re = sp.ph ? phRe(sp.ph, sp.bare) : null, card = jobCard(sp.job), unit = unitKey(sp);
   if (unit && unit !== curUnit(app.runForm).key) return {tab: 'script'};  // (another's job script is shown)
   let el = null;
-  if (sp.css) el = form.querySelector(card ? `[data-jcard="${card}"] ${sp.css.replace('data-s=', 'data-j=')}` : sp.css);
+  if (sp.path) el = stepFieldOf(form, sp.path) || null;  // (a study of data points: a step's field, a row of some machines)
+  else if (sp.css) el = form.querySelector(card ? `[data-jcard="${card}"] ${sp.css.replace('data-s=', 'data-j=')}` : sp.css);
   else if (sp.row) {  // (in: within that part only, e.g. a code's changes to the build; i: the how-manieth row there; no name: the row whose field has the placeholder)
     const rows = [...(sp.in && form.querySelector(sp.in) || form).querySelectorAll(`[data-srow="${sp.row}"]`)], nameOf = x => ((x.querySelector(`[data-r="${sp.key || 'name'}"]`) || {}).value || '').trim();
     const pathOf = x => ((x.querySelector('[data-r="path"]') || {}).value || '').trim();  // (an output file named by its path)
@@ -100,6 +102,7 @@ export async function errGo(sp) {  // (Settings, the form, the field: the line o
   const row = at.el.closest('.srow.fcoll.closed');
   if (row) { const tg = row.querySelector('.subtog'); if (tg) tg.click(); }
   const jb = at.el.closest('.jbody[hidden]'); if (jb) jobToggle(+jb.dataset.jbody, true);
+  stepOfField(at.el);  // (a step not shown: its tab)
   const bb = at.el.closest('details.bblock:not([open])'); if (bb) bb.open = true;  // (a change to the build closed: opened)
   mdText(at.el);
   const box = at.el.closest('.ced') || at.el;
@@ -175,6 +178,7 @@ function zipGroups(f) {  // ({A: [values …]} of the named ones)
 }
 export function pointCount(f) {
   const named = (f.axes || []).filter(a => a.name.trim());
+  if (f.points) return dataPointCount(f, named);
   let prod = named.filter(a => !zipOf(a)).reduce((n, a) => n * axisValues(a).length, 1);
   const sc = f.scaling || {};
   if (sc.kind) prod *= splitVals(sc.counts).length * splitVals(sc.size).length;
@@ -196,6 +200,19 @@ export function pointCount(f) {
   const why = [...new Set(inOne.map(a => zipOf(a) ? 'paired ' + zipOf(a) : a.name.trim()))].map(esc).concat(grouped ? ['the builds of a run group'] : []);
   const runs = k !== n ? `${k} run${k !== 1 ? 's' : ''} of ${n} point${n !== 1 ? 's' : ''} (${why.join(', ')} in one run)` : `${n} point${n !== 1 ? 's' : ''}`;
   return `${runs} × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${runsN(k * t * r)}</b>${k !== n ? ` (${n * t * r} points in the results)` : ''}${w > 0 ? (w < r ? ` (${k * t * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
+}
+// a study of data points: the points of the values × the step scripts (a step of one code: of its builds only), on each
+// target, each with its repeats
+function dataPointCount(f, named) {
+  let prod = named.filter(a => !zipOf(a)).reduce((n, a) => n * axisValues(a).length, 1);
+  const sc = f.scaling || {};
+  if (sc.kind) prod *= splitVals(sc.counts).length * splitVals(sc.size).length;
+  for (const [, as] of Object.entries(zipGroups(f))) prod *= Math.max(...as.map(a => axisValues(a).length));
+  const steps = (f.steps || []).filter(s => String(s.name || '').trim() || String(s.script || '').trim());
+  const per = buildIds(f).reduce((m, b) => m + steps.filter(s => !s.code || s.code === b.split(':')[0]).length, 0);
+  const t = (f.targets || []).length, r = Math.max(1, parseInt(f.repeats) || 1), w = parseInt(f.warmup) || 0, n = prod * per * t;
+  const why = `${prod} point${prod !== 1 ? 's' : ''} of the values × ${steps.length} step script${steps.length !== 1 ? 's' : ''}${buildIds(f).length > 1 ? ` × ${buildIds(f).length} builds` : ''}`;
+  return `<span title="${esc(why)}">${n / Math.max(1, t)} data point${n / Math.max(1, t) !== 1 ? 's' : ''}</span> × ${t} target${t !== 1 ? 's' : ''}${r > 1 ? ` × ${r} repeats` : ''} = <b>${n * r} repeat${n * r !== 1 ? 's' : ''}</b>${w > 0 ? (w < r ? ` (${n * w} warm-up)` : ' <span class="bad">· the warm-up repeats must be fewer than the repeats</span>') : ''}`;
 }
 export const ONE_TIP = 'In one run: all its values go into each run, instead of a run per value (the runs are not multiplied by it). The job script goes through them: a block # shipyard: for NAME … # shipyard: end (written once per value, {NAME} that value), or {NAME} (all of them, separated by spaces) in a loop of your own. Each value is still a point of its own in the results and plots: give each its own output file ({NAME} in its path). Not for a value compiled in, nor one the #SBATCH lines use. Paired values: the group.';
 export const formCodes = f => ((f && f.codes && f.codes.length ? f.codes : [f && f.code]) || []).filter(Boolean);  // (the study's codes)

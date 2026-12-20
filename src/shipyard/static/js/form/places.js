@@ -26,13 +26,14 @@ export function phSpots(f, scripts = []) {
   const out = [], add = (tab, label, line, uses, job, spot) => { if (uses.length) out.push({tab, label, line: line.trim(), uses, job, spot: {...spot, tab, label, only: true}}); };
   const jobAt = k => k ? {job: {n: k + 1}} : {};
   const lines = (tab, label, text, job, spot) => String(text || '').split('\n').forEach((l, i) => add(tab, `${label}, line ${i + 1}`, l, phUses(l), job, {...spot, line: i + 1}));
-  for (const j of scripts) lines('script', j.label.replace(/^the /, ''), j.text, j.k || 0, {css: '[data-s="script"]', ...jobAt(j.k), ...(j.unit ? {unit: j.unit} : {})});
-  [f, ...(f.jobs || [])].forEach((j, k) => add('script', 'tasks per run' + jobNth(f, k), String(j.tasks || ''), tasksUses(j.tasks), k, {css: '[data-s="tasks"]', ...jobAt(k)}));
+  const jt = f.points ? 'job' : 'script';  // (a study of data points: tasks and profiling in Job, its scripts in Steps)
+  for (const j of scripts) lines(j.tab || 'script', j.label.replace(/^the /, ''), j.text, j.k || 0, {css: j.css || '[data-s="script"]', ...jobAt(j.k), ...(j.unit ? {unit: j.unit} : {})});
+  [f, ...(f.jobs || [])].forEach((j, k) => add(jt, (f.points ? 'tasks per data point' : 'tasks per run') + jobNth(f, k), String(j.tasks || ''), tasksUses(j.tasks), k, {css: '[data-s="tasks"]', ...jobAt(k)}));
   for (const x of f.files || []) if (x.fill !== false) lines('files', `input file ${x.name || '(no name)'}`, x.text, undefined, trimmed(x.name) ? {row: 'files', name: trimmed(x.name), field: 'text'} : {});
   for (const o of f.outputs || []) add('outputs', `output file ${o.name || o.path}`, o.path || '', phUses(o.path), undefined, {row: 'outputs', name: trimmed(o.name) || trimmed(o.path), field: 'path'});
   [f.profile || {}, ...(f.jobs || []).map(j => j.profile || {})].forEach((pr, k) => {
-    add('script', 'profiling command' + jobNth(f, k), String(pr.command || ''), phUses(pr.command), k, {css: '[data-s="profile.command"]', ...jobAt(k)});
-    lines('script', 'profiling setup' + jobNth(f, k), pr.setup, k, {css: '[data-s="profile.setup"]', ...jobAt(k)});
+    add(jt, 'profiling command' + jobNth(f, k), String(pr.command || ''), phUses(pr.command), k, {css: '[data-s="profile.command"]', ...jobAt(k)});
+    lines(jt, 'profiling setup' + jobNth(f, k), pr.setup, k, {css: '[data-s="profile.setup"]', ...jobAt(k)});
   });
   return out;
 }

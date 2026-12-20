@@ -15,6 +15,7 @@ from .envs import build_id
 from .extract import glob_re, path_matches, where_text
 from .old import convert, args_left
 from .never import never_rows
+from .stepform import steps_form, steps_from_form
 
 
 def derive_from_form(rows: list) -> list[dict]:
@@ -151,7 +152,7 @@ def study_to_form(data: dict, d: Path) -> dict:
   of = lambda x: {"code": str(x["code"])} if x.get("code") else {}  # noqa: E731  (a row of one code: a study of several)
   sc = data.get("scaling") or {}
   files = [{"name": f.get("name", ""), "source": f.get("source", ""), "text": read(f.get("source", "")),
-             "fill": f.get("fill", True) is not False, **of(f)} for f in data.get("files", [])]
+             "fill": f.get("fill", True) is not False, **of(f), **({"step": str(f["step"])} if f.get("step") else {})} for f in data.get("files", [])]
   outputs = [{"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", "")),
               **({"when": str(o["when"])} if o.get("when") else {})} for o in data.get("output", [])]
   known = set(STD_FILES) | {o["name"] for o in outputs}
@@ -225,6 +226,8 @@ def study_to_form(data: dict, d: Path) -> dict:
                  **({"values": [str(v) for v in x["values"]]} if isinstance(x.get("values"), list) else {})} for x in data.get("patch", [])],
     "hooks": read(data["hooks"]) if data.get("hooks") else "", "hooks_file": data.get("hooks", ""),
   }
+  if data.get("step"):  # (a study of data points: its step scripts, setup, job options, [[machine]])
+    form.update(steps_form(data, read))
   form, form["converted"] = convert(form)  # ([[use]], build_target, {args} of before: where they go now; written on the next save)
   return form
 
@@ -429,7 +432,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     try:
       check_calc(ANY_PH.sub("1", t("tasks")), f"tasks per run{own_machines(f)}")  # (as the study checks it: placeholders and arithmetic)
     except ValueError as e:
-      raise FieldError(str(e), ["tasks"], "script") from None
+      raise FieldError(str(e), ["tasks"], "job" if f.get("points") else "script") from None
     data["tasks"] = int(t("tasks")) if t("tasks").isdigit() else t("tasks")
   build = build_from_form(f, old, codes)
   if build:  # ([build.CODE] of each code that has changes)
@@ -437,70 +440,75 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   if t("launcher"):  # (the page's launcher: slurm, shell; written as scheduler = slurm, none)
     data["scheduler"] = "none" if t("launcher") == "shell" else t("launcher")
   files = {}
-  # the run groups (each two builds or more), and the job scripts: one per code with builds that run
-  # alone and one per group (job.CODE.sbatch, job.groupN.sbatch), or one for all
-  ids = [build_id(c, v) for c in codes for v in vs_of[c]]
-  together, form_key = [], []  # (form_key: the form's tab of each group, group:N by its place in the form's list)
-  for n, g in enumerate(f.get("run_groups") or [], 1):
-    xs = [str(x) for x in (g.get("builds") if isinstance(g, dict) else g) or [] if str(x) in ids]
-    if len(xs) == 1:
-      continue  # (a group of one: it runs alone)
-    if any(x in y for y in together for x in xs):
-      raise FieldError(f"run groups: {', '.join(x for x in xs if any(x in y for y in together))} in two groups", ["run_groups"], "where")
-    if xs:
-      together.append(xs)
-      form_key.append(f"group:{n}")
-  if f.get("codes_one_run") and multi and not together:  # (the page of before: each run runs every code)
-    together, form_key = [ids], ["group:1"]
-  grouped = {x for g in together for x in g}
-  solo = [c for c in codes if any(build_id(c, v) not in grouped for v in vs_of[c])]
-  tabs = solo + form_key
-  scripts = f.get("scripts") if isinstance(f.get("scripts"), dict) and len(tabs) > 1 and not f.get("one_script") else None
-  if together and not scripts:
-    data["run_groups"] = together
-  if scripts:  # (a job script per code and per group: job.CODE.sbatch, job.groupN.sbatch)
-    old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
-    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
-    data["script"] = {}
-    tg_rows = []
-    for tab in tabs:
-      text = str(scripts.get(tab) or "").replace("\r\n", "\n")
-      k = form_key.index(tab) if tab in form_key else None
-      what = f"run group {k + 1} ({' + '.join(together[k])})" if k is not None else tab
-      if not text.strip():
-        raise FieldError(f"the job script{own_machines(f)} of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)",
-                         ["scripts", tab], "script")
-      if k is None:
-        file = data["script"][tab] = old_sc.get(tab) or f"job.{tab}.sbatch"
-      else:
-        file = (old_tg[k] if k < len(old_tg) and old_tg[k] else None) or f"job.group{k + 1}.sbatch"
-        tg_rows.append({"builds": together[k], "script": file})
-      files[file] = text if text.endswith("\n") else text + "\n"
-    if not data["script"]:
-      del data["script"]
-    if tg_rows:
-      data["run_groups"] = tg_rows
+  step_outs, step_kept = [], []
+  if f.get("points"):  # (a study of data points: its step scripts, setup, job options, [[machine]])
+    part, step_outs, step_kept = steps_from_form(f, codes, files)
+    data.update(part)
   else:
-    script = str((f.get("scripts") or {}).get(tabs[0]) if isinstance(f.get("scripts"), dict) and not f.get("one_script") and (f.get("scripts") or {}).get(tabs[0])
-                 else f.get("script") or "").replace("\r\n", "\n")
-    if not script.strip():
-      raise FieldError(f"the job script{own_machines(f)}: what each run runs (e.g. {{launcher}} {{prefix}}/bin/program)", ["script"], "script")
-    old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
-    old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
-    was = old_sc.get(tabs[0]) if not together else old_tg[0] if len(together) == 1 and old_tg and old_tg[0] else None
-    data["script"] = old.get("script") if isinstance(old.get("script"), str) and old.get("script") else was or SCRIPT_FILE  # (one now: its file of before)
-    files[data["script"]] = script if script.endswith("\n") else script + "\n"
-  jobs = jobs_from_form(f.get("jobs") or [], old, files)  # (the job scripts of some machines)
-  if jobs:
-    data["job"] = jobs
+    # the run groups (each two builds or more), and the job scripts: one per code with builds that run
+    # alone and one per group (job.CODE.sbatch, job.groupN.sbatch), or one for all
+    ids = [build_id(c, v) for c in codes for v in vs_of[c]]
+    together, form_key = [], []  # (form_key: the form's tab of each group, group:N by its place in the form's list)
+    for n, g in enumerate(f.get("run_groups") or [], 1):
+      xs = [str(x) for x in (g.get("builds") if isinstance(g, dict) else g) or [] if str(x) in ids]
+      if len(xs) == 1:
+        continue  # (a group of one: it runs alone)
+      if any(x in y for y in together for x in xs):
+        raise FieldError(f"run groups: {', '.join(x for x in xs if any(x in y for y in together))} in two groups", ["run_groups"], "where")
+      if xs:
+        together.append(xs)
+        form_key.append(f"group:{n}")
+    if f.get("codes_one_run") and multi and not together:  # (the page of before: each run runs every code)
+      together, form_key = [ids], ["group:1"]
+    grouped = {x for g in together for x in g}
+    solo = [c for c in codes if any(build_id(c, v) not in grouped for v in vs_of[c])]
+    tabs = solo + form_key
+    scripts = f.get("scripts") if isinstance(f.get("scripts"), dict) and len(tabs) > 1 and not f.get("one_script") else None
+    if together and not scripts:
+      data["run_groups"] = together
+    if scripts:  # (a job script per code and per group: job.CODE.sbatch, job.groupN.sbatch)
+      old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
+      old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
+      data["script"] = {}
+      tg_rows = []
+      for tab in tabs:
+        text = str(scripts.get(tab) or "").replace("\r\n", "\n")
+        k = form_key.index(tab) if tab in form_key else None
+        what = f"run group {k + 1} ({' + '.join(together[k])})" if k is not None else tab
+        if not text.strip():
+          raise FieldError(f"the job script{own_machines(f)} of {what}: what each of its runs runs (e.g. {{launcher}} {{prefix}}/bin/program)",
+                           ["scripts", tab], "script")
+        if k is None:
+          file = data["script"][tab] = old_sc.get(tab) or f"job.{tab}.sbatch"
+        else:
+          file = (old_tg[k] if k < len(old_tg) and old_tg[k] else None) or f"job.group{k + 1}.sbatch"
+          tg_rows.append({"builds": together[k], "script": file})
+        files[file] = text if text.endswith("\n") else text + "\n"
+      if not data["script"]:
+        del data["script"]
+      if tg_rows:
+        data["run_groups"] = tg_rows
+    else:
+      script = str((f.get("scripts") or {}).get(tabs[0]) if isinstance(f.get("scripts"), dict) and not f.get("one_script") and (f.get("scripts") or {}).get(tabs[0])
+                   else f.get("script") or "").replace("\r\n", "\n")
+      if not script.strip():
+        raise FieldError(f"the job script{own_machines(f)}: what each run runs (e.g. {{launcher}} {{prefix}}/bin/program)", ["script"], "script")
+      old_tg = [g.get("script") if isinstance(g, dict) else None for g in old.get("run_groups") or []]
+      old_sc = old.get("script") if isinstance(old.get("script"), dict) else {}
+      was = old_sc.get(tabs[0]) if not together else old_tg[0] if len(together) == 1 and old_tg and old_tg[0] else None
+      data["script"] = old.get("script") if isinstance(old.get("script"), str) and old.get("script") else was or SCRIPT_FILE  # (one now: its file of before)
+      files[data["script"]] = script if script.endswith("\n") else script + "\n"
+    jobs = jobs_from_form(f.get("jobs") or [], old, files)  # (the job scripts of some machines)
+    if jobs:
+      data["job"] = jobs
   outputs = outputs_from_form(f.get("outputs") or [], old.get("output") or [])
   if outputs:
     data["output"] = outputs
   std = f.get("keep_std") or {}
   keep = [k for k in STD_FILES if std.get(k, True) is not False]
   keep += [(str(o.get("name") or "").strip() or str(o.get("path") or "").strip()) for o in f.get("outputs") or []
-           if isinstance(o, dict) and str(o.get("path") or "").strip() and o.get("keep", True) is not False]
-  if set(keep) != set(STD_FILES) | {o.get("name", o["path"]) for o in outputs}:
+           if isinstance(o, dict) and str(o.get("path") or "").strip() and o.get("keep", True) is not False] + step_kept
+  if set(keep) != set(STD_FILES) | {o.get("name", o["path"]) for o in outputs} | set(step_outs):
     data["keep"] = keep
   if t("collect"):  # (a form of before output files)
     for p in (x.strip() for x in re.split(r"[,\n]+", t("collect"))):
@@ -543,7 +551,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       if t("values", a) or t("about", a):
         raise FieldError("values without a name", ["axes", i, "name"], "varies")
       continue
-    if a.get("one_run"):  # (its values all in one run: one_run; a group of paired values: by any of its names)
+    if a.get("one_run") and not f.get("points"):  # (its values all in one run: one_run; a group of paired values: by any of its names)
       one_run.append(n)
     if t("about", a):
       about[n] = t("about", a)
@@ -614,7 +622,7 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
       continue
     if n.startswith(("/", "~")) or ".." in Path(n).parts:
       raise FieldError(f"file {n!r}: a name in the run's directory (e.g. input.txt)", ["files", i, "name"], "files")
-    if any(r["name"] == n and r.get("code") in (None, t("code", row) or None) for r in rows):
+    if any(r["name"] == n and r.get("code") in (None, t("code", row) or None) and r.get("step") in (None, t("step", row) or None) for r in rows):
       raise FieldError(f"file {n} twice", ["files", i, "name"], "files")
     src = t("source", row) or old_src.get(n) or f"files/{n}"
     if src in files:
@@ -622,6 +630,8 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
     item = {"name": n, "source": src}
     if t("code", row):
       item["code"] = t("code", row)
+    if t("step", row):  # (a study of data points: the data points of one step script get it)
+      item["step"] = t("step", row)
     if row.get("fill") is False:
       item["fill"] = False
     rows.append(item)

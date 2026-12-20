@@ -18,6 +18,12 @@ import {akas, buildSpots, oneRunNames, partners, phSpots, ptAdded, studyValues, 
 import {runPrevBusy, schedulePreview} from './preview.js';
 import {axisText, changeHtml, formChanges, normForm, profText, readStudyForm, scalingText} from './read.js';
 import {errSpot} from './spots.js';
+// a study of data points: its step scripts (each its time, code, versions for other machines) and what its jobs ask for
+function stepRows(n, row, res) {
+  const opts = xs => xs.length ? xs.map(x => `<code>${esc(x)}</code>`).join(' ') : '<span class="meta">none</span>';
+  return row('step scripts', 'steps', n.steps.length ? n.steps.map(s => `<div><code>${esc(s.name || '(no name)')}</code> <span class="meta">at most</span> ${esc(s.time || '?')}${s.code ? ` <span class="meta">of</span> ${esc(cT(s.code))}` : ''}${s.tasks ? ` · tasks <code>${esc(s.tasks)}</code>` : ''}${s.machines.length ? ` · ${s.machines.map(v => `for ${v.machines.map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: its own`).join('; ')}` : ''}</div>`).join('') + (n.setup ? '<div class="meta">a setup before each</div>' : '') : '<span class="meta">none</span>')
+    + row('jobs', 'job', `${opts(n.sbatch ? n.sbatch.split('\n') : [])}${n.job_time ? ` · at most ${esc(n.job_time)} each` : ''}${n.tasks ? ` · tasks <code>${esc(n.tasks)}</code>` : ''}${n.machine_rows.length ? `<br>${n.machine_rows.map(m => `for ${m.machines.map(x => `<code>${esc(tT(x))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ${[m.job_time && 'longest job ' + esc(m.job_time), m.tasks && `tasks <code>${esc(m.tasks)}</code>`, m.sbatch && opts(m.sbatch.split('\n')), m.setup && 'its own setup'].filter(Boolean).join(' · ') || '<span class="meta">nothing of its own</span>'}`).join('<br>')}` : ''}<div>${res}</div>`);
+}
 // the summary tab: the study as it is in the form (what runs, how many, with what), its problems, and what changed
 const ofJob = (f, k) => jobsOf(f).length ? ` of job script ${k + 1}` : '';  // (of several)
 // where each input file is named (the job scripts, another input file, profiling): [{name, places}]
@@ -141,10 +147,13 @@ export function summaryHtml(f = readStudyForm()) {
   if (n.scaling.kind && !splitVals(n.scaling.counts).length) missing.push(['varies', `how many ${n.scaling.over} (the scaling)`]);
   if (n.scaling.kind && !splitVals(n.scaling.size).length) missing.push(['varies', 'the problem size (the scaling)']);
   for (const k of ['counts', 'size']) if (n.scaling.kind && scalingBad(n.scaling[k], k).length) missing.push(['varies', `${k === 'counts' ? 'how many ' + n.scaling.over : 'the problem size'} (the scaling) that reads, not ${scalingBad(n.scaling[k], k).join(', ')}`]);
-  if (!n.script.trim()) missing.push(['script', 'a job script']);
+  if (!f.points && !n.script.trim()) missing.push(['script', 'a job script']);
+  if (f.points && !n.steps.length) missing.push(['steps', 'a step script']);
+  n.steps.forEach((s, i) => { for (const [k, w] of [['name', 'its name'], ['time', 'its time'], ['script', 'its script']]) if (!s[k]) missing.push(['steps', `step ${s.name || i + 1}: ${w}`, {css: `[data-step="${i}"] [data-st="${k}"]`, tab: 'steps', label: `step ${s.name || i + 1}`}]); });
+  const scriptText = f.points ? n.steps.map(s => s.script).join('\n') : n.script, scriptTab = f.points ? 'steps' : 'script';
   for (const x of ((p && p.source_files) || []).filter(x => !x.ok)) missing.push(['build', `${x.file} in the code's repository (at ${x.sha.slice(0, 10)})`]);
-  if (n.profile.tool && !n.script.includes('{profile}')) missing.push(['script', '{profile} in the job script (where the profiler goes)']);
-  if (n.profile.tool === 'custom' && !(n.profile.command || '').trim()) missing.push(['script', 'the profiler\'s command']);
+  if (n.profile.tool && !scriptText.includes('{profile}')) missing.push([scriptTab, `{profile} in the ${f.points ? 'step scripts' : 'job script'} (where the profiler goes)`]);
+  if (n.profile.tool === 'custom' && !(n.profile.command || '').trim()) missing.push([f.points ? 'job' : 'script', 'the profiler\'s command']);
   jobsOf(n).forEach((j, i) => {
     const w = `job script ${i + 2}`;
     if (!(j.machines || []).length) missing.push(['script', `the machines of ${w}`]);
@@ -157,9 +166,10 @@ export function summaryHtml(f = readStudyForm()) {
   const probs = p ? [...(p.error ? [p.error] : []), ...(p.problems || []), ...jobErrs(p)] : [];
   const ck = formCheckOf(), ckErrs = ck ? ck.errors || [] : [];  // (what Save would refuse: form/check.js)
   const status = missing.length ? `<div class="banner err">Still missing: ${missing.map(([t, w, sp]) => sp ? `<a${asBtn()} class="errgo" data-errgo="${esc(JSON.stringify(sp))}" title="Go there">${esc(w)}</a>` : `<a${asBtn()} data-sftab="${t}">${esc(w)}</a>`).join(', ')}</div>`
-    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => e.tab && !oneJob(errSpot(e.msg)) && !atField(e) ? `${esc(msgT(e.msg))} <a${asBtn()} class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
+    : ckErrs.length ? `<div class="banner err">${itemsHtml(ckErrs, e => Array.isArray(e.path) && ['steps', 'machine_rows'].includes(e.path[0]) ? `${esc(msgT(e.msg))} <a${asBtn()} class="errgo" data-errgo="${esc(JSON.stringify({path: e.path, tab: e.tab, label: TAB_NAME[e.tab] || e.tab}))}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>`
+      : e.tab && !oneJob(errSpot(e.msg)) && !atField(e) ? `${esc(msgT(e.msg))} <a${asBtn()} class="errgo" data-sftab="${e.tab}" title="Go there">→ ${esc(TAB_NAME[e.tab] || e.tab)}</a>` : errHtml(e.msg), 6)}</div>`
     : probs.length ? `<div class="banner err">${itemsHtml(probs, errHtml, 6)}</div>`
-    : p && p.script ? `<div class="banner info">✓ It gives runs: see <a${asBtn()} data-sftab="preview">Preview and test</a>${app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
+    : p && p.script ? `<div class="banner info">✓ It gives ${f.points ? 'data points' : 'runs'}: see <a${asBtn()} data-sftab="preview">Preview and test</a>${f.points ? '' : app.runTest ? ` · Slurm test: ${esc(app.runTest.ok ? 'accepted' : app.runTest.ok === false ? 'refused' : app.runTest.text)}` : ' (and test one with Slurm there)'}.</div>`
     : `<p class="meta${runPrevBusy ? ' pulse' : ''}">${runPrevBusy ? 'working out…' : ''}</p>`;
   const said = new Set(((p && p.unused) || []).map(x => x.text)), ws = ((p && p.warnings) || []).filter(w => !said.has(w));  // (the values not used: below, each)
   const warns = !missing.length && ws.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(ws, errHtml)}</div>` : '';
@@ -179,18 +189,18 @@ export function summaryHtml(f = readStudyForm()) {
     ${n.never.length ? row('never run', 'where', n.never.map(x => `${x.machine ? `<code>${esc(tT(x.machine))}</code>` : 'every machine'}${x.when ? ` <span class="meta">only if</span> <code>${esc(x.when)}</code>` : ''}${x.why ? ` <span class="meta">(${esc(x.why)})</span>` : ''}`).join('<br>')) : ''}
     ${row('scaling', 'varies', esc(scalingText(n.scaling)))}
     ${row('other values', 'varies', n.axes.length ? n.axes.map(a => `<code>${esc(axisText(a))}</code>`).join('<br>') : none)}
-    ${row('runs', 'varies', countHtml(f, ['varies', 'repeats']) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
+    ${row(f.points ? 'data points' : 'runs', 'varies', countHtml(f, ['varies', 'repeats']) + (p && p.runs ? (b => b ? ` · ${b} build${b > 1 ? 's' : ''} for its compile-time values` : '')(new Set(p.runs.filter(r => r.instance && r.instance.includes('+')).map(r => r.target + ' ' + r.instance)).size) : ''))}
     ${row('builds', 'build', (o => !o || o.error || !o.builds ? '<span class="meta">see <a role="button" tabindex="0" data-sftab="build">Build</a></span>' : (bs => `${bs.filter(b => b.state === 'up to date').length} of ${bs.length} built` + [['running', 'building'], ['queued', 'queued'], ['stale', 'stale'], ['failed', 'failed']].map(([s, l]) => (k => k ? `, ${k} ${l}` : '')(bs.filter(b => b.state === s).length)).join('') + (app.runBuilds.sent !== JSON.stringify(f) ? ' <span class="meta">(before your last changes)</span>' : ''))(o.builds))(app.runBuilds.out))}
-    ${row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${own.length > 1 ? own.map(j => `<div>${esc(j.label.replace('the job script ', ''))}: ${sbOf(j.text)}</div>`).join('') : sbOf(f.script)}<div>${res}</div>`)}
+    ${f.points ? stepRows(n, row, res) : row(jobsOf(n).length ? `job script 1` : 'job script', 'script', `${jobsOf(n).length ? `for ${jobMachines(n, 0).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ` : ''}${own.length > 1 ? own.map(j => `<div>${esc(j.label.replace('the job script ', ''))}: ${sbOf(j.text)}</div>`).join('') : sbOf(f.script)}<div>${res}</div>`)}
     ${n.profile.tool ? row(jobsOf(n).length ? 'profiling 1' : 'profiling', 'script', `<code>${esc(profText(n.profile))}</code>${profOf(0).out && profOf(0).out.results ? ' · ' + profOf(0).out.results.map(r => `${r.ok ? '✓' : '✗'} ${esc(tT(r.target))}`).join(', ') : ' <span class="meta">(not checked on the machines yet)</span>'}`) : ''}
     ${jobsOf(n).map((j, i) => row(`job script ${i + 2}`, 'script', `for ${(j.machines || []).map(m => `<code>${esc(tT(m))}</code>`).join(', ') || '<span class="meta">no machine</span>'}: ${(j.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).map(l => `<code>${esc(l.replace(/^#SBATCH\s+/, ''))}</code>`).join(' ') || '<span class="meta">no #SBATCH lines</span>'}${j.tasks ? ` · tasks <code>${esc(j.tasks)}</code>` : ''}${j.profile.tool ? ` · profiled: <code>${esc(profText(j.profile))}</code>` : ''}`)).join('')}
     ${row('input files', 'files', n.files.length ? n.files.map(x => `<code>${esc(shPath(x.name))}</code>${x.fill ? '' : ' <span class="meta">(as it is)</span>'}`).join(' ') : none)}
-    ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${n.outputs.map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>${o.when ? ` <span class="meta">only if</span> <code>${esc(o.when)}</code>` : ''}`).join(' ')} <span class="meta">(copied back)</span>`)}
+    ${row('output files', 'outputs', `<code>stdout</code> <code>stderr</code> ${[...n.outputs, ...n.steps.flatMap(s => s.outputs.map(o => ({...o, step: s.name})))].map(o => `<code>${esc(o.name === o.path ? o.path : o.name + ': ' + o.path)}</code>${o.when ? ` <span class="meta">only if</span> <code>${esc(o.when)}</code>` : ''}${o.step ? ` <span class="meta">(step ${esc(o.step)})</span>` : ''}`).join(' ')} <span class="meta">(copied back)</span>`)}
     ${row('changes to the build', 'build', (xs => xs.length ? xs.join('<br>') : '<span class="meta">none: the code as it is</span>')([
       ...((n.patches || []).length ? [`${n.patches.length} file${n.patches.length > 1 ? 's' : ''} of the code edited: ${n.patches.map(p => `<code>${esc(shPath(p.file))}</code>`).join(', ')}`] : []),
       ...Object.entries(n.build).map(([c, b]) => `${n.codes.length > 1 ? `${esc(cT(c))}: ` : ''}${buildLines(b).map(x => `<code>${esc(x)}</code>`).join(' ')}`),
       ...(ns => ns.length ? [`a build per value of ${ns.map(x => `<code>{${esc(x)}}</code>`).join(', ')}`] : [])(Object.keys(buildNames(f)))]))}
-    ${row('results', 'outputs', `in <code>${esc(n.results || 'results')}/</code>: <code>results.csv</code>${(kept => kept.length ? ` and <code>files/</code>: ${kept.map(x => `<code>${esc(x)}</code>`).join(', ')}` : '')([...['stdout', 'stderr'].filter(k => n.keep_std[k]), ...n.outputs.filter(o => o.keep).map(o => o.name)])}<br><span class="meta">${n.extract.length ? `values taken: ${n.extract.map(e => esc(e.name)).join(', ')}` : 'no values taken yet'} (the study's Post-process tab)</span>`)}
+    ${row('results', 'outputs', `in <code>${esc(n.results || 'results')}/</code>: <code>results.csv</code>${(kept => kept.length ? ` and <code>files/</code>: ${kept.map(x => `<code>${esc(x)}</code>`).join(', ')}` : '')([...['stdout', 'stderr'].filter(k => n.keep_std[k]), ...n.outputs.filter(o => o.keep).map(o => o.name), ...n.steps.flatMap(s => s.outputs.filter(o => o.keep).map(o => o.name))])}<br><span class="meta">${n.extract.length ? `values taken: ${n.extract.map(e => esc(e.name)).join(', ')}` : 'no values taken yet'} (the study's Post-process tab)</span>`)}
     ${n.launcher || n.array_limit || n.hooks ? row('advanced', 'where', [n.launcher && `launcher ${esc(n.launcher)}`, n.array_limit && `at most ${esc(n.array_limit)} at a time`, n.hooks && 'hooks'].filter(Boolean).join(' · ')) : ''}
   </table>`;
   const ch = formChanges(f);
