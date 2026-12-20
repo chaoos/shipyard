@@ -174,7 +174,7 @@ def cmd_points_points(y: Yard, args):
     titles = y.config().titles()
   for (t, _), x in slots:
     p = rs["points"][(t, _)]["point"]
-    others = [a for a in x["attempts"] if a != x["attempt"]]
+    others = [a for a in x["attempts"] if a != (x["attempt"] or x["newest"])]
     print(f"{label(titles, 'targets', t)}  {p['slug']}  {slot_text(s, x)}" + (f"  (also {', '.join(f'#{a}' for a in others)})" if others else ""))
   if not slots:
     print("No repeat chosen.")

@@ -170,8 +170,9 @@ class Curating:
 
   # under way
   def cancel_attempts(self, name, sel: dict) -> dict:
-    """Cancel the attempts under way of the repeats chosen (whatever their state: a Rerun's is that of the one it replaces): waiting ones at once; queued ones skipped (shipyard.cancel), their job cancelled
-    if it has none left; a running one: its step cancelled (scancel JOB.STEP). {cancelled, jobs}."""
+    """Cancel the attempts under way of the repeats chosen (whatever their state: a Rerun's is that of the one it replaces):
+    waiting ones at once; queued ones skipped (shipyard.cancel), their job cancelled if it has none left; a running one: its
+    step cancelled (scancel JOB.STEP; of the shell launcher: it runs to its end). {cancelled, jobs}."""
     s = self.points_study(name)
     sel = {k: v for k, v in sel.items() if k != "states"}  # (a Rerun under way: in a repeat collected still)
     rows = [a for a in self.chosen_attempts(s, sel, "newest" if not sel.get("attempts") else "all") if a["state"] in UNDER_WAY]

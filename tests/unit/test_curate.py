@@ -234,6 +234,7 @@ class CurateCliTest(CurateCase):
     out = self.sh("points", self.name, "--state", "failed").stdout.splitlines()
     self.assertEqual(len(out), 1)
     self.assertIn(f"{N2}  w1 failed", out[0])
+    self.assertNotIn("(also", out[0])  # (its one attempt shown: none else)
     out = self.sh("jobs", self.name).stdout.splitlines()
     self.assertEqual(len(out), 2)
     self.assertRegex(out[0], r"^j\d+  #\d+  .*  warm  \d+  completed  4 attempts$")
