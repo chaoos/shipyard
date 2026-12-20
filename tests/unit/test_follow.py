@@ -84,6 +84,9 @@ class FollowJobTest(unittest.TestCase):
     self.assertTrue(nothing_left([att(5, 0, after=1), att(6, 1, after=2)], {1: "failed", 2: "not run"}))
     self.assertFalse(nothing_left([att(5, 0, after=1), att(6, 1, after=2)], {1: "failed", 2: "completed"}))
     self.assertFalse(nothing_left([att(5, 0, after=1)], {1: "running"}))
+    self.assertTrue(nothing_left([att(5, 0, "completed", after=1), att(6, 1, after=1)], {1: "failed"}))
+    self.assertFalse(nothing_left([att(5, 0, "completed", after=1), att(6, 1, "completed", after=1)], {1: "completed"}))  # (it ran: its row behind)
+    self.assertFalse(nothing_left([att(5, 0, "not run", after=1)], {1: "failed"}))  # (said already)
 
 
 class FollowCollectTest(CollectCase):
@@ -154,6 +157,66 @@ class FollowCollectTest(CollectCase):
     self.follow(60)
     self.assertEqual({v[0] for v in self.states().values()}, {"completed"})
     self.assertEqual({j["state"] for j in self.jobs_()}, {"completed"})
+
+
+
+SHAPES = '''\
+name = "{name}"
+code = "demo"
+targets = ["local%default"]
+repeats = 3
+warmup = 1
+sbatch = ["--nodes={{nodes}}"]
+[axes]
+nodes = [1, 2, 3]
+[[step]]
+name = "a"
+time = "00:05:00"
+script = """
+{{launcher}} bash -c 'echo run {{nodes}}; case {{nodes}} in 2) exit 3 ;; esac'
+"""
+'''
+
+
+class ShapesTest(FollowCollectTest.__bases__[0]):
+  """Three shapes (one per nodes), a warm-up that fails, a node failure, shipyard stopped while the jobs end."""
+
+  follow = FollowCollectTest.follow
+
+  def test_three_shapes_a_node_failure_shipyard_stopped_meanwhile(self):
+    self.name = self.id().rpartition(".")[2]
+    self.sb.add_study(self.name, SHAPES.format(name=self.name))
+    (self.slurm / "gate").touch()
+    try:
+      r = self.collect()
+      self.assertEqual((r["attempts"], r["jobs"]), (9, 6))
+      self.assertEqual(len(r["plan"]["shapes"]), 3)
+      self.go(2)
+      by = {(a["slug"], a["rep"]): a for a in self.attempts()}
+      self.assertEqual({a["state"] for a in by.values()}, {"queued"})
+      first3 = self.y.one("SELECT job FROM jobs WHERE id=?", (by[("step=a_nodes=3", 1)]["job"],))["job"]
+      (self.slurm / f"fail_{first3}").write_text("NODE_FAIL")  # (the node failed in r1: w1 done)
+      (self.slurm / f"step_sy{by[('step=a_nodes=3', 2)]['id']}").write_text("NODE_FAIL 0:0")
+    finally:
+      (self.slurm / "gate").unlink()
+    self.done()  # (all ended while no shipyard looked)
+    y, self.y = self.y, None
+    with self.sb.patched_env():
+      self.y = self.sb.yard()
+    try:
+      self.follow()
+      st = {(a["slug"], a["rep"]): (a["state"], a["reason"]) for a in self.attempts()}
+    finally:
+      for th in list(self.y._apart.values()):  # (its copies: done before its database goes)
+        th.join(60)
+      self.y.db.close()
+      self.y = y
+    self.assertEqual(st[("step=a_nodes=1", 1)][0], "completed")
+    self.assertEqual({st[("step=a_nodes=1", k)][0] for k in (2, 3)}, {"completed"})
+    self.assertEqual(st[("step=a_nodes=2", 1)][0], "failed")
+    self.assertEqual({st[("step=a_nodes=2", k)] for k in (2, 3)}, {("not run", "not run: the warm-up failed (exit 3)")})
+    self.assertEqual([st[("step=a_nodes=3", k)][0] for k in (1, 2, 3)], ["completed", "node_fail", "completed"])  # (r2: afterany, its warm-up done)
+    self.assertEqual(self.y.one("SELECT state FROM jobs WHERE job=?", (first3,))["state"], "node_fail")
 
 
 if __name__ == "__main__":

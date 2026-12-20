@@ -122,10 +122,10 @@ def follow_job(j, atts, seen: dict, now: float, launcher: str) -> tuple[dict, di
 
 
 def nothing_left(atts, warm_state: dict) -> bool:
-  """Whether a repeat task has nothing to run: each of its attempts waits for a warm-up that ended not completed (or is
-  final itself)."""
-  return all(a["state"] in ATT_FINAL or (a["after"] and warm_state.get(a["after"]) in ATT_FINAL and warm_state.get(a["after"]) != "completed")
-             for a in atts)
+  """Whether a repeat task has nothing to run: some of its attempts are still to run, and each of those waits for a warm-up
+  that ended not completed. All of them final: it ran (the shell launcher's, its row behind them): nothing to cancel."""
+  left = [a for a in atts if a["state"] not in ATT_FINAL]
+  return bool(left) and all(a["after"] and warm_state.get(a["after"]) in ATT_FINAL and warm_state.get(a["after"]) != "completed" for a in left)
 
 
 class JobFollowing:
