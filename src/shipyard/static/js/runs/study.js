@@ -190,6 +190,7 @@ function pointsToo(turn, h) {
   if (!isPoints(h) || turn.points || (app.ptData && app.ptData.name === turn.want)) return;
   turn.points = true;
   part('points', loadPoints(turn.now === true), () => drawStudy(turn));
+  if (app.runTab === 'results') part('results', loadResults(turn.now === true, true), () => drawStudy(turn));  // (its Current too: the server's)
 }
 // (a study of data points shown on Runs, a link of before: on Data points; one of runs on Data points: on Runs)
 function pointsTab(h) {

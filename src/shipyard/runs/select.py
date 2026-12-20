@@ -64,9 +64,9 @@ class Selecting:
       if not fall:
         raise
       return {"sel": dict(CURRENT), "data": CURRENT["use"], "name": None, "said": [f"{e}: the current runs instead"]}
-    if sel["use"] == "batches":
+    if sel["use"] in ("batches", "collects"):
       there = {b["id"] for b in self.q("SELECT id FROM batches WHERE study=?", (s.name,))}
-      said += [f"no Try or Run #{b} (deleted?)" for b in sel["batches"] if b not in there]
+      said += [f"no {'Collect' if s.data_points else 'Try or Run'} #{b} (deleted?)" for b in sel[sel["use"]] if b not in there]
     if sel["use"] == "versions":
       ns = self.history_ids("studies", s.name)["ids"].values()
       said += [f"no version {a if a == b else f'{a}-{b}'}" for a, b in sel["versions"] if not any(a <= n <= b for n in ns)]
@@ -75,7 +75,7 @@ class Selecting:
   def check_where(self, s: Study, sel: dict) -> None:
     """A ValueError if where names what no run has: no column, no value of the study nor of its runs."""
     names = set(sel.get("where") or ()) - set(WHERE_COLUMNS) - set(s.all_values()) - set(s.computed)
-    for r in self.q("SELECT point, computed, points FROM runs WHERE study=?", (s.name,)) if names else []:
+    for r in self.q(f"SELECT point, computed, {'NULL AS' if s.data_points else ''} points FROM {'attempts' if s.data_points else 'runs'} WHERE study=?", (s.name,)) if names else []:
       for x in point_rows(r):
         names -= {**point_values(x), **json.loads(x["computed"] or "{}")}.keys()
     if names:
@@ -84,14 +84,15 @@ class Selecting:
   def choose(self, s: Study, sel: dict, rows, states, off=False) -> dict[int, set]:
     """The runs (of rows: ended ones) a selection takes, of a run of several points those of them: {id: {their names}}.
     current: those that count, as results.csv has them (off: also those only their own tick keeps out); the others take
-    any run, one that does not count too. where first, then the newest of each point (latest)."""
+    any run, one that does not count too. where first, then the newest of each point (latest; of attempts (att_as_runs):
+    of each repeat)."""
     out, newest, where = {}, {}, sel.get("where")
     vers, kinds = self.version_numbers(s), self.batch_kinds(s)
     ok = lambda r, e, x, p: not where or self.fits(where, self.where_values(s, r, e, x, p, vers, kinds))  # noqa: E731
     in_range = lambda n: n is not None and any(a <= n <= b for a, b in sel["versions"])  # noqa: E731
     takes = {"current": lambda r, e, p: p["use"] or off and p["off"] and p["key"] is not None and not p["aside"] and e["current"] in (None, "yes", "accepted", "files missing"),
              "latest": lambda r, e, p: r["state"] == "completed", "all": lambda r, e, p: True,
-             "batches": lambda r, e, p: r["batch"] in sel["batches"], "versions": lambda r, e, p: in_range(vers.get(r["settings"]))}[sel["use"]]
+             "batches": lambda r, e, p: r["batch"] in sel["batches"], "collects": lambda r, e, p: r["batch"] in sel["collects"], "versions": lambda r, e, p: in_range(vers.get(r["settings"]))}[sel["use"]]
     for r in sorted(rows, key=run_order):
       e = states[r["id"]]
       for x in point_rows(self.row_now(r, e)) if r["state"] in FINAL else []:
@@ -99,7 +100,7 @@ class Selecting:
         p = e["points"].get(slug) or next(iter(e["points"].values()))
         if takes(r, e, p) and ok(r, e, x, p):
           if sel["use"] == "latest":
-            newest[(r["target"], p["key"] or ("gone", slug))] = (r["id"], slug)
+            newest[(r["target"], p["key"] or ("gone", slug), *((r["warm"], r["rep"]) if r.get("of_attempt") else ()))] = (r["id"], slug)
           else:
             out.setdefault(r["id"], set()).add(slug)
     for i, slug in newest.values():
@@ -107,9 +108,8 @@ class Selecting:
     return out
 
   def chosen_runs(self, s: Study, sel: dict) -> dict[int, set]:
-    """choose of the study's runs as they are now."""
-    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
-    return self.choose(s, sel, rows, self.run_states(s, rows))
+    """choose of the study's runs (attempts) as they are now."""
+    return self.choose(s, sel, *self.rows_states(s))
 
   def version_numbers(self, s: Study) -> dict:
     """{id of a version of the study: its number}."""
@@ -160,8 +160,7 @@ class Selecting:
       return self._results_of(s, sel, put, again, anew)
 
   def _results_of(self, s: Study, sel, put, again, anew) -> list[dict]:
-    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
-    states = self.run_states(s, rows)
+    rows, states = self.rows_states(s)
     chosen, vers, kinds = self.choose(s, sel, rows, states), self.version_numbers(s), self.batch_kinds(s)
     rows = [self.row_now(r, states[r["id"]]) for r in sorted(rows, key=lambda r: (r["target"], r["slug"], run_order(r))) if r["id"] in chosen]
     whole = [col_of(e) for e in s.extract if e.get("how") == "file"]
@@ -188,9 +187,10 @@ class Selecting:
       metrics = json.loads(r["metrics"] or "{}")
       values = {**point_values(r), **json.loads(r.get("computed") or "{}")}
       if (again or anew) and local.is_dir() and not r.get("point_slug"):
-        metrics, problems = extract_metrics(s, local, point_values(r), off=self.not_expected(s, r).get(r["slug"], ()))
+        off = self.attempt_off(s, r) if r.get("of_attempt") else self.not_expected(s, r).get(r["slug"], ())
+        metrics, problems = extract_metrics(s, local, values if r.get("of_attempt") else point_values(r), off=off)
         problems = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ")] + problems  # (of its copy: still so)
-        if again and (json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]")):
+        if again and not r.get("of_attempt") and (json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]")):
           self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
       under_point = f"files/{run_dir_name(r['target'])}/{ps}/{r['id']}"
       under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/{r['id']}"  # (a file all the points of a run share: once)
@@ -236,7 +236,7 @@ class Selecting:
     in the results folder: the file here}, downloads: which of results.csv, summary.csv and results.zip there are}. Nothing is written. Kept while neither the study nor its runs change."""
     s = self.study(name)
     got = self.selection(s, data)
-    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
+    rows = self.q(f"SELECT * FROM {'attempts' if s.data_points else 'runs'} WHERE study=?", (s.name,))
     sig = (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), id(cfg := self.config()), cfg.mtime, hashlib.sha1(repr(rows).encode()).hexdigest(),
            repr(self.q("SELECT id, counts FROM batches WHERE study=?", (s.name,))), json.dumps(self.accepted_changes(s.name), sort_keys=True),
            repr(self.q("SELECT COUNT(*), MAX(id), MAX(finished) FROM builds")), json.dumps(self.pins(s.name), sort_keys=True) if s.commit == "pin" else None)
@@ -251,7 +251,7 @@ class Selecting:
         if f:
           files[path] = f
       for r in rows:
-        self.saw_dirs(self.local_run_dir(s, r))
+        self.saw_dirs(self.attempt_local(s, r) if s.data_points else self.local_run_dir(s, r))
       out = self.results_of(s, got["sel"], put, anew=True)
       hit = (sig, time.time(), {"rows": out, "warm": sum(bool(r["warm"]) for r in out), "csv": results_csv(s, out),
                                 "summary": summary_csv(s, out, s.combine) if s.combine else None, "files": files,

@@ -28,9 +28,9 @@ def derive_from_form(rows: list) -> list[dict]:
       continue
     if not n or not e:
       raise ValueError(f"derived column {n or e!r}: " + ("an expression (e.g. flops / elapsed / 1e9)" if n else "a name"))
-    unit, show, code = (str(x.get(k) or "").strip() for k in ("unit", "show", "code"))
+    unit, show, code, step = (str(x.get(k) or "").strip() for k in ("unit", "show", "code", "step"))
     out.append({"name": n, "expr": e, **({"unit": unit} if unit else {}), **({"show": show} if show and show != unit else {}),
-                **({"code": code} if code else {})})
+                **({"code": code} if code else {}), **({"step": step} if step else {})})
   return out
 
 
@@ -213,10 +213,10 @@ def study_to_form(data: dict, d: Path) -> dict:
     "extract": [{"name": e.get("name", ""), "file": str(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
-                 "unit": str(e.get("unit", "")), "show": str(e.get("show", "")), "where": where_text(e.get("where")), **of(e)}
+                 "unit": str(e.get("unit", "")), "show": str(e.get("show", "")), "where": where_text(e.get("where")), **of(e), "step": str(e.get("step") or "")}
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", "")), "show": str(x.get("show", "")),
-                "code": str(x.get("code", "") or "")} for x in data.get("derive", [])],
+                "code": str(x.get("code", "") or ""), "step": str(x.get("step") or "")} for x in data.get("derive", [])],
     "combine": str(data.get("combine", "") or ""),
     "plots": [plot_form(p) for p in data.get("plot", [])], "show_repeats": data.get("show_repeats", "repeats"),
     "only": " ".join(data.get("only", [])),
@@ -316,11 +316,55 @@ def extract_from_form(rows: list) -> list[dict]:
       item["where"] = where_text(e.get("where"))
     if t("code", e):
       item["code"] = t("code", e)
+    if t("step", e):  # (of a study of data points: of one step script's rows)
+      item["step"] = t("step", e)
     ex.append(item)
-  for k, x in enumerate(ex):  # (the same name of each code: one column)
-    if any(y["name"] == x["name"] and (not x.get("code") or y.get("code") in (None, x["code"])) for y in ex[:k]):
+  both = lambda x, y, k: not x.get(k) or y.get(k) in (None, x[k])  # noqa: E731  (of the same runs: code, step)
+  for k, x in enumerate(ex):  # (the same name of each code, each step: one column)
+    if any(y["name"] == x["name"] and both(x, y, "code") and both(x, y, "step") for y in ex[:k]):
       raise ValueError(f"two values taken are called {x['name']}: each needs its own name (its column)")
   return ex
+
+
+POST_KEYS = ("derive", "combine", "only", "extract", "plot", "show_repeats")  # (of study.toml: what Post-process and Plot write)
+
+
+def post_data(f: dict) -> dict:
+  """The keys of study.toml Post-process and Plot write (POST_KEYS, those set) of the page's form."""
+  data, t = {}, lambda k: str(f.get(k) or "").strip()  # noqa: E731
+  dv = derive_from_form(f.get("derive") or [])
+  if dv:
+    data["derive"] = dv
+  if t("combine"):
+    if t("combine") not in COMBINE:
+      raise ValueError(f"repeats combined: {', '.join(COMBINE)}")
+    data["combine"] = t("combine")
+  only = str(f.get("only") or "").split()
+  if only:
+    data["only"] = only
+  ex = extract_from_form(f.get("extract") or [])
+  if ex:
+    data["extract"] = ex
+  plots = plots_from_form(f.get("plots") or [])
+  if plots:
+    data["plot"] = plots
+  shown = str(f.get("show_repeats") or "repeats")
+  if shown not in SHOW_REPEATS:
+    raise ValueError(f"the runs shown: {', '.join(SHOW_REPEATS)}")
+  if shown != "repeats":
+    data["show_repeats"] = shown
+  return data
+
+
+def post_into(old: dict, f: dict) -> dict:
+  """A study's data (study.toml read) with what Post-process and Plot write of the page's form instead of its own (a study
+  of data points: the rest as it is; Settings writes it)."""
+  out = {k: v for k, v in old.items() if k not in POST_KEYS}
+  out.update(post_data(f))
+  whole = [e for e in old.get("extract") or [] if isinstance(e, dict) and e.get("how") == "file"]  # (of before: as they are)
+  if whole:
+    out["extract"] = [*out.get("extract", []), *whole]
+  return out
 
 
 def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
@@ -587,30 +631,10 @@ def study_from_form(f: dict, old: dict | None = None) -> tuple[dict, dict]:
   pr = profile_from_form(f.get("profile") or {})
   if pr:
     data["profile"] = pr
-  dv = derive_from_form(f.get("derive") or [])
-  if dv:
-    data["derive"] = dv
-  if t("combine"):
-    if t("combine") not in COMBINE:
-      raise ValueError(f"repeats combined: {', '.join(COMBINE)}")
-    data["combine"] = t("combine")
-  only = str(f.get("only") or "").split()
-  if only:
-    data["only"] = only
+  data.update(post_data(f))
   nv = never_rows(f["never"] if isinstance(f.get("never"), list) else old.get("never"))  # (a page of before: as they were)
   if nv:
     data["never"] = nv
-  ex = extract_from_form(f.get("extract") or [])
-  if ex:
-    data["extract"] = ex
-  plots = plots_from_form(f.get("plots") or [])
-  if plots:
-    data["plot"] = plots
-  shown = str(f.get("show_repeats") or "repeats")
-  if shown not in SHOW_REPEATS:
-    raise ValueError(f"the runs shown: {', '.join(SHOW_REPEATS)}")
-  if shown != "repeats":
-    data["show_repeats"] = shown
   patches = []
   for i, x in enumerate(f.get("patches") or []):
     if not isinstance(x, dict) or not str(x.get("diff") or "").strip():

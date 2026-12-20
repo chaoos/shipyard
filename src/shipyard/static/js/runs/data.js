@@ -5,7 +5,7 @@
 import {app} from '../app.js';
 import {tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
-import {isSpec, parseSel, rangesOf, selText} from '../lib/selection.js';
+import {NUMBERED, isSpec, parseSel, rangesOf, selText} from '../lib/selection.js';
 import {toastError} from '../lib/toast.js';
 import {$, api, apiKept, closeBtn, esc, itemsHtml} from '../lib/util.js';
 import {dropHtml, openDialog} from '../lib/widgets.js';
@@ -14,12 +14,17 @@ import {plotChosen} from '../plot/data.js';
 import {loadPlotData} from '../plot/tab.js';
 import {batchLabel} from './chips.js';
 import {loadPostPreview} from './post.js';
+import {isPoints} from '../points/facts.js';
+import {pointsNow} from '../points/grid.js';
 import {RUN_ENDED, worked} from './study.js';
 import {pointsOf, renderRun} from './view.js';
 export const dataNow = () => app.dataOf[app.runSel] || 'current';
 export const isCurrent = () => dataNow() === 'current';
 const USES = [['current', 'Current', 'what the study is now: the runs that count, as results.csv has them'], ['latest', 'Latest per point', 'of each point on each machine its newest completed run, of any version, also one that does not count'],
   ['batches', 'Tries and Runs…', 'the runs of those ticked'], ['versions', 'Versions…', 'the runs the study ran with those of its versions (each save is one: History)'], ['all', 'All', 'every run that ended, also one outdated, failed, or that does not count']];
+// of a study of data points: its attempts
+const PT_USES = [['current', 'Current', 'what the study is now: of each repeat the attempt that counts, as results.csv has them'], ['latest', 'Latest per repeat', 'of each repeat its newest completed attempt, of any version, also one that does not count'],
+  ['collects', 'Collects…', 'the attempts of those ticked'], ['versions', 'Versions…', 'the attempts the study ran with those of its versions (each save is one: History)'], ['all', 'All', 'every attempt that ended, also one outdated, failed, or that does not count']];
 const FILTERS = {state: 'state', submitted_as: 'try or run', current: 'current', machine: 'machine', batch: 'batch', version: 'version', warmup: 'warm-up', at: 'day'};
 const SAID = {yes: 'yes (as it would run now)', '': '(none)', try: 'Try', run: 'Run'};
 const byValue = new Intl.Collator(undefined, {numeric: true});  // (numbers in their order; batches, versions, days: the newest first)
@@ -33,6 +38,7 @@ const asText = v => typeof v === 'boolean' ? (v ? '1' : '0') : Array.isArray(v) 
 const versionOf = (d, x) => (d.versions && x.settings != null && d.versions.ids[x.settings]) || null;
 // {a name a condition can have: {each value of it in the study's ended runs: how many runs}}: the columns, then the values of their points
 function valuesNow(d) {
+  if (isPoints(d)) return ptValues(d, pointsNow());
   const of = {}, kind = new Map((d.batches || []).map(b => [b.id, b.kind]));
   for (const r of [...d.runs, ...(d.gone || [])].filter(x => x.run && RUN_ENDED.includes(x.run.state))) {
     const x = r.run;
@@ -44,8 +50,19 @@ function valuesNow(d) {
   }
   return of;
 }
+// of a study of data points (P: its points' answer): its ended attempts', by their data point and repeat
+function ptValues(d, P) {
+  const of = {}, add = (row, id) => { for (const [k, v] of Object.entries(row)) { const vs = of[k] || (of[k] = new Map()), t = v == null ? '' : asText(v); vs.set(t, (vs.get(t) || new Set()).add(id)); } };
+  for (const p of (P && P.points) || []) for (const x of p.slots) for (const id of x.attempts || new Set([x.attempt, x.newest].filter(i => i != null))) {  // (slot_shown: attempts only if others)
+    const a = P.attempts[id];
+    if (a && RUN_ENDED.includes(a.state)) add({state: a.state, current: a.current, machine: p.target, batch: a.collect, version: versionOf(d, a), warmup: x.warm ? 'yes' : 'no', ...p.values}, id);
+  }
+  return of;
+}
+const ptCollects = () => [...((pointsNow() || {}).collects || [])].reverse();  // (the newest first)
+const collectLabel = c => `#${c.id}${c.note ? ` “${c.note}”` : ''}${c.counts ? '' : ' (does not count)'}`;
 const verText = (d, n) => `v${n}${(d.versions.names || {})[n] ? ` “${d.versions.names[n]}”` : ''}${n === d.versions.now ? ' (now)' : ''}`;
-const valueText = (d, k, v) => k in FILTERS && v in SAID && k !== 'warmup' ? SAID[v] : k === 'machine' ? tT(v) : k === 'batch' && v ? batchLabel((d.batches || []).find(b => String(b.id) === v) || {id: v, counts: true})
+const valueText = (d, k, v) => k in FILTERS && v in SAID && k !== 'warmup' ? SAID[v] : k === 'machine' ? tT(v) : k === 'batch' && v && isPoints(d) ? collectLabel(ptCollects().find(c => String(c.id) === v) || {id: v, counts: true}) : k === 'batch' && v ? batchLabel((d.batches || []).find(b => String(b.id) === v) || {id: v, counts: true})
   : k === 'version' && v && d.versions ? verText(d, +v) : v === '' ? '(none)' : v;
 // what of the choice is not there, as the tab's answer says
 function saidNow() {
@@ -53,22 +70,23 @@ function saidNow() {
   return (out && out.said) || [];
 }
 export function dataBarHtml(d) {
-  const {name, sel} = chosenNow(d), use = sel ? sel.use : '', where = (sel && sel.where) || {}, vals = valuesNow(d), saved = d.selections || [], bs = d.batches || [];
+  const {name, sel} = chosenNow(d), use = sel ? sel.use : '', where = (sel && sel.where) || {}, vals = valuesNow(d), saved = d.selections || [], bs = d.batches || [], pts = isPoints(d), cs = pts ? ptCollects() : [];
   const opt = (v, l, t, on) => `<option value="${esc(v)}" title="${esc(t)}" ${on ? 'selected' : ''}>${esc(l)}</option>`;
   const vers = [...new Set([...Object.keys(Object.fromEntries(vals.version || [])).filter(Boolean).map(Number), ...(use === 'versions' ? sel.versions.filter(([a, b]) => a === b).map(([a]) => a) : [])])].sort((a, b) => b - a);
   const inV = n => sel.versions.some(([a, b]) => a <= n && n <= b);
   const names = [...Object.keys(where), ...(adding && adding.study === d.name && !(adding.name in where) ? [adding.name] : [])];
-  const more = [...Object.keys(FILTERS), ...Object.keys(vals).filter(k => !(k in FILTERS))].filter(k => !names.includes(k) && vals[k] && vals[k].size > 1 && !(use === 'batches' && k === 'batch') && !(use === 'versions' && k === 'version'));
+  const more = [...Object.keys(FILTERS), ...Object.keys(vals).filter(k => !(k in FILTERS))].filter(k => !names.includes(k) && vals[k] && vals[k].size > 1 && !(NUMBERED.includes(use) && k === 'batch') && !(use === 'versions' && k === 'version'));
   return `<label class="meta">Data <select id="data-use" title="The runs Results, Post-process and Plot take: the same for the three, kept while the page is open, in its address">
-      ${USES.filter(([v]) => v === use || v !== 'versions' && v !== 'batches' || (v === 'batches' ? bs.length : vers.length)).map(([v, l, t]) => opt(v, l, t, !name && v === use)).join('')}${!name && !sel ? opt('', `${dataNow()}: not read`, '', true) : ''}
+      ${(pts ? PT_USES : USES).filter(([v]) => v === use || v !== 'versions' && !NUMBERED.includes(v) || (v === 'batches' ? bs.length : v === 'collects' ? cs.length : vers.length)).map(([v, l, t]) => opt(v, l, t, !name && v === use)).join('')}${!name && !sel ? opt('', `${dataNow()}: not read`, '', true) : ''}
       ${saved.length || name ? `<optgroup label="saved">${saved.map(x => opt('=' + x.name, x.name, x.data, x.name === name)).join('')}${name && !sel ? opt('=' + name, `${name} (not there)`, '', true) : ''}</optgroup>` : ''}</select></label>
     ${use === 'batches' ? dropHtml('batches', sel.batches.map(i => '#' + i).join(', '), 'the Tries and Runs whose runs are taken', bs.map(b => [b.id, batchLabel(b), sel.batches.includes(b.id)])) : ''}
+    ${use === 'collects' ? dropHtml('collects', sel.collects.map(i => '#' + i).join(', '), 'the Collects whose attempts are taken', cs.map(c => [c.id, collectLabel(c), sel.collects.includes(c.id)])) : ''}
     ${use === 'versions' ? dropHtml('versions', selText({use, versions: sel.versions}).replace('versions:', 'v').replace(/,/g, ', v'), 'the versions of the study whose runs are taken', vers.map(n => [n, verText(d, n), inV(n), ((vals.version || new Map()).get(String(n)) || {size: 0}).size])) : ''}
-    ${names.map(k => { const on = where[k] || [], all = [...new Set([...(vals[k] || new Map()).keys(), ...on])].sort((a, b) => byValue.compare(a, b) * (['batch', 'version', 'at'].includes(k) ? -1 : 1)), l = FILTERS[k] || k;
+    ${names.map(k => { const on = where[k] || [], all = [...new Set([...(vals[k] || new Map()).keys(), ...on])].sort((a, b) => byValue.compare(a, b) * (['batch', 'version', 'at'].includes(k) ? -1 : 1)), l = pts && k === 'batch' ? 'Collect' : FILTERS[k] || k;
       return dropHtml('w-' + k, `${l}: ${on.map(v => k === 'batch' && v ? '#' + v.replace('#', '') : k === 'version' && v ? 'v' + v.replace('v', '') : valueText(d, k, v)).join(', ') || 'choose…'}`, `only the runs with one of these: ${l}`, all.map(v => [v, valueText(d, k, v), on.includes(v), k === 'batch' ? undefined : ((vals[k] || new Map()).get(v) || {size: 0}).size]),
         {more: closeBtn(`data-dwrm="${esc(k)}"`, `Any ${l} again`)}); }).join('')}
-    ${isCurrent() && d.left && d.left.outdated ? `<span class="meta" title="points with completed runs, none of which is as it would run now">${d.left.outdated} outdated data point${d.left.outdated > 1 ? 's' : ''}</span><button class="small" data-dlatest title="Data: Latest per point: the newest completed run of each point, also where an older one counts">Show</button>` : ''}
-    ${sel && more.length ? `<select id="data-add" aria-label="add a condition" title="Only the runs with some values: of a column of the results, or of a value of the study"><option value="">+ Filter…</option>${more.map(k => `<option value="${esc(k)}">${esc(FILTERS[k] || k)}</option>`).join('')}</select>` : ''}
+    ${isCurrent() && !pts && d.left && d.left.outdated ? `<span class="meta" title="points with completed runs, none of which is as it would run now">${d.left.outdated} outdated data point${d.left.outdated > 1 ? 's' : ''}</span><button class="small" data-dlatest title="Data: Latest per point: the newest completed run of each point, also where an older one counts">Show</button>` : ''}
+    ${sel && more.length ? `<select id="data-add" aria-label="add a condition" title="Only the runs with some values: of a column of the results, or of a value of the study"><option value="">+ Filter…</option>${more.map(k => `<option value="${esc(k)}">${esc(pts && k === 'batch' ? 'Collect' : FILTERS[k] || k)}</option>`).join('')}</select>` : ''}
     ${sel && !(isCurrent()) ? `<button class="small" data-dsave title="Save this choice under a name: it is then in this list, and a plot can take it whatever the others show (its data)">Save as…</button>` : ''}
     ${name && sel ? `<button class="small danger" data-dforget title="Delete the saved choice “${esc(name)}” (its runs stay; a plot that names it takes the current ones then, and says so)">Delete “${esc(name)}”</button>` : ''}
     ${isCurrent() || !sel ? '' : `<code class="meta" title="This choice as text: shipyard study results ${esc(d.name)} --data '…' on the command line, data = '…' of a plot in study.toml">${esc(selText(sel))}</code>`}
@@ -81,11 +99,11 @@ export async function loadDataTab() {
   const of = app.runTab === 'process' ? app.runPost : app.runTab === 'plot' ? app.runPlot : null;
   if (of && of.name === app.runSel && of.data !== undefined && (of.data !== dataNow() || !of.out && !of.busy)) await (app.runTab === 'process' ? loadPostPreview() : loadPlotData());
 }
-// The results of a choice other than the current ones (those: in the study's plan): app.runRes {name, data, out, failed}
+// The results of a choice other than the current ones (those: in the study's plan; of a study of data points those too): app.runRes {name, data, out, failed}
 let resSeq = 0;
-export async function loadResults(now = false) {
+export async function loadResults(now = false, pts = false) {
   const name = app.runSel, data = dataNow(), seq = ++resSeq;
-  if (isCurrent()) { app.runRes = null; worked('results'); return; }
+  if (isCurrent() && !pts && !isPoints(app.runData) && !isPoints(app.runHead)) { app.runRes = null; worked('results'); return; }  // (a study of data points: Current too)
   if (!app.runRes || app.runRes.name !== name || app.runRes.data !== data) app.runRes = {name, data, out: null, busy: true};
   let got, r = {};
   try { r = await apiKept(`/api/study/${encodeURIComponent(name)}/results?data=${encodeURIComponent(data)}`, {now}); got = {out: r.data, busy: !r.data}; } catch (e) { got = {out: null, failed: e}; }
@@ -98,7 +116,7 @@ export function resultRows(d, rows) {
   const by = new Map([...d.runs, ...(d.gone || [])].filter(r => r.run).map(r => [r.run.id, r]));
   return rows.map(x => {
     const r = by.get(x.run), p = r && (pointsOf(r).find(q => q.slug === x.slug) || pointsOf(r)[0]), run = p ? p.run : {id: x.run, batch: x.batch};
-    return {...(p || {rep: x.rep}), target: x.target, slug: x.slug, values: x.values, warm: x.warm, version: x.version, in: true, run: {...run, state: x.state, metrics: x.metrics, elapsed: x.elapsed, node_hours: x.node_hours, nnodes: x.nnodes}};
+    return {...(p || {rep: x.rep}), target: x.target, slug: x.slug, values: x.values, warm: x.warm, version: x.version, in: true, run: {...run, state: x.state, metrics: x.metrics, elapsed: x.elapsed, node_hours: x.node_hours, nnodes: x.nnodes, ...(p ? {} : {current: x.current})}};
   });
 }
 function setData(text) {
@@ -141,8 +159,9 @@ export function wireData() {
       adding = null;
       if (t.value.startsWith('=')) return setData(t.value.slice(1));
       const now = {use: t.value, ...(sel && sel.where ? {where: {...sel.where}} : {})};  // (its conditions stay)
-      if (now.where) { delete now.where[{batches: 'batch', versions: 'version'}[now.use]]; if (!Object.keys(now.where).length) delete now.where; }
+      if (now.where) { delete now.where[{batches: 'batch', collects: 'batch', versions: 'version'}[now.use]]; if (!Object.keys(now.where).length) delete now.where; }
       if (now.use === 'batches') now.batches = [d.batches[0].id];  // (the newest; then those ticked)
+      if (now.use === 'collects') now.collects = [ptCollects()[0].id];
       if (now.use === 'versions') { const n = Math.max(...[...valuesNow(d).version.keys()].filter(Boolean).map(Number)); now.versions = [[n, n]]; }
       return setData(selText(now)).then(() => { const x = $(`#data-d-${now.use}`); if (x && sel && sel.use !== now.use) { x.open = true; x.querySelector('summary').focus(); } });
     }
@@ -155,9 +174,9 @@ export function wireData() {
     }
     if (t.dataset.dv === undefined || !sel) return;
     const id = t.dataset.dv, on = [...v.querySelectorAll(`[data-dv="${CSS.escape(id)}"]:checked`)].map(x => x.value), now = {...sel};
-    if (id === 'batches' || id === 'versions') {
+    if (NUMBERED.includes(id) || id === 'versions') {
       if (!on.length) { t.checked = true; return; }  // (at least one)
-      now[id] = id === 'batches' ? on.map(Number).sort((a, b) => a - b) : rangesOf(on.map(Number));
+      now[id] = NUMBERED.includes(id) ? on.map(Number).sort((a, b) => a - b) : rangesOf(on.map(Number));
     } else {
       const k = id.slice(2);
       now.where = {...(sel.where || {}), [k]: on};

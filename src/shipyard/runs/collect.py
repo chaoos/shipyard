@@ -319,7 +319,10 @@ class Collecting:
     self.write_results(s)
 
   def local_run_dir(self, s: Study, r) -> Path:
-    """A run's files copied back: its own directory, by its id (its place among those of its point may move)."""
+    """A run's files copied back: its own directory, by its id (its place among those of its point may move); an attempt's
+    as a run (att_as_runs): attempt_local."""
+    if r.get("of_attempt"):
+      return self.attempt_local(s, r)
     return s.runs_dir / run_dir_name(r["target"]) / r["slug"] / str(r["id"])
 
   @staticmethod

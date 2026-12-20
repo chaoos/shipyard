@@ -21,9 +21,9 @@ import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, setTitle, unreadHtml, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
-import {isPoints, stateChips} from '../points/facts.js';
+import {isPoints, pBadge, stateChips} from '../points/facts.js';
 import {pointsTabHtml} from '../points/grid.js';
-import {pointTabHtml} from '../points/ptab.js';
+import {pointTabHtml, ptTabKey} from '../points/ptab.js';
 import {jobsTabHtml} from '../points/jobs.js';
 import {accBadge, acceptBtn1, undoBtn1} from './accept.js';
 import {givenLine} from './assume.js';
@@ -287,31 +287,36 @@ export function targetFilter(attr, counts, cur, label) {
 }
 // the results: the ended runs with their metrics (what the results table holds): completed, and those that did not
 // complete with what they have (their state beside the repeat); a value missing: -. The current ones of the study's plan, as
-// results.csv has them; of other data chosen (runs/data.js): as the server gives them, each with its Try or Run and version
+// results.csv has them; of other data chosen (runs/data.js): as the server gives them, each with its Try or Run and version.
+// A study of data points: always the server's (its attempts), each with its Collect and a link to its attempt
 function resultsTable(d) {
-  const cur = isCurrent(), R = app.runRes;
-  if (!cur && (!R || R.name !== d.name || !(R.out || R.failed))) return loadingHtml();
-  if (!cur && R.failed) return failedHtml(R.failed, 'results');
-  const ended = cur ? [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)) : resultRows(d, R.out.rows), warmup = hasWarm(d);
-  const left = cur ? leftOutText(d.left) : '';  // (the data points Current leaves out)
-  const all = cur ? ended.filter(r => !oldWhy(r).length) : ended;
+  const pts = isPoints(d), cur = isCurrent(), own = !cur || pts, R = app.runRes, unit = pts ? 'attempt' : 'run';
+  if (own && (!R || R.name !== d.name || !(R.out || R.failed))) return loadingHtml();
+  if (own && R.failed) return failedHtml(R.failed, 'results');
+  const ended = own ? resultRows(d, R.out.rows) : [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), warmup = hasWarm(d);
+  const left = cur && !pts ? leftOutText(d.left) : '';  // (the data points Current leaves out)
+  const all = cur && !pts ? ended.filter(r => !oldWhy(r).length) : ended;
   const inRes = all.filter(r => r.in !== false && repsOk(r, warmup)), out = all.filter(r => r.in === false).length;
   const nWarm = warmup && !repsOk({warm: true}, warmup) ? new Set(all.filter(r => r.in !== false && isWarm(r)).map(r => r.run.id)).size : 0;
   const counts = {};
   for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
   const on = counts[app.runResTarget] ? app.runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
-  const dl = (cur ? d.downloads || [] : ended.length ? R.out.downloads : []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${cur ? '' : `?data=${encodeURIComponent(R.data)}`}" download><button class="small" tabindex="-1" title="${n === 'results.zip' ? 'The tables, with the files kept whole (files/)' : n}${cur ? '' : ', of the runs chosen'}">Download ${n}</button></a>`).join(' ');
-  const head = `<div class="row" style="margin:8px 0">${dl || (cur ? '<span class="meta">no results.csv yet</span>' : '')}${warmup ? `<span style="margin-left:auto" class="row">${repsHtml(warmup)}</span>` : ''}${nWarm ? `<span class="meta">${nWarm} warm-up run${nWarm > 1 ? 's' : ''} not shown</span>` : ''}${out ? `<span class="meta">${out} completed run${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
-  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : 'Every completed run is left out (Post-process → Runs).') : !cur ? 'No run that ended is one of these (Data above).' : left ? `No current completed runs: ${left}.` : 'No completed runs yet.'}</p>`;
+  const dl = (cur && !pts ? d.downloads || [] : ended.length ? R.out.downloads : []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${cur ? '' : `?data=${encodeURIComponent(R.data)}`}" download><button class="small" tabindex="-1" title="${n === 'results.zip' ? 'The tables, with the files kept whole (files/)' : n}${cur ? '' : ', of the runs chosen'}">Download ${n}</button></a>`).join(' ');
+  const head = `<div class="row" style="margin:8px 0">${dl || (cur ? '<span class="meta">no results.csv yet</span>' : '')}${warmup ? `<span style="margin-left:auto" class="row">${repsHtml(warmup)}</span>` : ''}${nWarm ? `<span class="meta">${nWarm} warm-up ${unit}${nWarm > 1 ? 's' : ''} not shown</span>` : ''}${out ? `<span class="meta">${out} completed ${unit}${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
+  if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : `Every completed ${unit} is left out (Post-process → Runs).`) : !cur ? `No ${unit} that ended is one of these (Data above).` : left ? `No current completed runs: ${left}.` : pts ? 'No repeat collected yet (Data points).' : 'No completed runs yet.'}</p>`;
   const names = Object.keys(d.axes).length ? Object.keys(d.axes) : shownNames(Object.keys(done[0].values));
   // (of other runs than Current also what else they have: not the paths of the outputs kept, those are in results.csv)
   const path = v => [v].flat().every(x => typeof x === 'string' && x.startsWith('files/'));
   const metrics = [...new Set([...d.metrics, ...inRes.flatMap(r => Object.entries(r.run.metrics || {}).filter(([, v]) => cur || !path(v)).map(([m]) => m))])];
-  return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(valueTitle(n))}</th>`).join('')}<th>rep</th>${cur ? '' : '<th>of</th><th>version</th>'}<th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
-    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${repText(r)}${warmBadge(r)}${nowBadges(r)}${r.run.state !== 'completed' || mixedSteps(r.run) ? ' ' + runBadge(r.run.state, r.run) : ''}</td>
-      ${cur ? '' : `<td data-sort="${r.run.batch ?? ''}" style="white-space:nowrap">${batchLink(d, batchOf(d, r.run))}</td><td data-sort="${r.version ?? ''}">${r.version ? `v${r.version}${(n => n ? ` <span class="meta">“${esc(n)}”</span>` : '')(((d.versions || {}).names || {})[r.version])}` : ''}</td>`}<td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
+  return head + `<table class="runs"><tr><th>${targetFilter('data-resfilter', counts, on, 'target')}</th>${names.map(n => `<th>${esc(valueTitle(n))}</th>`).join('')}<th>rep</th>${own ? `<th>of</th><th>version</th>` : ''}<th class="num">elapsed</th><th class="num">node-h</th>${metrics.map(m => `<th class="num" title="${esc(m)}">${esc(colName(m))}${unitOf(m) ? `<br><span class="meta">${esc(unitOf(m))}</span>` : ''}</th>`).join('')}</tr>
+    ${done.map(r => `<tr><td>${esc(tT(r.target))}</td>${names.map(n => `<td class="mono">${esc(r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n])))}</td>`).join('')}<td data-sort="${r.rep ?? ''}" style="white-space:nowrap">${pts ? attLink(d, r) : repText(r)}${warmBadge(r)}${pts ? ptNow(r) : nowBadges(r)}${r.run.state !== 'completed' || mixedSteps(r.run) ? ' ' + runBadge(r.run.state, r.run) : ''}</td>
+      ${!own ? '' : `<td data-sort="${r.run.batch ?? ''}" style="white-space:nowrap">${pts ? collectLink(d, r.run.batch) : batchLink(d, batchOf(d, r.run))}</td><td data-sort="${r.version ?? ''}">${r.version ? `v${r.version}${(n => n ? ` <span class="meta">“${esc(n)}”</span>` : '')(((d.versions || {}).names || {})[r.version])}` : ''}</td>`}<td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">${cur ? `The results are in ${esc(shPath(d.results))}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).` : `Of the runs chosen (Data above): worked out when asked for, nothing is written; <code>results.csv</code> in ${esc(shPath(d.results))}/ has the current ones.`}</p>`;
 }
+// of a study of data points: a row's attempt (its repeat; a click: its data point's tab, it shown), its Collect (Jobs), what it is now
+const attLink = (d, r) => `<a href="${esc(formatRoute({view: 'runs', study: d.name, tab: 'point', point: ptTabKey(r.target, r.slug), att: r.run.id}))}" title="attempt #${r.run.id}: its data point's tab">${repText(r)}</a>`;
+const collectLink = (d, id) => id == null ? '' : `<a href="${esc(formatRoute({view: 'runs', study: d.name, tab: 'jobs'}))}" title="Collect #${id}: its jobs">#${id}</a>`;
+const ptNow = r => (c => ['outdated', 'files missing'].includes(c) ? ' ' + pBadge(c) : c === 'not in the study' ? ` <span class="badge gone">${c}</span>` : c === 'accepted' ? ' <span class="badge" title="as current, though it differs from what it would run now">accepted</span>' : '')(r.run.current);
 // what a row of the results is now: not in the study, outdated or accepted; and whether it is not to count
 function nowBadges(r) {
   const gone = r.gone || (r.run.points && (r.run.subs_gone || []).includes(r.slug) ? 'no longer one of the study\'s points' : '');

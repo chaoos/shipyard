@@ -5,7 +5,6 @@ results.csv a row per attempt that counts (repeat_states), its warm-ups as today
 condition holds that is not here (Fetch)."""
 
 from __future__ import annotations
-import hashlib
 import json
 import time
 from functools import partial
@@ -15,11 +14,9 @@ from typing import TYPE_CHECKING
 from ..hub import NotFound
 from ..common import log
 from ..names import base_of
-from ..studies import (col_of, derive_values, extract_metrics, failure_reason, file_pattern, results_csv, row_env, run_dir_name, run_files,
-                       summary_csv, write_if_changed)
+from ..studies import (CURRENT, extract_metrics, failure_reason, file_pattern, results_csv, run_dir_name, run_files, summary_csv,
+                       write_if_changed)
 from ..studies.when import when_env
-from .follow import ATT_FINAL
-from .helpers import ran_profiled
 from .jobscript import STEP_FILE, STEP_SCRIPT
 
 if TYPE_CHECKING:
@@ -179,60 +176,6 @@ class AttemptCopying:
     rows = rows if rows is not None else self.q("SELECT * FROM attempts WHERE study=? AND state='completed'", (s.name,))
     return {a["id"]: m for a in rows if a["state"] == "completed" and not a.get("copying") and (m := self.attempt_missing(s, a))}
 
-  def attempt_results(self, s: Study, put=lambda src, path: None, which=None) -> list[dict]:
-    """The rows of the results of a study of data points: of each repeat its attempt that counts (which: these attempts
-    instead, ended ones), as results_of's rows."""
-    rows = self.q("SELECT t.*, j.batch AS batch, j.job AS slurm_job, j.nnodes AS job_nnodes FROM attempts t LEFT JOIN jobs j ON j.id = t.job "
-                  "WHERE t.study=? ORDER BY t.target, t.slug, t.id", (s.name,))
-    rs = self.repeat_states(s, rows=rows, missing=self.attempts_missing(s, rows))
-    slot_of = {x["attempt"]: (k, x) for k, o in rs["points"].items() for x in o["slots"] if x["attempt"]}
-    want = set(which) if which is not None else set(slot_of)
-    vers, kinds = self.version_numbers(s), self.batch_kinds(s)
-    whole = [col_of(e) for e in s.extract if e.get("how") == "file"]
-    builds, out = {}, []
-    for a in rows:
-      if a["id"] not in want or a["state"] not in ATT_FINAL:
-        continue
-      k, x = slot_of.get(a["id"], (None, None))
-      rep = x["rep"] if x else a["rep"]
-      warm = x["warm"] if x else bool(a["warm"])
-      if not s.run_in(a["target"], a["slug"], rep):
-        continue
-      local, values = self.attempt_local(s, a), attempt_values(a)
-      metrics = json.loads(a["metrics"] or "{}")
-      under = f"files/{run_dir_name(a['target'])}/{a['slug']}/{a['id']}"
-
-      def kept(rels):
-        paths = []
-        for rel in rels if isinstance(rels, list) else [rels]:
-          paths.append(f"{under}/{rel}")
-          put(local / rel, paths[-1])
-        return paths if isinstance(rels, list) else paths[0]
-      ex_file = {col_of(e): e.get("file") or "stdout" for e in s.extract if e.get("code") in (None, values.get("code")) and e.get("step") in (None, values.get("step"))}
-      for name in whole:
-        if name in metrics and name in ex_file:
-          metrics[name] = kept(metrics[name])
-      if local.is_dir():
-        for name in s.keep:
-          rels = [str(f.relative_to(local)) for f in run_files(local, file_pattern(s.output_paths.get(name, name), values, ""))]
-          if rels:
-            metrics[name] = kept(rels[0] if len(rels) == 1 else rels)
-      if s.derive_cols:
-        metrics.update(derive_values(s.derive_cols, row_env(values, metrics, dict(a, rep=rep)))[0])
-      b = builds.get(a["build"])
-      if a["build"] and b is None:
-        b = builds[a["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (a["build"],)) or [{}])[0]
-      b = b or {}
-      at = a["started"] or a["finished"]
-      e = rs["attempts"].get(a["id"]) or {}
-      out.append({"target": a["target"], "slug": a["slug"], "values": values, "rep": rep, "ran_rep": a["rep"], "warm": warm, "state": a["state"],
-                  "profiled": ran_profiled(s, a, self.blob_get), "build": a["build"], "commit": b.get("sha"),
-                  "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
-                  "job": a["slurm_job"], "nnodes": a["job_nnodes"], "elapsed": a["elapsed"], "node_hours": a["node_hours"], "metrics": metrics,
-                  "run": a["id"], "batch": a["batch"], "submitted_as": kinds.get(a["batch"]), "version": vers.get(a["settings"]),
-                  "at": at and time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at)), "current": e.get("current"), "point_key": k[1] if k else a["pkey"]})
-    return out
-
   def write_attempt_results(self, s: Study) -> bool:
     """results.csv (and summary.csv, files/) of a study of data points."""
     keep = set()
@@ -240,7 +183,7 @@ class AttemptCopying:
     def put(src: Path, path: str):
       keep.add(s.results_dir / path)
       self.keep_file(s, src, s.results_dir / path)
-    out = self.attempt_results(s, put)
+    out = self.results_of(s, CURRENT, put)  # (its attempts as runs: attsel.py)
     files = s.results_dir / "files"
     if files.is_dir():
       for p in sorted(files.rglob("*"), key=lambda p: -len(p.parts)):

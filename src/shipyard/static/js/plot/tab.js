@@ -10,7 +10,7 @@ import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
 import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotAlso, plotAlsoName, plotAlsoText, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotOwn, plotRuns, plotShown, plotsDirty} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotAlso, plotAlsoName, plotAlsoText, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotNumbers, plotOwn, plotRuns, plotShown, plotStepFix, plotsDirty} from './data.js';
 import {plotDownload, plotPdfAll} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotPanelTitle, plotScale, unitOf} from './svg.js';
 // --- the tab ---
@@ -28,12 +28,16 @@ function plotDefaults(tpl) {  // (new plots from a template: what the study's ru
   fixed = Object.fromEntries(Object.entries(fixed).map(([k, v]) => [k, plotAsRun(runs, k, v)]));
   const names = new Set(app.runPlot.plots.map(p => p.name)), uniq = n => { let m = n, i = 2; while (names.has(m)) m = `${n}${i++}`; names.add(m); return m; };
   const base = {template: tpl, x, series, fixed, stat: 'mean', error: 'std', lines: true, markers: true, legend: 'top right'};
+  const fix = q => { plotStepFix(o.runs || [], q); return q; };  // (y of one step: step fixed to it)
+  if (tpl !== 'free') return plotDefaultsOf(tpl, base, uniq, time, rate).map(fix);
+  return [fix({...base, name: uniq('plot'), y: [time], as: 'value', scaling: 'strong', ideal: false})];
+}
+function plotDefaultsOf(tpl, base, uniq, time, rate) {
   if (tpl === 'strong') return [{...base, name: uniq('strong scaling'), y: [time], as: 'value', scaling: 'strong', x_scale: 'log', y_scale: 'log', ideal: true},
     {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'strong', x_scale: 'log', ideal: true}];
   if (tpl === 'weak') return [{...base, name: uniq('weak scaling'), y: [time], as: 'value', scaling: 'weak', x_scale: 'log', ideal: true},
     {...base, name: uniq('efficiency'), y: [time], as: 'efficiency', scaling: 'weak', x_scale: 'log', ideal: true}];
-  if (tpl === 'throughput') return [{...base, name: uniq('throughput'), y: [rate], as: 'per_x', scaling: 'strong', x_scale: 'log', ideal: true}];
-  return [{...base, name: uniq('plot'), y: [time], as: 'value', scaling: 'strong', ideal: false}];
+  return [{...base, name: uniq('throughput'), y: [rate], as: 'per_x', scaling: 'strong', x_scale: 'log', ideal: true}];
 }
 const plotSaid = () => plotsDirty() ? 'not saved yet: saving writes the plots into study.toml' : plotDirty() ? 'shown with other repeats than saved: Save keeps them so' : app.runPlot.plots.length ? 'as saved' : '';
 export function plotTabHtml() {
@@ -76,7 +80,7 @@ function plotCardHtml(p, i) {
       <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
       <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
   if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
-  const runs = plotRuns(p), o = app.runPlot.out || {}, {values: vals, numbers} = plotFields(o.runs || []), values = shownNames(vals);
+  const runs = plotRuns(p), o = app.runPlot.out || {}, {values: vals} = plotFields(o.runs || []), numbers = plotNumbers(o.runs || [], p), values = shownNames(vals);  // (y: with step fixed, its numbers)
   const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version, batch: to fix too)
   const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l ?? v)}</option>`;
   const sel = (k, cur, opts, title, w) => `<select data-pk="${k}" style="width:auto${w ? ';max-width:' + w : ''}" title="${esc(title || '')}">${opts.map(o2 => Array.isArray(o2) ? opt(o2[0], cur, o2[1]) : opt(o2, cur)).join('')}${opts.some(o2 => String(Array.isArray(o2) ? o2[0] : o2) === String(cur ?? '')) ? '' : opt(cur, cur, `${cur} (not in the runs)`)}</select>`;
@@ -311,7 +315,7 @@ export function wirePlot() {
       const k = t.dataset.pser, was = plotNames(p[k]);
       plotSet(i, k, t.checked ? [...was.filter(n => n !== t.value), t.value] : was.filter(n => n !== t.value));
     }
-    else if (t.matches('[data-py]')) p.y[+t.dataset.py] = t.value;
+    else if (t.matches('[data-py]')) { p.y[+t.dataset.py] = t.value; plotStepFix((app.runPlot.out || {}).runs || [], p); }  // (a value of one step's: step fixed to it)
     else if (t.matches('[data-pfix]')) {  // (values that vary together with it: fixed with it, or freed)
       const a = t.dataset.pfix, runs = plotRuns(p), was = p.fixed || {}, v = t.value === '' ? undefined : plotDistinct(runs, a).find(x => String(x) === t.value) ?? t.value;
       const f = fixPaired(was, plotPairs(), a, v, [p.x, ...plotNames(p.series), ...plotNames(p.panels)]);
@@ -344,7 +348,7 @@ export function wirePlot() {
       const q = JSON.parse(JSON.stringify(p)), names = new Set(app.runPlot.plots.map(x => x.name)); let n = 2; while (names.has(`${p.name} ${n}`)) n++;
       q.name = `${p.name} ${n}`; plotOpenSplice(i + 1, 0, true); app.runPlot.plots.splice(i + 1, 0, q); return rerenderPlot();
     }
-    if (t.closest('[data-pyadd]')) { const nums = plotFields((app.runPlot.out || {}).runs || []).numbers; p.y = [...(p.y || []), nums.find(n => !(p.y || []).includes(n)) || nums[0] || 'elapsed_s']; return rerenderPlotCard(i); }
+    if (t.closest('[data-pyadd]')) { const nums = plotNumbers((app.runPlot.out || {}).runs || [], p); p.y = [...(p.y || []), nums.find(n => !(p.y || []).includes(n)) || nums[0] || 'elapsed_s']; return rerenderPlotCard(i); }
     if (t.closest('[data-pyrm]')) { p.y.splice(+t.closest('[data-pyrm]').dataset.pyrm, 1); return rerenderPlotCard(i); }
     if (t.closest('[data-pcolreset]')) { delete p.colors; return rerenderPlotCard(i); }
     if (t.closest('[data-poffreset]')) { delete p.offsets; return rerenderPlotCard(i); }

@@ -1,7 +1,8 @@
 // Which runs of a study its results, plots and Post-process take: a selection as text (the URL's ?data=, the command
-// line, a plot's data in study.toml) and as {use, batches | versions, where}: read (parseSel) and written (selText) as
+// line, a plot's data in study.toml) and as {use, batches | collects | versions, where}: read (parseSel) and written (selText) as
 // the server does (studies/selection.py, which says what each is). Pure: no imports, no DOM.
-const SPEC = /^(current|latest|all)(\s+where(?!\S)|$)|^(batches|versions)\s*:/i;
+const SPEC = /^(current|latest|all)(\s+where(?!\S)|$)|^(batches|collects|versions)\s*:/i;
+export const NUMBERED = ['batches', 'collects'];  // (of batches: Tries, Runs, Collects)
 const COND = /\s*([A-Za-z_]\w*)=((?:"(?:[^"\\]|\\[^])*"|[^\s|"])*(?:\|(?:"(?:[^"\\]|\\[^])*"|[^\s|"])*)*)(?=\s|$)/y;
 const PART = /("(?:[^"\\]|\\[^])*"|[^|"])*/y;
 // whether a text is a selection itself, not the name of a saved one
@@ -14,11 +15,11 @@ export function parseSel(text) {
   const [, head, where, rest = ''] = /^([^]*?)(?:\s+(where)(?:\s+([^]*))?)?$/i.exec(text), i = head.indexOf(':');
   const use = (i < 0 ? head : head.slice(0, i)).trim().toLowerCase(), xs = (i < 0 ? '' : head.slice(i + 1)).split(',').map(x => x.trim()).filter(Boolean), out = {use};
   const bad = why => new Error(`${text}: ${why}`);
-  if ((use === 'batches' || use === 'versions') && !xs.length) throw bad(`which ${use}?`);
-  if (use === 'batches') {
+  if ((NUMBERED.includes(use) || use === 'versions') && !xs.length) throw bad(`which ${use}?`);
+  if (NUMBERED.includes(use)) {
     const odd = xs.find(x => !/^#?\d+$/.test(x));
-    if (odd) throw bad(`${odd} is no number of a Try or Run`);
-    out.batches = [...new Set(xs.map(x => +x.replace('#', '')))].sort((a, b) => a - b);
+    if (odd) throw bad(`${odd} is no number of a ${use === 'collects' ? 'Collect' : 'Try or Run'}`);
+    out[use] = [...new Set(xs.map(x => +x.replace('#', '')))].sort((a, b) => a - b);
   } else if (use === 'versions') {
     const rs = xs.map(x => {
       const m = /^v?(\d+)(?:\s*-\s*v?(\d+))?$/.exec(x);
@@ -54,7 +55,7 @@ function valuesOf(text) {  // (of a condition: a|"b c"|d)
 // a selection as text (parseSel reads it back)
 export function selText(sel) {
   const quoted = v => !v || /[\s|"\\]/.test(v) ? `"${v.replace(/["\\]/g, '\\$&')}"` : v;
-  const of = sel.use === 'batches' ? ':' + sel.batches.join(',') : sel.use === 'versions' ? ':' + sel.versions.map(([a, b]) => a === b ? a : `${a}-${b}`).join(',') : '';
+  const of = NUMBERED.includes(sel.use) ? ':' + sel[sel.use].join(',') : sel.use === 'versions' ? ':' + sel.versions.map(([a, b]) => a === b ? a : `${a}-${b}`).join(',') : '';
   const where = Object.entries(sel.where || {}).map(([k, vs]) => `${k}=${vs.map(quoted).join('|')}`);
   return sel.use + of + (where.length ? ' where ' + where.join(' ') : '');
 }

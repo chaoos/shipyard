@@ -28,6 +28,7 @@ class TextTest(unittest.TestCase):
         ("  ", {"use": "current"}, "current"),
         ("Latest", {"use": "latest"}, "latest"),
         ("batches: #14, 12,12", {"use": "batches", "batches": [12, 14]}, "batches:12,14"),
+        ("Collects:#108,105 where step=a", {"use": "collects", "collects": [105, 108], "where": {"step": ["a"]}}, "collects:105,108 where step=a"),
         ("versions:7,v5-3", {"use": "versions", "versions": [[3, 5], [7, 7]]}, "versions:3-5,7"),
         ("all where state=completed machine=beverin|daint", {"use": "all", "where": {"state": ["completed"], "machine": ["beverin", "daint"]}},
          "all where state=completed machine=beverin|daint"),
@@ -42,18 +43,18 @@ class TextTest(unittest.TestCase):
         self.assertEqual(clean_selection(json.loads(json.dumps(sel))), sel)
 
   def test_refused(self):
-    for text, why in (("batches:", "which batches"), ("batches:12,x", "x is no number"), ("versions:3-", "3- is no version"), ("all where", "where what"),
+    for text, why in (("batches:", "which batches"), ("batches:12,x", "x is no number"), ("collects:", "which collects"), ("collects:x", "x is no number of a Collect"), ("versions:3-", "3- is no version"), ("all where", "where what"),
                       ("all where state", "state is no NAME=VALUE"), ('all where state="a', "is no NAME=VALUE"), ("old ones", "not a selection")):
       with self.subTest(text), self.assertRaisesRegex(ValueError, why):
         parse_selection(text)
-    for sel in ({}, {"use": "none"}, {"use": "all", "batches": [1]}, {"use": "batches", "batches": []}, {"use": "batches", "batches": ["1"]},
+    for sel in ({}, {"use": "none"}, {"use": "all", "batches": [1]}, {"use": "batches", "batches": []}, {"use": "batches", "batches": ["1"]}, {"use": "collects", "batches": [1]}, {"use": "collects", "collects": []},
                 {"use": "versions", "versions": [3]}, {"use": "all", "where": {"n": "1"}}, {"use": "all", "where": {"a b": ["1"]}}):
       with self.subTest(sel), self.assertRaises(ValueError):
         clean_selection(sel)
 
   def test_a_name_is_none(self):
-    self.assertEqual([is_spec(x) for x in ("all", "all where n=1", "batches:1", "all of them", "latest run", "versions", "v3")],
-                     [True, True, True, False, False, False, False])
+    self.assertEqual([is_spec(x) for x in ("all", "all where n=1", "batches:1", "collects: 3", "all of them", "latest run", "versions", "v3")],
+                     [True, True, True, True, False, False, False, False])
 
 
 class SelectTest(Case):

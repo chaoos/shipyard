@@ -8,12 +8,13 @@ import json
 import os
 import re
 import shlex
+import tomllib
 from pathlib import Path
 
 from ..studies import (point_rows, csv_cells, csv_columns, BIG_FILE, glob_re, path_matches,
                        pick_files, regex_group, run_name, run_selected, check_derive, check_columns, derive_from_form,
                        derive_values, file_pattern, listing_cache, row_env, run_files, summary_csv, FINAL, check_extract, run_path,
-                       extract_from_form, extract_metrics, point_dir_of)
+                       extract_from_form, extract_metrics, point_dir_of, post_into, study_toml)
 from ..studies.values import point_values
 from .helpers import run_limited
 from .select import current_of
@@ -59,8 +60,8 @@ class PostProcessing:
     stub = type("Post", (), {"extract": extract, "derive_cols": derive, "warmup": s.warmup, "output_paths": s.output_paths, "hook": s.hook,
                              "axis_names": s.axis_names, "extract_stale": s.stale_extract(extract)})()
     name_of = str(file or "stdout")
-    rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
-    states, rows = self.run_states(s, rows), [r for r in rows if r["state"] in FINAL]
+    rows, states = self.rows_states(s)  # (of a study of data points: its attempts)
+    rows = [r for r in rows if r["state"] in FINAL]
     ended = rows  # (of runs, not a row per point: the data points Current leaves out)
     picked = self.selection(s, data) if data else None
     shown = self.choose(s, picked["sel"], rows, states, off=True) if picked else {}
@@ -270,6 +271,8 @@ class PostProcessing:
     study, not in its results: Run submits others), or (off False) to count again, also where its Try or Run does not
     (do_count): at once, the results anew. How many changed."""
     s, want = self.study(name), {}
+    if s.data_points:  # (its attempts: Count, Don't count)
+      return self.count_attempts(name, [x[0] if isinstance(x, (list, tuple)) else x for x in runs or []], off=off)
     for x in runs or []:
       rid, slug = x if isinstance(x, (list, tuple)) and len(x) == 2 else (x, None)
       want.setdefault(int(rid), set()).add(str(slug) if slug else None)
@@ -315,7 +318,15 @@ class PostProcessing:
     form = self.form_to_change(name)
     form.update(extract=post.get("extract") or [], derive=post.get("derive") or [], combine=str(post.get("combine") or ""),
                 only=str(post.get("only") or ""))
-    return self.save_study(name, form, origin="post-process")
+    return self.save_post_part(name, form, "post-process") or self.save_study(name, form, origin="post-process")
+
+  def save_post_part(self, name, form, origin) -> dict | None:
+    """Of a study of data points: Post-process's and Plot's keys of the form saved into its study.toml as it is (its
+    step scripts, jobs and the rest: Settings), checked as a whole; None: a study of runs (save_study, the whole form)."""
+    if not self.study(name).data_points:
+      return None
+    f, _ = self.study_entry(name)
+    return self.save_study_raw(name, study_toml(post_into(tomllib.loads(f.read_text()), form)), origin=origin)
 
   def save_plots(self, name, plots, show_repeats=None) -> dict:
     """The study's plots (tab Plot) saved into its study.toml, with show_repeats if given (the runs the plots, results and
@@ -324,7 +335,7 @@ class PostProcessing:
     form["plots"] = list(plots or [])
     if show_repeats is not None:
       form["show_repeats"] = show_repeats
-    return self.save_study(name, form, results=False, origin="plots")
+    return self.save_post_part(name, form, "plots") or self.save_study(name, form, results=False, origin="plots")
 
 
 def points_in(v, mine) -> set:

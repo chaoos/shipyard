@@ -98,3 +98,25 @@ class OverviewLogicTest(unittest.TestCase):
                     ".map(([k, i, rep]) => { const p = Q.points[i], to = m.sqMove(g, p, rep, k); return to && [to.p.slug, to.p.target, to.rep]; }))"
                     "({targets: Q.targets, rows: m.gridRows(Q)})")
     self.assertEqual(moves, [["step=x_n=1", "m%a", 3], ["step=x_n=1", "n%b", 1], ["step=x_n=1", "m%a", 3], ["step=x_n=2", "m%a", 2], ["step=x_n=1", "m%a", 1], None, None])
+
+
+class ResultsLogicTest(unittest.TestCase):
+  """Results, Post-process and Plot of a study of data points: collects:N in a selection (lib/selection.js, as the server's);
+  a value taken of one step's extract offered with that step only, and step fixed to it once it is a plot's y (plot/data.js)."""
+
+  def setUp(self):
+    need_node(self)
+
+  def test_collects_in_a_selection(self):
+    got = run_js("lib/selection.js", "[m.parseSel('Collects: #108,105 where step=a'), m.selText({use: 'collects', collects: [105, 108]}), m.isSpec('collects:3'),"
+                 " (() => { try { m.parseSel('collects:x'); } catch (e) { return e.message; } })()]")
+    self.assertEqual(got, [{"use": "collects", "collects": [105, 108], "where": {"step": ["a"]}}, "collects:105,108", True,
+                           "collects:x: x is no number of a Collect"])
+
+  def test_a_value_of_one_step(self):
+    runs = [{"values": {"step": "a", "n": 1}, "metrics": {"t": 1}, "elapsed": 3}, {"values": {"step": "a", "n": 2}, "metrics": {"t": 2}, "elapsed": 4},
+            {"values": {"step": "b", "n": 1}, "metrics": {"u": 5}, "elapsed": 5}]
+    got = run_js("plot/data.js", f"(R => {{ const p = {{x: 'n', y: ['t'], fixed: {{}}}}, q = {{x: 'step', y: ['t']}}, e = {{x: 'n', y: ['elapsed_s']}};"
+                 " m.plotStepFix(R, p); m.plotStepFix(R, q); m.plotStepFix(R, e);"
+                 f" return [m.plotNumbers(R, {{}}).sort(), m.plotNumbers(R, {{fixed: {{step: 'b'}}}}).sort(), p.fixed, q.fixed || null, e.fixed || null]; }})({json.dumps(runs)})")
+    self.assertEqual(got, [["elapsed_s", "t", "u"], ["elapsed_s", "u"], {"step": "a"}, None, None])

@@ -18,7 +18,7 @@ class PointsView:
   def points_view(self, name) -> dict:
     """{name, targets (in the study's order), axes (the names that vary, step last), steps, points: [{target, key, slug, values,
     step, code, variant, never, problem, slots: [{rep, warm, state, why, attempt (the one that counts), newest, attempts}],
-    counts}], attempts: {id: {state, collect, job (the scheduler's id), rep, exit, finished, current, counts, why}}, gone:
+    counts}], attempts: {id: {state, collect, job (the scheduler's id), rep, exit, finished, current, counts, why, settings (its version's id)}}, gone:
     [attempt ids of no data point now], counts: {state: n} (STATES' order), by_target: {target: {state: n}}, collects: [{id,
     note, created, counts}], offline: {machine: {state, since}} (not connected, repeats under way there), problems}."""
     s = self.points_study(name)
@@ -37,7 +37,7 @@ class PointsView:
     for a in rows:
       e = rs["attempts"][a["id"]]
       atts[a["id"]] = {"state": a["state"], "collect": a["batch"], "job": a["jobid"] or None, "rep": a["rep"], "exit": a["exit_code"],
-                       "finished": a["finished"], "current": e["current"], "counts": e["counts"], "why": e["why"] or None}
+                       "finished": a["finished"], "current": e["current"], "counts": e["counts"], "why": e["why"] or None, "settings": a["settings"]}
     going = {base_of(a["target"]) for a in rows if a["state"] in UNDER_WAY}
     return {"name": s.name, "targets": targets, "axes": axes_of(s, points), "steps": [x["name"] for x in s.steps], "points": out, "attempts": atts,
             "gone": rs["gone"], "counts": {k: rs["counts"][k] for k in STATES if rs["counts"].get(k)},

@@ -161,6 +161,20 @@ export function plotFields(runs) {  // ({values: of the points, numbers: what ca
   if (!vals.has('nodes') && runs.some(r => plotNum(r.nnodes))) vals.add('nodes');
   return {values: [...vals], numbers: [...nums]};
 }
+// of a study of data points (its runs: attempts, step a value): the one step whose runs have the number n (a value of one
+// step's extract: offered only with that step, and fixed to it when it is chosen); null: of several, or no steps
+function plotOneStep(runs, n) {
+  const all = new Set(runs.map(r => (r.values || {}).step)), has = new Set(runs.filter(r => [r.metrics, r.derived].some(s => s && plotNum(s[n]))).map(r => (r.values || {}).step));
+  return all.size > 1 && has.size === 1 && [...has][0] != null ? [...has][0] : null;
+}
+// the numbers a plot offers as y: with step fixed, those of its runs only
+export const plotNumbers = (runs, p) => plotFields(((p.fixed || {}).step ?? null) === null ? runs : runs.filter(r => String((r.values || {}).step) === String(p.fixed.step))).numbers;
+// a plot with y chosen: step fixed to the one step of a y (when x, the series or the plot series are not step)
+export function plotStepFix(runs, p) {
+  if ([p.x, ...plotNames(p.series), ...plotNames(p.panels)].includes('step')) return;
+  const st = (p.y || []).map(y => plotOneStep(runs, y)).find(x => x != null);
+  if (st != null) p.fixed = {...(p.fixed || {}), step: st};
+}
 // the names of a plot's series or plot series: one (a text) or several (a list); none: []
 export const plotNames = v => Array.isArray(v) ? v : v ? [v] : [];
 // the combinations of the values of names ks there are in the runs, [{k: value}], each once, sorted name by name; a run without

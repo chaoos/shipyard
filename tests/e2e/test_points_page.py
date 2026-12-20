@@ -437,3 +437,93 @@ class PointsOverviewTest(PageTest):
     expect(sq("step=b_n=1", 1, "e2")).to_be_focused()  # (past the last repeat: the next machine's)
     pg.keyboard.press("Enter")
     expect(pg.locator("#pt-head")).to_have_text("step=b_n=1")
+
+
+RES = "dpr"
+
+
+class PointsResultsTest(PageTest):
+  """Results, Post-process and Plot of a study of data points (runs/attsel.py, runs/data.js, plot/data.js): its attempts are
+  the rows (Current too the server's: of each repeat the one that counts), each with its Collect and a link to its attempt;
+  Data's Collects… (collects:N); Post-process names attempts (#ID, its file); Plot: y a value of one step's extract fixes step
+  to it, with step fixed only that step's values are offered as y."""
+  viewport = {"width": 1500, "height": 1000}
+
+  @classmethod
+  def prepare(cls, sb):
+    PointsGridTest.prepare.__func__(cls, sb)
+    sb.add_study(RES, re.sub(r"targets = .*", 'targets = ["local%default"]', TOML.replace(f'name = "{NAME}"', f'name = "{RES}"')) + """
+[[extract]]
+name = "t"
+regex = "t=([0-9]+)"
+step = "a"
+[[extract]]
+name = "u"
+regex = "u=([0-9]+)"
+step = "b"
+""")
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        s = y.study(RES)
+        cls.first = y.x("INSERT INTO batches (study, kind, created, note) VALUES (?, 'collect', 1, 'first')", (RES,))[0]
+        cls.second = y.x("INSERT INTO batches (study, kind, created, note) VALUES (?, 'collect', 2, 'second')", (RES,))[0]
+        cls.ids = {}
+        for slug, rep, b, st in (("step=a_n=1", 1, cls.first, "completed"), ("step=a_n=1", 2, cls.first, "completed"), ("step=a_n=1", 3, cls.second, "failed"),
+                                 ("step=a_n=2", 1, cls.second, "completed"), ("step=a_n=2", 2, cls.second, "completed"), ("step=b_n=1", 2, cls.second, "completed")):
+          i = cls.ids[(slug, rep)] = sb.add_attempt(y, RES, slug, rep, st, batch=b, exit_code="3:0" if st == "failed" else None)
+          a = y.q("SELECT * FROM attempts WHERE id=?", (i,))[0]
+          d = y.attempt_local(s, a)
+          d.mkdir(parents=True, exist_ok=True)
+          (d / "stdout").write_text(f"t={i}0\nu={i}5\n")
+        y.write_results(s)
+      finally:
+        y.db.close()
+
+  def test_results_a_row_per_repeat_its_attempt_and_collect(self):
+    pg = self.open(f"#/runs/{RES}/results", wait="#run-view table.runs")
+    page_modules(pg)
+    rows = pg.locator("#run-view table.runs tr")
+    expect(rows).to_have_count(1 + 3)  # (the repeats that count, without the warm-ups; the failed one: not)
+    head = rows.first.inner_text()
+    for w in ("step", "n", "rep", "of", "t", "u"):
+      self.assertIn(w, head.split())
+    a = self.ids[("step=a_n=1", 2)]
+    row = pg.locator("#run-view table.runs tr", has=pg.locator(f'a[href*="att={a}"]'))
+    expect(row).to_contain_text(f"#{self.first}")
+    expect(row).to_contain_text(f"{a}0")
+    row.locator(f'a[href*="att={a}"]').click()
+    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")
+    expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{a}")
+
+  def test_data_collects(self):
+    pg = self.open(f"#/runs/{RES}/results", wait="#run-view table.runs")
+    pg.select_option("#data-use", "collects")
+    expect(pg).to_have_url(re.compile(rf"data=collects(:|%3A){self.second}$"))
+    expect(pg.locator("#data-d-collects")).to_have_attribute("open", "")  # (opened for the choice)
+    expect(pg.locator("#data-d-collects")).to_contain_text("“first”")
+    pg.locator(f'#data-d-collects [data-dv="collects"][value="{self.first}"]').check()
+    expect(pg).to_have_url(re.compile(rf"data=collects(:|%3A){self.first}(,|%2C){self.second}$"))
+    rows = pg.locator("#run-view table.runs tr")
+    expect(rows.filter(has_text="failed")).to_have_count(1)  # (of every attempt of these Collects: the failed one too)
+    expect(rows.filter(has=pg.locator(f'a[href*="att={self.ids[("step=a_n=1", 3)]}"]'))).to_contain_text(f"#{self.second}")
+
+  def test_post_process_and_plot_with_step(self):
+    pg = self.open(f"#/runs/{RES}/process", wait="#pp-run")
+    expect(pg.locator("#run-view table.runs tr").first).to_contain_text("attempt")
+    expect(pg.locator("#pp-run option").first).to_have_text(re.compile(r"^#\d+: "))
+    expect(pg.locator('[data-pprow="extract"] [data-r="step"]').nth(0)).to_have_value("a")  # (t: of step a; u: of b)
+    expect(pg.locator('[data-pprow="extract"] [data-r="step"]').nth(1)).to_have_value("b")
+    pg.locator('[data-rtab="plot"]').click()
+    pg.locator("#pl [data-pladd]").select_option("free")
+    card = pg.locator("#pl .plotcard").last
+    card.locator('[data-pk="x"]').select_option("n")
+    card.locator('[data-py="0"]').select_option("u")
+    expect(card.locator('[data-pfix="step"]')).to_have_value("b")  # (u: of step b only)
+    self.assertNotIn("t", card.locator('[data-py="0"] option').all_inner_texts())
+    card.locator('[data-pfix="step"]').select_option("a")
+    self.assertIn("t", card.locator('[data-py="0"] option').all_inner_texts())
+    card.locator('[data-py="0"]').select_option("t")
+    pg.locator("#pl [data-plsave]").click()
+    expect(pg.locator("#pl")).to_contain_text("as saved")
+    self.assertIn('step = "a"', (self.sb.studies / RES / "study.toml").read_text().split("[[plot]]", 1)[1])

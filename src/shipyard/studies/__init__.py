@@ -42,7 +42,7 @@ from .results import (run_name, run_selected, is_warm, summary_csv, results_csv,
                       log_order, log_files, log_reason)
 from .errors import run_errors, failure_reason, exit_how
 from .form import (STUDY_ORDER, SCRIPT_FILE, study_to_form, outputs_from_form, extract_from_form, study_from_form,
-                   derive_from_form, profile_form, profile_from_form, runs_dropped, jobs_from_form, study_toml, when_field, never_field)
+                   derive_from_form, profile_form, profile_from_form, runs_dropped, jobs_from_form, study_toml, when_field, never_field, post_into)
 from .build import empty_build
 from .old import RUNTIME_USES, COMPILE_USES, USE_KEYS, USE_DEFAULT_TEXT, convert
 from .never import NEVER_KEYS, NEVER_WHY, never_rows, never_when, never_when_of
