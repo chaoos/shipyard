@@ -1,0 +1,268 @@
+"""The runs of a study converted to step scripts (studies/convert.py) as jobs and attempts (docs/plan/40-data-points.md §7):
+each run a job (its batch the Collect of the same number); each of its points × the step scripts of its code an attempt,
+its slot the run's place (a tuning launch: the warm-up), its state what Slurm or its capture said of that launch (the
+run's steps, runs/steps.py), else what the run says; current then, current now (an outdated one stays so, with its reason
+of before). Its directory: the point's directory of the run; several steps' attempts in one (studies 1, 4): each its own
+here, with hard links of the files its outputs and extracts match (the rest stays the job's). On the machines nothing moves.
+Worked out first (runs_as_attempts), then written in one transaction (write_attempts), then the links (link_attempts: one
+attempt at a time, again if cut short)."""
+
+from __future__ import annotations
+import fnmatch
+import json
+import os
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..studies import SUBMIT_FAILED
+from ..studies.script import run_dir_name
+from ..studies.values import point_values, row_points
+from .repeats import point_key
+from .steps import SAY
+
+if TYPE_CHECKING:
+  from ..studies import Study
+
+SLURM = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeout", "OUT_OF_MEMORY": "oom", "NODE_FAIL": "node_fail",
+         "PREEMPTED": "preempted", "CANCELLED": "cancelled", "BOOT_FAIL": "failed", "DEADLINE": "timeout"}
+JOB_COLS = ("study", "target", "batch", "kind", "job", "dir", "state", "reason", "est_start", "queued", "submitted", "started", "finished",
+            "exit_code", "nodelist", "nnodes", "elapsed", "node_hours", "error", "settings", "old_run")
+ATTEMPT_COLS = ("study", "target", "pkey", "slug", "point", "rep", "warm", "seq", "variant", "build", "state", "reason", "exit_code",
+                "started", "finished", "elapsed", "node_hours", "dir", "local", "run_env", "settings", "computed", "metrics", "problems",
+                "error", "dont_count", "do_count", "assumed", "asked", "fetched", "copied", "copied_at", "times")
+PH = re.compile(r"\{[^{}]*\}")
+
+
+def step_rows(rows: list[dict], slugs: set, alone: str) -> dict[str, list[dict]]:
+  """A run's job steps by the point they were of ('PROG in SLUG'; a run of one point: alone), in order; not a launch (the
+  batch script, a step of a tool): left out."""
+  out: dict = {}
+  for x in sorted(rows, key=lambda x: x["n"]):
+    if x["job_step"] == "batch" or x["what"] in (None, "batch"):
+      continue
+    prog, _, slug = x["what"].partition(" in ")
+    words = prog.split()
+    slug = slug.strip() or alone
+    if words and slug in slugs:
+      out.setdefault(slug, []).append({**x, "program": os.path.basename(words[-1])})
+  return out
+
+
+def matched(launches: list[dict], rows: list[dict]) -> list[dict | None]:
+  """Each launch's job step: as many as launches, in their order; else the next of its program, then those of a program
+  no launch has (env …: what the launcher's options began with) in order for the launches left."""
+  if len(rows) == len(launches):
+    return list(rows)
+  out, at = [], 0
+  for ln in launches:
+    k = next((i for i in range(at, len(rows)) if rows[i]["program"] == ln["program"]), None)
+    out.append(rows[k] if k is not None else None)
+    if k is not None:
+      at = k + 1
+  progs = {ln["program"] for ln in launches}
+  rest = iter([x for x in rows if x["program"] not in progs])
+  return [x if x is not None else next(rest, None) for x in out]
+
+
+def step_state(x: dict) -> tuple[str, str | None]:
+  """(state, reason) of a job step as Slurm or its capture said it."""
+  if x["state"] is None:
+    return "failed", "it did not end"
+  st = SLURM.get(str(x["state"]).split()[0], "failed")
+  code = str(x["exit"] or "0").split(":")[0]
+  if st == "completed" and code not in ("", "0"):
+    return "failed", f"exit {x['exit']}"
+  return st, (f"exit {x['exit']}" if st == "failed" and x["exit"] else None)
+
+
+def glob_of(path: str) -> str:
+  """An output's or extract's path as a pattern of files: placeholders any text, {point_dir}/ off."""
+  return PH.sub("*", re.sub(r"^\{(?:point|run)_dir\}/", "", path))
+
+
+def without_step(slug: str, step: str) -> str:
+  """A data point's name as its point's of before: step=NAME off."""
+  for x in (f"step={step}_", f"_step={step}", f"step={step}"):
+    if x in slug:
+      return slug.replace(x, "", 1)
+  return slug
+
+
+class ToPoints:
+  """Yard: a study's runs as jobs and attempts (study convert)."""
+
+  def runs_as_attempts(self, old: Study, new: Study, conv: dict, rows=None) -> dict:
+    """What the runs of old (the study as it was) are in new (converted by conv: convert_study): {jobs: [rows], attempts:
+    [rows, with job: the index of its job, link: files to link into its own directory (None: it uses the run's)],
+    accepted: [(attempt index, fp_then, fp_now)], counts: {state: n}, problems}."""
+    if rows is None:
+      rows = self.q("SELECT * FROM runs WHERE study=? ORDER BY id", (old.name,))
+    states = self.run_states(old, rows)
+    points, _ = self.data_points(new)
+    by_slug = {(p["target"], p["step"], without_step(p["slug"], p["step"])): p for p in points}
+    by_key = {(p["target"], p["key"]): p for p in points}
+    extra = new.warmup - old.warmup  # (a tuning launch made a warm-up: each slot of before one later)
+    accepted = self.accepted_changes(old.name)
+    rs = {}
+    for x in self.q("SELECT * FROM run_steps WHERE run IN (SELECT id FROM runs WHERE study=?)", (old.name,)):
+      rs.setdefault(x["run"], []).append(x)
+    jobs, attempts, acc, problems = [], [], [], []
+    for r in rows:
+      st = states.get(r["id"]) or {"points": {}, "current": None, "why": []}
+      jobs.append({**{k: r.get(k) for k in JOB_COLS if k in r}, "kind": "run", "old_run": r["id"]})
+      subs = row_points(r) or [{"slug": r["slug"], "values": point_values(r), "metrics": json.loads(r["metrics"] or "{}"),
+                                "problems": json.loads(r["problems"] or "[]")}]
+      many = row_points(r) is not None
+      unit = next((j for j, job in enumerate(old.data.get("job") or []) if r["target"] in (job.get("machines") or [])
+                   or r["target"].split("%", 1)[0] in (job.get("machines") or [])), None)
+      launches = conv["launches"].get(unit) or conv["launches"].get(None) or []
+      by_point = step_rows(rs.get(r["id"], []), {x["slug"] for x in subs}, r["slug"])
+      known = bool(rs.get(r["id"]))  # (Slurm or its captures said of its steps)
+      ran = {x["program"] for xs in by_point.values() for x in xs}  # (a completed run's programs: one never among them was not in its job script then)
+      builds = json.loads(r["builds"] or "null") or {}
+      local = old.runs_dir / run_dir_name(r["target"]) / r["slug"] / str(r["id"])
+      assumed = json.loads(r["assumed"] or "null") or {}
+      for sub in subs:
+        values = {**sub["values"], **assumed}
+        code = values.get("code") or (old.codes[0] if len(old.codes) == 1 else None)
+        mine = [ln for ln in launches if ln["code"] in (None, code)]
+        made = matched(mine, by_point.get(sub["slug"], []))
+        x = st["points"].get(sub["slug"]) or {}
+        steps_here = {ln["step"] for ln in mine if ln["step"]}
+        for ln, row in zip(mine, made):
+          name = next((y["step"] for y in mine[mine.index(ln) + 1:] if y["step"]), None) if ln["tune"] else ln["step"]
+          if name is None or not row and known and r["state"] == "completed" and ln["program"] not in ran:
+            continue
+          state, reason = self.attempt_state(r, row, known, len(subs) == 1 and len(mine) == 1)
+          was = x.get("key") or (None if many else r["pkey"])  # (its point's key of before: the study's then, step added)
+          p = by_key.get((r["target"], point_key({**json.loads(was), "step": name}))) if was else None
+          p = p or by_slug.get((r["target"], name, sub["slug"]))
+          slot = 1 if ln["tune"] else (x.get("rep") or r["rep"]) + extra
+          warm = 1 if ln["tune"] or x.get("warm") or (not x.get("rep") and r["warm"]) else 0
+          fp, env = None, {}
+          if p and st["current"] in ("yes", "files missing"):
+            fp = p["fp"]
+          elif p and st["current"] == "accepted":
+            fp = f"run:{r['id']}"
+            acc.append((len(attempts), fp, p["fp"]))
+          else:
+            fp, env = f"run:{r['id']}", {"why": st.get("why") or []}
+          off = json.loads(str(r["dont_count"])) if r["dont_count"] else None
+          on = json.loads(str(r["do_count"])) if r["do_count"] else None
+          cols = {e["name"] for e in new.extract if e.get("step") in (None, name) and e.get("code") in (None, code)}
+          here = local / sub["slug"] if many else local
+          link = None
+          if len(steps_here) > 1:
+            pats = [glob_of(o["path"]) for o in new.outputs if o.get("step") == name] + \
+                   [glob_of(e["file"]) for e in new.extract if e.get("step") == name and e.get("file")]
+            link = {"src": str(here), "patterns": list(dict.fromkeys(pats))}
+          started = row["started"] if row else None if many or len(mine) > 1 else r["started"]
+          finished = row["finished"] if row else None if many or len(mine) > 1 else r["finished"]
+          elapsed = finished - started if started and finished else None
+          nodes = (row or {}).get("nodes") or r["nnodes"]
+          attempts.append({
+            "job": len(jobs) - 1, "link": link, "study": new.name, "target": r["target"],
+            "pkey": p["key"] if p else point_key({**values, "step": name}), "slug": p["slug"] if p else f"step={name}_{sub['slug']}",
+            "point": json.dumps(p["values"] if p else {**values, "step": name}), "rep": slot, "warm": warm,
+            "seq": sum(1 for a in attempts if a["job"] == len(jobs) - 1), "variant": r["variant"],
+            "build": builds.get(code, r["build"]) if builds else r["build"], "state": state, "reason": reason,
+            "exit_code": row["exit"] if row else r["exit_code"] if not many and len(mine) == 1 else None,
+            "started": started, "finished": finished, "elapsed": elapsed,
+            "node_hours": elapsed * nodes / 3600 if elapsed and nodes else None,
+            "dir": (r["run_dir"] + "/" + sub["slug"] if many else r["run_dir"]) if r["run_dir"] else None,
+            "local": None if link else str(here.relative_to(new.dir)) if here.is_relative_to(new.dir) else str(here),
+            "run_env": json.dumps({"fp": fp, **env}), "settings": r["settings"],
+            "computed": json.dumps(sub["computed"]) if sub.get("computed") else r.get("computed"),
+            "metrics": json.dumps({k: v for k, v in (sub.get("metrics") or {}).items() if k in cols}),
+            "problems": json.dumps(sub.get("problems") or []), "error": r["error"] if state == r["state"] else None,
+            "dont_count": int(off == 1 or isinstance(off, list) and sub["slug"] in off),
+            "do_count": int(on == 1 or isinstance(on, list) and sub["slug"] in on) or None,
+            "assumed": r["assumed"], "asked": r["asked"], "fetched": r["fetched"],
+            **self.copied_of(r, sub["slug"] if many else None, link)})
+    counts: dict = {}
+    for a in attempts:
+      counts[a["state"]] = counts.get(a["state"], 0) + 1
+    return {"jobs": jobs, "attempts": attempts, "accepted": acc, "counts": counts, "problems": problems}
+
+  @staticmethod
+  def attempt_state(r, row, known: bool, alone: bool) -> tuple[str, str | None]:
+    """(state, reason) of an attempt: its job step's; a run cancelled before it started: not run; one whose other steps
+    Slurm or its captures told of: not run; else the run's (one point, one launch; a completed run), said as not known."""
+    if row:
+      return step_state(row)
+    if r["state"] == SUBMIT_FAILED:
+      return SUBMIT_FAILED, r["reason"]
+    if not r["started"]:
+      return "not run", SAY.get(r["state"], r["state"]) if r["state"] != "completed" else None
+    if known:  # (Slurm or its captures told of the others)
+      return "not run", "no job step of it ran" if r["state"] == "completed" else f"the job ended before it ({SAY.get(r['state'], r['state'])})"
+    if alone or r["state"] == "completed":
+      return r["state"], r["reason"]
+    return r["state"], f"the run {SAY.get(r['state'], r['state'])}: which of its steps is not known"
+
+  @staticmethod
+  def copied_of(r, sub: str | None, link: dict | None) -> dict:
+    """What of the run's files copied back are the attempt's: its point's (sub/ off), those its links match."""
+    out = {"copied_at": r.get("copied_at")}
+    for k in ("copied", "times"):
+      try:
+        d = json.loads(r.get(k) or "null")
+      except ValueError:
+        d = None
+      if not isinstance(d, dict):
+        out[k] = None
+        continue
+      if sub:
+        d = {p[len(sub) + 1:]: v for p, v in d.items() if p.startswith(sub + "/")}
+      if link:
+        d = {p: v for p, v in d.items() if any(fnmatch.fnmatchcase(p, g) for g in link["patterns"])}
+      out[k] = json.dumps(d)
+    return out
+
+  def write_attempts(self, name: str, plan: dict) -> list[int]:
+    """The plan's jobs and attempts in the database, in one transaction; the study's batches its Collects. The attempts' ids."""
+    ids = []
+    with self.lock:
+      try:
+        jobs = []
+        for j in plan["jobs"]:
+          cols = [k for k in JOB_COLS if k in j]
+          jobs.append(self.db.execute(f"INSERT INTO jobs ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", [j[k] for k in cols]).lastrowid)
+        for a in plan["attempts"]:
+          cols = [k for k in ATTEMPT_COLS if k in a]
+          ids.append(self.db.execute(f"INSERT INTO attempts (job, {', '.join(cols)}) VALUES (?, {', '.join('?' * len(cols))})",
+                                     [jobs[a["job"]], *(a[k] for k in cols)]).lastrowid)
+        self.db.executemany("INSERT OR IGNORE INTO attempt_accepted (attempt, fp_then, fp_now, at) VALUES (?, ?, ?, strftime('%s', 'now'))",
+                            [(ids[i], then, now) for i, then, now in plan["accepted"]])
+        self.db.execute("UPDATE batches SET kind='collect' WHERE study=?", (name,))
+        self.db.commit()
+      except BaseException:
+        self.db.rollback()
+        raise
+    self.rows_anew()
+    self.tell()
+    return ids
+
+  @staticmethod
+  def link_attempts(new: Study, plan: dict, ids: list[int]) -> int:
+    """Each attempt of a directory of several steps: its own here (runs/TARGET/SLUG/ID), with hard links of the files of its
+    outputs and extracts; done again it links what is not there yet. How many files linked."""
+    n = 0
+    for a, aid in zip(plan["attempts"], ids):
+      if not a["link"]:
+        continue
+      src, dest = Path(a["link"]["src"]), new.runs_dir / run_dir_name(a["target"]) / a["slug"] / str(aid)
+      if not src.is_dir():
+        continue
+      for f in sorted(src.rglob("*")):
+        rel = f.relative_to(src).as_posix()
+        if not f.is_file() or not any(fnmatch.fnmatchcase(rel, g) for g in a["link"]["patterns"]):
+          continue
+        to = dest / rel
+        if to.exists():
+          continue
+        to.parent.mkdir(parents=True, exist_ok=True)
+        os.link(f, to)
+        n += 1
+    return n

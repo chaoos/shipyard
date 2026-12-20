@@ -8,6 +8,7 @@ script does. Outputs one step script writes: of that step; extracts of a file on
 program's): of that step; plots whose y are of one step: that step fixed. Pure: what is written, and where, is 306's."""
 
 from __future__ import annotations
+import copy
 import difflib
 import fnmatch
 import math
@@ -237,9 +238,10 @@ def read_script(d: Path, rel: str, codes: list[str], problems: list[str]) -> dic
 
 def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
   """The study (its study.toml as read: data) as a study of data points: {data: the new study.toml's, steps: [{name, code,
-  program, writes}] (each launch's of before: launches), launches: {None or a [[job]]'s index: [step name or None (a tuning
-  launch: the warm-up) per launch of its script, in order]}, notes, problems}. measured: {step name: the longest it took,
+  program, writes}], launches: {None or a [[job]]'s index: [{step, code, program, tune: the warm-up of the next} per launch of
+  its script, in order]} (the runs of before: which step each of their launches was), notes, problems}. measured: {step name: the longest it took,
   seconds} (its time: × 2, else the old --time ÷ its launches)."""
+  data = copy.deepcopy(data)  # (its tables are changed: the caller's stay as they were)
   codes = data["code"] if isinstance(data.get("code"), list) else [data.get("code")]
   notes, problems = [], []
   main = read_script(d, data.get("script") or "job.sbatch", codes, problems)
@@ -289,14 +291,15 @@ def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
   return {"data": out, "steps": info, "launches": launches, "notes": notes, "problems": problems}
 
 
-def launch_names(launches: list[dict], tuning: list[int], names: list[str]) -> list[str | None]:
+def launch_names(launches: list[dict], tuning: list[int], names: list[str | None]) -> list[dict]:
+  """Each launch of a job script, in order: {step: its step's name (None: a tuning launch, the warm-up of the next; or one
+  left out), code, program}."""
   out, k = [], 0
-  for i in range(len(launches)):
-    if i in tuning:
-      out.append(None)
-    else:
-      out.append(names[k])
-      k += 1
+  for i, x in enumerate(launches):
+    name = None
+    if i not in tuning:
+      name, k = names[k], k + 1
+    out.append({"step": name, "code": x["code"], "program": x["program"], "tune": i in tuning})
   return out
 
 

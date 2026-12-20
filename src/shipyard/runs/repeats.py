@@ -119,6 +119,15 @@ def attempt_print(a) -> str | None:
     return None
 
 
+def before_why(a) -> list[str]:
+  """Why a run of before was outdated, of its attempts (runs/topoints.py: run_env's why)."""
+  try:
+    why = (json.loads(a["run_env"] or "{}") or {}).get("why") or []
+  except (ValueError, TypeError, AttributeError):
+    return []
+  return [f"before the conversion: {w}" for w in why]
+
+
 def own_key(a) -> str:
   """An attempt's data point as it ran: its key, with what it was given of values added since (assumed)."""
   if not a.get("assumed"):
@@ -152,7 +161,7 @@ def slot_states(s: Study, points: list[dict], rows, accepted: dict, missing: dic
       elif (fp_then, fp_now) in accepted.get(a["id"], set()):
         e["current"] = "accepted"
       else:
-        e["current"], e["why"] = "outdated", ["it ran another step script, setup, input file, sbatch option or build than it would now"]
+        e["current"], e["why"] = "outdated", before_why(a) or ["it ran another step script, setup, input file, sbatch option or build than it would now"]
     e["missing"] = list(missing.get(a["id"]) or [])
     e["counts"] = a["state"] == "completed" and e["current"] in ("yes", "accepted") and not a.get("dont_count") and not e["aside"]
     slots[(p["target"], p["key"])][a["rep"]].append(a)

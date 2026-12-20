@@ -271,7 +271,7 @@ class ConvertTest(Loose):
                      {"time_M": "WilsonDirac", "time_S": "WilsonDiracSchur", "time_DMF": "WilsonDiracDynamicMultiFlavour", "any": None})
     self.assertEqual({p["name"]: p.get("fixed") for p in data["plot"]},
                      {"strong": {"kind": "strong", "step": "WilsonDirac"}, "both": None, "sizes": None})
-    self.assertEqual(r["launches"], {None: ["WilsonDirac", "WilsonDiracSchur", "WilsonDiracDynamicMultiFlavour"]})
+    self.assertEqual([x["step"] for x in r["launches"][None]], ["WilsonDirac", "WilsonDiracSchur", "WilsonDiracDynamicMultiFlavour"])
     self.assertEqual(r["problems"], [])
     self.assertTrue(any("one_run dropped" in x for x in r["notes"]))
     s, text = self.written(r, {})
@@ -291,7 +291,8 @@ class ConvertTest(Loose):
     self.assertEqual([o["name"] for o in data["output"]], ["out"])  # (both write out.txt: of every step)
     self.assertEqual([e.get("step") for e in data["extract"]], [None, None, None])  # (code = …: its one step)
     self.assertEqual(r["problems"], ["extract size: code=demo_n={n}/out.txt is of another point's directory: each data point has its own now; fix it after converting"])
-    self.assertEqual(r["launches"], {None: ["demo", "mini"], 0: ["demo", "mini"]})
+    self.assertEqual(r["launches"], {u: [{"step": "demo", "code": "demo", "program": "demo", "tune": False},
+                                         {"step": "mini", "code": "mini", "program": "mini", "tune": False}] for u in (None, 0)})
     s, _ = self.written(r, {})
     self.assertEqual(s.target_settings("local%other")["job_time"], "00:30:00")
     self.assertNotEqual(s.step_for("demo", "local%other")["text"], s.step_for("demo", "local%default")["text"])
@@ -305,7 +306,7 @@ class ConvertTest(Loose):
     self.assertEqual(data["step"][0]["time"], "00:15:00")
     self.assertEqual(data["setup"], "export TOOLS=a.so\n")  # (the comment of {env}: gone)
     self.assertEqual(data["machine"], [{"machines": ["local%other"], "setup": "export TOOLS=b.so\n", "tasks": "{n}", "profile": {"tool": "ncu"}}])
-    self.assertEqual(r["launches"], {None: [None, "demo"], 0: [None, "demo"]})
+    self.assertEqual({u: [(x["step"], x["tune"]) for x in ln] for u, ln in r["launches"].items()}, {None: [(None, True), ("demo", False)], 0: [(None, True), ("demo", False)]})
     s, _ = self.written(r, {})
     self.assertEqual(s.target_settings("local%other")["profile"]["tool"], "ncu")
     self.assertEqual(s.target_settings("local%default")["profile"]["tool"], "nsys")
