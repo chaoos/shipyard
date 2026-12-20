@@ -27,6 +27,7 @@ from ..studies.checks import set_vars
 from ..studies.extract import VAR_RE
 from .collect import COPY_STALL, NOT_READ
 from .helpers import TIMES_SH, code_of, on_target, read_times, time_kept
+from ..studies.keys import STEP_FILE, STEP_SCRIPT
 from .states import copy_failed
 
 if TYPE_CHECKING:
@@ -79,16 +80,13 @@ class Fetching:
 
   def fetch_view(self, s: Study, where="", args=()) -> tuple[dict, dict]:
     """({id: row}, states) of a study's runs (WHERE where), run_states of them; of a study of data points its attempts as runs
-    (att_as_runs), each completed one's missing files (missing_files) in its state."""
+    (att_as_runs: missing, the files each completed one misses)."""
     if not s.data_points:
       rows = {r["id"]: r for r in self.q(f"SELECT * FROM runs WHERE study=?{where}", (s.name, *args))}
       return rows, (self.run_states(s) if where else self.run_states(s, rows.values())) if rows else {}  # (their places: of all of them)
     mine = {r["id"] for r in self.q(f"SELECT id FROM attempts WHERE study=?{where}", (s.name, *args))}
     every, states = self.att_as_runs(s)
-    rows = {r["id"]: r for r in every if r["id"] in mine}
-    for i, r in rows.items():
-      states[i]["missing"] = self.missing_files(s, self.row_now(r, states[i])) if r["state"] == "completed" and not r["copying"] else []
-    return rows, states
+    return {r["id"]: r for r in every if r["id"] in mine}, states
 
   def fetch_runs(self, name, ids=None, batch=None, points=None, on=None, wait=False) -> dict:
     """The files that the study's completed runs miss here copied back, from their machines (ids: of these runs; batch, points,
@@ -325,7 +323,8 @@ class Fetching:
     for j in jobs:
       r, lines = j["r"], []
       for x, lack, _ in j["lack"]:
-        pats = self.paths_of(x, lack) if x.get("when") else [g for p in (ALWAYS_COLLECT if x["what"] == "stdout" else x["paths"]) for g in collect_globs(p)]
+        own = [*ALWAYS_COLLECT, *((STEP_SCRIPT, STEP_FILE) if r.get("of_attempt") else ())]  # (its copy back failed: its own files too)
+        pats = self.paths_of(x, lack) if x.get("when") else [g for p in (own if x["what"] == "stdout" else x["paths"]) for g in collect_globs(p)]
         for g in dict.fromkeys(pats) if not j["gone"] else ():  # (of an output with a condition: of the points it lacks only)
           lines.append(f"files {len(wheres)} {shlex.quote(g)}")
           wheres.append((j, x, None))
@@ -370,7 +369,7 @@ class Fetching:
     for k, (j, x, y) in enumerate(wheres):  # (in its directory first, all of them: then where they were written)
       for path, n, size, mtime in found.get(k, ()):
         if y is None:
-          if path not in RESERVED_FILES - set(ALWAYS_COLLECT):
+          if path not in RESERVED_FILES - set(ALWAYS_COLLECT) - ({STEP_SCRIPT, STEP_FILE} if j["r"].get("of_attempt") else set()):  # (an attempt's own: its too)
             self.take(j, f"{j['r']['run_dir']}/{path}", path, size, mtime, (x["what"], None))
         else:
           d = f"{y['point_slug']}/" if y.get("point_slug") else ""
@@ -409,9 +408,9 @@ class Fetching:
 
   @staticmethod
   def written_at(local: Path, r, there) -> tuple[str, str | None]:
-    """(where a run (its row) wrote an output file elsewhere: the path, with the shell variables its own job script sets as
-    it set them, the others left; why that is not known)."""
-    script = local / RUN_SCRIPT
+    """(where a run (its row) wrote an output file elsewhere: the path, with the shell variables its own job script (an
+    attempt's: its step.sh) sets as it set them, the others left; why that is not known)."""
+    script = local / (STEP_SCRIPT if r.get("of_attempt") else RUN_SCRIPT)
     path = set_vars(there, [strip_outputs(script.read_text(errors="replace"))] if script.is_file() else []).replace('"', "")
     job = re.fullmatch(r"(\d+)_(\d+)", r["job"] or "")
     for k, v in zip(("SLURM_ARRAY_JOB_ID", "SLURM_ARRAY_TASK_ID"), job.groups() if job else ()):
@@ -434,15 +433,17 @@ class Fetching:
 
   def not_its_own(self, s: Study, j, x, path, mtime, variables, others) -> tuple[str, str | None] | None:
     """Why a file written elsewhere is not taken as a run's: last written before it began or after it ended, or while
-    another run that writes there ran, or after one that began later. None: it is the run's. others: memo of those."""
+    another run that writes there ran, or after one that began later. None: it is the run's. others: memo of those. (Of
+    an attempt: said of attempts.)"""
     r = j["r"]
+    one = "attempt" if r.get("of_attempt") else "run"
     began, ended = r["started"] or r["submitted"], r["finished"]
     if not began or not ended:
-      return "may be another run's", "when this one ran is not known"
+      return f"may be another {one}'s", "when this one ran is not known"
     if mtime < int(began):
-      return "not there", "the one there is older than this run"
+      return "not there", f"the one there is older than this {one}"
     if mtime > ended + LATE:
-      return "changed after this run", None
+      return f"changed after this {one}", None
     k = (base_of(r["target"]), x["what"])
     if k not in others:
       others[k] = exact, wild = {}, {}
@@ -460,7 +461,7 @@ class Fetching:
     for o in same:
       o0 = int(o["started"] or o["submitted"])
       if o["id"] != r["id"] and o0 <= mtime and (o0 > began or mtime <= (o["finished"] or time.time()) + 1):
-        return "may be another run's", f"#{o['id']} writes it too, and ran then"
+        return f"may be another {one}'s", f"#{o['id']} writes it too, and ran then"
     return None
 
   def fetch_stream(self, m, s: Study, jobs) -> None:

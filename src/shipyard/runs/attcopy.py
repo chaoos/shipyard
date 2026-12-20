@@ -13,10 +13,9 @@ from typing import TYPE_CHECKING
 from ..hub import NotFound
 from ..common import log
 from ..names import base_of
-from ..studies import (CURRENT, extract_metrics, failure_reason, file_pattern, results_csv, run_dir_name, run_files, summary_csv,
-                       write_if_changed)
-from ..studies.when import when_env
-from .jobscript import STEP_FILE, STEP_SCRIPT
+from ..studies import CURRENT, extract_metrics, failure_reason, results_csv, run_dir_name, summary_csv, write_if_changed
+from ..studies.when import run_res, when_env
+from ..studies.keys import STEP_FILE, STEP_SCRIPT
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -130,9 +129,9 @@ class AttemptCopying:
 
   @staticmethod
   def holds_for(s: Study, w, a, values) -> bool | None:
-    """An output's condition of an attempt (None: not known)."""
+    """An output's condition of an attempt (None: not known); its nodes, ntasks as it was submitted."""
     try:
-      return s.holds(w, when_env(values, values.get("code") or s.code, a.get("variant"), None, a["target"], None, a["rep"]))
+      return s.holds(w, when_env(values, values.get("code") or s.code, a.get("variant"), None, a["target"], run_res(json.loads(a.get("run_env") or "{}")), a["rep"]))
     except Exception:
       return None
 
@@ -145,35 +144,16 @@ class AttemptCopying:
         out |= {o["name"], s.output_paths.get(o["name"], o["name"])}
     return out
 
-  def attempt_missing(self, s: Study, a) -> list[str]:
-    """The outputs of a completed attempt's step (their condition not False of it) not here: their names."""
-    if a["state"] != "completed":
+  def attempt_missing(self, s: Study, a) -> list[dict]:
+    """The files the study copies back that a completed attempt has none of here, as of a run (missing_files: [{what, why …}])."""
+    if a["state"] != "completed" or a.get("copying"):
       return []
-    local = self.attempt_local(s, a)
-    try:
-      stamp = local.stat().st_mtime_ns
-    except OSError:
-      stamp = None
-    memo = self.__dict__.setdefault("_att_missing", {})
-    sig = (s.mtime, a.get("copied_at"), a.get("fetched"), a["point"], stamp)
-    hit = memo.get(a["id"])
-    if hit and hit[0] == sig:
-      return hit[1]
-    values, off = attempt_values(a), self.attempt_off(s, a)
-    out = []
-    for o in s.outputs:
-      if o["name"] in off or (o.get("step") and o["step"] != values.get("step")) or (o.get("code") and o["code"] != values.get("code", o["code"])):
-        continue
-      pat = file_pattern(s.output_paths.get(o["name"], o["name"]), values, "")
-      if not local.is_dir() or not run_files(local, pat):
-        out.append(o["name"])
-    memo[a["id"]] = (sig, out)
-    return out
+    return self.missing_files(s, {**a, "points": None, "run_dir": a["dir"], "of_attempt": True})
 
   def attempts_missing(self, s: Study, rows=None) -> dict:
-    """{attempt: [outputs it misses]} of the study's completed attempts (repeat_states' missing)."""
+    """{attempt: [the files it misses (attempt_missing)]} of the study's completed attempts (repeat_states' missing)."""
     rows = rows if rows is not None else self.q("SELECT * FROM attempts WHERE study=? AND state='completed'", (s.name,))
-    return {a["id"]: m for a in rows if a["state"] == "completed" and not a.get("copying") and (m := self.attempt_missing(s, a))}
+    return {a["id"]: m for a in rows if (m := self.attempt_missing(s, a))}
 
   def write_attempt_results(self, s: Study, again=False) -> bool:
     """results.csv (and summary.csv, files/) of a study of data points. again: the values taken anew from the attempts'

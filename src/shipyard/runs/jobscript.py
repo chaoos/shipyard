@@ -9,9 +9,7 @@ from __future__ import annotations
 import shlex
 
 from ..studies import ENV_FILE, RUN_SCRIPT, env_file
-
-STEP_FILE = "shipyard.step"  # EXIT START END | skipped WHY | cancelled T: what became of an attempt's step
-STEP_SCRIPT = "step.sh"  # an attempt's own script: bash step.sh in its directory runs it again by hand
+from ..studies.keys import STEP_SCRIPT
 DONE_FILE = "shipyard.done"  # in a job's directory, when its script ended (.TASK of an array's task): the shell launcher's order
 TIMEOUT_EXIT = "124"  # (timeout's: a step of the shell launcher past its limit)
 

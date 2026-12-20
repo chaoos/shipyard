@@ -17,7 +17,7 @@ class AttemptSelecting:
     """(rows, states) of a study of data points' attempts as of runs: rows with the columns of runs the selections read
     (job: the scheduler's, nnodes, queued and submitted: its job's; run_dir: its directory there; of_attempt: True), states as run_states has them: points
     {its data point's name: {key, use: it counts for its repeat, rep: that repeat's (None: it does not), warm, off, aside}},
-    current (yes, accepted, files missing, outdated; None: not completed), why, accepted."""
+    current (yes, accepted, files missing, outdated; None: not completed), why, accepted, missing (attempt_missing)."""
     rows = self.q("SELECT t.*, j.batch AS batch, j.job AS slurm_job, j.nnodes AS job_nnodes, j.queued AS job_queued, j.submitted AS job_submitted "
                   "FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?", (s.name,))
     rs = self.repeat_states(s, rows=rows)
@@ -32,7 +32,8 @@ class AttemptSelecting:
       p = {"key": e["key"], "counts": e["counts"], "use": use, "rep": x["rep"] if use else None, "warm": bool(a["warm"]),
            "off": bool(a["dont_count"]), "aside": e["aside"]}
       states[a["id"]] = {"run": None, "point": None, "current": cur, "why": e["why"], "accepted": {"why": []} if cur == "accepted" else None,
-                         "points": {a["slug"]: p}, "aside": e["aside"], "rep": p["rep"], "warm": p["warm"], "counts": use, "subs_gone": []}
+                         "points": {a["slug"]: p}, "aside": e["aside"], "rep": p["rep"], "warm": p["warm"], "counts": use, "subs_gone": [],
+                         "missing": e.get("missing", [])}
     return out, states
 
   def rows_states(self, s: Study, rows=None) -> tuple[list[dict], dict]:

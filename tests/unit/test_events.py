@@ -756,7 +756,7 @@ class FetchOutcomeTest(FetchCase):
     since = self.y.events_of(limit=1)["newest"]
     self.fetch()
     got = [(e["what"], e["summary"]) for e in self.y.events_of(since=since, group="action,outcome")["events"]][::-1]
-    self.assertEqual(got, [("fetch", "Fetch: 2 runs from local"), ("fetch_done", "Fetch from local: 2 files copied, 2 not there")])
+    self.assertEqual(got, [("fetch", "Fetch: 2 attempts from local"), ("fetch_done", "Fetch from local: 2 files copied, 2 not there")])
     e = self.y.events_of(since=since, limit=1)["events"][0]
     self.assertEqual((e["who"], e["refs"], e["of"]), ("shipyard", {"runs": [a, b]}, {"code": ["demo"], "machine": ["local"], "study": [self.name]}))
 

@@ -389,11 +389,13 @@ def look_line(e) -> str:
     + (f": {', '.join(e['kept'][:5])}" if e["kept"] else "")
 
 
-def cmd_study_fetch_look(y: Yard, args):
-  """What Fetch would copy (--look): of each run what it misses, whether it is on the machine, what is there; nothing copied."""
+def cmd_study_fetch_look(y: Yard, args, ids=None):
+  """What Fetch would copy (--look): of each run what it misses, whether it is on the machine, what is there; nothing copied.
+  ids: of a study of data points, of these attempts."""
   titles, files, size, runs, bad = y.config().titles(), 0, 0, 0, False
-  got = y.fetch_looks(args.study, args.run or None, args.batch, args.point, ons(y, args.on))
-  rows = {r["id"]: r for r in y.q("SELECT id, target, slug FROM runs WHERE study=?", (y.study(args.study).name,))}
+  s, one = y.study(args.study), "attempt" if ids is not None else "run"
+  got = y.fetch_looks(s.name, ids) if ids is not None else y.fetch_looks(s.name, args.run or None, args.batch, args.point, ons(y, args.on))
+  rows = {r["id"]: r for r in y.q(f"SELECT id, target, slug FROM {y.fetch_table(s)} WHERE study=?", (s.name,))}
   for m in got["machines"]:
     if "runs" not in m:
       bad = True
@@ -409,10 +411,28 @@ def cmd_study_fetch_look(y: Yard, args):
   if not got["machines"]:
     print("No files missing.")
   elif files:
-    print(f"Fetch would copy {files} file{'s' if files > 1 else ''} ({size_text(size)}) of {runs} run{'s' if runs > 1 else ''}: shipyard study fetch without --look")
+    print(f"Fetch would copy {files} file{'s' if files > 1 else ''} ({size_text(size)}) of {runs} {one}{'s' if runs > 1 else ''}: shipyard study fetch without --look")
   else:
     print("Nothing to copy.")
   return 1 if bad else 0
+
+
+def fetched_line(titles, r, said, missing) -> str:
+  """What a Fetch came to of a run or attempt (r: its row): #ID target  point  N copied, N missing (what: why), the one here kept."""
+  said = said or {"copied": 0, "kept": []}
+  miss = "; ".join(f"{x['what']}: {x['why']}" + (f" ({x['points'][0]} of its {x['points'][1]} points)" if "points" in x else "") for x in missing)
+  return f"#{r['id']:<6} {label(titles, 'targets', r['target'])}  {r['slug']}  " + ", ".join(x for x in (
+    said["copied"] and rpaint(f"{said['copied']} copied", "completed"), missing and rpaint(f"{sum(x.get('n', 1) for x in missing)} missing", "outdated") + f" ({miss})",
+    said["kept"] and f"the one here kept: {', '.join(said['kept'])}") if x)
+
+
+def fetched_end(titles, got, rows, missing_of, one) -> int:
+  """The end of study fetch: the machines not asked, how many of the runs or attempts asked (rows) have all their files now."""
+  for m in got["machines"]:
+    print(paint(f"{label(titles, 'machines', m['machine'])}: {m['error']}", "failed"))
+  n = sum(not missing_of(r) for r in rows)
+  print(f"{n} of {len(rows)} {one}{'s' if len(rows) > 1 else ''} with files missing {'have' if n != 1 else 'has'} them all now" if rows else "Nothing asked." if got["machines"] else "No files missing.")
+  return 1 if got["machines"] or n < len(rows) else 0
 
 
 def cmd_study_fetch(y: Yard, args):
@@ -425,16 +445,8 @@ def cmd_study_fetch(y: Yard, args):
   got = y.fetch_runs(args.study, args.run or None, args.batch, args.point, ons(y, args.on), wait=True)
   rows = [r for r in y.study_runs(args.study) if r["id"] in got["runs"]]
   for r in rows:
-    said = r["fetched"] or {"copied": 0, "kept": []}
-    miss = "; ".join(f"{x['what']}: {x['why']}" + (f" ({x['points'][0]} of its {x['points'][1]} points)" if "points" in x else "") for x in r["missing"])
-    print(f"#{r['id']:<6} {label(titles, 'targets', r['target'])}  {r['slug']}  " + ", ".join(x for x in (
-      said["copied"] and rpaint(f"{said['copied']} copied", "completed"), r["missing"] and rpaint(f"{sum(x.get('n', 1) for x in r['missing'])} missing", "outdated") + f" ({miss})",
-      said["kept"] and f"the one here kept: {', '.join(said['kept'])}") if x))
-  for m in got["machines"]:
-    print(paint(f"{label(titles, 'machines', m['machine'])}: {m['error']}", "failed"))
-  n = sum(not r["missing"] for r in rows)
-  print(f"{n} of {len(rows)} run{'s' if len(rows) > 1 else ''} with files missing {'have' if n != 1 else 'has'} them all now" if rows else "Nothing asked." if got["machines"] else "No files missing.")
-  return 1 if got["machines"] or n < len(rows) else 0
+    print(fetched_line(titles, r, r["fetched"], r["missing"]))
+  return fetched_end(titles, got, rows, lambda r: r["missing"], "run")
 
 
 def cmd_study_accept(y: Yard, args):

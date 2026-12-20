@@ -43,7 +43,7 @@ def copy_failed(problem: str) -> bool:
 
 
 # (why a file is missing that a Fetch would say again)
-NO_USE = ("not there", "directory gone", "changed after this run", "may be another run's")
+NO_USE = ("not there", "directory gone", "changed after this ", "may be another ")  # (… run, … attempt's)
 
 
 def fetchable(missing: list[dict]) -> bool:
@@ -212,8 +212,8 @@ class States:
     asked for then, or not known (a run from before that was kept); points: (of a run of several points) of how many of them, when not all;
     of one missing more than once (of several points: a file of each, the same one once): n, how many, names: where (MISSING_NAMED
     of them)}]."""
-    memo = self.__dict__.setdefault("_missing", {})
-    hit = memo.get(r["id"])
+    memo, key = self.__dict__.setdefault("_missing", {}), ("a" if r.get("of_attempt") else "r", r["id"])  # (an attempt's as a run: attcopy.py)
+    hit = memo.get(key)
     local = self.local_run_dir(s, r)
     stamp = dirs_stamp(local, hit and hit[0][-1])
     self.saw("dirs", str(local), stamp)
@@ -243,7 +243,7 @@ class States:
       out.append({"what": x["what"], "why": why, **({"points": [len(lack), n]} if len(lack) < n else {}),
                   **({"n": len(files), "names": [f[0] for f in files[:self.MISSING_NAMED]]} if len(files) > 1 else {})})
     fresh = stamp and max(x[2] for x in stamp) / 1e9 > now - self.SETTLES
-    memo[r["id"]] = (sig, now + (kept := self.SETTLES if fresh else self.MISSING_KEPT), out)
+    memo[key] = (sig, now + (kept := self.SETTLES if fresh else self.MISSING_KEPT), out)
     self.good_for(kept)
     return out
 
@@ -254,7 +254,7 @@ class States:
     with listing_cache():
       rows = point_rows(r)
       for x in self.copied_back(s, r):
-        mine = [y for y in rows if x["code"] in (None, code_of(y))]
+        mine = [y for y in rows if x["code"] in (None, code_of(y)) and (x["step"] is None or not r.get("of_attempt") or point_values(y).get("step") == x["step"])]  # (an extract of a step: its attempts')
         if x["when"] is not None:
           has = self.expected(s, r, x["when"], mine)
           mine = [y for y in mine if has[self.slug_of(r, y)] is not False]
@@ -323,22 +323,26 @@ class States:
   def copied_back(s: Study, r) -> list[dict]:
     """What the study copies back of a run: [{what: an output's name, or the pattern, paths: where it is in the run's
     directory (several: any of them will do), there: its path of one written elsewhere, code: whose runs have it (None:
-    all), of: what it is, as study.toml has it, when: its condition (None: always)}]: its output files, the files values
+    all), step: (a file values are taken from of a step's) whose attempts have it, of: what it is, as study.toml has it, when: its condition (None: always)}]: its output files, the files values
     are taken from, its further patterns, the reports of the profiler it ran in; its own output (stdout) only where its copy
     back failed."""
-    it = lambda what, *paths, code=None, there=None, when=None: {"what": what, "paths": list(paths), "there": there, "code": code, "of": there or paths[0], "when": when}  # noqa: E731
+    it = lambda what, *paths, code=None, step=None, there=None, when=None: {"what": what, "paths": list(paths), "there": there, "code": code, "step": step,  # noqa: E731
+                                                                         "of": there or paths[0], "when": when}
     out = {o["path"]: it(o["name"], o["path"], there=o.get("there"), when=s.whens.get(o["name"])) for o in s.outputs}
     for e in s.extract:
       f = e.get("file") or "stdout"
       path = s.output_paths.get(f, f)
       if f not in STD_FILES and path not in out:
-        out[path] = it(f, path, code=e.get("code"), when=s.when_of.get(f))
+        out[path] = it(f, path, code=e.get("code"), step=e.get("step"), when=s.when_of.get(f))
     known = {g for p in out for g in collect_globs(p)} | set(ALWAYS_COLLECT) | {g for *_, gs in s.collect_if for g in gs}
-    mine = s.for_target(r["target"])
-    mine = mine.profile if ran_profiled(s, r) else None
+    if s.data_points:  # (its machine's profiler: [[machine]]'s, else the study's)
+      mine, profiles = s.target_settings(r["target"])["profile"], [s.profile, *(m.get("profile") for m in s.machine_rows)]
+    else:
+      mine, profiles = s.for_target(r["target"]).profile, [j.profile for j in s.all_jobs()]
+    mine = mine if ran_profiled(s, r) else None
     reports = [p for p in (mine or {}).get("collect", []) if p not in known]
     tool = [p for p in reports if p in PROFILERS[mine["tool"]]["collect"]]  # (as its version names them: one of them)
-    known |= {p for j in s.all_jobs() for p in (j.profile or {}).get("collect", [])}  # (another machine's, or of runs not profiled: not missing)
+    known |= {p for pr in profiles for p in (pr or {}).get("collect", [])}  # (another machine's, or of runs not profiled: not missing)
     more = [p for p in s.collect if p not in known] + [p for p in reports if p not in tool]
     own = [it("stdout", "stdout")] if r["copied"] is None and any(map(copy_failed, json.loads(r["problems"] or "[]"))) else []
     return [*own, *out.values(), *([it(" or ".join(tool), *tool)] if tool else []), *(it(p, p) for p in more)]

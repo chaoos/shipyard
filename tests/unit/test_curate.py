@@ -268,9 +268,7 @@ class CurateCliTest(CurateCase):
     self.assertIn("0 attempts accepted as current", self.sh("accept", self.name, "--run", str(a["id"])).stdout)
     self.assertIn("No files missing.", self.sh("fetch", self.name, "--look").stdout)
     (self.y.attempt_local(self.y.study(self.name), a) / "out.txt").unlink()
-    y = self.y
-    y._att_missing = {}
-    self.assertIn(f"#{a['id']}: misses", self.sh("fetch", self.name, "--look").stdout)
+    self.assertRegex(self.sh("fetch", self.name, "--look").stdout, rf"#{a['id']} .*step=a_n=1\n  data: removed here since → there: ")
     self.assertIn("1 of 1 attempt with files missing has them all now", self.sh("fetch", self.name).stdout)
 
   def test_rerun_more_cancel_delete_never_reset(self):

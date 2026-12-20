@@ -380,7 +380,7 @@ class Collecting:
     else:
       more, asked = self.collect_now(s, r) if getattr(s, "collect_if", None) else ([], [])  # (an output whose condition is False of all its points: not asked for)
     pats = " ".join(shlex.quote(p) for p in dict.fromkeys(ALWAYS_COLLECT + s.collect + more))  # (expanded once, below: a name with spaces stays one)
-    skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT)))  # (shipyard's own: not with a wildcard such as *)
+    skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT) - set(more)))  # (shipyard's own: not with a wildcard such as *; an attempt's own: asked for)
     # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
     no_dir = shlex.quote(f"its directory is not there: {sh_path(r['run_dir'])}")
     script = (f"cd {shlex.quote(r['run_dir'])} 2>/dev/null || {{ echo {no_dir} >&2; exit 1; }}\nshopt -s nullglob globstar\nf=()\ndeclare -A seen\n{TIMES_SH}"

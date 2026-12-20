@@ -6,6 +6,7 @@ from __future__ import annotations
 from ..names import base_of
 from .pack import plan_text
 from .repeats import STATES, TO_COLLECT, UNDER_WAY
+from .states import fetchable
 
 ACTS = ("rerun", "more", "count", "dont_count", "accept", "unaccept", "fetch", "cancel", "delete", "never")  # (the command bar's)
 
@@ -58,7 +59,7 @@ class PointsView:
   def points_summary(self, s) -> dict:
     """study_summary of a study of data points: counts: its repeats by state (STATES' order), done: every repeat collected
     (but those never run); kept beside it for Needs attention: {outdated: [ids of outdated attempts that count but for that],
-    fetchable: [completed ones with files missing, not being fetched], verify: [], kind: "points"}."""
+    fetchable: [completed ones with files missing that Fetch could copy back (fetchable), not being fetched], verify: [], kind: "points"}."""
     rows = self.q("SELECT t.*, j.batch FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?", (s.name,))
     hours = sum(a["node_hours"] or 0 for a in rows)
     try:
@@ -73,7 +74,7 @@ class PointsView:
     done = bool(slots) and all(x["state"] in ("collected", "never run") for x in slots) and any(x["state"] == "collected" for x in slots)
     counts = {k: rs["counts"][k] for k in STATES if rs["counts"].get(k)}
     outdated = sorted(x["newest"] for x in slots if x["state"] == "outdated" and x["newest"])
-    fetch = [a["id"] for a in rows if a["state"] == "completed" and rs["attempts"][a["id"]].get("missing") and not a["fetching"]]
+    fetch = [a["id"] for a in rows if a["state"] == "completed" and fetchable(rs["attempts"][a["id"]].get("missing") or []) and not a["fetching"]]
     out = {"done": done, "counts": counts}
     self.__dict__.setdefault("_summary", {})[s.name] = (None, out, {"outdated": outdated, "fetchable": fetch, "verify": [], "kind": "points"})
     return {**out, "node_hours": hours, "points": True}

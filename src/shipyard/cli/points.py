@@ -319,23 +319,23 @@ def cmd_points_accept(y: Yard, args):
 
 
 def cmd_points_fetch(y: Yard, args):
+  """study fetch of a study of data points: the files its completed attempts miss copied back, now (--look: what Fetch would
+  copy); what came of each. Of the attempts that count (--run: of those), of points, a Collect, on machines."""
+  from .study import cmd_study_fetch_look, fetched_end, fetched_line
   s = y.study(args.study)
   sel = {"attempts": args.run or None, "points": args.point or None, "on": ons_of(y, args), **({"collect": [args.batch]} if args.batch is not None else {})}
   rows = y.chosen_attempts(s, {k: v for k, v in sel.items() if v}, "counted" if not args.run else "all")
   rs = y.repeat_states(s)
   ids = [a["id"] for a in rows if args.run or rs["attempts"].get(a["id"], {}).get("missing")]
   if args.look:
-    for i in ids:
-      print(f"#{i}: misses " + ", ".join(rs["attempts"][i]["missing"]))
-    print(f"{len(ids)} attempt{'s' if len(ids) != 1 else ''} with files missing" if ids else "No files missing.")
-    return 0
+    return cmd_study_fetch_look(y, args, ids)
   got = y.fetch_runs(s.name, ids, wait=True) if ids else {"runs": [], "machines": []}
-  for x in got["machines"]:
-    print(paint(f"{x['machine']}: not asked: {x['error']}", "failed"))
-  n = len(got["runs"])
-  left = [i for i in ids if y.repeat_states(s)["attempts"].get(i, {}).get("missing")]
-  print(f"{n - len(left)} of {n} attempt{'s' if n != 1 else ''} with files missing {'have' if n - len(left) != 1 else 'has'} them all now" if n else "No files missing.")
-  return 1 if left else 0
+  titles, rs = y.config().titles(), y.repeat_states(s)
+  missing = lambda a: rs["attempts"].get(a["id"], {}).get("missing") or []  # noqa: E731
+  done = [a for a in y.q("SELECT * FROM attempts WHERE study=? ORDER BY id", (s.name,)) if a["id"] in got["runs"]]
+  for a in done:
+    print(fetched_line(titles, a, y.fetched_said(a), missing(a)))
+  return fetched_end(titles, got, done, missing, "attempt")
 
 
 def cmd_points_cancel(y: Yard, args):

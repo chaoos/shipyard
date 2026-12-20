@@ -67,7 +67,7 @@ export function attemptHtml(id, warmup) {
     a.node_hours ? `${fmtH(a.node_hours)} node-hours` : ''].filter(Boolean);
   const e = a.errors || {}, why = [a.exit, e.error, e.reason && e.reason !== e.error ? e.reason : '', ...(a.current === 'outdated' ? a.why : [])].filter(Boolean);
   const errs = why.length || (e.problems || []).length ? `<div class="atterrs">${why.map(x => `<div>${esc(x)}</div>`).join('')}${(e.problems || []).map(x => `<div class="meta">${esc(typeof x === 'string' ? x : JSON.stringify(x))}</div>`).join('')}</div>` : '';
-  const missing = a.missing.length ? `<p class="meta">Files missing: ${a.missing.map(f => `<code>${esc(f)}</code>`).join(', ')} (Fetch copies them back)</p>` : '';
+  const missing = a.missing.length ? `<p class="meta">Files missing: ${a.missing.map(m => `<code>${esc(m.what)}</code> (${esc(m.why)})`).join(', ')} (Fetch copies them back)</p>` : '';
   return `<div class="attview" data-att="${a.id}">${head}<p class="meta attfacts">${facts.join(' · ')}</p>${a.dir ? `<p class="meta">${pathCopy(a.dir, 'its directory on the machine')}</p>` : ''}${errs}${missing}${panesHtml(id)}</div>`;
 }
 // its commands: those that do something to it
