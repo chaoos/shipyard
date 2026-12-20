@@ -7,6 +7,7 @@ import json
 import unittest
 
 from tests.support import Sandbox
+from tests.unit.test_step_scripts import Loose
 
 STUDY = '''\
 name = "dp"
@@ -159,6 +160,16 @@ class RepeatsTest(unittest.TestCase):
     pts, problems = self.y.data_points(self.study())
     self.assertTrue(problems[0].startswith("step b: it launches"))
     self.assertEqual([bool(p["problem"]) for p in pts], [False, False, True, True])
+
+
+class MachinesTest(Loose):
+  def test_a_machines_version_with_a_problem_is_of_that_machine_only(self):
+    s = self.load(STUDY.replace('targets = ["local%default"]', 'targets = ["local%default", "local%other"]')
+                  + '[[step.machines]]\nmachines = ["local%other"]\nscript = "{launcher} x\\n{launcher} y\\n"\n')
+    with self.sb.patched_env():
+      pts, _ = self.sb.yard().data_points(s)
+    self.assertEqual({(p["target"], p["step"]): bool(p["problem"]) for p in pts if p["values"]["n"] == 1},
+                     {("local%default", "a"): False, ("local%default", "b"): False, ("local%other", "a"): False, ("local%other", "b"): True})
 
 
 if __name__ == "__main__":

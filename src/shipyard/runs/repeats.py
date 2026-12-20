@@ -69,7 +69,7 @@ class Repeats:
             values = {**p["values"], "code": c, "variant": v}
             never = s.never_why(t, when_env(p["values"], code=c, variant=v, branch=ref, target=t))
             out.append({"target": t, "code": c, "variant": v, "key": p["key"], "slug": p["slug"], "values": p["values"], "axes": p["axes"],
-                        "step": p["values"].get("step"), "instance": inst, "commit": commit, "problem": problem or s.step_problems.get(p["values"].get("step")),
+                        "step": p["values"].get("step"), "instance": inst, "commit": commit, "problem": problem or (s.step_for(p["values"]["step"], t)["problem"] if p["values"].get("step") else None),
                         "never": never, "fp": None if problem else self.point_print(s, t, values, inst)})
     if s.script_problem and s.script_problem not in problems:
       problems = [s.script_problem, *problems]
