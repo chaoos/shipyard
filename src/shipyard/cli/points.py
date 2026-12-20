@@ -164,7 +164,8 @@ def cmd_points_status(y: Yard, args):
     for a in y.q(f"SELECT * FROM attempts WHERE id IN ({','.join('?' * len(rs['gone']))}) ORDER BY id", rs["gone"]):
       print(f"#{a['id']}  {label(titles, 'targets', a['target'])}  {a['slug']}  {slot_name(s, a['rep'])} {rpaint(a['state'], a['state'])}: no longer in the study")
   elif rs["gone"]:
-    print(f"no longer in the study: {len(rs['gone'])} attempt{'s' if len(rs['gone']) > 1 else ''} (--all)")
+    off = y.one(f"SELECT COUNT(*) AS n FROM attempts WHERE dont_count=1 AND id IN ({','.join('?' * len(rs['gone']))})", rs["gone"])["n"]
+    print(f"no longer in the study: {len(rs['gone'])} attempt{'s' if len(rs['gone']) > 1 else ''}" + (f", {off} of them not to count" if off else "") + " (--all)")
   return 0
 
 

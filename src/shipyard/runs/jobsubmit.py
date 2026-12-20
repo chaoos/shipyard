@@ -22,7 +22,7 @@ from ..studies import OWNER_FILE, SUBMIT_FAILED, FINAL, Study, run_dir_name
 from .helpers import cells_of, refused
 from .jobscript import DONE_FILE, STEP_SCRIPT, attempt_files, job_text, step_label
 from .pack import hms, step_study
-from .repeats import point_key
+from .repeats import own_key, point_key
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"
 AS_SAID = {"collect": "Collect…", "rerun": "Rerun…", "more": "N more…"}  # (what a Collect was asked as: its event says it)
@@ -235,9 +235,9 @@ class JobSubmitting:
       pts = {(p["target"], p["key"]): p for p in self.data_points(s)[0]}
       resolved, dirs = [], {}
       for a in atts:
-        p = pts.get((a["target"], a["pkey"]))
+        p = pts.get((a["target"], own_key(a))) or pts.get((a["target"], a["pkey"]))  # (with what it was taken to have had of a value added since)
         if not p or p["problem"]:
-          self.fail_attempts([a], f"no longer a data point of the study" if not p else p["problem"])
+          self.fail_attempts([a], "no longer a data point of the study" if not p else p["problem"])
           continue
         d, sn, _ = snaps[a["build"]]
         try:

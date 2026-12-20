@@ -4,10 +4,19 @@ collects:/batches:, versions:, where …) takes attempts as it takes runs: curre
 latest the newest completed of each repeat, a Collect's its attempts."""
 
 from __future__ import annotations
+import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
   from ..studies import Study
+
+
+def with_assumed(a) -> str | None:
+  """An attempt's values (its point, JSON) with those it was taken to have had of values the study varies since (assumed)."""
+  if not a.get("assumed"):
+    return a["point"]
+  had = json.loads(a["point"] or "{}")
+  return json.dumps({**had, **{k: v for k, v in json.loads(a["assumed"]).items() if k not in had}})
 
 
 class AttemptSelecting:
@@ -15,7 +24,8 @@ class AttemptSelecting:
 
   def att_as_runs(self, s: Study) -> tuple[list[dict], dict]:
     """(rows, states) of a study of data points' attempts as of runs: rows with the columns of runs the selections read
-    (job: the scheduler's, nnodes, queued and submitted: its job's; run_dir: its directory there; of_attempt: True), states as run_states has them: points
+    (job: the scheduler's, nnodes, queued and submitted: its job's; run_dir: its directory there; point: its values with
+    those it was taken to have had (assumed); of_attempt: True), states as run_states has them: points
     {its data point's name: {key, use: it counts for its repeat, rep: that repeat's (None: it does not), warm, off, aside}},
     current (yes, accepted, files missing, outdated; None: not completed), why, accepted, missing (attempt_missing)."""
     rows = self.q("SELECT t.*, j.batch AS batch, j.job AS slurm_job, j.nnodes AS job_nnodes, j.queued AS job_queued, j.submitted AS job_submitted "
@@ -27,7 +37,7 @@ class AttemptSelecting:
       e, x = rs["attempts"][a["id"]], slot.get(a["id"])
       use = bool(x and x["attempt"] == a["id"])
       cur = "files missing" if use and x["state"] == "files missing" else e["current"]
-      out.append({**a, "job": a["slurm_job"], "nnodes": a["job_nnodes"], "queued": a["job_queued"], "submitted": a["job_submitted"],
+      out.append({**a, "point": with_assumed(a), "job": a["slurm_job"], "nnodes": a["job_nnodes"], "queued": a["job_queued"], "submitted": a["job_submitted"],
                   "run_dir": a["dir"], "points": None, "builds": None, "of_attempt": True})
       p = {"key": e["key"], "counts": e["counts"], "use": use, "rep": x["rep"] if use else None, "warm": bool(a["warm"]),
            "off": bool(a["dont_count"]), "aside": e["aside"]}

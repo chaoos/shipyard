@@ -508,7 +508,8 @@ def cmd_study_assume(y: Yard, args):
       had = ", ".join(f"{k} = {value_text(v)} (given)" if v is not None else f"{k}: not known" for k, v in r["lacks"].items())
       print(f"#{r['id']:<6} {label(titles, 'targets', r['target'])}  {r['slug']}  {rpaint(r['state'], r['state'])}" + (f" ({r['current']})" if r["current"] not in (None, "yes") else "") + f"  {had}")
     none = sum(None in r["lacks"].values() for r in rows)
-    print(f"{len(rows)} run{'s' if len(rows) != 1 else ''} from before the study varied a value" + (f", {none} given none: shipyard study assume {args.study} NAME=VALUE" if none else ""))
+    one = "attempt" if y.study(args.study).data_points else "run"
+    print(f"{len(rows)} {one}{'s' if len(rows) != 1 else ''} from before the study varied a value" + (f", {none} given none: shipyard study assume {args.study} NAME=VALUE" if none else ""))
     return 0
   values = {}
   for x in args.values:
@@ -519,7 +520,8 @@ def cmd_study_assume(y: Yard, args):
   if None in values.values() and not args.run and args.batch is None:
     raise ValueError(f"{next(n for n, v in values.items() if v is None)}=: of which runs? (--run, --batch)")
   r = y.assume(args.study, values, args.run or None, args.batch)
-  print(f"{r['runs']} run{'s' if r['runs'] != 1 else ''}: " + ", ".join(f"{n} = {v}" if v is not None else f"{n} not known" for n, v in values.items()) + (
+  one = "attempt" if y.study(args.study).data_points else "run"
+  print(f"{r['runs']} {one}{'s' if r['runs'] != 1 else ''}: " + ", ".join(f"{n} = {v}" if v is not None else f"{n} not known" for n, v in values.items()) + (
     " (now: " + ", ".join(f"{n} {'current' if k == 'yes' else k}" for k, n in r["now"].items()) + ")" if r["runs"] else " (nothing changed)"))
   for why, n in r["gone"].items():
     print(f"  {n} not in the study: {why}")
