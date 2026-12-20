@@ -308,8 +308,6 @@ class Resolving:
     merged, options = settings["run"], option_values(settings["options"])
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
-    if run.get("step_name") and launcher == "slurm" and posixpath.basename((srun or "").split()[0] if (srun or "").split() else "") == "srun":
-      srun = f"{srun} --job-name={run['step_name']} --time={run['step_time']}"  # (an attempt's step: sacct lists it by its name; its limit Slurm's)
 
     def uses(text):
       names, todo = set(), ph_names(text or "")
