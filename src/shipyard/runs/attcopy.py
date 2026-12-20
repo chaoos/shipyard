@@ -6,7 +6,6 @@ condition holds that is not here (Fetch)."""
 
 from __future__ import annotations
 import json
-import time
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -201,18 +200,3 @@ class AttemptCopying:
     elif summary.exists():
       summary.unlink()
     return write_if_changed(s.results, results_csv(s, out))
-
-  def fetch_attempts(self, name, ids) -> int:
-    """Fetch: the files of these attempts copied back again (those whose job ended), on the machine's thread. How many."""
-    s = self.study(name)
-    rows = self.q(f"SELECT t.id, t.target FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=? AND t.id IN ({','.join('?' * len(ids))}) "
-                  "AND t.dir IS NOT NULL AND (j.state IS NULL OR j.state NOT IN ('queued', 'running', 'waiting', 'submitting'))", (s.name, *ids)) if ids else []
-    now = time.time()
-    for r in rows:
-      self.x("UPDATE attempts SET copying=? WHERE id=?", (now, r["id"]))
-    by = {}
-    for r in rows:
-      by.setdefault(base_of(r["target"]), []).append(r["id"])
-    for m, xs in by.items():
-      self.copy_attempts_apart(m, xs)
-    return len(rows)

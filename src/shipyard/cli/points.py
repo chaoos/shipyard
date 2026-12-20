@@ -329,9 +329,10 @@ def cmd_points_fetch(y: Yard, args):
       print(f"#{i}: misses " + ", ".join(rs["attempts"][i]["missing"]))
     print(f"{len(ids)} attempt{'s' if len(ids) != 1 else ''} with files missing" if ids else "No files missing.")
     return 0
-  n = y.fetch_attempts(s.name, ids)
-  for t in list(getattr(y, "_apart", {}).values()):
-    t.join()
+  got = y.fetch_runs(s.name, ids, wait=True) if ids else {"runs": [], "machines": []}
+  for x in got["machines"]:
+    print(paint(f"{x['machine']}: not asked: {x['error']}", "failed"))
+  n = len(got["runs"])
   left = [i for i in ids if y.repeat_states(s)["attempts"].get(i, {}).get("missing")]
   print(f"{n - len(left)} of {n} attempt{'s' if n != 1 else ''} with files missing {'have' if n - len(left) != 1 else 'has'} them all now" if n else "No files missing.")
   return 1 if left else 0

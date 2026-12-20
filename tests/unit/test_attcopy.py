@@ -89,9 +89,9 @@ class AttemptCopyTest(AttemptCase):
     (self.y.attempt_local(s, a) / "out.txt").unlink()
     st = self.y.repeat_states(s)
     self.assertEqual(st["counts"], {"collected": 5, "files missing": 1})
-    self.assertEqual(self.y.fetch_attempts(self.name, [a["id"]]), 1)
-    self.copied()
+    self.assertEqual(self.y.fetch_runs(self.name, [a["id"]], wait=True)["runs"], [a["id"]])  # (Fetch: runs/fetch.py, as of runs)
     self.assertTrue((self.y.attempt_local(s, a) / "out.txt").exists())
+    self.assertEqual(json.loads(self.y.one("SELECT fetched FROM attempts WHERE id=?", (a["id"],))["fetched"])["data"]["what"], "copied")
     self.assertEqual(self.y.repeat_states(s)["counts"], {"collected": 6})
 
   def test_a_copy_cut_short_is_done_again(self):

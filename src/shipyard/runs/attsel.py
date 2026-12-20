@@ -15,7 +15,7 @@ class AttemptSelecting:
 
   def att_as_runs(self, s: Study) -> tuple[list[dict], dict]:
     """(rows, states) of a study of data points' attempts as of runs: rows with the columns of runs the selections read
-    (job: the scheduler's, nnodes, queued and submitted: its job's; of_attempt: True), states as run_states has them: points
+    (job: the scheduler's, nnodes, queued and submitted: its job's; run_dir: its directory there; of_attempt: True), states as run_states has them: points
     {its data point's name: {key, use: it counts for its repeat, rep: that repeat's (None: it does not), warm, off, aside}},
     current (yes, accepted, files missing, outdated; None: not completed), why, accepted."""
     rows = self.q("SELECT t.*, j.batch AS batch, j.job AS slurm_job, j.nnodes AS job_nnodes, j.queued AS job_queued, j.submitted AS job_submitted "
@@ -28,7 +28,7 @@ class AttemptSelecting:
       use = bool(x and x["attempt"] == a["id"])
       cur = "files missing" if use and x["state"] == "files missing" else e["current"]
       out.append({**a, "job": a["slurm_job"], "nnodes": a["job_nnodes"], "queued": a["job_queued"], "submitted": a["job_submitted"],
-                  "points": None, "builds": None, "of_attempt": True})
+                  "run_dir": a["dir"], "points": None, "builds": None, "of_attempt": True})
       p = {"key": e["key"], "counts": e["counts"], "use": use, "rep": x["rep"] if use else None, "warm": bool(a["warm"]),
            "off": bool(a["dont_count"]), "aside": e["aside"]}
       states[a["id"]] = {"run": None, "point": None, "current": cur, "why": e["why"], "accepted": {"why": []} if cur == "accepted" else None,

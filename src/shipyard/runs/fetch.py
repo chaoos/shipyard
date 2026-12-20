@@ -73,6 +73,23 @@ def parts(texts, most):
 class Fetching:
   """Yard: Fetch, the missing files of completed runs."""
 
+  @staticmethod
+  def fetch_table(s: Study) -> str:
+    return "attempts" if s.data_points else "runs"
+
+  def fetch_view(self, s: Study, where="", args=()) -> tuple[dict, dict]:
+    """({id: row}, states) of a study's runs (WHERE where), run_states of them; of a study of data points its attempts as runs
+    (att_as_runs), each completed one's missing files (missing_files) in its state."""
+    if not s.data_points:
+      rows = {r["id"]: r for r in self.q(f"SELECT * FROM runs WHERE study=?{where}", (s.name, *args))}
+      return rows, (self.run_states(s) if where else self.run_states(s, rows.values())) if rows else {}  # (their places: of all of them)
+    mine = {r["id"] for r in self.q(f"SELECT id FROM attempts WHERE study=?{where}", (s.name, *args))}
+    every, states = self.att_as_runs(s)
+    rows = {r["id"]: r for r in every if r["id"] in mine}
+    for i, r in rows.items():
+      states[i]["missing"] = self.missing_files(s, self.row_now(r, states[i])) if r["state"] == "completed" and not r["copying"] else []
+    return rows, states
+
   def fetch_runs(self, name, ids=None, batch=None, points=None, on=None, wait=False) -> dict:
     """The files that the study's completed runs miss here copied back, from their machines (ids: of these runs; batch, points,
     on: of those of a Try or Run, of points, on machines): {runs: [ids], those it is for, machines: [{machine, error}] not
@@ -92,15 +109,16 @@ class Fetching:
           todo.append(r)
         except ValueError as e:
           errors[mname] = str(e)
+    one, tbl = "attempt" if s.data_points else "run", self.fetch_table(s)
     if not todo and ids and asked and not errors and all(r["state"] != "completed" or r["copying"] for r in asked):
       r = asked[0]
-      raise ValueError(f"run {r['id']} {'is being copied back' if r['copying'] else 'is ' + r['state']}: Fetch is for completed runs")
+      raise ValueError(f"{one} {r['id']} {'is being copied back' if r['copying'] else 'is ' + r['state']}: Fetch is for completed {one}s")
     for r in todo:
-      self.x("UPDATE runs SET fetching=? WHERE id=? AND state='completed' AND copying IS NULL AND fetching IS NULL", (time.time(), r["id"]))
+      self.x(f"UPDATE {tbl} SET fetching=? WHERE id=? AND state='completed' AND copying IS NULL AND fetching IS NULL", (time.time(), r["id"]))
     if todo:
       self.changed()
       ms, ids = list(dict.fromkeys(base_of(r["target"]) for r in todo)), [r["id"] for r in todo]
-      self.event("fetch", "study", s.name, f"Fetch: {f'run {ids[0]}' if len(ids) == 1 else f'{len(ids)} runs'} from "
+      self.event("fetch", "study", s.name, f"Fetch: {f'{one} {ids[0]}' if len(ids) == 1 else f'{len(ids)} {one}s'} from "
                  + ", ".join(self.title_of("machines", m) for m in ms), {"runs": ids, **({"batch": int(batch)} if batch is not None else {})},
                  of=self.runs_about(ids, s.code))
     for mname in dict.fromkeys(base_of(r["target"]) for r in todo):
@@ -113,12 +131,11 @@ class Fetching:
   def fetch_asked(self, s: Study, ids, batch, points, on) -> tuple[list, dict]:
     """(the study's runs asked for (ids, batch, points, on: as fetch_runs has them), run_states of the study's runs)."""
     ids = None if ids is None else {int(x) for x in ids}
-    rows = {r["id"]: r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,))}
+    rows, states = self.fetch_view(s)
     if batch is not None:
       self.batch_of(s, batch)
     if ids is not None and (no := sorted(ids - set(rows))):
-      raise ValueError(f"{s.name} has no run {', '.join(map(str, no))}")
-    states = self.run_states(s, rows.values())
+      raise ValueError(f"{s.name} has no {'attempt' if s.data_points else 'run'} {', '.join(map(str, no))}")
     return [r for i, r in rows.items() if (ids is None or i in ids) and batch in (None, r["batch"]) and on_target(r["target"], on)
             and (not points or {r["slug"], *states[i]["points"], *([states[i]["run"]["point"]["slug"]] if states[i]["run"] else [])} & set(points))], states
 
@@ -153,9 +170,8 @@ class Fetching:
         return {"offline": "disconnected: connect it first"}
     except ValueError as e:
       return {"offline": str(e)}
-    rows = self.q(f"SELECT * FROM runs WHERE study=? AND id IN ({','.join('?' * len(ids))})", (s.name, *ids)) if ids else []
-    rows = [r for r in rows if base_of(r["target"]) == mname]  # (deleted meanwhile: left out)
-    states = self.run_states(s)
+    rows, states = self.fetch_view(s, f" AND id IN ({','.join('?' * len(ids))})", ids) if ids else ({}, {})
+    rows = [r for r in rows.values() if base_of(r["target"]) == mname]  # (deleted meanwhile: left out)
     look = [r for r in rows if not r["fetching"] and states.get(r["id"], {}).get("missing")]
     jobs = self.fetch_jobs(s, look, states)
     if jobs:
@@ -218,7 +234,8 @@ class Fetching:
 
   def fetch_left(self) -> None:
     """(poller) The runs a Fetch was at when shipyard stopped: it goes on."""
-    for name, mname in dict.fromkeys((r["study"], base_of(r["target"])) for r in self.q("SELECT study, target FROM runs WHERE fetching IS NOT NULL")):
+    for name, mname in dict.fromkeys((r["study"], base_of(r["target"])) for r in self.q("SELECT study, target FROM runs WHERE fetching IS NOT NULL "
+                                                                                        "UNION ALL SELECT study, target FROM attempts WHERE fetching IS NOT NULL")):
       try:
         if not self.machine(mname).disconnected and (lock := self.fetch_lock(mname, wait=False)):
           self.fetch_thread(lambda name=name, mname=mname, lock=lock: self.fetch_machine(name, mname, lock))
@@ -230,14 +247,16 @@ class Fetching:
     its lock let go."""
     with lock:
       got = {"runs": [], "came": 0, "said": {}, "error": None}
-      while rows := [r for r in self.q("SELECT * FROM runs WHERE study=? AND fetching IS NOT NULL ORDER BY id", (name,)) if base_of(r["target"]) == mname]:
+      s = self.study(name)
+      tbl = self.fetch_table(s)
+      while rows := [r for _, r in sorted(self.fetch_view(s, " AND fetching IS NOT NULL")[0].items()) if base_of(r["target"]) == mname]:
         try:
           self.fetch_rows(name, mname, rows, got)
         except Exception as e:
           log.warning(f"study {name}: Fetch from {mname}: {e}")
           got["error"] = got["error"] or str(e) or type(e).__name__
         got["runs"] += [r["id"] for r in rows]
-        self.x(f"UPDATE runs SET fetching=NULL WHERE id IN ({','.join('?' * len(rows))})", tuple(r["id"] for r in rows))  # (stopped: they stay marked, it goes on)
+        self.x(f"UPDATE {tbl} SET fetching=NULL WHERE id IN ({','.join('?' * len(rows))})", tuple(r["id"] for r in rows))  # (stopped: they stay marked, it goes on)
         self.changed()
       if got["runs"]:
         self.fetch_said(name, mname, got)
@@ -262,7 +281,7 @@ class Fetching:
     s = self.study(name)
     for r in rows:
       self.copy_leftovers(self.local_run_dir(s, r))
-    jobs = self.fetch_jobs(s, rows, self.run_states(s))
+    jobs = self.fetch_jobs(s, rows, self.fetch_view(s)[1])
     error, t0 = None, time.time()
     try:
       m = self.machine(mname)
@@ -427,7 +446,7 @@ class Fetching:
     k = (base_of(r["target"]), x["what"])
     if k not in others:
       others[k] = exact, wild = {}, {}
-      for o in self.q("SELECT * FROM runs WHERE study=? AND (started IS NOT NULL OR submitted IS NOT NULL)", (s.name,)):
+      for o in self.fetch_view(s, " AND started IS NOT NULL" if s.data_points else " AND (started IS NOT NULL OR submitted IS NOT NULL)")[0].values():
         if base_of(o["target"]) != k[0]:
           continue
         to, why = self.written_at(self.local_run_dir(s, o), o, x["there"])
@@ -483,12 +502,12 @@ class Fetching:
                   job["times"][rel] = t
         finally:  # (also when it ends there: what came is known to be shipyard's)
           if job and job["came"] and job["copied"] is not None:
-            self.x("UPDATE runs SET copied=? WHERE id=?", (json.dumps(job["copied"]), job["r"]["id"]))
+            self.x(f"UPDATE {'attempts' if job['r'].get('of_attempt') else 'runs'} SET copied=? WHERE id=?", (json.dumps(job["copied"]), job["r"]["id"]))
 
   def put_there(self, job, file: Path, rel) -> bool:
     """A file unpacked put among a run's files here as rel: not where there is one (False then)."""
     to = job["local"] / rel
-    if not self.q("SELECT 1 FROM runs WHERE id=?", (job["r"]["id"],)):  # (deleted meanwhile)
+    if not self.q(f"SELECT 1 FROM {'attempts' if job['r'].get('of_attempt') else 'runs'} WHERE id=?", (job["r"]["id"],)):  # (deleted meanwhile)
       return False
     try:
       to.parent.mkdir(parents=True, exist_ok=True)
@@ -507,8 +526,8 @@ class Fetching:
   def fetched_run(self, s: Study, j, error) -> list[str]:
     """What came of a run's Fetch kept with it: fetched {what: {what: copied, or why not, more, kept (files of the same name
     here, others: they stayed), of, at}}; its values anew. What it says of each output missing (copied, not there, …)."""
-    rid, local = j["r"]["id"], j["local"]
-    r = self.q("SELECT * FROM runs WHERE id=?", (rid,))
+    rid, local, tbl = j["r"]["id"], j["local"], self.fetch_table(s)
+    r = self.q(f"SELECT * FROM {tbl} WHERE id=?", (rid,))
     if not r:
       if j["came"]:
         self.remove_local(local)
@@ -531,9 +550,9 @@ class Fetching:
       fetched[x["what"]] = e
     if j["kept"] and j["lack"]:
       fetched[j["lack"][0][0]["what"]]["kept"] = list(j["kept"])[:20]
-    self.x("UPDATE runs SET fetched=? WHERE id=?", (json.dumps(fetched), rid))
+    self.x(f"UPDATE {tbl} SET fetched=? WHERE id=?", (json.dumps(fetched), rid))
     if j["times"]:  # (with those it had: of the files copied back before)
-      self.x("UPDATE runs SET times=? WHERE id=?", (json.dumps({**json.loads(r["times"] or "{}"), **j["times"]}), rid))
+      self.x(f"UPDATE {tbl} SET times=? WHERE id=?", (json.dumps({**json.loads(r["times"] or "{}"), **j["times"]}), rid))
     if j["came"]:
       self.values_anew(s, r, j["now"])
     return [fetched[x["what"]]["what"] for x, _, _ in j["lack"]]
@@ -548,9 +567,12 @@ class Fetching:
 
   def values_anew(self, s: Study, r, now) -> None:
     """A run's values taken anew from its files here (now: row_now of it); its points' values as it ran."""
-    local = self.local_run_dir(s, r)
+    local = self.local_run_dir(s, now if s.data_points else r)
     kept = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ") and not (copy_failed(x) and (local / "stdout").is_file())]
-    if r["points"]:
+    if s.data_points:  # (an attempt: as copied back, attcopy.py)
+      metrics, problems = extract_metrics(s, local, {**point_values(now), **json.loads(r["computed"] or "{}")}, off=self.attempt_off(s, r))
+      self.x("UPDATE attempts SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(kept + problems), r["id"]))
+    elif r["points"]:
       new = [{**x, "metrics": y["metrics"], "problems": y["problems"]} for x, y in zip(json.loads(r["points"]), point_metrics(s, local, now, self.not_expected(s, now)))]
       self.x("UPDATE runs SET points=?, problems=? WHERE id=?", (json.dumps(new), json.dumps(kept), r["id"]))
     else:

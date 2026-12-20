@@ -140,8 +140,8 @@ class PointsView:
       ids = [a for _, x in slots for a in x["attempts"] if rs["attempts"][a].get("missing")]
     if not ids:
       return {"act": act, "done": 0}
-    if act == "fetch":
-      return {"act": act, "done": self.fetch_attempts(name, ids)}
+    if act == "fetch":  # (their missing files, as Fetch copies them: runs/fetch.py)
+      return {"act": act, "done": len(self.fetch_runs(name, ids)["runs"])}
     return {"act": act, "done": self.count_attempts(name, ids, off=act == "dont_count")}
 
 
