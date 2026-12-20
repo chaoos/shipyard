@@ -611,8 +611,8 @@ class Events:
       log.debug(f"events: summaries not asked: {e}")
 
   def outdated_seen(self, s, rows, states, stamp):
-    """(study_summary, as a kept summary is made anew) The study's runs outdated by a build that ended since it was made
-    last: an event, written by the sweep. None by a change of the study, its pins or the configuration (stamp: a save says
+    """(study_summary, as a kept summary is made anew) The study's runs (its attempts: points_summary) outdated by a build
+    that ended since it was made last: an event, written by the sweep. None by a change of the study, its pins or the configuration (stamp: a save says
     its own), none the first time (just started)."""
     if not self.recording():
       return
@@ -634,7 +634,7 @@ class Events:
       cells = {(c, r["target"], i) for r in mine for c, i in split_multi(r["variant"]) or [(code_of(r) or s.code, r["variant"])]}
       built = [b for b in built if (b["code"], b["machine"], b["variant"]) in cells] or built  # (those of its runs' builds)
       text = (f"{listed(self.title_of('codes', b['code']) for b in built)} rebuilt on {listed(self.title_of('targets', b['machine']) for b in built)}: "
-              f"{runs_said(len(new))} outdated")
+              f"{runs_said(len(new), 'collect' if s.data_points else None)} outdated")
       once = f"outdated:{s.name}:" + hashlib.sha1(",".join(map(str, sorted(new))).encode()).hexdigest()[:12]
       self.__dict__.setdefault("_news", []).append(
         dict(what="outdated", kind="study", subject=s.name, summary=text, refs={"runs": sorted(new), "builds": [b["id"] for b in built]},

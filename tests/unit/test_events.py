@@ -18,6 +18,7 @@ from tests.support import Sandbox
 from tests.unit.test_history import EXTRA, bump
 from tests.unit.test_fetch import OUT, FetchCase
 from tests.unit.test_states import Case, T
+from tests.pointcase import STEP, PointCase
 
 from shipyard import events as E
 from shipyard.common import SCHEMA
@@ -560,7 +561,7 @@ class ActionsTest(Case):
     self.assertEqual([a[3] for a in self.acts()], [f"Run… → #{r['batch']}: 2 runs on local (with v{v})", "Update: demo on local (1 build)"])
 
 
-class OutcomesTest(Case):
+class OutcomesTest(PointCase):
   """What came of it (events_sweep, and where Fetch and Verify end): each once, of all shipyards; nothing when nothing
   happened."""
 
@@ -582,15 +583,22 @@ class OutcomesTest(Case):
     self.addCleanup(y.db.close)
     return y
 
+  def at(self, slug="step=a_n=1", rep=1, state="completed", submitted=None, est_start=None, **cols):
+    """An attempt (its job submitted then, Slurm's estimated start)."""
+    aid = self.att(slug, rep, state, **cols)
+    self.y.x("UPDATE jobs SET submitted=?, est_start=?, state=? WHERE id=(SELECT job FROM attempts WHERE id=?)",
+             (submitted, est_start, "queued" if state in ("pending", "queued") else state, aid))
+    return aid
+
   def test_batch_done_once_with_two_shipyards(self):
     self.study()
     now = time.time()
-    b = self.batch()
-    a = self.run_(batch=b, submitted=now - 3 * 3600 - 12 * 60 - 30, finished=now - 40, node_hours=30.4)
-    c = self.run_("n=2", state="running", batch=b, submitted=now - 3600, node_hours=10.2)
+    b = self.collect()
+    self.at(batch=b, submitted=now - 3 * 3600 - 12 * 60 - 30, finished=now - 40, node_hours=30.4)
+    c = self.at("step=a_n=2", state="running", batch=b, submitted=now - 3600, node_hours=10.2)
     self.y.events_sweep()
-    self.assertEqual(self.outs(), [])  # (a run left)
-    self.y.x("UPDATE runs SET state='failed', exit_code='15:0', finished=? WHERE id=?", (now - 30, c))
+    self.assertEqual(self.outs(), [])  # (an attempt left)
+    self.y.x("UPDATE attempts SET state='failed', exit_code='15:0', finished=? WHERE id=?", (now - 30, c))
     y2 = self.another()
     for y in (self.y, y2, self.y, y2):
       y.events_sweep()
@@ -600,10 +608,10 @@ class OutcomesTest(Case):
                                                                      {"code": ["demo"], "machine": ["local"], "study": [self.name]}))
     self.assertEqual((e["detail"]["ok"], e["detail"]["failed"]), (1, 1))
     self.assertIsNotNone(self.y.one("SELECT ended FROM batches WHERE id=?", (b,))["ended"])
-    ok = self.batch()
-    self.run_(batch=ok, submitted=now - 100, finished=now - 10)
-    off = self.batch()  # (all cancelled: Cancel said it)
-    self.run_(batch=off, state="cancelled")
+    ok = self.collect()
+    self.at(batch=ok, submitted=now - 100, finished=now - 10)
+    off = self.collect()  # (all cancelled: Cancel said it)
+    self.at(batch=off, state="cancelled")
     self.y.events_sweep()
     self.assertEqual(self.outs()[1:], [("batch_done", self.name, f"#{ok} done: 1 ✓, 1 min")])
     self.assertFalse(self.last()["attention"])
@@ -611,9 +619,9 @@ class OutcomesTest(Case):
 
   def test_what_ended_while_shipyard_was_off_at_its_start(self):
     self.study()
-    b = self.batch()
+    b = self.collect()
     end = time.time() - 7200
-    self.run_(batch=b, state="timeout", submitted=end - 50, finished=end)
+    self.at(batch=b, state="timeout", submitted=end - 50, finished=end)
     bid = self.y.x("INSERT INTO builds (code, machine, variant, state, started, finished, error) VALUES ('demo', ?, 'default', 'failed', ?, ?, 'exit code 2')",
                    (T, end - 60, end))[0]
     y = self.another()  # (started again: its first look)
@@ -649,12 +657,11 @@ class OutcomesTest(Case):
     self.assertEqual(len(self.outs()), 6)
 
   def test_outdated_after_a_rebuild_not_after_a_save(self):
-    from tests.unit.test_accept import ONE
     self.study()
     built = lambda fp: self.y.x("INSERT INTO builds (code, machine, variant, state, sha, fingerprint, finished) VALUES ('demo', ?, 'default', 'done', ?, ?, ?)",  # noqa: E731
                                 (T, "a" * 40, fp, time.time()))[0]
     b1 = built("host\ta\n")
-    a, c = self.run_(build=b1), self.run_("n=2", build=b1)
+    a, c = self.att(build=b1), self.att("step=a_n=2", build=b1)
     key = f"summary:{self.name}"
     summary = lambda: self.y.answer(key, lambda: self.y.study_summary(self.y.study(self.name)))  # noqa: E731  (as the page asks it)
     summary()
@@ -666,17 +673,17 @@ class OutcomesTest(Case):
     self.y.events_sweep()
     self.y.events_sweep()
     out = [x for x in self.outs() if x[0] == "outdated"]
-    self.assertEqual(out, [("outdated", self.name, "demo rebuilt on local%default: 2 runs outdated")])
+    self.assertEqual(out, [("outdated", self.name, "demo rebuilt on local%default: 2 attempts outdated")])
     e = self.last()
     self.assertEqual((e["refs"], e["who"]), ({"runs": [a, c], "builds": [b2]}, "shipyard"))
-    d = self.run_(build=b2, queued=5)
+    d = self.att(rep=2, build=b2)
     summary()
-    self.study(script=ONE)  # (a save outdates it, a build ended meanwhile: the save says so, no outcome)
+    self.study(step="echo one\n" + STEP)  # (a save outdates it, a build ended meanwhile: the save says so, no outcome)
     built("host\ta\nX\tc\n")
     self.y.events_sweep()
     summary()
     self.y.events_sweep()
-    self.assertEqual(self.y.run_states(self.y.study(self.name))[d]["current"], "outdated")
+    self.assertEqual(self.y.repeat_states(self.y.study(self.name))["attempts"][d]["current"], "outdated")
     self.assertEqual(len([x for x in self.outs() if x[0] == "outdated"]), 1)
 
   def test_connection_with_and_without_runs_under_way(self):
@@ -694,7 +701,8 @@ class OutcomesTest(Case):
           y.contact["far"]["error_since"] -= 61
         self.y.events_sweep()
         self.assertEqual(self.outs(), [])  # (nothing under way there)
-        rid = self.y.x("INSERT INTO runs (study, target, pkey, rep, state) VALUES ('x', 'far%a', 'k', 1, 'pending')")[0]
+        j = self.y.x("INSERT INTO jobs (study, target, kind, state) VALUES ('x', 'far%a', 'repeat', 'queued')")[0]
+        self.y.x("INSERT INTO attempts (study, target, pkey, rep, state, job) VALUES ('x', 'far%a', 'k', 1, 'queued', ?)", (j,))
         for y in (self.y, y2, self.y):
           y.events_sweep()
         self.assertEqual(self.outs(), [("disconnected", "far", "connection lost: ssh: connect to host far.invalid port 22: Connection timed out")])
@@ -711,26 +719,27 @@ class OutcomesTest(Case):
         self.y.events_sweep()
         self.assertEqual(len(self.outs()), 2)
     finally:
-      self.y.x("DELETE FROM runs WHERE target='far%a'")
+      self.y.x("DELETE FROM attempts WHERE target='far%a'")
+      self.y.x("DELETE FROM jobs WHERE target='far%a'")
       self.y.contact.pop("far", None)
       (self.sb.cfg_dir / "machines" / "far.toml").unlink()
       self.y._config = None
 
   def test_stuck_once(self):
     self.study()
-    b = self.batch()
+    b = self.collect()
     day = time.time() - 90000
-    ids = [self.run_(slug, state="pending", batch=b, submitted=day, est_start="2026-12-20T03:00:00") for slug in ("n=1", "n=2")]
-    self.run_(batch=self.batch(), state="pending", submitted=time.time() - 3600)  # (an hour: not yet)
+    ids = [self.at(slug, state="queued", batch=b, submitted=day, est_start="2026-12-20T03:00:00") for slug in ("step=a_n=1", "step=a_n=2")]
+    self.at(batch=self.collect(), state="queued", submitted=time.time() - 3600)  # (an hour: not yet)
     for y in (self.y, self.another(), self.y):
       y.events_sweep()
-    self.assertEqual(self.outs(), [("stuck", self.name, f"#{b}: 2 runs pending for 1 d 1 h (Slurm's estimated start: 2026-12-20 03:00:00)")])
+    self.assertEqual(self.outs(), [("stuck", self.name, f"#{b}: 2 attempts pending for 1 d 1 h (Slurm's estimated start: 2026-12-20 03:00:00)")])
     self.assertEqual(self.last()["refs"], {"batch": b, "runs": ids})
-    self.y.x("UPDATE runs SET state='cancelled' WHERE study=?", (self.name,))
+    self.y.x("UPDATE attempts SET state='cancelled' WHERE study=?", (self.name,))
 
   def test_verify_failed(self):
     self.study()
-    self.run_()
+    self.att()
     self.y.verify_study(self.name)
     self.assertEqual([x[0] for x in self.outs()], ["verify_failed"])
     self.assertRegex(self.outs()[0][2], r"^Verify failed on local%default: .+")
@@ -740,8 +749,8 @@ class OutcomesTest(Case):
 
   def test_a_failing_part_does_not_stop_the_others(self):
     self.study()
-    b = self.batch()
-    self.run_(batch=b, finished=time.time())
+    b = self.collect()
+    self.at(batch=b, finished=time.time())
     with mock.patch.object(type(self.y), "sweep_builds", side_effect=RuntimeError("broken")), self.assertLogs("shipyard", "WARNING"):
       self.y.events_sweep()
     self.assertEqual([x[0] for x in self.outs()], ["batch_done"])

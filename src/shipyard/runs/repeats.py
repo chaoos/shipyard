@@ -15,6 +15,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from ..studies import SUBMIT_FAILED
+from ..studies.envs import split_multi
 from ..studies.when import when_env
 
 if TYPE_CHECKING:
@@ -110,7 +111,25 @@ class Repeats:
     aside = {b["id"]: "of a Collect that is not to count" for b in self.q("SELECT id FROM batches WHERE study=? AND counts=0", (s.name,))}
     if missing is None:  # (an output of a completed attempt's step not here: attcopy.py)
       missing = self.attempts_missing(s, rows)
-    return slot_states(s, points, rows, self.accepted_prints(s), missing, aside)
+    return slot_states(s, points, rows, self.accepted_prints(s), missing, aside, self.attempts_rebuilt(s, rows))
+
+  def attempts_rebuilt(self, s: Study, rows) -> dict:
+    """{attempt: (why, the builds now)} of the completed attempts whose build was built anew since: another build of its
+    variant there whose environment differs (built_anew), as of a run (run_outdated)."""
+    out, memo = {}, {}
+    for a in rows:
+      if a["state"] != "completed" or not a.get("build") or not a.get("variant"):
+        continue
+      k = (a["target"], a["variant"], a["build"])
+      if k not in memo:
+        code = json.loads(a["point"] or "{}").get("code") or (s.base or s).code
+        now = [self.built(c, a["target"], i) for c, i in split_multi(a["variant"]) or [(code, a["variant"])]]
+        ids = [b["id"] for b in now] if now and all(now) else None
+        memo[k] = ids and self.built_anew([a["build"]], ids) and (
+          f"built anew since: build {', '.join(map(str, ids))} (it ran build {a['build']})", ",".join(map(str, ids)))
+      if memo[k]:
+        out[a["id"]] = memo[k]
+    return out
 
 
 def attempt_print(a) -> str | None:
@@ -146,8 +165,10 @@ def own_key(a) -> str:
     return a["pkey"]
 
 
-def slot_states(s: Study, points: list[dict], rows, accepted: dict, missing: dict, aside: dict) -> dict:
-  """repeat_states of these data points and attempts (pure: what the database and the files say is given)."""
+def slot_states(s: Study, points: list[dict], rows, accepted: dict, missing: dict, aside: dict, rebuilt=None) -> dict:
+  """repeat_states of these data points and attempts (pure: what the database and the files say is given). rebuilt:
+  attempts_rebuilt; a completed attempt's prints: (what it ran, what it would run now), its build in them where it was built
+  anew since (Accept as current takes them)."""
   by_point = {(p["target"], p["key"]): p for p in points}
   out_points = {k: {"point": p, "slots": [], "counts": {}} for k, p in by_point.items()}
   attempts, gone, slots = {}, [], defaultdict(lambda: defaultdict(list))
@@ -161,7 +182,11 @@ def slot_states(s: Study, points: list[dict], rows, accepted: dict, missing: dic
       e["why"] = ["no longer in the study"]
       continue
     if a["state"] == "completed":
-      fp_then, fp_now = attempt_print(a), p["fp"]
+      fp_then, fp_now, rb = attempt_print(a), p["fp"], (rebuilt or {}).get(a["id"])
+      same = fp_then == fp_now
+      if rb and fp_then and fp_now:
+        fp_then, fp_now = f"{fp_then}@{a['build']}", f"{fp_now}@{rb[1]}"
+      e["prints"] = (fp_then, fp_now)
       if fp_now is None or fp_then is None:
         e["current"], e["why"] = "outdated", ["what it would run now is not known" if fp_now is None else "what it ran is not known"]
       elif fp_then == fp_now:
@@ -169,7 +194,8 @@ def slot_states(s: Study, points: list[dict], rows, accepted: dict, missing: dic
       elif (fp_then, fp_now) in accepted.get(a["id"], set()):
         e["current"] = "accepted"
       else:
-        e["current"], e["why"] = "outdated", before_why(a) or ["it ran another step script, setup, input file, sbatch option or build than it would now"]
+        e["current"], e["why"] = "outdated", ([rb[0]] if rb else []) + (
+          [] if same else before_why(a) or ["it ran another step script, setup, input file, sbatch option or build than it would now"])
     e["missing"] = list(missing.get(a["id"]) or [])
     e["counts"] = a["state"] == "completed" and e["current"] in ("yes", "accepted") and not a.get("dont_count") and not e["aside"]
     slots[(p["target"], p["key"])][a["rep"]].append(a)

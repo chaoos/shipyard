@@ -16,7 +16,7 @@ from ..names import base_of
 from ..studies import never_when_of
 from .follow import ATT_FINAL
 from .helpers import on_target
-from .repeats import UNDER_WAY, attempt_print
+from .repeats import UNDER_WAY
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -148,7 +148,6 @@ class Curating:
     """Accept as current… the outdated attempts chosen (what changed since they ran: accepted); undo: no longer."""
     s = self.points_study(name)
     rs, slots = self.chosen_slots(s, sel)
-    pts = {k: o["point"] for k, o in rs["points"].items()}
     n, now, ids = 0, time.time(), []
     with self.lock:
       for k, x in slots:
@@ -156,12 +155,11 @@ class Curating:
           e = rs["attempts"][aid]
           if sel.get("attempts") and aid not in sel["attempts"]:
             continue
-          a = self.one("SELECT * FROM attempts WHERE id=?", (aid,))
           if undo:
             off = self.db.execute("DELETE FROM attempt_accepted WHERE attempt=?", (aid,)).rowcount
             n, ids = n + off, ids + [aid] * bool(off)
-          elif e["current"] == "outdated" and pts[k]["fp"] and attempt_print(a):
-            self.db.execute("INSERT OR REPLACE INTO attempt_accepted (attempt, fp_then, fp_now, at) VALUES (?, ?, ?, ?)", (aid, attempt_print(a), pts[k]["fp"], now))
+          elif e["current"] == "outdated" and all(e.get("prints") or [None]):  # (what it ran, what it would now: its build too, built anew since)
+            self.db.execute("INSERT OR REPLACE INTO attempt_accepted (attempt, fp_then, fp_now, at) VALUES (?, ?, ?, ?)", (aid, *e["prints"], now))
             n, ids = n + 1, ids + [aid]
       self.db.commit()
     self.changed()

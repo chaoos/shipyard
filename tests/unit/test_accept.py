@@ -38,6 +38,25 @@ class AcceptTest(PointCase):
     self.assertEqual(self.now(a), [("accepted", True)])
     self.assertEqual(self.y.q("SELECT what FROM events WHERE subject=? AND what='accept'", (self.name,))[0]["what"], "accept")
 
+  def test_built_anew(self):
+    """Its build built anew since, its environment other: outdated, why; accepted, it counts until it is built anew again
+    (one built anew the same: as it was)."""
+    built = lambda fp: self.y.x("INSERT INTO builds (code, machine, variant, state, sha, fingerprint, finished) VALUES ('demo', 'local%default', 'default', 'done', ?, ?, 1)",  # noqa: E731
+                                ("a" * 40, fp))[0]
+    self.study()
+    b1 = built("host a\n")
+    a = self.att(build=b1)
+    self.assertEqual(self.now(a), [("yes", True)])
+    built("host b\n")  # (only the host: the same)
+    self.assertEqual(self.now(a), [("yes", True)])
+    b3 = built("host a\nenv X=b\n")
+    self.assertEqual(self.now(a), [("outdated", False)])
+    self.assertEqual(self.y.repeat_states(self.y.study(self.name))["attempts"][a]["why"], [f"built anew since: build {b3} (it ran build {b1})"])
+    self.assertEqual(self.accept(a), 1)
+    self.assertEqual(self.now(a), [("accepted", True)])
+    built("host a\nenv X=c\n")
+    self.assertEqual(self.now(a), [("outdated", False)])
+
   def test_undo(self):
     self.study(step=ONE)
     a, b = self.att(), self.att(N2)

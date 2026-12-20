@@ -278,12 +278,13 @@ class CurateCliTest(CurateCase):
       out = self.sh("rerun", self.name, "--point", N1, "--note", "x").stdout
       self.assertRegex(out, r"(?s)→ #\d+: 3 attempts in 2 jobs.*\nsubmitted: 3 queued")
       self.assertIn("3 attempts cancelled, 2 jobs", self.sh("cancel", self.name, N1).stdout)
-      self.assertIn("submitted: 1 queued", self.sh("more", self.name, "--point", N2, "-n", "1").stdout)
-      self.assertIn("1 attempts cancelled, 1 jobs", self.sh("cancel", self.name, "--on", "local").stdout)
+      # (the command line built the code anew, its environment other than the made-up build's: N2 outdated, a warm-up first)
+      self.assertIn("submitted: 2 queued", self.sh("more", self.name, "--point", N2, "-n", "1").stdout)
+      self.assertIn("2 attempts cancelled, 1 jobs", self.sh("cancel", self.name, "--on", "local").stdout)
     finally:
       (self.slurm / "gate").unlink()
     self.done()
     self.assertIn("never run: 1 data point (local%default step=a_n=2)", self.sh("never", self.name, "--point", N2, "--why", "big").stdout)
     self.assertIn("deleted", self.sh("reset", self.name, N1, "--rep", "1").stdout)
     out = self.sh("delete", self.name, "--point", N1, "--state", "not run", "-y").stdout
-    self.assertIn("1 deleted", out)  # (r1: its attempt that counted deleted, the rerun's cancelled one left: not run)
+    self.assertIn("4 deleted", out)  # (r1: its attempt that counted deleted; r2, r3 outdated by the build: the rerun's cancelled ones, not run)

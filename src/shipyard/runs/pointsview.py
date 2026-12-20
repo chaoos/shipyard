@@ -3,6 +3,8 @@ its repeats (a square each on the grid) and why each is as it is, the attempts b
 machines not connected that have repeats under way (what is last known of those is said as such)."""
 
 from __future__ import annotations
+import json
+
 from ..names import base_of
 from .pack import plan_text
 from .repeats import STATES, TO_COLLECT, UNDER_WAY
@@ -70,6 +72,9 @@ class PointsView:
         counts[a["state"]] = counts.get(a["state"], 0) + 1
       self.__dict__.setdefault("_summary", {})[s.name] = (None, {"done": False, "counts": counts}, None)
       return {"done": False, "counts": counts, "node_hours": hours, "error": str(e)}
+    cfg = self.config()  # (outdated by a build that ended since: an event; not by a change of the study, its files, the configuration, its pins)
+    self.outdated_seen(s, rows, rs["attempts"], (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), cfg.mtime,
+                                                 json.dumps(self.pins(s.name), sort_keys=True) if getattr(s, "commit", None) == "pin" else None))
     slots = [x for o in rs["points"].values() for x in o["slots"]]
     done = bool(slots) and all(x["state"] in ("collected", "never run") for x in slots) and any(x["state"] == "collected" for x in slots)
     counts = {k: rs["counts"][k] for k in STATES if rs["counts"].get(k)}
