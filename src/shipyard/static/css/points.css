@@ -67,6 +67,7 @@ table.jobs tr.jatts div { margin: 2px 0; }
 table.jobs .stale { font-style: italic; }
 table.jobs .err { color: var(--err); }
 table.jobs td.jacts { display: flex; flex-wrap: wrap; gap: 4px; }
+table.jobs td:first-child { font-size: 12px; }
 /* the Overview of a study of data points: its repeats as a bar by state (a part each, a link choosing them), by machine, its
    Collects (those since you last looked marked) (js/points/overview.js) */
 .ptov-bar { display: flex; height: 12px; border-radius: 4px; overflow: hidden; margin: 6px 0 4px; background: var(--none-bg); }
