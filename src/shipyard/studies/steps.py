@@ -18,9 +18,12 @@ if TYPE_CHECKING:
 
 STEP_KEYS = {"name", "time", "code", "script", "file", "tasks", "machines", "output"}
 STEP_MACHINE_KEYS = {"machines", "script", "file", "tasks"}
-POINTS_KEYS = {"step", "setup", "job_time", "sbatch"}  # (a study of data points: these instead of GONE)
+MACHINE_KEYS = {"machines", "setup", "sbatch", "job_time", "tasks", "profile"}  # ([[machine]]: of some machines, instead of the study's)
+POINTS_KEYS = {"step", "setup", "job_time", "sbatch", "machine"}  # (a study of data points: these instead of GONE)
 GONE = {"script": "a step script per binary ([[step]])", "run_groups": "a job carries data points of every code of one shape",
-        "one_run": "each value is a data point of its own", "job": "a step script's version for other machines ([[step.machines]])"}
+        "one_run": "each value is a data point of its own",
+        "job": "[[machine]] (setup, sbatch options, longest job, tasks, profiler of some machines) and a step script's version for them ([[step.machines]])"}
+SHIPYARDS = ("--time", "-t", "--array", "-a", "--job-name", "-J", "--output", "-o", "--dependency", "-d")
 LAUNCHER = "{launcher}"
 BLOCK_RE = re.compile(r"^\s*#\s*shipyard:\s*for\b")
 SBATCH_RE = re.compile(r"^\s*#SBATCH\b")
@@ -108,17 +111,83 @@ class StudySteps:
       if x:
         raise ValueError(f"{self.name}: setup, {x}")
     self.job_time = self.read_time(d.get("job_time"), "job_time = the longest job shipyard makes (e.g. \"04:00:00\")") if "job_time" in d else None
-    sb = d.get("sbatch", [])
-    if not isinstance(sb, list) or not all(isinstance(x, str) and x.strip().startswith("-") for x in sb):
-      raise ValueError(f"{self.name}: sbatch = [the options every job of the study asks for, e.g. \"--nodes={{nodes}}\", \"--partition=gpu\"]")
-    for x in sb:
-      if x.split("=", 1)[0].strip() in ("--time", "-t", "--array", "-a", "--job-name", "-J", "--output", "-o", "--dependency", "-d"):
-        raise ValueError(f"{self.name}: sbatch: {x.split('=', 1)[0].strip()} is shipyard's (a job's time: the sum of its steps', at most job_time)")
-    self.sbatch = [x.strip() for x in sb]
+    self.sbatch = self.read_sbatch(d.get("sbatch", []), "sbatch")
     self.steps = self.read_steps(d.get("step"))
+    self.machine_rows = self.read_machines(d.get("machine", []))
     self.step_problems = {s["name"]: p for s in self.steps for p in [s["problem"], *(m["problem"] for m in s["machines"])] if p}
     first = next(iter(self.step_problems.items()), None)
     self.script_problem = f"step {first[0]}: {first[1]}" if first else None  # (its data points are not collected while there is one)
+
+  def read_sbatch(self, sb, what: str) -> list[str]:
+    if not isinstance(sb, list) or not all(isinstance(x, str) and x.strip().startswith("-") for x in sb):
+      raise ValueError(f"{self.name}: {what} = [the options every job asks for, e.g. \"--nodes={{nodes}}\", \"--partition=gpu\"]")
+    for x in sb:
+      if x.split("=", 1)[0].strip() in SHIPYARDS:
+        raise ValueError(f"{self.name}: {what}: {x.split('=', 1)[0].strip()} is shipyard's (a job's time: the sum of its steps', at most job_time)")
+    return [x.strip() for x in sb]
+
+  def read_machines(self, rows) -> list[dict]:
+    """[[machine]]: what some machines have instead of the study's: setup, sbatch, job_time, tasks, profile (checked with the
+    study's profiler: check_machine_profiles). [{machines, and those of its keys given}]."""
+    if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
+      raise ValueError(f"{self.name}: [[machine]] tables: machines = [of the study's targets], and setup, sbatch, job_time, tasks, profile of them")
+    out, seen = [], set()
+    for x in rows:
+      bad = sorted(set(x) - MACHINE_KEYS)
+      if bad:
+        raise ValueError(f"{self.name}: [[machine]]: unknown {', '.join(bad)} (allowed: {', '.join(sorted(MACHINE_KEYS))})")
+      ms = x.get("machines")
+      if not isinstance(ms, list) or not ms or not all(isinstance(t, str) for t in ms):
+        raise ValueError(f"{self.name}: [[machine]] machines = [of the study's: {', '.join(self.target_list)}]")
+      w = f"[[machine]] of {', '.join(ms)}"
+      for t in ms:
+        if not self.known_machine(t):
+          raise ValueError(f"{self.name}: {w}: {t} is not one of the study's machines ({', '.join(self.target_list)})")
+        if t in seen:
+          raise ValueError(f"{self.name}: {t} in two [[machine]] tables")
+        seen.add(t)
+      m = {"machines": list(dict.fromkeys(ms))}
+      if "setup" in x:
+        if not isinstance(x["setup"], str):
+          raise ValueError(f"{self.name}: {w}: setup = the lines before every step there (instead of the study's), a text")
+        p = step_problem(x["setup"] + "\n{launcher} x")
+        if p:
+          raise ValueError(f"{self.name}: {w}: setup " + ("launches nothing: a step script launches" if "launch" in p else p))
+        m["setup"] = x["setup"]
+      if "sbatch" in x:
+        m["sbatch"] = self.read_sbatch(x["sbatch"], f"{w}: sbatch")
+      if "job_time" in x:
+        m["job_time"] = self.read_time(x["job_time"], f"{w}: job_time = the longest job shipyard makes there (e.g. \"04:00:00\")")
+      if "tasks" in x:
+        m["tasks"] = self.step_tasks(x, w)
+      if "profile" in x:
+        m["profile_raw"] = x["profile"]
+      out.append(m)
+    return out
+
+  def check_machine_profiles(self):
+    """The profilers of [[machine]] tables, checked as the study's (each step script has {profile} where one is set)."""
+    for m in self.machine_rows:
+      if "profile_raw" in m:
+        try:
+          m["profile"] = self.check_profile(m.pop("profile_raw"))
+        except ValueError as e:
+          raise ValueError(str(e).replace(f"{self.name}: ", f"{self.name}: [[machine]] of {', '.join(m['machines'])}: ", 1)) from None
+
+  def known_machine(self, t: str) -> bool:
+    """A target of the study, or a machine of its targets (then: each of its environments)."""
+    return t in self.target_list or any(x.split("%", 1)[0] == t for x in self.target_list)
+
+  def machine_for(self, target: str) -> dict:
+    """What a target has of [[machine]] (its own, else its machine's; {} none): setup, sbatch, job_time, tasks, profile."""
+    machine = target.split("%", 1)[0]
+    return next((m for m in self.machine_rows if target in m["machines"]), None) or next((m for m in self.machine_rows if machine in m["machines"]), None) or {}
+
+  def target_settings(self, target: str) -> dict:
+    """{setup, sbatch, job_time, tasks, profile} of a target: its [[machine]]'s where it has them, else the study's."""
+    m = self.machine_for(target)
+    return {"setup": m.get("setup", self.setup), "sbatch": m.get("sbatch", self.sbatch), "job_time": m.get("job_time", self.job_time),
+            "tasks": m.get("tasks", self.tasks), "profile": m["profile"] if "profile" in m else self.profile}
 
   def read_time(self, t, what: str) -> str:
     try:
@@ -196,7 +265,7 @@ class StudySteps:
         if not isinstance(targets, list) or not targets or not all(isinstance(t, str) for t in targets):
           raise ValueError(f"{self.name}: {w}: [[step.machines]] machines = [of the study's: {', '.join(self.target_list)}]")
         for t in targets:
-          if t not in self.target_list:
+          if not self.known_machine(t):
             raise ValueError(f"{self.name}: {w}: {t} is not one of the study's machines ({', '.join(self.target_list)})")
           if t in seen:
             raise ValueError(f"{self.name}: {w}: {t} in two of its [[step.machines]]")

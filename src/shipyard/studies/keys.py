@@ -17,7 +17,7 @@ STUDY_KEYS = {"name", "title", "description", "code", "variant", "targets", "com
               "results", "array_limit", "axes", "zip", "scaling", "computed", "params", "script", "files", "extract", "use", "profile",
               "output", "about", "keep", "derive", "combine", "warmup", "only", "leave_out", "patch", "plot", "shared",
               "show_repeats", "one_run", "run_groups", "job", "build", "never",
-              "step", "setup", "job_time", "sbatch"}  # (the last: a study of data points, studies/steps.py)
+              "step", "setup", "job_time", "sbatch", "machine"}  # (the last: a study of data points, studies/steps.py)
 JOB_KEYS = {"machines", "script", "tasks", "profile"}  # ([[job]]: a job script of its own for some of the machines)
 OUTPUT_KEYS = {"name", "path", "about", "when"}  # (when: copied back only where it holds, studies/when.py)
 STD_FILES = ("stdout", "stderr")  # (a run's output: always there, always copied back)

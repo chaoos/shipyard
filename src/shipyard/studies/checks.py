@@ -121,7 +121,18 @@ class StudyChecks:
     collect = d.get("collect", [])
     if not isinstance(collect, list) or not all(isinstance(x, str) for x in collect):
       raise ValueError(f"{self.name}: profile: collect = [patterns of its reports]")
-    without = next((c for c, x in self.scripts.items() if "{profile}" not in x), None)
+    if getattr(self, "data_points", False):  # (step scripts: one of them at least has it; one without is not profiled, said)
+      texts = [(s, x) for s in self.steps for x in [s, *s["machines"]]]
+      if not any("{profile}" in x["text"] for _, x in texts):
+        raise ValueError(f"{self.name}: a profiler is chosen, but no step script has {{profile}} (where it goes: between the launcher and "
+                         "the program, e.g. {launcher} {profile} {prefix}/bin/program)")
+      for s, x in texts:
+        said = "it has no {profile}: its data points are not profiled"
+        if "{profile}" not in x["text"] and said not in x["warnings"]:
+          x["warnings"].append(said)
+      without = None
+    else:
+      without = next((c for c, x in self.scripts.items() if "{profile}" not in x), None)
     if without is not None:
       raise ValueError(self.job_said(f"{self.name}: a profiler is chosen, but the job script has no {{profile}} (where it goes: between "
                                      f"the launcher and the program, e.g. {{launcher}} {{profile}} {{prefix}}/bin/program)", unit=without))

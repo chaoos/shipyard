@@ -88,6 +88,16 @@ class RepeatsTest(unittest.TestCase):
     self.assertEqual(sl[0][0], "collected")
     self.assertEqual(st["attempts"][aid]["current"], "accepted")
 
+  def test_what_a_machine_has_instead_is_what_runs(self):
+    fp = self.point("step=a_n=1")["fp"]
+    self.sb.add_study("dp", STUDY.replace("[axes]", 'setup = "export A=1\\n"\n[axes]'))
+    with_setup = self.point("step=a_n=1")["fp"]
+    self.assertNotEqual(with_setup, fp)
+    for more, same in (('setup = "export A=1\\n"\n', True), ('setup = "export A=2\\n"\n', False), ('sbatch = ["--exclusive"]\n', False),
+                       ('tasks = 4\n', False), ('job_time = "02:00:00"\n', True)):  # (the longest job: how jobs are cut, not what runs)
+      self.sb.add_study("dp", STUDY.replace("[axes]", 'setup = "export A=1\\n"\n[axes]') + '[[machine]]\nmachines = ["local"]\n' + more)
+      self.assertEqual(self.point("step=a_n=1")["fp"] == with_setup, same, more)
+
   def test_a_rerun_replaces_once_it_succeeds(self):
     old = self.attempt("step=a_n=1", 2)
     new = self.attempt("step=a_n=1", 2, "running", replaces=old)

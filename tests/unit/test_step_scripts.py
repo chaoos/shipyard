@@ -50,7 +50,9 @@ class StepTextTest(unittest.TestCase):
                      ["line 3 runs after the launch: its failure is not the data point's (the step's exit is)"])
 
 
-class StepStudyTest(unittest.TestCase):
+class Loose(unittest.TestCase):
+  """Studies of study.toml files outside the configuration's studies."""
+
   @classmethod
   def setUpClass(cls):
     cls.sb = Sandbox(study=False)
@@ -78,6 +80,7 @@ class StepStudyTest(unittest.TestCase):
       self.load(toml, files)
     self.assertIn(said, str(e.exception))
 
+class StepStudyTest(Loose):
   def test_data_points_are_points_times_steps(self):
     s = self.load(HEAD + step("a") + step("b", "{launcher} {prefix}/bin/demo -m {n}\n"))
     self.assertTrue(s.data_points)
@@ -117,7 +120,7 @@ class StepStudyTest(unittest.TestCase):
   def test_what_a_study_of_data_points_has_not(self):
     for key, said in [('script = "job.sh"', "script: a step script per binary"), ('one_run = ["n"]', "one_run: each value is a data point"),
                       ('run_groups = [["demo:default"]]', "run_groups: a job carries"),
-                      ('[[job]]\nmachines = ["local%default"]\nscript = "j.sh"', "job: a step script's version")]:
+                      ('[[job]]\nmachines = ["local%default"]\nscript = "j.sh"', "job: [[machine]] (setup, sbatch options")]:
       with self.subTest(key=key):
         toml = HEAD + step() + key + "\n" if key.startswith("[[") else key + "\n" + HEAD + step()
         self.bad(toml, f"a study of data points has instead {said}")
@@ -162,6 +165,40 @@ class StepStudyTest(unittest.TestCase):
     self.assertIn("step a: it launches more than once", s.script_problem)
 
 
+class MachineTest(Loose):
+  """[[machine]]: setup, sbatch options, longest job, tasks and profiler of some machines, instead of the study's."""
+  TWO = 'code = "demo"\ntargets = ["local%default", "local%other"]\nsetup = "export A=1\\n"\nsbatch = ["--nodes={n}"]\njob_time = "1:00:00"\n' \
+        'tasks = "{n}"\n[axes]\nn = [1]\n'
+
+  def test_a_machines_own_settings(self):
+    s = self.load(self.TWO + step() + '[[machine]]\nmachines = ["local%other"]\nsetup = "export B=2\\n"\nsbatch = ["--nodes=1"]\n'
+                  'job_time = "0:30:00"\ntasks = 1\n')
+    self.assertEqual(s.target_settings("local%default"), {"setup": "export A=1\n", "sbatch": ["--nodes={n}"], "job_time": "1:00:00", "tasks": "{n}", "profile": None})
+    self.assertEqual(s.target_settings("local%other"), {"setup": "export B=2\n", "sbatch": ["--nodes=1"], "job_time": "0:30:00", "tasks": "1", "profile": None})
+    s = self.load(self.TWO + step() + '[[machine]]\nmachines = ["local"]\nsbatch = []\n')  # (a machine: each of its environments)
+    self.assertEqual(s.target_settings("local%other")["sbatch"], [])
+    self.assertEqual(s.target_settings("local%other")["setup"], "export A=1\n")
+
+  def test_what_is_wrong_with_one(self):
+    m = '[[machine]]\nmachines = ["local%other"]\n'
+    self.bad(self.TWO + step() + m + 'color = 1\n', "[[machine]]: unknown color")
+    self.bad(self.TWO + step() + '[[machine]]\nmachines = ["far"]\n', "far is not one of the study's machines")
+    self.bad(self.TWO + step() + m + m, "local%other in two [[machine]] tables")
+    self.bad(self.TWO + step() + m + 'sbatch = ["--time=5"]\n', "sbatch: --time is shipyard's")
+    self.bad(self.TWO + step() + m + 'setup = "{launcher} x"\n', "setup launches nothing")
+
+  def test_profilers_of_the_study_and_of_some_machines(self):
+    prof = '[profile]\ntool = "nsys"\n'
+    s = self.load(self.TWO + step("a", "{launcher} {profile} {prefix}/bin/demo\n") + step("b") + prof)
+    self.assertEqual(s.steps[1]["warnings"], ["it has no {profile}: its data points are not profiled"])
+    self.assertEqual(s.steps[0]["warnings"], [])
+    self.bad(self.TWO + step() + prof, "a profiler is chosen, but no step script has {profile}")
+    s = self.load(self.TWO + step("a", "{launcher} {profile} x\n") + '[[machine]]\nmachines = ["local%other"]\n[machine.profile]\ntool = "ncu"\n')
+    self.assertIsNone(s.target_settings("local%default")["profile"])
+    self.assertEqual(s.target_settings("local%other")["profile"]["tool"], "ncu")
+    self.bad(self.TWO + step() + '[[machine]]\nmachines = ["local%other"]\n[machine.profile]\ntool = "magic"\n', "[[machine]] of local%other: profile: tool =")
+
+
 class OldEngineTest(unittest.TestCase):
   """Until Collect (B), a study of data points is shown with today's plan and refused by Try and Run."""
 
@@ -184,7 +221,7 @@ if __name__ == "__main__":
   unittest.main()
 
 
-class StepScopeTest(StepStudyTest):
+class StepScopeTest(Loose):
   """Outputs of a step ([[step.output]]), values taken, derived columns and input files of a step (step = …)."""
 
   def test_a_steps_output_is_copied_back_of_its_data_points_only(self):

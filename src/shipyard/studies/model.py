@@ -189,6 +189,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.builds = [(c, v) for c in self.codes for v in self.variants_of[c]]
     # a study of data points ([[step]], studies/steps.py): step scripts instead of job scripts, groups, values in one run
     self.data_points, self.steps, self.setup, self.sbatch, self.job_time, self.step_problems = "step" in d, [], "", [], None, {}
+    self.machine_rows = []
     if self.data_points:
       self.read_points_kind(d, cfg)
     else:
@@ -243,6 +244,8 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.build = self.read_build(d)  # (the changes to the build of each code: [build], build_target of before)
     self.read_uses(d.get("use", []), set(d.get("build") or {}) if self.multi else {self.code} if d.get("build") else set())  # ([[use]], of before)
     self.profile = self.check_profile(d.get("profile"))
+    if self.data_points:
+      self.check_machine_profiles()
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:
         self.collect.append(pat)

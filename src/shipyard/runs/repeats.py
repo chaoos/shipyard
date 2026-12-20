@@ -78,7 +78,7 @@ class Repeats:
   def point_print(self, s: Study, target: str, values: dict, instance: str | None) -> str:
     """What an attempt of a data point runs, as a fingerprint: its step script (of its machine), setup, input files, the
     study's sbatch options and tasks, the profiler, the build. Another one now than an attempt ran with: it is outdated."""
-    st = s.step_for(values["step"], target)
+    st, ts = s.step_for(values["step"], target), s.target_settings(target)
     files = []
     for f in s.files:
       if f.get("code") in (None, values.get("code")) and f.get("step") in (None, values["step"]):
@@ -86,8 +86,8 @@ class Repeats:
           files.append([f["name"], f["fill"], (s.dir / f["source"]).read_text()])
         except OSError as e:
           files.append([f["name"], f["fill"], f"({e.strerror})"])
-    what = {"step": st["text"], "setup": s.setup, "files": files, "sbatch": s.sbatch, "tasks": st["tasks"] or s.tasks,
-            "profile": s.profile, "build": instance}
+    what = {"step": st["text"], "setup": ts["setup"], "files": files, "sbatch": ts["sbatch"], "tasks": st["tasks"] or ts["tasks"],
+            "profile": ts["profile"], "build": instance}
     return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
   def accepted_prints(self, s: Study) -> dict[int, set]:
