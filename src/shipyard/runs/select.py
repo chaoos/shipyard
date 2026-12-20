@@ -22,7 +22,7 @@ if TYPE_CHECKING:
   from ..studies import Study
 
 # what where can name beside the values of the runs: these columns of results.csv; machine: target without its environment, too
-WHERE_COLUMNS = ("target", "machine", "repeat", "warmup", "state", "run", "batch", "submitted_as", "version", "at", "current")
+WHERE_COLUMNS = ("target", "machine", "repeat", "warmup", "state", "run", "batch", "submitted_as", "version", "at", "current", "attempt", "collect")
 
 
 def current_of(e, p):
@@ -123,7 +123,8 @@ class Selecting:
     """Which run a row of the results is (RUN_COLUMNS): of a run (row; e: run_states of it) the point p."""
     at = r["queued"] or r["submitted"] or r["finished"]
     return {"run": r["id"], "batch": r["batch"], "submitted_as": kinds.get(r["batch"]), "version": vers.get(r["settings"]),
-            "at": at and time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at)), "current": current_of(e, p)}
+            "at": at and time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at)), "current": current_of(e, p),
+            **({"attempt": r["id"], "collect": r["batch"]} if r.get("of_attempt") else {})}  # (of an attempt: its names; batch=, run= read too)
 
   def where_values(self, s: Study, r, e, x, p, vers, kinds) -> dict:
     """What where reads of a row of the results (x: point_rows): its columns, then the values of the point, which win."""
@@ -144,7 +145,7 @@ class Selecting:
         return t == v or k == "machine" and t == base_of(v)
       if k == "at":
         return w != "" and str(v).startswith(w)
-      w = w[1:] if k in ("batch", "run", "version") and re.fullmatch(r"[#v]\d+", w) else w
+      w = w[1:] if k in ("batch", "run", "version", "attempt", "collect") and re.fullmatch(r"[#v]\d+", w) else w
       if isinstance(v, (list, tuple)):  # (4x8: each of its parts)
         return value_text(v) == w or len(v) == len(ws := w.split("x")) and all(same(a, b) for a, b in zip(v, ws))
       return same(v, w)

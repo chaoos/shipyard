@@ -31,6 +31,21 @@ class AttemptSelectTest(AttemptCase):
     self.assertEqual(self.rows("all where state=failed step=a")[1], [("step=a_n=2", 1, "failed", atts[("step=a_n=2", 1)]["id"])])
     self.assertEqual(self.rows("all where batch=#%d n=1" % bid)[1], cur)
 
+  def test_the_columns_of_an_attempt(self):
+    """Which attempt a row is (ATTEMPT_COLUMNS: attempt, collect; no run, batch, submitted_as); where by them."""
+    from shipyard.studies import ATTEMPT_COLUMNS
+    s = self.run_all()
+    rows = list(csv.DictReader(io.StringIO(s.results.read_text())))
+    self.assertEqual(tuple(rows[0])[-len(ATTEMPT_COLUMNS):], ATTEMPT_COLUMNS)
+    self.assertFalse({"run", "batch", "submitted_as"} & set(rows[0]))
+    bid = self.y.q("SELECT id FROM batches WHERE study=?", (self.name,))[0]["id"]
+    ids = {a["id"] for a in self.attempts()}  # (the warm-ups too: warmup yes)
+    self.assertEqual({(int(r["attempt"]), r["collect"], r["current"]) for r in rows}, {(i, str(bid), "yes") for i in ids})
+    one = min(ids)
+    self.assertEqual([x[3] for x in self.rows(f"all where attempt=#{one}")[1]], [one])
+    self.assertEqual(len(self.rows(f"all where collect=#{bid} warmup=no")[1]), len([a for a in self.attempts() if not a["warm"]]))
+    self.assertEqual(self.rows(f"all where collect=#{bid + 5}")[1], [])
+
   def test_latest_of_each_repeat(self):
     self.run_all()
     a = next(x for x in self.attempts() if x["slug"] == "step=a_n=1" and x["rep"] == 2)

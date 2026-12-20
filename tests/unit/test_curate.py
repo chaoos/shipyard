@@ -67,7 +67,7 @@ class CurateTest(CurateCase):
     self.again()
     x = self.slot(N1, 2)
     self.assertEqual((x["state"], x["attempt"], x["attempts"]), ("collected", new["id"], [old["id"], new["id"]]))
-    self.assertEqual({r["run"] for r in self.rows() if r["n"] == "1" and r["repeat"] == "2"}, {str(new["id"])})
+    self.assertEqual({r["attempt"] for r in self.rows() if r["n"] == "1" and r["repeat"] == "2"}, {str(new["id"])})
 
   def test_more_slots_of_the_data_points_chosen(self):
     self.run_all()

@@ -80,11 +80,13 @@ def summary_csv(study, runs: list[dict], how: str) -> str:
 # (submitted_as), the study's version it ran with, when it was submitted, what it is now (current: yes, accepted, files
 # missing, outdated, not in the study; none: it never ran)
 RUN_COLUMNS = ("run", "batch", "submitted_as", "version", "at", "current")
+# of a study of data points: which attempt, its Collect (its step, its job's id: columns of their own before)
+ATTEMPT_COLUMNS = ("attempt", "collect", "version", "at", "current")
 
 
 def results_csv(study: Study, runs: list[dict]) -> str:
   """The results table: one row per finished run, with its point, provenance, metrics and which run it is (RUN_COLUMNS:
-  but those the study has a value of the name of)."""
+  but those the study has a value of the name of; of a study of data points a row per attempt, ATTEMPT_COLUMNS)."""
   axes = study.axis_names()
   derived = sorted({k for r in runs for k in r["values"] if k not in axes} - alias_of(study, axes))
   metrics = list(dict.fromkeys([col_of(e) for e in study.extract] + [col_of(x) for x in getattr(study, "derive_cols", [])]
@@ -93,7 +95,7 @@ def results_csv(study: Study, runs: list[dict]) -> str:
   warm = ["warmup"] if any(r.get("warm") for r in runs) or getattr(study, "warmup", 0) else []  # (a warm-up run: yes)
   head = ["target", *axes, *derived, "repeat", *warm, *prof, "state", "build", "commit", "fingerprint", "job", "nodes",
           "elapsed_s", "node_hours", *metrics]
-  own = [c for c in RUN_COLUMNS if c not in {*axes, *derived, *metrics}]
+  own = [c for c in (ATTEMPT_COLUMNS if study.data_points else RUN_COLUMNS) if c not in {*axes, *derived, *metrics}]
   buf = io.StringIO()
   w = csv.writer(buf, lineterminator="\n")
   w.writerow(head + own)

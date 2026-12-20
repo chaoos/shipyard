@@ -38,7 +38,7 @@ from .extract import (check_extract, check_path, run_path, shell_path, check_out
                       _LISTINGS, listing_cache, run_listing, dirs_stamp, run_files, pick_files, extract_metrics, point_metrics,
                       collect_globs, point_dir_of, point_rows, regex_group, csv_columns, csv_cells, where_text,
                       WHERE_TOKEN, WHERE_CMP, WHERE_NODES, cell_value, csv_where, csv_rows_where, extract_from)
-from .results import (run_name, run_selected, is_warm, summary_csv, results_csv, RUN_COLUMNS, write_if_changed, SIGNALS, WHY_RES,
+from .results import (run_name, run_selected, is_warm, summary_csv, results_csv, RUN_COLUMNS, ATTEMPT_COLUMNS, write_if_changed, SIGNALS, WHY_RES,
                       log_order, log_files, log_reason)
 from .errors import run_errors, failure_reason, exit_how
 from .form import (STUDY_ORDER, SCRIPT_FILE, study_to_form, outputs_from_form, extract_from_form, study_from_form,

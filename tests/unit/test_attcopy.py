@@ -71,8 +71,8 @@ class AttemptCopyTest(AttemptCase):
     self.assertEqual(sorted((r["n"], r["repeat"], r["warmup"], float(r["t"])) for r in rows),
                      [("1", "1", "yes", 17), ("1", "2", "no", 17), ("1", "3", "no", 17), ("2", "1", "yes", 27), ("2", "2", "no", 27), ("2", "3", "no", 27)])
     self.assertEqual({r["step"] for r in rows}, {"a"})
-    self.assertEqual({r["run"] for r in rows}, {str(x["id"]) for x in self.attempts()})
-    self.assertEqual({r["submitted_as"] for r in rows}, {"collect"})
+    self.assertEqual({r["attempt"] for r in rows}, {str(x["id"]) for x in self.attempts()})
+    self.assertEqual({r["collect"] for r in rows}, {str(self.jobs_()[0]["batch"])})
     self.assertEqual({r["current"] for r in rows}, {"yes"})
 
   def test_a_failed_attempt_copied_too_why_from_its_files(self):
