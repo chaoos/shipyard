@@ -1086,15 +1086,21 @@ class OrphansTest(YardCase):
     items = self.y.orphans("local")
     self.assertEqual([(i["code"], i["variant"], i["env"], i["paths"]) for i in items], [("demo", "pushed", "default", [])])
 
+  def attempt(self, slug, build, state, queued=None, finished=None):
+    """An attempt of build (its job queued then)."""
+    j = self.y.x("INSERT INTO jobs (study, target, kind, state, queued) VALUES ('demo', 'local%default', 'repeat', ?, ?)", (state, queued))[0]
+    return self.y.x("INSERT INTO attempts (study, target, pkey, slug, rep, build, state, finished, job) VALUES ('demo', 'local%default', ?, ?, 1, ?, ?, ?, ?)",
+                    (slug, slug, build, state, finished, j))[0]
+
   def test_snapshots(self):
     now = time.time()
     for s in ("b5", "b6", "b7", "b8.tmp.Ab12", "b9.old", "b11.old.x1", "b10.tmp", "bfoo"):
       self.mk(f"snapshots/{s}")
     self.build_row("demo", "local%default", "default", id=5)
-    runs = "INSERT INTO runs (study, target, pkey, rep, build, state, queued, finished) VALUES ('demo', 'local%default', ?, 0, ?, ?, ?, ?)"
-    self.y.x(runs, ("n=1", 6, "running", now, None))  # (under way: its snapshot stays)
-    self.y.x(runs, ("n=2", 7, "completed", now - 100, now - 50))  # (used lately)
-    self.y.x(runs, ("n=3", 5, "completed", now - 90 * 86400, now - 89 * 86400))  # (long ago)
+    for slug, build, state, queued, finished in (("n=1", 6, "running", now, None),  # (under way: its snapshot stays)
+                                                 ("n=2", 7, "completed", now - 100, now - 50),  # (used lately)
+                                                 ("n=3", 5, "completed", now - 90 * 86400, now - 89 * 86400)):  # (long ago)
+      self.attempt(slug, build, state, queued, finished)
     with self.y.snap_lock("local", 10):  # (b10.tmp: being made now)
       items = self.y.orphans("local", days=30)
     snaps = {i["dir"]: i for i in items if i["kind"] == "snapshot"}
@@ -1114,9 +1120,9 @@ class OrphansTest(YardCase):
     self.mk("snapshots/b3")
     self.build_row("demo", "local%default", "default", id=3)
     self.build_row("other", "local%default", "default", id=4, deps={"demo": 3})
-    self.y.x("INSERT INTO runs (study, target, pkey, rep, build, state) VALUES ('demo', 'local%default', 'n=1', 0, 4, 'pending')")
+    self.attempt("n=1", 4, "queued")
     self.assertEqual([i for i in self.y.orphans("local") if i["kind"] == "snapshot"], [])
-    self.y.x("UPDATE runs SET state='completed', finished=0")
+    self.y.x("UPDATE attempts SET state='completed', finished=0")
     self.assertEqual([i["dir"] for i in self.y.orphans("local") if i["kind"] == "snapshot"], ["snapshots/b3"])
 
   def test_builds_of_a_run_group(self):

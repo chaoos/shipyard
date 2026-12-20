@@ -256,11 +256,14 @@ true""", timeout=60).decode("utf-8", "replace")
     return items
 
   def builds_used(self) -> dict[int, tuple[bool, float]]:
-    """{build: (whether a run under way uses its snapshot, when one last did)}: each build of a run (a run group's: several),
-    and those they were built against, all levels."""
+    """{build: (whether a run or attempt under way uses its snapshot, when one last did)}: each build of a run (a run
+    group's: several) or attempt, and those they were built against, all levels."""
     deps, out = {r["id"]: json.loads(r["deps"] or "{}").values() for r in self.q("SELECT id, deps FROM builds")}, {}
     for r in self.q("SELECT build, builds, state IN ('waiting', 'submitting', 'pending', 'running') AS busy, "
-                    "MAX(COALESCE(finished, submitted, queued, 0)) AS t FROM runs WHERE build IS NOT NULL GROUP BY build, builds, busy"):
+                    "MAX(COALESCE(finished, submitted, queued, 0)) AS t FROM runs WHERE build IS NOT NULL GROUP BY build, builds, busy "
+                    "UNION ALL SELECT t.build, NULL, t.state IN ('waiting', 'submitting', 'queued', 'running'), "
+                    "MAX(COALESCE(t.finished, j.submitted, j.queued, 0)) FROM attempts t LEFT JOIN jobs j ON j.id = t.job "
+                    "WHERE t.build IS NOT NULL GROUP BY t.build, t.state IN ('waiting', 'submitting', 'queued', 'running')"):
       todo, seen = [r["build"], *json.loads(r["builds"] or "{}").values()], set()
       while todo:
         if (b := todo.pop()) not in seen:
