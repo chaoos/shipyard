@@ -1,0 +1,106 @@
+// The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Collect, the newest first (the
+// newest and those with jobs under way unfolded), each job a row: the scheduler's id, where, its kind, shape (sbatch options),
+// state (of a machine not connected: what was last known, said so, since when), times, node-hours, its attempts by state (a
+// line each when unfolded: a click opens its data point's tab); its own job.sh, stdout, stderr (on the machine); Cancel
+import {app} from '../app.js';
+import {askingHtml, failedHtml, loadingHtml} from '../lib/load.js';
+import {logView} from '../lib/log.js';
+import {mT, tT} from '../lib/names.js';
+import {toast, toastError} from '../lib/toast.js';
+import {api, apiKept, badge, cls, esc, fmtH, fmtSecs, fmtWhen, q, tagOf} from '../lib/util.js';
+import {view} from '../nav.js';
+import {machineOf} from '../runs/glance.js';
+import {renderRun} from '../runs/view.js';
+import {loadPoints} from './grid.js';
+import {ptTabKey, showPoint} from './ptab.js';
+const JOB_UNDER_WAY = ['waiting', 'submitting', 'queued', 'running'];
+const KIND_SAID = {warm: 'warm-ups', repeat: 'repeats', run: 'a run of before'};
+const KIND_TIP = {warm: 'the warm-ups of its data points, each with its first repeat after it', repeat: 'a repeat of each of its data points',
+  run: 'a run of before the study was converted to data points'};
+
+export async function loadJobs(now = false) {
+  const name = app.runSel;
+  try {
+    const r = await apiKept(`/api/study/${encodeURIComponent(name)}/jobs`, {now});
+    if (app.runSel === name && r.data) app.jobsData = {name, data: r.data};
+  } catch (e) { if (app.runSel === name) app.jobsData = {name, failed: e}; }
+}
+const jobsNow = () => app.jobsData && app.jobsData.name === app.runSel && !app.jobsData.failed ? app.jobsData.data : null;
+export const jobsTag = () => app.runTab === 'jobs' && app.jobsData && app.jobsData.name === app.runSel ? [app.jobsData.failed ? String(app.jobsData.failed.message) : tagOf(app.jobsData.data), app.jobFile && app.jobFile.data] : null;
+// (a Collect unfolded: the one the user chose so, else the newest and those with jobs under way)
+const collectOpen = (c, i) => app.jobsOpen.has(c.id) ? app.jobsOpen.get(c.id) : i === 0 || c.jobs.some(j => JOB_UNDER_WAY.includes(j.state));
+
+export function jobsTabHtml() {
+  if (app.jobsData && app.jobsData.name === app.runSel && app.jobsData.failed) return failedHtml(app.jobsData.failed, 'jobs');
+  const J = jobsNow();
+  if (!J) return loadingHtml('the jobs');
+  if (!J.collects.length) return '<p class="meta">No jobs yet: Collect… on Data points submits them.</p>';
+  const off = Object.entries(J.offline).map(([m, o]) => `<div class="banner warn">${esc(mT(m))} is not connected${o.since ? ` since ${esc(fmtWhen(o.since))}` : ''}: its jobs under way are shown as last known.</div>`).join('');
+  return `${off}${J.collects.map((c, i) => collectHtml(c, collectOpen(c, i), J.offline)).join('')}`;
+}
+function collectHtml(c, open, offline) {
+  const states = Object.entries(c.states).map(([s, n]) => `<span class="badge ${cls(s)}">${n} ${esc(s)}</span>`).join('');
+  const head = `<summary data-jcfold="${c.id ?? ''}"><b>${c.id != null ? `Collect #${c.id}` : 'Runs of before'}</b>${c.note ? ` “${esc(c.note)}”` : ''}${c.created ? ` <span class="meta">${esc(fmtWhen(c.created))}</span>` : ''}
+    <span class="meta">· ${c.jobs.length} job${c.jobs.length === 1 ? '' : 's'}</span> <span class="chips counts">${states}</span>${c.counts ? '' : ' <span class="meta" title="its attempts do not count (but those set to count)">not to count</span>'}</summary>`;
+  return `<details class="jcollect"${open ? ' open' : ''}>${head}${open ? `<table class="jobs"><tr><th>job</th><th>where</th><th>kind</th><th>shape</th><th>state</th><th>times</th><th class="num">node-hours</th><th>attempts</th><th></th></tr>${c.jobs.map(j => jobRowHtml(j, offline)).join('')}</table>` : ''}</details>`;
+}
+function jobRowHtml(j, offline) {
+  const m = machineOf(j.target), off = JOB_UNDER_WAY.includes(j.state) && offline[m];
+  const state = `${badge(j.state || 'not submitted')}${off ? ` <span class="meta stale" title="${esc(mT(m))} is not connected: what was last known">last known${off.since ? `; not connected since ${esc(fmtWhen(off.since))}` : ''}</span>` : ''}${j.reason ? ` <span class="meta">${esc(j.reason)}</span>` : ''}${j.est_start && j.state === 'queued' ? ` <span class="meta">starts ~${esc(j.est_start)}</span>` : ''}${j.error ? `<div class="meta err">${esc(j.error)}</div>` : ''}`;
+  const times = [j.submitted ? `submitted ${fmtWhen(j.submitted)}` : '', j.started ? `started ${fmtWhen(j.started)}` : '', j.finished ? `ended ${fmtWhen(j.finished)}` : '', j.elapsed ? `took ${fmtSecs(j.elapsed)}` : ''].filter(Boolean).join(' · ');
+  const by = {};
+  for (const a of j.attempts) by[a.state] = (by[a.state] || 0) + 1;
+  const shown = app.jobAtts.has(j.id), going = j.attempts.filter(a => JOB_UNDER_WAY.includes(a.state));
+  const atts = `<span class="chips">${Object.entries(by).map(([s, n]) => `<span class="badge ${cls(s)}">${n} ${esc(s)}</span>`).join('')}</span> <a href="#" data-jatts="${j.id}" aria-expanded="${shown}">${shown ? 'fold' : `${j.attempts.length} attempt${j.attempts.length === 1 ? '' : 's'}`}</a>`;
+  const files = app.jobFile && app.jobFile.id === j.id;
+  const acts = `<button class="small${files ? ' on' : ''}" data-jfile="${j.id}" title="its own job.sh, stdout and stderr (in its directory on the machine)"${j.dir ? '' : ' disabled'}>Files</button>${going.length ? `<button class="small" data-jcancel="${j.id}" title="Cancel its ${going.length} attempt${going.length === 1 ? '' : 's'} under way: waiting or queued, skipped; running, its step cancelled">Cancel</button>` : ''}`;
+  const row = `<tr data-job="${j.id}"><td class="mono" title="job ${j.id} here${j.array ? `, task ${j.task} of the array of job ${j.array}` : ''}${j.after ? `; after job ${j.after}` : ''}">${j.job ? esc(j.job) : `<span class="meta">#${j.id}</span>`}</td><td>${esc(tT(j.target))}${j.nodes ? ` <span class="meta">${j.nodes} node${j.nodes === 1 ? '' : 's'}${j.nodelist ? `: ${esc(j.nodelist)}` : ''}</span>` : ''}</td>
+    <td title="${esc(KIND_TIP[j.kind] || '')}">${esc(KIND_SAID[j.kind] || j.kind || '')}</td><td class="mono jshape">${j.shape.map(o => `<span class="nobr">${esc(o)}</span>`).join(' ')}</td><td>${state}</td><td class="meta">${esc(times)}</td><td class="num">${j.node_hours ? fmtH(j.node_hours) : ''}</td><td>${atts}</td><td class="jacts">${acts}</td></tr>`;
+  const list = shown ? `<tr class="jatts"><td></td><td colspan="8">${j.attempts.map(a => `<div><a href="#" data-jatt="${a.id}" data-jslug="${esc(a.slug)}" data-jtarget="${esc(j.target)}" title="its data point's tab, this attempt shown">#${a.id}</a> <span class="mono">${esc(a.slug)}</span> ${a.warm ? 'warm-up' : 'repeat'} ${a.rep} ${badge(a.state)}${a.exit && a.exit !== '0:0' ? ` <span class="meta">exit ${esc(a.exit)}</span>` : ''}</div>`).join('')}</td></tr>` : '';
+  return row + list + (files ? `<tr class="jfiles"><td></td><td colspan="8">${jobFileHtml()}</td></tr>` : '');
+}
+function jobFileHtml() {
+  const F = app.jobFile, tab = w => `<button type="button" role="tab" class="${F.which === w ? 'on' : ''}" aria-selected="${F.which === w}" data-jwhich="${w}">${w}</button>`;
+  const f = F.data, body = F.busy ? (F.wait ? askingHtml(F.wait.on, F.wait.since) : '<p class="meta pulse">loading…</p>') : F.err ? `<div class="banner err">${esc(F.err)}</div>`
+    : f ? (f.text ? `${f.cut ? '<p class="meta">its end only</p>' : ''}${logView(f.text, `style="max-height:40vh" data-keep="job:${F.id}:${F.which}"`)}` : '<p class="meta">(empty)</p>') : '';
+  return `<div class="tabs" role="tablist" aria-label="The job's own files">${['job.sh', 'stdout', 'stderr'].map(tab).join('')}</div>${body}`;
+}
+async function loadJobFile() {
+  const F = app.jobFile;
+  F.busy = true; F.err = null; renderRun();
+  try { F.data = await api(`/api/job/${F.id}/file?${q({which: F.which})}`); }
+  catch (e) { F.err = e.message; F.data = null; }
+  F.busy = false;
+  if (app.jobFile === F) renderRun();
+}
+
+export function wireJobs() {
+  const v = document.querySelector('#run-view');
+  v.addEventListener('click', async ev => {
+    if (view !== 'run' || app.runTab !== 'jobs') return;
+    const t = ev.target, J = jobsNow();
+    if (!J) return;
+    const s = t.closest('summary[data-jcfold]');
+    if (s) {
+      ev.preventDefault();
+      const i = J.collects.findIndex(c => String(c.id ?? '') === s.dataset.jcfold), c = J.collects[i];
+      if (c) { app.jobsOpen.set(c.id, !collectOpen(c, i)); renderRun(); }
+      return;
+    }
+    const a = t.closest('[data-jatts]'), f = t.closest('[data-jfile]'), w = t.closest('[data-jwhich]'), x = t.closest('[data-jcancel]'), at = t.closest('[data-jatt]');
+    if (a) { ev.preventDefault(); const id = +a.dataset.jatts; app.jobAtts.has(id) ? app.jobAtts.delete(id) : app.jobAtts.add(id); renderRun(); return; }
+    if (f) { const id = +f.dataset.jfile; if (app.jobFile && app.jobFile.id === id) { app.jobFile = null; renderRun(); } else { app.jobFile = {id, which: 'stdout'}; await loadJobFile(); } return; }
+    if (w && app.jobFile) { app.jobFile.which = w.dataset.jwhich; await loadJobFile(); return; }
+    if (at) { ev.preventDefault(); showPoint(ptTabKey(at.dataset.jtarget, at.dataset.jslug), {att: +at.dataset.jatt}); return; }
+    if (x) {
+      const j = J.collects.flatMap(c => c.jobs).find(j => j.id === +x.dataset.jcancel), ids = j ? j.attempts.filter(a => JOB_UNDER_WAY.includes(a.state)).map(a => a.id) : [];
+      x.disabled = true;
+      try {
+        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/attempts`, {act: 'cancel', sel: {attempts: ids}});
+        toast(`Cancel: ${r.done} attempt${r.done === 1 ? '' : 's'} of job ${j.job || '#' + j.id}`);
+      } catch (e) { toastError(e); }
+      await Promise.all([loadJobs(true), loadPoints(true)]);
+      renderRun();
+    }
+  });
+}

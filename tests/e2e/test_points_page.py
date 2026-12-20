@@ -301,3 +301,69 @@ class PointTabTest(PageTest):
     pg.locator(".attview [data-attact='count']").click()
     expect(pg.locator(".attview [data-attact='dont_count']")).to_be_visible()
     expect(pg.locator("table.ptreps tr").nth(2)).to_contain_text("collected")
+
+
+class JobsTabTest(PageTest):
+  """The tab Jobs (static/js/points/jobs.js): the study's jobs by Collect, the newest unfolded, each with its state and its
+  attempts by state; the attempts listed, one opening its data point's tab; a job's own files; of a machine not connected
+  its jobs under way as last known, since when; Cancel of a job's attempts under way."""
+  viewport = {"width": 1500, "height": 1000}
+
+  @classmethod
+  def prepare(cls, sb):
+    PointsGridTest.prepare.__func__(cls, sb)
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        b = y.x("INSERT INTO batches (study, kind, created, note) VALUES (?, 'collect', 2, 'second')", (NAME,))[0]
+        cls.second = b
+        d = sb.root / "jobdir"
+        d.mkdir(exist_ok=True)
+        (d / "job.sh").write_text("#!/bin/bash\necho the job\n")
+        (d / "stdout").write_text("job says hi\n")
+        j = y.x("INSERT INTO jobs (study, target, batch, kind, state, job, dir, shape) VALUES (?, 'local%e2', ?, 'warm', 'running', '777', ?, ?)",
+                (NAME, b, str(d), '["--nodes=1", "--time=00:05:00"]'))[0]
+        cls.job = j
+        cls.going = sb.add_attempt(y, NAME, "step=a_n=3", 1, "running", target="local%e2", batch=b, job=j)
+        sb.add_attempt(y, NAME, "step=a_n=3", 2, "queued", target="local%e2", batch=b, job=j)
+        k = y.x("INSERT INTO jobs (study, target, batch, kind, state, job, dir, shape) VALUES (?, 'local%e3', ?, 'repeat', 'queued', '778', ?, '[]')", (NAME, b, str(d)))[0]
+        cls.job2 = k
+        for slug in ("step=a_n=3", "step=b_n=3"):
+          sb.add_attempt(y, NAME, slug, 2, "queued", target="local%e3", batch=b, job=k)
+      finally:
+        y.db.close()
+
+  def jobs(self):
+    pg = self.open(f"#/runs/{NAME}/jobs", wait="details.jcollect")
+    page_modules(pg)
+    return pg
+
+  def test_jobs_by_collect_their_attempts_and_files(self):
+    pg = self.jobs()
+    cs = pg.locator("details.jcollect")
+    expect(cs).to_have_count(2)
+    expect(cs.nth(0).locator("summary")).to_contain_text(f"Collect #{self.second}")
+    expect(cs.nth(0)).to_have_attribute("open", "")
+    expect(cs.nth(1)).not_to_have_attribute("open", "")  # (older, nothing under way)
+    row = pg.locator(f"tr[data-job='{self.job}']")
+    expect(row).to_contain_text("777")
+    expect(row).to_contain_text("--nodes=1 --time=00:05:00")
+    expect(row).to_contain_text("2 attempts")
+    expect(row.locator(".chips .badge")).not_to_have_count(0)  # (its attempts by state, as following has them: running, queued)
+    row.locator("[data-jatts]").click()
+    expect(pg.locator("tr.jatts")).to_contain_text("step=a_n=3")
+    row.locator("[data-jfile]").click()
+    expect(pg.locator("tr.jfiles")).to_contain_text("job says hi")
+    pg.locator("tr.jfiles [data-jwhich='job.sh']").click()
+    expect(pg.locator("tr.jfiles")).to_contain_text("echo the job")
+    cs.nth(1).locator("summary").click()
+    expect(cs.nth(1)).to_have_attribute("open", "")
+    pg.locator(f"tr.jatts [data-jatt='{self.going}']").click()
+    expect(pg.locator("#pt-head")).to_have_text("step=a_n=3")
+    expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.going}")
+
+  def test_cancel_a_jobs_attempts(self):
+    pg = self.jobs()
+    pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]").click()
+    expect(pg.locator(f"tr[data-job='{self.job2}']")).to_contain_text("2 cancelled")
+    expect(pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]")).to_have_count(0)

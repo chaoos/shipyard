@@ -25,7 +25,7 @@
 // only; none: all). What is as it is anyway (tab log, runs, form; the first step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
 const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
 const ST_KEYS = ['new', 'stale', 'failed', 'running', 'never', 'remote'];
-const RUN_TABS = ['overview', 'runs', 'points', 'builds', 'verify', 'process', 'plot', 'results', 'settings'];
+const RUN_TABS = ['overview', 'runs', 'points', 'jobs', 'builds', 'verify', 'process', 'plot', 'results', 'settings'];
 export const DATA_TABS = ['process', 'plot', 'results'];  // (those with the Data selector: runs/data.js)
 const FORM_STEPS = ['where', 'varies', 'repeats', 'build', 'files', 'script', 'preview', 'outputs', 'summary'];
 const OLD_STEPS = {patch: 'build'};  // (a tab of before: where it is now)

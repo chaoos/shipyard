@@ -45,6 +45,7 @@ import {wireFetch} from './runs/fetch.js';
 import {wireRunsFit} from './runs/matrix.js';
 import {wirePointBar} from './points/cmdbar.js';
 import {wirePointTabs} from './points/ptab.js';
+import {wireJobs} from './points/jobs.js';
 import {wirePointGrid} from './points/grid.js';
 import {wirePost} from './runs/post.js';
 import {wireRunTabs} from './runs/runtabs.js';
@@ -79,6 +80,7 @@ wireRunsFit();  // (the matrix's bands as the pane is wide)
 wirePointGrid();  // (the grid of data points: its bands, its filter, choosing)
 wirePointBar();  // (its command bar, Collect…)
 wirePointTabs();  // (a data point's tab, an attempt's view)
+wireJobs();  // (the tab Jobs)
 shortcut('Escape', () => view === 'builds' && !inEditor() && !!app.sel, () => { if (!closeCell()) $('#mq').focus({preventScroll: true}); });
 // (on the heading of what an item of a list opened: back on the item)
 for (const [v, pane, list] of [['run', 'run-view', '#run-list'], ['config', 'cfg-editor', '#cfg-list']])

@@ -19,7 +19,7 @@ import {verifyTabLabel} from './verify.js';
 // the study's tabs, always there, in this order, then the run tabs open (runs/runtabs.js; the browser tab's title says the one shown)
 const RUN_TAB_LABELS = {overview: 'Overview', runs: 'Runs', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
 // (a study of data points: Data points in place of Runs)
-const POINT_TAB_LABELS = {overview: 'Overview', points: 'Data points', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
+const POINT_TAB_LABELS = {overview: 'Overview', points: 'Data points', jobs: 'Jobs', builds: 'Builds', verify: 'Verify', process: 'Post-process', plot: 'Plot', results: 'Results', settings: 'Settings'};
 export const tabLabel = tab => RUN_TAB_LABELS[tab] || POINT_TAB_LABELS[tab];
 // (Copy… needs nothing of the plan: on at once)
 const COPY = '<button data-scopy title="A new study of this one\'s settings as saved (study.toml and the files it names) and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button>';

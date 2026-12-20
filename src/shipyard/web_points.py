@@ -39,6 +39,14 @@ class PointsRoutes:
     self.send_attempt(arg, aid, "the file", where, lambda: self.hub.attempt_file(int(aid), where, arg.get("path") or "", arg.get("from") == "start",
                                                                             int(arg.get("bytes", 20000))))
 
+  def get_study_jobs(self, arg, name):  # (the tab Jobs: its jobs by Collect, their attempts: runs/jobsview.py)
+    self.send_kept(arg, f"jobs:{name}", lambda: self.hub.points_jobs(name))
+
+  def get_job_file(self, arg, jid):  # (a job's own job.sh, stdout, stderr: on its machine)
+    on = self.hub.job_asks(int(jid))
+    fn = lambda: self.hub.job_file(int(jid), arg.get("which") or "stdout", int(arg.get("bytes", 20000)))
+    self.send_asked(arg, "the job's file", on, fn) if on else self.send_json(fn())
+
   def send_attempt(self, arg, aid, what, where, fn):
     """What of an attempt is asked of its machine (in the background), or is here (answered now)."""
     on = self.hub.attempt_asks(int(aid), where)
@@ -54,4 +62,6 @@ POINTS_ROUTES = [
   ("GET", r"/api/attempt/(\d+)", PointsRoutes.get_attempt),
   ("GET", r"/api/attempt/(\d+)/ls", PointsRoutes.get_attempt_ls),
   ("GET", r"/api/attempt/(\d+)/file", PointsRoutes.get_attempt_file),
+  ("GET", r"/api/study/([\w.-]+)/jobs", PointsRoutes.get_study_jobs),
+  ("GET", r"/api/job/(\d+)/file", PointsRoutes.get_job_file),
 ]

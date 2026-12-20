@@ -52,3 +52,18 @@ table.ptreps td.atts { display: flex; flex-wrap: wrap; gap: 4px; }
 .attpanes { gap: 8px; flex-wrap: wrap; }
 .attpanes .tabs { margin: 8px 0 6px; }
 table.atthist td { vertical-align: top; }
+/* the tab Jobs: a Collect each, folded or not; a job a row, its attempts and own files below it (js/points/jobs.js) */
+details.jcollect { margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+details.jcollect > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+details.jcollect > summary::before { content: '▸'; color: var(--muted); }
+details.jcollect[open] > summary::before { content: '▾'; }
+details.jcollect > summary::-webkit-details-marker { display: none; }
+table.jobs { margin-top: 8px; width: 100%; }
+table.jobs td { vertical-align: top; }
+table.jobs td.jshape { font-size: 12px; max-width: 260px; }
+table.jobs td.jshape .nobr, table.atthist td.nobr, table.jobs td.nobr { white-space: nowrap; }
+table.jobs tr.jatts td, table.jobs tr.jfiles td { border-top: 0; padding-top: 0; }
+table.jobs tr.jatts div { margin: 2px 0; }
+table.jobs .stale { font-style: italic; }
+table.jobs .err { color: var(--err); }
+table.jobs td.jacts { display: flex; flex-wrap: wrap; gap: 4px; }

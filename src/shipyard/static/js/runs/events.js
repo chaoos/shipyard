@@ -37,6 +37,7 @@ import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHer
 import {loadVerify, verifyGate} from './verify.js';
 import {loadPoints} from '../points/grid.js';
 import {showPoint} from '../points/ptab.js';
+import {loadJobs} from '../points/jobs.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
 // meanwhile, which has the change (readStudyForm draws it first). A button pressed: after its click (lib/paint.js).
@@ -85,6 +86,7 @@ export async function showRunTab(tab) {
     return true;
   }
   if (tab === 'points') { renderRun(); await loadPoints(true); renderRun(); return true; }
+  if (tab === 'jobs') { renderRun(); await loadJobs(true); renderRun(); return true; }
   if (tab === 'runs') { renderRun(); if (app.tabScroll.runs != null) window.scrollTo(0, app.tabScroll.runs); return true; }
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
   if (tab === 'overview') { renderRun(); await Promise.all([loadVerify(false), loadOvAttn(), loadOvLog(app.runSel, true)]); renderRun(); return true; }  // (its Verify line, Needs attention, its log: as they are now)

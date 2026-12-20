@@ -2,6 +2,8 @@
 then the newest), and of an attempt: its Collect and job, the step it is, its history, errors, and its files here and on the
 machine (browse.py's listing and slices)."""
 
+from unittest import mock
+
 from tests.unit.test_attcopy import AttemptCase
 
 
@@ -55,3 +57,43 @@ class AttemptViewTest(AttemptCase):
     self.assertEqual(self.y.points_act(self.name, "fetch", {"attempts": [a]})["done"], 0)  # (nothing missing)
     self.assertEqual(self.y.points_act(self.name, "count", {"attempts": [a]})["done"], 1)
     self.assertTrue(self.y.attempt_info(a)["counts"])
+
+
+class JobsViewTest(AttemptCase):
+  """The tab Jobs (runs/jobsview.py): the study's jobs by Collect, the newest first, each with its shape, state and attempts;
+  a job's own files on the machine; what is last known of those of a machine not connected."""
+
+  def test_jobs_by_collect_and_their_attempts(self):
+    self.run_all(bad=True)
+    v = self.y.points_jobs(self.name)
+    self.assertEqual(len(v["collects"]), 1)
+    c = v["collects"][0]
+    self.assertTrue(c["jobs"])
+    ids = sorted(a["id"] for j in c["jobs"] for a in j["attempts"])
+    self.assertEqual(ids, sorted(r["id"] for r in self.y.q("SELECT id FROM attempts WHERE study=?", (self.name,))))
+    j = c["jobs"][0]
+    self.assertTrue(j["job"])  # (the scheduler's id)
+    self.assertIsInstance(j["shape"], list)
+    self.assertEqual(sum(c["states"].values()), len(c["jobs"]))
+    self.assertEqual((v["offline"], v["under_way"]), ({}, 0))
+    f = self.y.job_file(j["id"], "job.sh")
+    self.assertTrue(f["text"])
+    with self.assertRaises(ValueError):
+      self.y.job_file(j["id"], "../etc")
+    self.assertEqual(self.y.job_asks(j["id"]), "local")
+
+  def test_a_collect_newer_first(self):
+    self.run_all(bad=True)
+    (self.sb.root / "studies" / self.name / "bad").unlink()
+    self.y.rerun(self.name, {"points": ["step=a_n=2"], "states": ["failed", "not run"]})
+    v = self.y.points_jobs(self.name)
+    self.assertEqual(len(v["collects"]), 2)
+    self.assertGreater(v["collects"][0]["id"], v["collects"][1]["id"])
+    self.assertTrue(v["under_way"])
+
+  def test_a_machine_not_connected_said_with_since_when(self):
+    self.dp()
+    self.collect()
+    with mock.patch.object(type(self.y), "connections", return_value={"local": {"state": "disconnected", "ok_at": 99.0}}):
+      v = self.y.points_jobs(self.name)
+    self.assertEqual(v["offline"], {"local": {"state": "disconnected", "since": 99.0}})
