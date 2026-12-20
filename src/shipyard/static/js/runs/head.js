@@ -11,6 +11,7 @@ import {TRY_TIP, barChosen, runTitle} from './cmdbar.js';
 import {buildsOf, toRun} from './facts.js';
 import {isPoints, stateChips} from '../points/facts.js';
 import {collectBtnHtml} from '../points/cmdbar.js';
+import {CONVERT_BTN} from './convert.js';
 import {pointsNow} from '../points/grid.js';
 import {headNow, workingHtml} from './parts.js';
 import {studyTabsHtml} from './runtabs.js';
@@ -44,7 +45,7 @@ export function headHtml(h, d, {done = false, failed = false} = {}) {
     : h.counts ? countChips(h.counts, {done, href: runsHref}) : '<span class="chips counts"><span class="meta" title="its runs are being worked out">…</span></span>';
   return `<div class="svhead"><div class="row"><h3>${ico('study')}${esc(h.title)}</h3>${h.title !== h.name ? `<span class="meta mono" title="its id: the directory, its runs, its paths on the machines, the CLI">${esc(h.name)}</span>` : ''}${done ? DONE_CHIP : ''}${chips}${workingHtml()}
       <span style="margin-left:auto" class="row">
-        ${[...acts, COPY, d ? btn('poll', '⟳', 'Ask the machines now how the jobs are', false) : off('poll', '⟳')].join('\n        ')}</span></div>
+        ${[...acts, ...(pts ? [] : [CONVERT_BTN]), COPY, d ? btn('poll', '⟳', 'Ask the machines now how the jobs are', false) : off('poll', '⟳')].join('\n        ')}</span></div>
     <div class="tabbar">${studyTabsHtml(Object.entries(pts ? POINT_TAB_LABELS : RUN_TAB_LABELS).map(([k, l]) => [k, k === 'builds' && d ? `Builds (${d.builds.length})` : k === 'verify' ? verifyTabLabel() : l]), d)}</div></div>
     ${d ? problemsHtml(d) : ''}`;
 }

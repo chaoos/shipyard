@@ -39,6 +39,7 @@ import {wireAssume} from './runs/assume.js';
 import {wireBatches} from './runs/batches.js';
 import {wireCmdBar} from './runs/cmdbar.js';
 import {wireStudyCopy} from './runs/copy.js';
+import {wireStudyConvert} from './runs/convert.js';
 import {loadDataTab, wireData} from './runs/data.js';
 import {wireErrors} from './runs/errors.js';
 import {wireFormFocus, wireRunView} from './runs/events.js';
@@ -122,6 +123,7 @@ wireErrors();
 wireBatches();
 wireCmdBar();  // (Runs' bar: its ⋯, what a command leaves out said in its dialog)
 wireStudyCopy();  // (Copy…: the study's header, its Settings)
+wireStudyConvert();  // (Convert…: the header of a study of runs)
 wireData();
 wireDrops();  // (dropdowns of boxes: the Data selector's, a plot's series)
 wireAssume();

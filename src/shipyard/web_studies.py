@@ -150,6 +150,12 @@ class StudyRoutes:
   def post_study_delete(self, arg, name):
     self.send_json(self.hub.delete_study(name))
 
+  def get_study_convert(self, arg, name):  # (Convert…: what it would be as a study of data points, nothing written: study convert --show)
+    self.send_json(self.hub.convert_to_points(name))
+
+  def post_study_convert(self, arg, name):  # (Convert: backups, its runs as jobs and attempts, study.toml: study convert)
+    self.send_json(self.hub.convert_to_points(name, write=True))
+
   def get_study_copy(self, arg, name):  # (what Copy… would copy, the next id of each location)
     self.send_json(self.hub.copy_look(name))
 

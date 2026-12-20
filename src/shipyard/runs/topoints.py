@@ -340,6 +340,7 @@ class ToPoints:
       new = Study(s.path, self.config())
     out["linked"] = self.link_attempts(new, plan, ids)
     out["done"], out["again"] = True, converted
+    self.changed()
     if not converted:
       self.event("convert", "study", name, f"converted to step scripts: {len(plan['jobs'])} runs → {len(plan['attempts'])} attempts",
                  detail={"counts": plan["counts"], "backup": backup.name})
