@@ -3,7 +3,7 @@
 // square says. No DOM: the node harness tests it
 import {cls, esc, fmtWhen} from '../lib/util.js';
 // a repeat's states, in the order the counts and the bar give them (runs/repeats.py STATES)
-const P_STATES = ['collected', 'files missing', 'outdated', 'failed', 'not run', 'running', 'queued', 'to do', 'never run'];
+export const P_STATES = ['collected', 'files missing', 'outdated', 'failed', 'not run', 'running', 'queued', 'to do', 'never run'];
 const P_TIPS = {
   collected: 'its attempt that counts exited 0, its outputs are here and it is as it would run now',
   'files missing': 'its attempt exited 0, but an output of its step is not here (Fetch)',
@@ -91,4 +91,83 @@ export function cmdCounts(P, chosen) {
   of('delete', 'attempts', x => idsOf(x).filter(id => !['waiting', 'submitting', 'queued', 'running'].includes(a(id).state)).length || null, x => idsOf(x).length ? 'under way: Cancel them first' : 'no attempt');
   out.never = {n: pts, of: 'data points', left: {}};
   return out;
+}
+// an attempt of a Collect in a word, as the Overview counts them: collected (it counts), not counted (completed, it does not),
+// failed, not run, queued, running
+const AT_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'preempted', 'lost', 'submission failed'];
+function attWord(a) {
+  if (a.state === 'completed') return a.counts ? 'collected' : 'not counted';
+  if (AT_FAILED.includes(a.state)) return 'failed';
+  if (a.state === 'not run' || a.state === 'cancelled') return 'not run';
+  return a.state === 'running' ? 'running' : 'queued';
+}
+export const machineOfT = t => t.split('%')[0];  // (a target's machine)
+// The repeats a count of the Overview stands for, as keys to choose: of a state (the repeat's; of a Collect: its attempt's word),
+// a machine, a Collect (those with an attempt of it)
+export function ovKeys(P, {state = null, machine = null, collect = null} = {}) {
+  const out = [];
+  for (const p of P.points) {
+    if (machine && machineOfT(p.target) !== machine) continue;
+    for (const x of p.slots) {
+      if (collect != null) {
+        const ids = idsOf(x).filter(id => (P.attempts[id] || {}).collect === collect);
+        if (!ids.length || (state && !ids.some(id => attWord(P.attempts[id]) === state))) continue;
+      } else if (state && x.state !== state) continue;
+      out.push(sqKey(p.target, p.slug, x.rep));
+    }
+  }
+  return out;
+}
+// A Collect by its attempts: {words: {word: n} (attWord's order), why: {word: the reasons said most of them}, where: {word:
+// [machines]} (of those under way)}
+const WORDS = ['collected', 'not counted', 'failed', 'not run', 'running', 'queued'];
+export function collectCounts(P, id) {
+  const words = {}, where = {}, why = {}, at = {};
+  for (const p of P.points) for (const x of p.slots) for (const aid of idsOf(x)) at[aid] = [p.target, x];
+  for (const [aid, a] of Object.entries(P.attempts)) {
+    if (a.collect !== id) continue;
+    const w = attWord(a), [t, x] = at[aid] || [];
+    words[w] = (words[w] || 0) + 1;
+    if ((w === 'queued' || w === 'running') && t) (where[w] = where[w] || new Set()).add(machineOfT(t));
+    if (w === 'not run' && x && x.newest === +aid && x.why) { const r = x.why.replace(/^not run: /, ''); (why[w] = why[w] || {})[r] = ((why[w] || {})[r] || 0) + 1; }
+  }
+  const top = o => Object.entries(o).sort((a, b) => b[1] - a[1])[0][0];
+  return {words: Object.fromEntries(WORDS.filter(w => words[w]).map(w => [w, words[w]])), where: Object.fromEntries(Object.entries(where).map(([w, s]) => [w, [...s].sort()])),
+    why: Object.fromEntries(Object.entries(why).map(([w, o]) => [w, top(o)]))};
+}
+// The repeats Needs attention's item asks for (app.ptAsk): of its attempts (those that failed, files missing), else of its
+// Collect, else of its states (outdated)
+export function askKeys(P, ask) {
+  if ((ask.attempts || []).length) {
+    const ids = new Set(ask.attempts);
+    return P.points.flatMap(p => p.slots.filter(x => idsOf(x).some(id => ids.has(id))).map(x => sqKey(p.target, p.slug, x.rep)));
+  }
+  if (ask.collect != null) return ovKeys(P, {collect: ask.collect});
+  return (ask.states || []).flatMap(state => ovKeys(P, {state}));
+}
+// The square an arrow moves to on the grid (g: its rows and targets shown) from p's repeat rep: → ← the next or previous repeat,
+// past the last into the next machine's data point of the row; ↓ ↑ the row below or above, the same machine and repeat (its
+// last, if it has fewer). {p, rep} or null (the grid's edge)
+export function sqMove(g, p, rep, key) {
+  const ri = g.rows.findIndex(r => r.key === p.key), ti = g.targets.indexOf(p.target), reps = p.slots.map(x => x.rep).sort((a, b) => a - b), k = reps.indexOf(rep);
+  if (ri < 0 || ti < 0) return null;
+  const across = d => {
+    for (let j = ti + d; j >= 0 && j < g.targets.length; j += d) {
+      const q = g.rows[ri].by[g.targets[j]];
+      if (q && q.slots.length) { const rs = q.slots.map(x => x.rep).sort((a, b) => a - b); return {p: q, rep: d > 0 ? rs[0] : rs[rs.length - 1]}; }
+    }
+    return null;
+  };
+  const down = d => {
+    for (let i = ri + d; i >= 0 && i < g.rows.length; i += d) {
+      const q = g.rows[i].by[p.target];
+      if (q && q.slots.length) { const rs = q.slots.map(x => x.rep); return {p: q, rep: rs.includes(rep) ? rep : Math.max(...rs)}; }
+    }
+    return null;
+  };
+  if (key === 'ArrowRight') return k + 1 < reps.length ? {p, rep: reps[k + 1]} : across(1);
+  if (key === 'ArrowLeft') return k > 0 ? {p, rep: reps[k - 1]} : across(-1);
+  if (key === 'ArrowDown') return down(1);
+  if (key === 'ArrowUp') return down(-1);
+  return null;
 }

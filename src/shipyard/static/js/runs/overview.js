@@ -13,27 +13,30 @@ import {estText} from '../underway.js';
 import {batchLabel, countChips, countingText, machineBadge, machineText} from './chips.js';
 import {nodeHours, runsN, studyRuns} from './facts.js';
 import {attnOfStudy, batchNow, buildsSaid, goingOn, machineOf, sinceOf, targetShort, underWayOf, verifySaid} from './glance.js';
-import {runGroupsText} from './study.js';
+import {runGroupsText, runList} from './study.js';
 import {verifyKnown} from './verify.js';
+import {isPoints} from '../points/facts.js';
+import {ovCollectsHtml, ovMachinesHtml, ovPointsText, ovRepeatsHtml} from '../points/overview.js';
 const ph = w => `<span class="ph" style="width:${w}"></span>`;
 const targetsIn = h => Array.isArray(h.targets) ? h.targets : [...new Set(Object.values(h.targets_of || {}).flatMap(o => Object.values(o).flat()))];  // (the list's entry; the head)
 const TRIES_SHOWN = 5;
 const route = (h, more) => formatRoute({view: 'runs', study: h.name, ...more});
 export function studyOverviewHtml(h, d, failed = false) {
-  const codes = (h.codes || [h.code]).filter(Boolean);
+  const codes = (h.codes || [h.code]).filter(Boolean), pts = isPoints(h);  // (a study of data points: its repeats, Collects; points/overview.js)
+  const what = pts ? ovPointsText(h) : d ? runsText(d) : '';
   return `${h.description ? `<div class="sdesc">${mdBlock(h.description)}</div>` : ''}
     <div class="ov"><div>
     ${attnHtmlOf(h, d)}
-    <h4>Under way now</h4>${d ? underHtmlOf(h, d) : `<p class="meta">${failed ? 'Its runs could not be loaded' : ph('40%')}</p>`}
+    ${pts ? `<h4>The repeats</h4>${ovRepeatsHtml()}` : `<h4>Under way now</h4>${d ? underHtmlOf(h, d) : `<p class="meta">${failed ? 'Its runs could not be loaded' : ph('40%')}</p>`}`}
     ${sinceHtmlOf(h)}
     </div><div>
     <h4>Builds and Verify</h4>${buildsLine(h, d, failed)}${verifyLine(h)}
-    <h4>By machine</h4>${bymHtml(h, d)}
-    ${d ? triesHtml(h, d) : ''}
-    ${d && hoursHtml(d) ? `<h4>Node-hours</h4><div class="meta">${hoursHtml(d)}</div>` : ''}
+    <h4>By machine</h4>${pts ? ovMachinesHtml() : bymHtml(h, d)}
+    ${pts ? ovCollectsHtml(ovLog && ovLog.study === h.name && !ovLog.failed ? ovLog.seen_at : null) : d ? triesHtml(h, d) : ''}
+    ${pts ? (ptHours(h) ? `<h4>Node-hours</h4><div class="meta">${esc(fmtH(ptHours(h)))} used</div>` : '') : d && hoursHtml(d) ? `<h4>Node-hours</h4><div class="meta">${hoursHtml(d)}</div>` : ''}
     <h4>The study</h4>
-    <details class="about" data-k="about"><summary><b>${esc(codes.map(cT).join(', '))}</b> · ${targetsIn(h).length} target${targetsIn(h).length !== 1 ? 's' : ''}${d ? ` · ${runsText(d)}` : ''}</summary>
-      <div class="meta">${h.targets_of ? whatHtml(h) : ph('30%')} · ${d ? runsText(d) : failed ? 'its runs could not be loaded' : ph('22em')}${h.launcher ? ' · launcher ' + esc(h.launcher) : ''}</div>
+    <details class="about" data-k="about"><summary><b>${esc(codes.map(cT).join(', '))}</b> · ${targetsIn(h).length} target${targetsIn(h).length !== 1 ? 's' : ''}${what ? ` · ${what}` : ''}</summary>
+      <div class="meta">${h.targets_of ? whatHtml(h) : ph('30%')} · ${what || (failed ? 'its runs could not be loaded' : ph('22em'))}${h.launcher ? ' · launcher ' + esc(h.launcher) : ''}</div>
       <div class="meta">commit: ${d ? pinsHtml(d) : failed ? esc(h.commit || '') : `<span class="mono">${ph('26em')}</span>`}</div>
       <div class="meta pathline">${h.results ? pathsHtml(h) : h.dir ? pathCopy(h.dir, 'the study\'s directory', 60) : ph('30%')}</div>
     </details></div></div>`;
@@ -185,6 +188,8 @@ function triesHtml(h, d) {
       : '<p class="meta">None yet: Try… or Run… makes one.</p>');
 }
 
+// (a study of data points: the node-hours its attempts used, of its summary in the list of studies)
+const ptHours = h => ((Array.isArray(runList) && runList.find(s => s.name === h.name)) || {}).node_hours || 0;
 const runsText = d => `${runsN(studyRuns(d))} (${d.repeats} repeat${d.repeats > 1 ? 's' : ''}${d.warmup ? `, the first ${d.warmup > 1 ? d.warmup + ' ' : ''}warm-up` : ''}) in ${d.arrays} job array${d.arrays !== 1 ? 's' : ''}`;
 const whatHtml = h => `${(h.codes || [h.code]).length > 1 ? `codes ${esc(h.codes.map(cT).join(', '))} (${(h.run_groups || []).length ? runGroupsText(h) : 'a run of each'}) · targets ${esc([...new Set(Object.values(h.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(h.code))} · targets ${esc(Object.entries(h.targets).map(([v, ts]) => (Object.keys(h.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}${(h.run_groups || []).length ? ' (' + runGroupsText(h) + ')' : ''}`}`;
 const pathsHtml = h => `${pathCopy(h.dir, 'the study\'s directory', 60)} → ${h.results === h.dir + '/results' ? `<span class="mono" title="the results directory: ${esc(shPath(h.results))}">results/</span>` : 'results ' + pathCopy(h.results, 'the results directory', 60)}`;

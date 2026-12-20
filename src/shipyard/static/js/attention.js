@@ -12,6 +12,7 @@ import {openDialog} from './lib/widgets.js';
 import {state} from './live.js';
 import {go, view} from './nav.js';
 import {verifyGate} from './runs/verify.js';
+import {ptAsked} from './points/cmdbar.js';
 
 let attn = null, attnErr = null, attnAsked = false, attnAgain = false, showGone = false;
 const folded = new Set();  // (the items folded out: the builds done)
@@ -100,6 +101,13 @@ async function tryAgain(x) {
 }
 export async function attnAct(x, what, b) {  // (the Overview's too: runs/events.js)
   const route = () => go(parseRoute(x.href));
+  if (x.points && ['open', 'rerun', 'plan', 'fetch'].includes(what)) {  // (a study of data points: Data points, those repeats chosen; Rerun…, Fetch then)
+    if (what === 'open' && x.batch != null) lookedAt([x.batch]);
+    app.ptAsk = {study: x.study, attempts: what === 'plan' ? null : x.runs || null, collect: x.batch ?? null, states: what === 'plan' ? ['outdated'] : null,
+      act: what === 'rerun' ? 'rerun' : what === 'fetch' ? 'fetch' : null};
+    go({view: 'runs', study: x.study, tab: 'points'});
+    return ptAsked();  // (its data points known already: at once)
+  }
   if (what === 'open') { if (x.batch != null) lookedAt([x.batch]); return route(); }
   if (what === 'log') { lookedAt([], x.builds); return route(); }
   if (what === 'plan' || what === 'verify' || what === 'test') return route();

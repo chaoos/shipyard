@@ -7,7 +7,7 @@ import {api, esc, ico} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {renderRun} from '../runs/view.js';
 import {chosenOf, ptChosenSave} from './choose.js';
-import {cmdCounts} from './facts.js';
+import {askKeys, cmdCounts} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
@@ -109,6 +109,16 @@ async function ptAct(act, b) {
   } catch (e) { toastError(e, `${act}: `); }
   finally { ptBusy.delete(act); }
   await loadPoints(true); renderRun();
+}
+// What Needs attention asked of Data points (app.ptAsk: {study, attempts, collect, states, act}), once its data points are in:
+// those repeats chosen (in place of what was), its command then (Rerun…, Fetch)
+export function ptAsked() {
+  const A = app.ptAsk, P = pointsNow();
+  if (!A || !P || A.study !== app.runSel) return;
+  app.ptAsk = null;
+  app.ptChosen = new Set(askKeys(P, A)); ptChosenSave();
+  renderRun();
+  if (A.act) ptAct(A.act, null);
 }
 export function wirePointBar() {
   document.querySelector('#run-view').addEventListener('click', ev => {

@@ -131,7 +131,7 @@ export async function loadRun(now) {
   if (app.runTab === 'verify' || app.runTab === 'overview') parts.push(part('verify', loadVerify(false, fresh.now && app.runTab === 'verify'), () => drawStudy(turn)));  // (built since, the job script changed: outdated; the Overview's line)
   if (app.runTab === 'overview') parts.push(part('attn', loadOvAttn(fresh.now), () => drawStudy(turn)), part('since', loadOvLog(want, fresh.now), () => drawStudy(turn)));  // (Needs attention, its log: when they changed)
   if (app.runTab === 'results') parts.push(part('results', loadResults(fresh.now), () => drawStudy(turn)));  // (of the runs chosen: Data)
-  if (['points', 'point', 'jobs'].includes(app.runTab) || isPoints(app.runData) || isPoints(app.runHead)) parts.push(part('points', loadPoints(fresh.now), () => drawStudy(turn)));  // (a study of data points: its own answer)
+  if (['points', 'point', 'jobs'].includes(app.runTab) || isPoints(app.runData) || isPoints(app.runHead) || isPoints(headNow(runList))) turn.points = true, parts.push(part('points', loadPoints(fresh.now), () => drawStudy(turn)));  // (a study of data points: its own answer)
   if (app.runTab === 'jobs') parts.push(part('jobs', loadJobs(fresh.now), () => drawStudy(turn)));  // (its jobs by Collect)
   if (app.runTab === 'point') parts.push(part('point', loadPoint(fresh.now), () => drawStudy(turn)));  // (a data point's tab: its repeats, its attempt shown)
   if (app.runPick && app.runTab === 'run' && outBusy !== app.runPick) {  // (the run tab shown: its output; not waited for: its machine may not answer)
@@ -171,6 +171,7 @@ function headIn(turn, r, e) {
   else if (r.error) app.runData = r;
   else app.runHead = r;
   pointsTab(r);
+  pointsToo(turn, r);
   setTitle();
   drawStudy(turn, {main: true});
 }
@@ -178,11 +179,17 @@ function planIn(turn, r, e) {
   if (e && connLost(e)) { outage(e); return; }  // (the study as it was)
   worked('plan', r || {});
   if (e) app.runData = {failed: e, for: turn.want};  // (the pane says so: not there, or under its head the error with Retry)
-  else if (r.data) { app.runData = app.runHead = r.data; keepPlan(turn.want, r.data, r.at); if (!r.working) chosenGone(r.data); pointsTab(r.data); }
+  else if (r.data) { app.runData = app.runHead = r.data; keepPlan(turn.want, r.data, r.at); if (!r.working) chosenGone(r.data); pointsTab(r.data); pointsToo(turn, r.data); }
   else if (isFailed(app.runData)) app.runData = null;
   turn.planned = true;
   drawStudy(turn, {main: true});
   fetchAsked();  // (Activity's Fetch…: its dialog)
+}
+// (found to be a study of data points, its points not asked for yet by this turn (not known when it began): asked now)
+function pointsToo(turn, h) {
+  if (!isPoints(h) || turn.points || (app.ptData && app.ptData.name === turn.want)) return;
+  turn.points = true;
+  part('points', loadPoints(turn.now === true), () => drawStudy(turn));
 }
 // (a study of data points shown on Runs, a link of before: on Data points; one of runs on Data points: on Runs)
 function pointsTab(h) {

@@ -367,3 +367,73 @@ class JobsTabTest(PageTest):
     pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]").click()
     expect(pg.locator(f"tr[data-job='{self.job2}']")).to_contain_text("2 cancelled")
     expect(pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]")).to_have_count(0)
+
+
+class PointsOverviewTest(PageTest):
+  """The Overview of a study of data points (static/js/points/overview.js): its repeats as a bar and counts, by machine, its
+  Collects by their attempts; each count chooses those repeats on Data points; Needs attention's Open and Rerun… there; the
+  keyboard on the grid (arrows, Space, Shift, Enter)."""
+  viewport = {"width": 1500, "height": 1000}
+
+  @classmethod
+  def prepare(cls, sb):
+    PointsGridTest.prepare.__func__(cls, sb)
+
+  def overview(self):
+    pg = self.open(f"#/runs/{NAME}", wait="#ov .ptov-bar")
+    page_modules(pg)
+    return pg
+
+  def bar(self, pg):
+    return pg.locator(".ptbar")
+
+  def test_the_repeats_by_machine_and_collects_each_count_chooses(self):
+    pg = self.overview()
+    ov = pg.locator("#ov")
+    for said in ("2 collected", "2 failed", "2 not run", "84 to do"):
+      expect(ov.locator(".chips.counts").first).to_contain_text(said)
+    expect(ov.locator("table.ptbym")).to_contain_text("local")
+    expect(ov).to_contain_text("30 data points × 3 repeats (1 warm-up) · 2 steps: a, b")
+    line = ov.locator(".bl").first
+    expect(line).to_contain_text("#1")
+    expect(line).to_contain_text("2 failed")
+    expect(line).to_contain_text("the warm-up failed (exit 1)")
+    ov.locator(".chips.counts").first.locator("[data-ovst='failed']").click()
+    pg.wait_for_selector("table.pgrid")
+    expect(self.bar(pg)).to_contain_text("2 repeats chosen of 2 data points")
+    pg.go_back()
+    pg.wait_for_selector("#ov .ptov-bar")
+    pg.locator("#ov .bl a[data-ovc='%d']:not([data-ovst])" % self.batch).click()
+    expect(self.bar(pg)).to_contain_text("6 repeats chosen of 2 data points")
+
+  def test_needs_attention_opens_data_points_and_reruns(self):
+    pg = self.overview()
+    item = pg.locator("#ov li[data-ovitem^='batch:']")
+    expect(item).to_contain_text(f"Collect #{self.batch}")
+    item.locator("[data-ovattn='open']").click()
+    expect(self.bar(pg)).to_contain_text("4 repeats chosen of 2 data points")  # (those that failed or did not run)
+    pg.go_back()
+    pg.wait_for_selector("#ov li[data-ovitem^='batch:']")
+    pg.locator("#ov li[data-ovitem^='batch:'] [data-ovattn='rerun']").click()
+    dl = pg.locator("dialog")
+    expect(dl).to_contain_text("Rerun 4 repeats")
+    dl.locator("button[value='no']").click()
+
+  def test_the_keyboard_on_the_grid(self):
+    pg = self.open(f"#/runs/{NAME}/points", wait="table.pgrid")
+    page_modules(pg)
+    sq = lambda slug, rep, env="default": PointsChooseTest.sq(self, pg, slug, rep, env)
+    sq("step=a_n=1", 1).focus()
+    pg.keyboard.press("ArrowRight")
+    expect(sq("step=a_n=1", 2)).to_be_focused()
+    pg.keyboard.press("Space")
+    expect(self.bar(pg)).to_contain_text("1 repeat chosen")
+    expect(sq("step=a_n=1", 2)).to_be_focused()  # (drawn anew, still there)
+    pg.keyboard.press("Shift+ArrowDown")
+    expect(sq("step=b_n=1", 2)).to_be_focused()
+    expect(self.bar(pg)).to_contain_text("2 repeats chosen of 2 data points")
+    pg.keyboard.press("ArrowRight")
+    pg.keyboard.press("ArrowRight")
+    expect(sq("step=b_n=1", 1, "e2")).to_be_focused()  # (past the last repeat: the next machine's)
+    pg.keyboard.press("Enter")
+    expect(pg.locator("#pt-head")).to_have_text("step=b_n=1")

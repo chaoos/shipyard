@@ -67,3 +67,21 @@ table.jobs tr.jatts div { margin: 2px 0; }
 table.jobs .stale { font-style: italic; }
 table.jobs .err { color: var(--err); }
 table.jobs td.jacts { display: flex; flex-wrap: wrap; gap: 4px; }
+/* the Overview of a study of data points: its repeats as a bar by state (a part each, a link choosing them), by machine, its
+   Collects (those since you last looked marked) (js/points/overview.js) */
+.ptov-bar { display: flex; height: 12px; border-radius: 4px; overflow: hidden; margin: 6px 0 4px; background: var(--none-bg); }
+.ptov-bar > a { min-width: 3px; box-shadow: none; border-radius: 0; }
+.ptov-bar > a.s-collected { background: var(--ok); }
+.ptov-bar > a.s-files-missing { background: repeating-linear-gradient(135deg, var(--ok) 0 3px, var(--warn) 3px 5px); }
+.ptov-bar > a.s-outdated { background: repeating-linear-gradient(135deg, var(--ok) 0 3px, var(--warn-bg) 3px 6px); }
+.ptov-bar > a.s-failed { background: var(--err); }
+.ptov-bar > a.s-not-run { background: color-mix(in srgb, var(--err) 35%, var(--none-bg)); }
+.ptov-bar > a.s-running { background: var(--info); }
+.ptov-bar > a.s-queued { background: color-mix(in srgb, var(--info) 40%, var(--panel)); }
+.ptov-bar > a.s-to-do { background: transparent; }
+.ptov-bar > a.s-never-run { background: var(--line); }
+.ptov-bar > a:hover { filter: brightness(.9); }
+#ov table.ptbym .ptov-bar { height: 8px; margin: 3px 0; max-width: 360px; }
+#ov .bl { font-size: 12.5px; padding: 3px 0; }
+#ov .bl.new > a b::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--new); margin-left: 4px; vertical-align: middle; }
+#ov .chips.counts a.badge { text-decoration: none; }

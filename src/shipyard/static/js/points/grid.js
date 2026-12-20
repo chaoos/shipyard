@@ -12,9 +12,9 @@ import {machineOf, targetShort} from '../runs/glance.js';
 import {worked} from '../runs/study.js';
 import {onFilter, renderRun} from '../runs/view.js';
 import {sqKeysOf, ptChosenGone, ptChosenSave, ptTick, rectKeys, chooseSqs} from './choose.js';
-import {pointsBarHtml} from './cmdbar.js';
+import {pointsBarHtml, ptAsked} from './cmdbar.js';
 import {ptTabKey, showPoint} from './ptab.js';
-import {gridRows, rowMatch, slotTip, sqCls, sqKey, stateChips} from './facts.js';
+import {gridRows, rowMatch, slotTip, sqCls, sqKey, sqMove, stateChips} from './facts.js';
 const SQ = 13, PT_TICK = 26;  // (px a square takes, its gap too; the column of the rows' ticks)
 // The study's data points as the server has them now (app.ptData: {name, data} or {name, failed}); now: the user's action, waited for
 export async function loadPoints(now) {
@@ -23,7 +23,7 @@ export async function loadPoints(now) {
     const r = await apiKept(`/api/study/${encodeURIComponent(want)}/points`, {now});
     if (app.runSel !== want) return;
     worked('points', r);
-    if (r.data) { app.ptData = {name: want, data: r.data}; if (!r.working) ptChosenGone(r.data); }
+    if (r.data) { app.ptData = {name: want, data: r.data}; if (!r.working) ptChosenGone(r.data); ptAsked(); }
   } catch (e) { if (app.runSel === want) app.ptData = {name: want, failed: e}; }
 }
 export const pointsNow = () => app.ptData && app.ptData.name === app.runSel && !app.ptData.failed ? app.ptData.data : null;
@@ -57,11 +57,14 @@ export function pointsTabHtml() {
   const bands = g.targets.length ? bandsOf(g.targets, roomOf(leftPx), floor) : [[]];
   gridDrawn = {targets: g.targets, left: leftPx, floor, key: JSON.stringify(bands)};
   const short = targetShort(g.targets), idx = new Map(P.points.map((p, i) => [p, i]));
+  // (the square the keyboard is on: tabbed to, the others by the arrows; none yet, or not shown: the first)
+  const r0 = g.rows[0], p0 = r0 && g.targets.map(t => r0.by[t]).find(p => p && p.slots.length), on = g.rows.some(r => g.targets.some(t => r.by[t] && app.ptFocus && app.ptFocus.startsWith(`${t}\t${r.by[t].slug}\t`)))
+    ? app.ptFocus : p0 ? sqKey(p0.target, p0.slug, p0.slots[0].rep) : null;
   const offTip = t => { const o = (P.offline || {})[machineOf(t)]; return o ? `${o.state === 'disconnected' ? 'disconnected' : 'not connected'}${o.since ? ` since ${fmtWhen(o.since)}` : ''}` : ''; };
   const cell = (r, t) => {
     const p = r.by[t];
     if (!p) return '<td class="pc none"></td>';
-    const off = offTip(t), sq = x => `<i class="${sqCls(x.state)}${app.ptChosen.has(sqKey(p.target, p.slug, x.rep)) ? ' on' : ''}${off && ['queued', 'running'].includes(x.state) ? ' stale' : ''}" data-sq="${idx.get(p)}:${x.rep}" title="${esc(slotTip(P, p, x, warmup) + (off && ['queued', 'running'].includes(x.state) ? `\n${off}, last known: ${x.state}` : ''))}"></i>`;
+    const off = offTip(t), sq = x => `<i tabindex="${sqKey(p.target, p.slug, x.rep) === on ? 0 : -1}" class="${sqCls(x.state)}${app.ptChosen.has(sqKey(p.target, p.slug, x.rep)) ? ' on' : ''}${off && ['queued', 'running'].includes(x.state) ? ' stale' : ''}" data-sq="${idx.get(p)}:${x.rep}" title="${esc(slotTip(P, p, x, warmup) + (off && ['queued', 'running'].includes(x.state) ? `\n${off}, last known: ${x.state}` : ''))}"></i>`;
     const warm = p.slots.filter(x => x.warm), reps = p.slots.filter(x => !x.warm);
     return `<td class="pc" data-pc="${idx.get(p)}"${p.problem ? ` title="${esc(p.problem)}"` : ''}><span class="sqs">${warm.map(sq).join('')}${warm.length && reps.length ? '<span class="wsep" aria-hidden="true"></span>' : ''}${reps.map(sq).join('')}</span>${p.problem ? '<span class="cellerr">!</span>' : ''}</td>`;
   };
@@ -100,12 +103,43 @@ export function wirePointGrid() {
     if (P) chooseSqs(keysOfCollect(P, id), true);
     renderRun();
   });
+  v.addEventListener('keydown', ev => {  // (the keyboard on the grid: arrows, Space, Shift, Enter)
+    const q = view === 'run' && app.runTab === 'points' && ev.target.closest && ev.target.closest('.q[data-sq]'), P = q && pointsNow();
+    if (P && sqKeydown(P, q, ev)) ev.preventDefault();
+  });
   let typed = null;
   v.addEventListener('input', ev => {
     if (ev.target.id !== 'pt-q') return;
     app.ptQ = ev.target.value;
     clearTimeout(typed); typed = setTimeout(renderRun, 120);
   });
+}
+// a key on a square (true: it did something): Enter its data point's tab; Space chooses it (or not); an arrow to the next square
+// (sqMove), with Shift choosing the rectangle from the one chosen last to it
+function sqKeydown(P, q, ev) {
+  const [i, rep] = q.dataset.sq.split(':').map(Number), p = P.points[i], here = {row: p.key, target: p.target, rep};
+  if (!p || ev.altKey || ev.ctrlKey || ev.metaKey) return false;
+  if (ev.key === 'Enter') {
+    const x = p.slots.find(s => s.rep === rep);
+    showPoint(ptTabKey(p.target, p.slug), {att: x ? x.attempt || x.newest || null : null});
+    return true;
+  }
+  if (ev.key === ' ') { chooseSqs([sqKey(p.target, p.slug, rep)]); app.ptLast = here; renderRun(); sqFocus(P, p, rep); return true; }
+  const g = gridOf(P), to = sqMove(g, p, rep, ev.key);
+  if (!to) return /^Arrow/.test(ev.key);  // (at the edge: nothing, the page not scrolled)
+  const there = {row: to.p.key, target: to.p.target, rep: to.rep};
+  if (ev.shiftKey) { chooseSqs(rectKeys(g, app.ptLast && app.ptLast.target ? app.ptLast : here, there), true); renderRun(); }
+  else app.ptLast = there;
+  sqFocus(P, to.p, to.rep);
+  return true;
+}
+// the keyboard on a square: it the one tabbed to, focused
+function sqFocus(P, p, rep) {
+  app.ptFocus = sqKey(p.target, p.slug, rep);
+  const el = document.querySelector(`#run-view .q[data-sq="${P.points.indexOf(p)}:${rep}"]`);
+  if (!el) return;
+  for (const o of document.querySelectorAll('#run-view .q[data-sq][tabindex="0"]')) o.tabIndex = -1;
+  el.tabIndex = 0; el.focus();
 }
 // a double click on a square or a cell: its data point's tab (the square's attempt shown in it), the choice as it was before
 // its first click; of the one that click was on (the grid may have moved under the pointer since: the bar grew)
@@ -143,6 +177,7 @@ function ptClick(ev) {
     if (ev.shiftKey && app.ptLast && app.ptLast.target) chooseSqs(rectKeys(g, app.ptLast, here), true);
     else chooseSqs(rep ? [sqKey(p.target, p.slug, rep)] : sqKeysOf([p]));
     app.ptLast = here;
+    if (rep) app.ptFocus = sqKey(p.target, p.slug, rep);  // (the keyboard goes on from there)
   }
   return true;
 }

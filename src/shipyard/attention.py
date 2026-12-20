@@ -153,7 +153,7 @@ class Attention:
       at = max((r["finished"] or 0 for r in rows), default=0) or b["ended"]
       kind = {"try": "Try", "collect": "Collect"}.get(b["kind"], "Run")
       name = b["study"]
-      base = {"title": self.title_now("study", name), "at": at, "study": name, "href": study_href(name, batch=bid)}
+      base = {"title": self.title_now("study", name), "at": at, "study": name, "href": study_href(name, "points") if b["kind"] == "collect" else study_href(name, batch=bid)}
       if bad:
         failed = [r for r in bad if r["state"] != "not run"]  # (not run: a Collect's, its warm-up failed or its job ended first)
         why = [w for r in failed if (w := failed_why(r["state"], r["exit_code"], r["error"]))]  # (sbatch refused it: submission failed)
@@ -163,6 +163,7 @@ class Attention:
         items.append({**base, "item": f"batch:{bid}", "sig": ",".join(str(r["id"]) for r in bad), "kind": "failed", "red": True,
                       "text": f"{kind} #{bid}: " + ", ".join(said), "of": self.attn_of(("study", name), *rows_about(bad, self.code_of_study(name))),
                       "acts": [{"act": "open", "label": "Open"}, {"act": "rerun", "label": "Rerun…"} if b["kind"] == "collect" else {"act": "again", "label": "Try again"}],
+                      **({"points": True} if b["kind"] == "collect" else {}),
                       "runs": [r["id"] for r in bad],
                       "on": sorted({r["target"] for r in bad}),
                       "batch": bid, "cmd": f"shipyard study status {word(name)} --batch {bid}"})
@@ -170,7 +171,7 @@ class Attention:
         n = states.count("completed")
         items.append({**base, "item": f"batch:{bid}", "sig": "done", "kind": "done", "red": False,
                       "text": f"{kind} #{bid} done: " + ", ".join([f"{n} ✓"] + [f"{states.count(s)} {s}" for s in dict.fromkeys(states) if s != "completed"]),
-                      "of": self.attn_of(("study", name)), "acts": [{"act": "open", "label": "Open"}], "batch": bid,
+                      "of": self.attn_of(("study", name)), "acts": [{"act": "open", "label": "Open"}], "batch": bid, **({"points": True} if b["kind"] == "collect" else {}),
                       "cmd": f"shipyard study status {word(name)} --batch {bid}"})
 
   def attn_builds(self, began, items):

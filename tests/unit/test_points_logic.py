@@ -56,3 +56,45 @@ class PointsLogicTest(unittest.TestCase):
     self.assertEqual((got["more"]["n"], got["never"]["n"]), (2, 2))
     self.assertEqual((got["dont_count"]["n"], got["count"]["n"], got["cancel"]["n"], got["fetch"]["n"], got["accept"]["n"]), (2, 1, 1, 1, 0))
     self.assertEqual(got["delete"], {"n": 4, "of": "attempts", "left": {"under way: Cancel them first": 1, "no attempt": 1}})
+
+
+# a study of two data points on two machines: a (m%a, Collect 3: collected, failed; Collect 4 queued), b (n%b, Collect 3: not run)
+Q = {"axes": ["n", "step"], "targets": ["m%a", "n%b"],
+     "attempts": {"1": {"collect": 3, "state": "completed", "counts": True}, "2": {"collect": 3, "state": "failed"}, "3": {"collect": 4, "state": "queued"},
+                  "4": {"collect": 3, "state": "not run"}},
+     "points": [pt("m%a", 1, "x", [{"rep": 1, "state": "collected", "attempt": 1, "newest": 1}, {"rep": 2, "state": "queued", "newest": 3, "attempts": [2, 3]},
+                                    {"rep": 3, "state": "to do"}]),
+                pt("n%b", 1, "x", [{"rep": 1, "state": "not run", "newest": 4, "why": "not run: the warm-up failed (exit 1)"}, {"rep": 2, "state": "to do"}]),
+                pt("m%a", 2, "x", [{"rep": 1, "state": "to do"}, {"rep": 2, "state": "to do"}])]}
+
+
+class OverviewLogicTest(unittest.TestCase):
+  """The Overview's counts that choose (ovKeys), a Collect by its attempts (collectCounts), the repeats Needs attention asks for
+  (askKeys), the arrows on the grid (sqMove)."""
+
+  def setUp(self):
+    need_node(self)
+
+  def js(self, expr):
+    return run_js("points/facts.js", f"(Q => {expr})({json.dumps(Q)})")
+
+  def test_counts_that_choose(self):
+    self.assertEqual(self.js("m.ovKeys(Q, {state: 'to do'})"), ["m%a\tstep=x_n=1\t3", "n%b\tstep=x_n=1\t2", "m%a\tstep=x_n=2\t1", "m%a\tstep=x_n=2\t2"])
+    self.assertEqual(self.js("m.ovKeys(Q, {state: 'to do', machine: 'n'})"), ["n%b\tstep=x_n=1\t2"])
+    self.assertEqual(self.js("m.ovKeys(Q, {collect: 3})"), ["m%a\tstep=x_n=1\t1", "m%a\tstep=x_n=1\t2", "n%b\tstep=x_n=1\t1"])
+    self.assertEqual(self.js("m.ovKeys(Q, {collect: 3, state: 'failed'})"), ["m%a\tstep=x_n=1\t2"])  # (its attempt's word, not the repeat's)
+
+  def test_a_collect_by_its_attempts(self):
+    self.assertEqual(self.js("m.collectCounts(Q, 3)"), {"words": {"collected": 1, "failed": 1, "not run": 1}, "where": {}, "why": {"not run": "the warm-up failed (exit 1)"}})
+    self.assertEqual(self.js("m.collectCounts(Q, 4)"), {"words": {"queued": 1}, "where": {"queued": ["m"]}, "why": {}})
+
+  def test_what_needs_attention_asks_for(self):
+    self.assertEqual(self.js("m.askKeys(Q, {attempts: [2, 4]})"), ["m%a\tstep=x_n=1\t2", "n%b\tstep=x_n=1\t1"])
+    self.assertEqual(self.js("m.askKeys(Q, {collect: 4})"), ["m%a\tstep=x_n=1\t2"])
+    self.assertEqual(self.js("m.askKeys(Q, {states: ['not run']})"), ["n%b\tstep=x_n=1\t1"])
+
+  def test_the_arrows(self):
+    moves = self.js("(g => [['ArrowRight', 0, 2], ['ArrowRight', 0, 3], ['ArrowLeft', 1, 1], ['ArrowDown', 0, 3], ['ArrowUp', 2, 1], ['ArrowUp', 0, 1], ['ArrowRight', 1, 2]]"
+                    ".map(([k, i, rep]) => { const p = Q.points[i], to = m.sqMove(g, p, rep, k); return to && [to.p.slug, to.p.target, to.rep]; }))"
+                    "({targets: Q.targets, rows: m.gridRows(Q)})")
+    self.assertEqual(moves, [["step=x_n=1", "m%a", 3], ["step=x_n=1", "n%b", 1], ["step=x_n=1", "m%a", 3], ["step=x_n=2", "m%a", 2], ["step=x_n=1", "m%a", 1], None, None])
