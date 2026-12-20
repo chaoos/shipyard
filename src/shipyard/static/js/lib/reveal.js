@@ -22,9 +22,13 @@ export function headWatcher(name = '--ehead') {
     obs.observe(head);
   };
 }
-// a textarea t focused under the sticky head h (the scroll to its caret sees no scroll-margin): below it
+// a textarea t focused under the sticky head h (the scroll to its caret sees no scroll-margin): below it (wholly
+// when it fits below the head, else when it is barely in sight)
 export function belowHead(t, h) {
-  requestAnimationFrame(() => { const hb = h.getBoundingClientRect().bottom, r = t.getBoundingClientRect(); if (r.bottom < hb + 24) window.scrollBy(0, r.top - hb - 8); });
+  requestAnimationFrame(() => {
+    const hb = h.getBoundingClientRect().bottom, r = t.getBoundingClientRect();
+    if (r.top < hb && (r.bottom < hb + 24 || r.height < innerHeight - hb - 16)) window.scrollBy(0, r.top - hb - 8);
+  });
 }
 
 // el (or a selector) scrolled into the page's sight; focus: focused too (made focusable if it is not)

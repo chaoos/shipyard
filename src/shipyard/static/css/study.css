@@ -378,7 +378,7 @@ mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: 
 #study-form > .shead, #study-toml > .shead { position: sticky; top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 3; background: var(--panel); padding-top: 4px; }
 #study-toml > .shead { padding-bottom: 6px; }
 #study-form .sgrid { scroll-margin-top: var(--ehead, 0px); }
-:is(#study-form .sgrid, #study-toml) :is(input, select, textarea, button, a, summary) { scroll-margin-top: calc(var(--ehead, 0px) + 8px); }
+:is(#study-form .sgrid, #study-toml) :is(input, select, textarea, button, a, summary, [tabindex]) { scroll-margin-top: calc(var(--ehead, 0px) + 8px); }
 [data-sfacts] .sep { width: 14px; }  /* (Delete not next to Save) */
 :is([data-sfpanel], [data-cpanel]) > .step { border-top: none; margin-top: 4px; padding-top: 4px; }
 .kv { width: auto; margin: 4px 0 8px; }
