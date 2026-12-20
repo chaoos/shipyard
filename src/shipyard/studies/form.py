@@ -36,8 +36,10 @@ def derive_from_form(rows: list) -> list[dict]:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "tasks", "script", "run_groups", "collect",
+STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "tasks", "setup", "job_time", "sbatch", "script", "run_groups", "collect",
                "hooks", "results", "keep", "combine", "only", "show_repeats", "one_run", "array_limit"]
+TOML_TABLES = {"scaling", "axes", "zip", "computed", "about", "profile", "shared", "job", "step", "machine", "build", "patch", "files", "output",
+               "extract", "derive", "plot", "never"}  # (what study_toml writes as tables)
 SCRIPT_FILE = "job.sbatch"  # (the job script, in the study's directory)
 
 
@@ -699,7 +701,9 @@ def jobs_from_form(rows: list, old: dict, files: dict) -> list[dict]:
 def study_toml(data: dict) -> str:
   from ..forms import toml_key, toml_value
   lines = [f"{toml_key(k)} = {toml_value(data[k], multiline=True)}" for k in STUDY_ORDER if k in data]
-  for t in ("scaling", "axes", "zip", "computed", "about", "profile", "shared"):
+  lines += [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in data.items()  # (of before, kept: build_target …)
+            if k not in STUDY_ORDER and k not in TOML_TABLES and not isinstance(v, dict) and not (isinstance(v, list) and v and all(isinstance(x, dict) for x in v))]
+  for t in ("scaling", "axes", "zip", "computed", "about", "profile", "shared") + tuple(k for k, v in data.items() if k not in TOML_TABLES and k not in STUDY_ORDER and isinstance(v, dict)):
     if data.get(t):
       plain = {k: v for k, v in data[t].items() if not (t == "zip" and isinstance(v, dict))}
       if plain:
@@ -711,6 +715,15 @@ def study_toml(data: dict) -> str:
     lines += ["", "[[job]]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j.items() if k != "profile"]
     if j.get("profile"):
       lines += ["", "[job.profile]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in j["profile"].items()]
+  for st in data.get("step") or []:  # (a study of data points: its step scripts, their outputs and versions; [[machine]])
+    lines += ["", "[[step]]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in st.items() if k not in ("output", "machines")]
+    for k in ("output", "machines"):
+      for e in st.get(k) or []:
+        lines += ["", f"[[step.{k}]]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in e.items()]
+  for m in data.get("machine") or []:
+    lines += ["", "[[machine]]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in m.items() if k != "profile"]
+    if m.get("profile"):
+      lines += ["", "[machine.profile]"] + [f"{toml_key(k)} = {toml_value(v, multiline=True)}" for k, v in m["profile"].items()]
   b = data.get("build") or {}
   for c, x in (b.items() if isinstance(data.get("code"), list) else [(None, b)] if b else []):  # ([build], [build.CODE])
     head = "build" + (f".{toml_key(c)}" if c is not None else "")
@@ -720,7 +733,8 @@ def study_toml(data: dict) -> str:
     for k in ("marker", "script"):
       for e in x.get(k) or []:
         lines += ["", f"[[{head}.{k}]]"] + [f"{toml_key(a)} = {toml_value(v, multiline=True)}" for a, v in e.items()]
-  for t in ("patch", "files", "output", "extract", "derive", "plot", "never"):
+  for t in ("patch", "files", "output", "extract", "derive", "plot", "never") + tuple(k for k, v in data.items() if k not in TOML_TABLES and k not in STUDY_ORDER
+                                                                                 and isinstance(v, list) and v and all(isinstance(x, dict) for x in v)):
     for e in data.get(t, []):
       subs = {k: v for k, v in e.items() if t == "plot" and k == "functions" and isinstance(v, list) and all(isinstance(x, dict) for x in v)}
       lines += ["", f"[[{t}]]"] + [f"{toml_key(k)} = {toml_value(v)}" for k, v in e.items() if k not in subs]
