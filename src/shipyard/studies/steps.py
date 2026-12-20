@@ -16,7 +16,7 @@ if TYPE_CHECKING:
   from ..config import Config
 
 
-STEP_KEYS = {"name", "time", "code", "script", "file", "tasks", "machines"}
+STEP_KEYS = {"name", "time", "code", "script", "file", "tasks", "machines", "output"}
 STEP_MACHINE_KEYS = {"machines", "script", "file", "tasks"}
 POINTS_KEYS = {"step", "setup", "job_time", "sbatch"}  # (a study of data points: these instead of GONE)
 GONE = {"script": "a step script per binary ([[step]])", "run_groups": "a job carries data points of every code of one shape",
@@ -179,8 +179,11 @@ class StudySteps:
       if code is not None and code not in self.codes:
         raise ValueError(f"{self.name}: {w}: code = one of the study's ({', '.join(self.codes)}), or none: every code's")
       text, file = self.step_text(x, w)
+      outs = x.get("output", [])
+      if not isinstance(outs, list) or not all(isinstance(o, dict) for o in outs):
+        raise ValueError(f"{self.name}: {w}: [[step.output]] tables: the files its data points write (name, path)")
       s = {"name": name, "time": time, "code": code, "text": text, "file": file, "tasks": self.step_tasks(x, w),
-           "problem": step_problem(text), "warnings": step_warnings(text), "machines": []}
+           "problem": step_problem(text), "warnings": step_warnings(text), "machines": [], "output_rows": outs}
       ms = x.get("machines", [])
       if not isinstance(ms, list) or not all(isinstance(m, dict) for m in ms):
         raise ValueError(f"{self.name}: {w}: [[step.machines]] tables: machines = [of the study's targets], script or file")
@@ -204,6 +207,28 @@ class StudySteps:
                               "problem": step_problem(mt), "warnings": step_warnings(mt)})
       out.append(s)
     return out
+
+  def step_key(self, d: dict, what: str) -> str | None:
+    """step = the step script a value taken, derived column or input file is of (a study of data points); None: of all."""
+    st = d.get("step")
+    if st in (None, ""):
+      return None
+    names = [s["name"] for s in self.steps]
+    if not isinstance(st, str) or st not in names:
+      raise ValueError(f"{self.name}: {what}: step = " + (f"{st!r} is not a step script of the study ({', '.join(names)})" if names
+                       else "a step script's name: only a study of data points has them ([[step]])"))
+    s = self.step_of(st)
+    if s["code"] and d.get("code") not in (None, "", s["code"]):
+      raise ValueError(f"{self.name}: {what}: step {st} is {s['code']}'s, not {d['code']}'s")
+    return st
+
+  def output_when(self, o: dict) -> str:
+    """An output's condition as it is asked: of a step's output ([[step.output]]) also that it is a data point of that step."""
+    w = o.get("when", "")
+    if "step" not in o:
+      return w
+    st = f'step == "{o["step"]}"'
+    return f"{st} and ({w})" if w else st
 
   def step_of(self, name: str) -> dict:
     return next(s for s in self.steps if s["name"] == name)

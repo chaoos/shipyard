@@ -279,7 +279,7 @@ def check_derive(rows, where: str) -> list[dict]:
     raise ValueError(f"{where}: [[derive]] tables (name, expr)")
   out = []
   for x in rows:
-    if not isinstance(x, dict) or set(x) - {"name", "expr", "unit", "show", "code"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
+    if not isinstance(x, dict) or set(x) - {"name", "expr", "unit", "show", "code", "step"} or not str(x.get("name") or "").strip() or not str(x.get("expr") or "").strip():
       raise ValueError(f"{where}: each derived column needs a name and an expression: {x}")
     n = str(x["name"]).strip()
     if not re.fullmatch(r"[A-Za-z_]\w*", n):
@@ -291,10 +291,10 @@ def check_derive(rows, where: str) -> list[dict]:
     if unit_factor(x.get("unit"), x.get("show")) is None:
       raise ValueError(f"{where}: derived column {n}: its unit {x['unit'].strip()} cannot be converted into {x['show'].strip()} (in the "
                        "results): not the same kind (s, ms, µs, min, h; GB/s, MiB/s; GFlop/s …), or one not known")
-    if "code" in x and not isinstance(x["code"], str):
-      raise ValueError(f"{where}: derived column {n}: code = the code whose runs it is of (a text)")
-    out.append({"name": n, "expr": str(x["expr"]).strip(), **{k: x[k].strip() for k in ("unit", "show") if str(x.get(k) or "").strip()},
-                **({"code": x["code"].strip()} if str(x.get("code") or "").strip() else {})})
+    for k, what in (("code", "the code whose runs"), ("step", "the step script whose data points")):
+      if k in x and not isinstance(x[k], str):
+        raise ValueError(f"{where}: derived column {n}: {k} = {what} it is of (a text)")
+    out.append({"name": n, "expr": str(x["expr"]).strip(), **{k: x[k].strip() for k in ("unit", "show", "code", "step") if str(x.get(k) or "").strip()}})
   return out
 
 
@@ -305,7 +305,7 @@ def derive_values(derive: list, env: dict) -> tuple[dict, list[str]]:
   converted into the unit it shows (show), under its column (col_of); a later one uses it by its name."""
   env, out, problems = dict(env), {}, []
   for x in derive:
-    if x.get("code") and env.get("code", x["code"]) != x["code"]:  # (of another code's runs)
+    if any(x.get(k) and env.get(k, x[k]) != x[k] for k in ("code", "step")):  # (of another code's runs, step script's data points)
       continue
     try:
       v = calc(x["expr"], env, exact=False)

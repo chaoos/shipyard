@@ -227,17 +227,18 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.files = []
     rows = list(d.get("files", []))
     for f in rows:
-      if not isinstance(f, dict) or not f.get("name") or not f.get("source") or set(f) - {"name", "source", "fill", "code"}:
-        raise ValueError(f"{self.name}: [[files]] name, source (a file of the study) and fill (true: the placeholders)")
+      if not isinstance(f, dict) or not f.get("name") or not f.get("source") or set(f) - {"name", "source", "fill", "code", "step"}:
+        raise ValueError(f"{self.name}: [[files]] name, source (a file of the study) and fill (true: the placeholders); code, step: of those only")
       n = str(f["name"])
       if n.startswith(("/", "~")) or ".." in Path(n).parts:
         raise ValueError(f"{self.name}: file {n!r}: a name in the run's directory (e.g. input.txt)")
       if n in RESERVED_FILES:
         raise ValueError(f"{self.name}: file {n}: shipyard writes that one ({', '.join(sorted(RESERVED_FILES))})")
-      fc = self.code_key(f, f"file {n}")
-      if any(x["name"] == n and (fc is None or x.get("code") in (None, fc)) for x in self.files):
+      fc, fs = self.code_key(f, f"file {n}"), self.step_key(f, f"file {n}")
+      if any(x["name"] == n and (fc is None or x.get("code") in (None, fc)) and (fs is None or x.get("step") in (None, fs)) for x in self.files):
         raise ValueError(f"{self.name}: file {n} twice")
-      self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False} | ({"code": fc} if fc else {}))
+      self.files.append({"name": n, "source": str(f["source"]), "fill": f.get("fill", True) is not False} | ({"code": fc} if fc else {})
+                        | ({"step": fs} if fs else {}))
     self.patches = self.check_patches(d.get("patch", []))
     self.build = self.read_build(d)  # (the changes to the build of each code: [build], build_target of before)
     self.read_uses(d.get("use", []), set(d.get("build") or {}) if self.multi else {self.code} if d.get("build") else set())  # ([[use]], of before)
@@ -245,7 +246,10 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:
         self.collect.append(pat)
-    self.outputs = check_outputs(d.get("output", []), self.name, [f["name"] for f in self.files])
+    own = [(s["name"], o) for s in self.steps for o in s["output_rows"]]  # ([[step.output]]: a step's own, after the study's)
+    self.outputs = check_outputs(list(d.get("output", [])) + [o for _, o in own], self.name, [f["name"] for f in self.files])
+    for o, (st, _) in zip(self.outputs[len(self.outputs) - len(own):], own):
+      o["step"] = st
     self.output_paths = {k: o["path"] for o in self.outputs for k in (o.get("there"), o["name"]) if k}  # (in the run's directory; one written elsewhere by its path too)
     self.output_there = {k: o["there"] for o in self.outputs if "there" in o for k in (o["there"], o["name"])}
     self.whens = self.check_whens(cfg)  # ({output: its condition (When)}: copied back only where it holds)
@@ -253,14 +257,18 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     sure = {k for o in self.outputs if o["name"] not in self.whens for k in (o["name"], o.get("there"), o["path"]) if k}
     self.when_of = {k: self.whens[o["name"]] for o in self.outputs if o["name"] in self.whens for k in (o["name"], o.get("there"), o["path"]) if k and k not in sure}
     self.extract = check_extract(d.get("extract", []), self.name, self.output_paths)
-    for e in self.extract:  # (code: taken from that code's runs only; a name taken of each code is one column)
+    for e in self.extract:  # (code, step: taken from that code's (step script's) runs only; a name taken of each is one column)
       self.code_key(e, e["name"])
+      if self.step_key(e, e["name"]):
+        e["step"] = e["step"].strip()
     files = list(STD_FILES) + [o["name"] for o in self.outputs]
     keep = d.get("keep", files)  # (the files also in the results folder; default: all)
     if not isinstance(keep, list) or any(not isinstance(k, str) or k not in files for k in keep):
       raise ValueError(f"{self.name}: keep = [the files also kept in the results folder: {', '.join(files)}]")
     self.keep = list(dict.fromkeys(keep))
     self.derive_cols = check_derive(d.get("derive", []), self.name)
+    for x in self.derive_cols:
+      self.step_key(x, f"derived column {x['name']}")
     check_columns(self.extract, self.derive_cols, self.codes, self.name)  # (a name of values taken and derived columns: once, or of each code)
     self.plots = check_plots(d.get("plot", []), self.name)
     self.show_repeats = d.get("show_repeats", "repeats")  # (the runs Plot, Results and Post-process use: SHOW_REPEATS)

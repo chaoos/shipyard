@@ -182,3 +182,79 @@ class OldEngineTest(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class StepScopeTest(StepStudyTest):
+  """Outputs of a step ([[step.output]]), values taken, derived columns and input files of a step (step = …)."""
+
+  def test_a_steps_output_is_copied_back_of_its_data_points_only(self):
+    s = self.load(HEAD + '[[output]]\nname = "all"\npath = "out.txt"\n' + step("a") +
+                  '[[step.output]]\nname = "alog"\npath = "a.log"\n' + step("b") + '[[step.output]]\nname = "blog"\npath = "b.log"\nwhen = "n > 1"\n')
+    self.assertEqual([(o["name"], o.get("step")) for o in s.outputs], [("all", None), ("alog", "a"), ("blog", "b")])
+    self.assertNotIn("all", s.whens)
+    self.assertEqual((s.whens["alog"].test({"step": "a", "n": 1}), s.whens["alog"].test({"step": "b", "n": 1})), (True, False))
+    self.assertEqual([s.whens["blog"].test({"step": "b", "n": n}) for n in (1, 2)], [False, True])
+    self.assertFalse(s.whens["blog"].test({"step": "a", "n": 2}))
+    self.bad(HEAD + step("a") + '[[step.output]]\nname = "x"\npath = "a.log"\n' + step("b") + '[[step.output]]\nname = "x"\npath = "b.log"\n',
+             "output file 'x': the name twice")
+    self.assertEqual([o["name"] for o in self.load(HEAD + step("a")).outputs], [])
+
+  def test_values_taken_and_derived_columns_of_a_step(self):
+    toml = HEAD + step("a") + step("b") + textwrap.dedent('''\
+      [[extract]]
+      name = "t"
+      file = "a.log"
+      regex = "t=([0-9.]+)"
+      step = "a"
+      [[extract]]
+      name = "t"
+      file = "b.log"
+      regex = "time ([0-9.]+)"
+      step = "b"
+      [[derive]]
+      name = "rate"
+      expr = "1 / t"
+      step = "a"
+      ''')
+    s = self.load(toml)
+    self.assertEqual([e.get("step") for e in s.extract], ["a", "b"])
+    self.assertEqual(s.derive_cols[0]["step"], "a")
+    self.bad(toml.replace('step = "b"', 'step = "a"'), "t: a column twice (value taken of every code (step a), value taken of every code (step a))")
+    self.bad(toml.replace('step = "b"', ''), "t: a column twice")
+    self.bad(toml.replace('step = "b"', 'step = "c"'), "t: step = 'c' is not a step script of the study (a, b)")
+
+  def test_a_value_taken_reads_only_its_steps_data_points(self):
+    s = self.load(HEAD + step("a") + step("b") + '[[extract]]\nname = "t"\nfile = "a.log"\nregex = "t=([0-9]+)"\nstep = "a"\n'
+                  '[[derive]]\nname = "u"\nexpr = "t * 2"\nstep = "a"\n')
+    from shipyard.studies.exprs import derive_values
+    from shipyard.studies.extract import extract_metrics
+    d = self.sb.tmp / "loose" / f"r{next(self.count)}"
+    d.mkdir(parents=True)
+    (d / "a.log").write_text("t=7\n")
+    self.assertEqual(extract_metrics(s, d, {"step": "a", "n": 1})[0], {"t": 7})
+    self.assertEqual(extract_metrics(s, d, {"step": "b", "n": 1}), ({}, []))
+    self.assertEqual(derive_values(s.derive_cols, {"step": "a", "t": 7})[0], {"u": 14})
+    self.assertEqual(derive_values(s.derive_cols, {"step": "b"}), ({}, []))
+
+  def test_a_step_of_a_study_of_runs_or_of_another_code(self):
+    d = self.sb.tmp / "loose" / f"r{next(self.count)}"
+    d.mkdir(parents=True)
+    (d / "job.sh").write_text("{env}\n" + RUN)
+    (d / "study.toml").write_text(HEAD.replace("[axes]", 'script = "job.sh"\n[axes]') + '[[extract]]\nname = "t"\nregex = "x"\nstep = "a"\n')
+    with self.assertRaisesRegex(ValueError, "only a study of data points has them"):
+      Study(d / "study.toml", self.cfg)
+    two = 'code = ["demo", "mini"]\ntargets = ["local%default"]\n[axes]\nn = [1]\n' + step("own", code="mini")
+    self.bad(two + '[[extract]]\nname = "t"\nregex = "x"\nstep = "own"\ncode = "demo"\n', "t: step own is mini's, not demo's")
+
+  def test_step_in_a_condition_and_a_never_run_rule(self):
+    s = self.load(HEAD + step("a") + step("b") + '[[output]]\nname = "o"\npath = "o.txt"\nwhen = "step == b"\n'
+                  '[[never]]\nwhen = "step == a and n > 1"\nwhy = "too big"\n')
+    self.assertEqual([s.whens["o"].test({"step": x, "n": 1}) for x in ("a", "b")], [False, True])
+    caught = [p["slug"] for p in s.points()[0] if s.never_why("local%default", p["values"])]
+    self.assertEqual(caught, ["step=a_n=2"])
+
+  def test_an_input_file_of_a_step(self):
+    s = self.load(HEAD + step("a") + step("b") + '[[files]]\nname = "in.txt"\nsource = "in.txt"\nstep = "a"\n'
+                  '[[files]]\nname = "in.txt"\nsource = "in_b.txt"\nstep = "b"\n', {"in.txt": "x", "in_b.txt": "y"})
+    self.assertEqual([f.get("step") for f in s.files], ["a", "b"])
+    self.bad(HEAD + step("a") + '[[files]]\nname = "in.txt"\nsource = "in.txt"\nstep = "z"\n', "file in.txt: step = 'z' is not a step script")

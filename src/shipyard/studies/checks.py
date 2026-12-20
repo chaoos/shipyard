@@ -180,7 +180,7 @@ class StudyChecks:
              "machine": ("machine", {**{cfg.title("machines", m): m for m in machines}, **{m: m for m in machines}}),
              "target": ("machine%environment", {**{cfg.target_title(t): t for t in targets}, **{t: t for t in targets}})}
     self.when_names, self.when_known = names, {k: v for k, v in known.items() if k not in set(names) - set(self.lead_values())}
-    out = {o["name"]: self.make_when(o["when"], f"{self.name}: output file {o['name']}: when", True) for o in self.outputs if "when" in o}
+    out = {o["name"]: self.make_when(self.output_when(o), f"{self.name}: output file {o['name']}: when", True) for o in self.outputs if self.output_when(o)}
     self.when_gone = [x for w in out.values() for x in w.gone]
     return out
 

@@ -213,22 +213,23 @@ def check_columns(extract: list, derive: list, codes: list, where: str):
   derived column uses a name in one unit only (of its code: that code's), not values of several units at once. Each
   its column: _col (set_columns)."""
   seen = []
+  both = lambda x, y, k: (x.get(k) or None) is None or (y.get(k) or None) in (None, x[k])  # noqa: E731  (of the same runs: code, step)
   for kind, x in [("value taken", e) for e in extract] + [("derived column", d) for d in derive]:
     c = x.get("code") or None
     if c is not None and codes and c not in codes:
       raise ValueError(f"{where}: {kind} {x['name']}: code = {c!r} is not a code of the study ({', '.join(codes)})")
-    clash = next(((k, y) for k, y in seen if y["name"] == x["name"] and (c is None or (y.get("code") or None) in (None, c))), None)
+    clash = next(((k, y) for k, y in seen if y["name"] == x["name"] and both(x, y, "code") and both(x, y, "step")), None)
     if clash:
       k, y = clash
-      of = lambda z: f" of {z['code']}" if z.get("code") else " of every code"  # noqa: E731
+      of = lambda z: (f" of {z['code']}" if z.get("code") else " of every code") + (f" (step {z['step']})" if z.get("step") else "")  # noqa: E731
       raise ValueError(f"{where}: {x['name']}: a column twice ({k}{of(y)}, {kind}{of(x)}): a name is one column of values taken and "
-                       f"derived columns each of another code (code = …), or one of every code alone")
+                       f"derived columns each of another code (code = …) or step script (step = …), or one of every code alone")
     seen.append((kind, x))
   cols = [*extract, *derive]
   for d in derive:
     c = d.get("code") or None
     for n in dict.fromkeys(calc_names(d["expr"])):
-      mine = [x for x in cols if x["name"] == n and x is not d and (c is None or (x.get("code") or None) in (None, c))]
+      mine = [x for x in cols if x["name"] == n and x is not d and both(d, x, "code") and both(d, x, "step")]
       us = split_names(mine).get(n)
       if us:
         raise ValueError(f"{where}: derived column {d['name']}{' (of ' + c + ')' if c else ''}: {n} is in {len(us)} units in the results "
@@ -385,6 +386,8 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
   stale = getattr(study, "extract_stale", {})
   for i, e in enumerate(study.extract):
     if e.get("code") and values.get("code", e["code"]) != e["code"]:  # (of another code's runs)
+      continue
+    if e.get("step") and values.get("step", e["step"]) != e["step"]:  # (of another step script's data points)
       continue
     if i in stale:
       problems.append(f"{e['name']}: {stale[i]}")

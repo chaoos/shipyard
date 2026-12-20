@@ -195,7 +195,8 @@ class Selecting:
       under_point = f"files/{run_dir_name(r['target'])}/{ps}/{r['id']}"
       under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/{r['id']}"  # (a file all the points of a run share: once)
       rc = point_values(r).get("code")
-      ex_file = {col_of(x): x.get("file") or "stdout" for x in s.extract if x.get("code") in (None, rc)}
+      rst = point_values(r).get("step")
+      ex_file = {col_of(x): x.get("file") or "stdout" for x in s.extract if x.get("code") in (None, rc) and x.get("step") in (None, rst)}
       dep = s.one_run_dep | ({"code", "variant"} if r.get("point_slug") and s.groups else set()) | ({"point_dir"} if r.get("point_slug") else set())  # (a run of several builds: each its code, variant)
       under = lambda name: under_point if ph_names(s.output_paths.get(name, name)) & dep else under_run  # noqa: E731
 
