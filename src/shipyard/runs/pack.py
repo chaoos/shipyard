@@ -104,7 +104,8 @@ class Packing:
 
   def collect_plan(self, name, chosen=None, only_next=False, on=None, points=None, states=None, values=None, attempts=None) -> dict:
     """What Collect… of these repeats would do (submits nothing). chosen: [(target, key, rep)] (default: those of the
-    states, TO_COLLECT, of the data points named: points (slugs), on (targets or machines), values ({name: [values]}));
+    states, TO_COLLECT, of the data points named: points (slugs), on (targets or machines), values ({name: [values]}); a
+    rep beyond a data point's slots: a slot more, N more…);
     attempts: [ids]: the repeats of these attempts (a collected one: again, a Rerun); only_next: of each data point the
     first one (a warm-up first). {name, shapes: [{target, sbatch, nodes, points, chunks: [{first: {steps, time} | None,
     array: {tasks: [[steps]], time} | None, after: the job waited for (its warm-ups under way; -ID: an attempt of no job) | None, warm: whether the array waits for
@@ -128,6 +129,10 @@ class Packing:
             found |= ids & set(x["attempts"])
       if ids - found:
         raise ValueError(f"{name}: no attempt {', '.join(f'#{i}' for i in sorted(ids - found))} of a data point of the study")
+    beyond = defaultdict(list)
+    for t, k, r in sorted(want or ()):
+      if (t, k) in rs["points"] and r > len(rs["points"][(t, k)]["slots"]):
+        beyond[(t, k)].append(r)
     left = defaultdict(int)
     measured, memo, roots = self.measured(s), {}, {}
     groups, resolved, builds = defaultdict(list), {}, {}
@@ -137,7 +142,8 @@ class Packing:
         continue
       if values and any(str(p["values"].get(n)) not in {str(v) for v in vs} for n, vs in values.items()):
         continue
-      slots, take = o["slots"], []
+      slots, take = o["slots"] + [{"rep": r, "warm": False, "state": "to do", "attempt": None, "newest": None, "why": None, "attempts": []}
+                                  for r in beyond.get((t, key), ())], []  # (N more…: slots beyond those there are)
       for x in slots:
         explicit = want is not None
         if explicit and (t, key, x["rep"]) not in want:

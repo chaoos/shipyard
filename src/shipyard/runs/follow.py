@@ -91,7 +91,7 @@ def follow_job(j, atts, seen: dict, now: float, launcher: str) -> tuple[dict, di
       elif st == "cancelled" and rec and rec["state"] != "skipped":  # (a step's abort: as its record says)
         st = rec["state"]
       if not u:
-        u = {"state": st, "exit_code": stp["exit"], "error": None if st == "completed" else (f"{stp['state'].split()[0]}" + (f" (exit {stp['exit']})" if stp["exit"] else ""))}
+        u = {"state": st, "exit_code": stp["exit"], "error": None}  # (why: of its files once copied back, failure_reason)
       u.update(started=stp["start"] or (rec or {}).get("started"), finished=stp["end"] or (rec or {}).get("finished") or now)
       nn = stp["nnodes"]
     elif rec and rec["state"] == "skipped":

@@ -23,7 +23,9 @@ step = "a"
 '''
 
 
-class AttemptCopyTest(CollectCase):
+class AttemptCase(CollectCase):
+  """A study whose step writes out.txt and t=N7 (extracted): run to the end, followed, copied back."""
+
   def dp(self, extra=""):
     self.name = self.id().rpartition(".")[2]
     self.sb.add_study(self.name, OUT.format(name=self.name) + extra)
@@ -56,6 +58,8 @@ class AttemptCopyTest(CollectCase):
     self.copied()
     return self.y.study(self.name)
 
+
+class AttemptCopyTest(AttemptCase):
   def test_files_values_and_results_a_row_per_attempt(self):
     s = self.run_all()
     a = next(x for x in self.attempts() if x["slug"] == "step=a_n=2" and x["rep"] == 3)

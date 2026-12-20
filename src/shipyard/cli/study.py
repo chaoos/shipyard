@@ -19,7 +19,8 @@ from ..runs.steps import mixed_steps, step_no
 from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
 from .text import MIXED, batch_text, change_lines, counts_text, day_time, first_line, gb, mpaint, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
-from .points import add_points_parsers, cmd_points_plan, sel_args
+from .points import (add_points_parsers, cmd_points_accept, cmd_points_cancel, cmd_points_collects, cmd_points_count, cmd_points_errors,
+                     cmd_points_fetch, cmd_points_history, cmd_points_log, cmd_points_plan, cmd_points_reset, cmd_points_status, is_points, sel_args)
 from .builds import follow, start_engine, run_jobs, waits_for
 
 if TYPE_CHECKING:
@@ -294,6 +295,8 @@ def cmd_study_drive(y: Yard, args):
 
 
 def cmd_study_status(y: Yard, args):
+  if is_points(y, args):
+    return cmd_points_status(y, args)
   y.study(args.study)
   y.poll_runs(force_study=args.study)
   for t in y.starting:
@@ -332,6 +335,8 @@ def cmd_study_status(y: Yard, args):
 
 def cmd_study_batches(y: Yard, args):
   """The study's Tries and Runs, the newest first; their notes, whether they count; one deleted."""
+  if is_points(y, args):
+    return cmd_points_collects(y, args)
   if args.delete is not None:
     b = next((b for b in y.study_batches(args.study) if b["id"] == args.delete), None)
     kept = y.batch_runs_kept(args.study, args.delete)
@@ -411,6 +416,8 @@ def cmd_study_fetch_look(y: Yard, args):
 
 def cmd_study_fetch(y: Yard, args):
   """The files completed runs miss (the study copies them back) copied back, now; what came of each."""
+  if is_points(y, args):
+    return cmd_points_fetch(y, args)
   if args.look:
     return cmd_study_fetch_look(y, args)
   titles = y.config().titles()
@@ -431,6 +438,8 @@ def cmd_study_fetch(y: Yard, args):
 
 def cmd_study_accept(y: Yard, args):
   """The change since runs ran, shown, then accepted for them (or not any more): they are current, and count."""
+  if is_points(y, args):
+    return cmd_points_accept(y, args)
   if not args.run and args.batch is None:
     raise ValueError("which runs? --run ID or --batch N")
   titles, runs = y.config().titles(), args.run or None
@@ -463,6 +472,8 @@ def cmd_study_accept(y: Yard, args):
 
 def cmd_study_count(y: Yard, args):
   """Runs to count again, also those of a Try or Run that does not (they by themselves), or (dont-count) not any more: at once, the results anew."""
+  if is_points(y, args):
+    return cmd_points_count(y, args)
   n = y.dont_count(args.study, [[i, None] for i in args.runs], off=args.off)
   s = y.study(args.study)
   states = y.run_states(s, y.q(f"SELECT * FROM runs WHERE study=? AND id IN ({','.join('?' * len(args.runs))})", (s.name, *args.runs)))
@@ -540,6 +551,8 @@ def cmd_study_select(y: Yard, args):
 
 
 def cmd_study_cancel(y: Yard, args):
+  if is_points(y, args):
+    return cmd_points_cancel(y, args)
   n = y.cancel_study(args.study, args.points or None, ons(y, args.on))
   print(f"{n} runs cancelled" + (" (submitted ones: once their jobs are gone; shipyard study status shows it)" if n else ""))
 
@@ -558,6 +571,8 @@ def find_run(y: Yard, study, point, target=None, rep=None) -> dict:
 
 
 def cmd_study_log(y: Yard, args):
+  if is_points(y, args):
+    return cmd_points_log(y, args)
   r = find_run(y, args.study, args.point, args.target, args.rep)
   shown = {"stdout": "", "stderr": ""}
   while True:
@@ -577,6 +592,8 @@ def cmd_study_log(y: Yard, args):
 
 
 def cmd_study_history(y: Yard, args):
+  if is_points(y, args):
+    return cmd_points_history(y, args)
   r = find_run(y, args.study, args.point, args.target, args.rep)
   print(f"{args.study}: {label(y.config().titles(), 'targets', r['target'])} {r['slug']} {rep_text(r)} (run {r['id']})")
   when = lambda t: f"{time.localtime(t).tm_mday:2d} {time.strftime('%b %H:%M:%S', time.localtime(t))}"  # noqa: E731
@@ -608,6 +625,8 @@ def cmd_study_copy(y: Yard, args):
 
 
 def cmd_study_errors(y: Yard, args):
+  if is_points(y, args):
+    return cmd_points_errors(y, args)
   r = find_run(y, args.study, args.point, args.target, args.rep)
   x = y.run_failures(r["id"])
   where = lambda f, line: sh_path(f) + (f":{line}" if line else " (near its end)")  # noqa: E731
@@ -645,6 +664,8 @@ def cmd_study_errors(y: Yard, args):
 
 
 def cmd_study_reset(y: Yard, args):
+  if is_points(y, args):
+    return cmd_points_reset(y, args)
   r = find_run(y, args.study, args.point, args.target, args.rep)
   out = y.reset_run(r["id"])
   print(f"{args.study}: {label(y.config().titles(), 'targets', r['target'])} {r['slug']} {rep_text(r)} deleted" + (paint(f"; {out['error']}", "failed") if out["error"] else ""))

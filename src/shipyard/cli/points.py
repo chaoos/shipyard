@@ -2,11 +2,16 @@
 curation commands, history, errors; SEL: --attempt, --point, --on, --collect, --state, --values."""
 
 from __future__ import annotations
+import re
+import sys
+import time
+from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from ..names import base_of, sh_path
 from ..runs.pack import plan_text
-from ..runs.repeats import STATES
-from .text import label, paint
+from ..runs.repeats import STATES, exit_text
+from .text import day_time, label, paint, rpaint
 
 if TYPE_CHECKING:
   from ..yard import Yard
@@ -58,16 +63,19 @@ def cmd_points_plan(y: Yard, args):
 
 def cmd_points_collect(y: Yard, args):
   """Collect…: the plan, then its jobs submitted as their builds finish."""
-  import time
-  from collections import defaultdict
-  from ..common import POLL_SECONDS
-  from .builds import follow, start_engine, waits_for
-  from .study import study_in_background
-  from .text import rpaint
   r = y.collect_study(args.study, note=args.note, only_next=args.next, **sel_of(y, args))
   titles = y.config().titles()
   for line in plan_text(r["plan"], lambda kind, x: label(titles, kind, x)):
     print(paint(line, "failed") if line.startswith("problem:") else line)
+  return collect_submitted(y, args, r)
+
+
+def collect_submitted(y: Yard, args, r) -> int:
+  """(Collect…, Rerun…, N more…) A Collect written down: its builds followed, until its jobs went in (-d: on in the
+  background)."""
+  from ..common import POLL_SECONDS
+  from .builds import follow, start_engine, waits_for
+  from .study import study_in_background
   if not r["batch"]:
     return 0
   print(f"→ #{r['batch']}: {r['attempts']} attempts in {r['jobs']} jobs" + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
@@ -95,6 +103,275 @@ def cmd_points_collect(y: Yard, args):
   return 0
 
 
+def is_points(y: Yard, args) -> bool:
+  """Whether the study of a command is one of data points (its commands of §6 then)."""
+  return bool(y.study(args.study).data_points)
+
+
+def slot_name(s, rep) -> str:
+  """w1, w2 (warm-ups), r1, r2 …"""
+  return f"w{rep}" if rep <= s.warmup else f"r{rep - s.warmup}"
+
+
+def slot_text(s, x) -> str:
+  """A repeat in a few words: r2 collected (#14), r3 failed (exit 3:0) #15, r4 queued (Priority) #16."""
+  st, why = x["state"], x["why"]
+  aid = x["attempt"] or x["newest"]
+  return f"{slot_name(s, x['rep'])} " + rpaint(st, st) + (f" ({why})" if why else "") + (f" #{aid}" if aid and not (why or "").startswith(f"#{aid} ") else "")
+
+
+def chosen_of(y: Yard, args, state=True) -> dict:
+  """SEL as chosen_slots takes it (collect: by itself)."""
+  sel = sel_of(y, args) if hasattr(args, "values") else {"on": ons_of(y, args), "points": getattr(args, "points", None) or None}
+  if not state:
+    sel.pop("states", None)
+  return {k: v for k, v in sel.items() if v is not None}
+
+
+def ons_of(y: Yard, args):
+  from .study import ons
+  return ons(y, getattr(args, "on", None))
+
+
+def cmd_points_status(y: Yard, args):
+  """Of each data point its repeats; --batch K: those with attempts of Collect #K; --all: the attempts of no data point too."""
+  s = y.study(args.study)
+  y.poll_runs(force_study=args.study)
+  for t in y.starting:
+    t.join()
+  with y.one_answer():
+    rs, titles = y.repeat_states(s), y.config().titles()
+  sel = {"collect": [args.batch]} if getattr(args, "batch", None) is not None else {}
+  _, slots = y.chosen_slots(s, sel, rs)
+  if not rs["points"]:
+    print(f"{args.study}: no data point (shipyard study plan {args.study})")
+    return 0
+  hours = sum(r["node_hours"] or 0 for r in y.q("SELECT node_hours FROM attempts WHERE study=?", (s.name,)))
+  print(f"{args.study}: " + ", ".join(rpaint(f"{rs['counts'][k]} {k}", k) for k in STATES if rs["counts"].get(k)) + (f"; {hours:.2f} node-hours" if hours else ""))
+  by = defaultdict(list)
+  for k, x in slots:
+    by[k].append(x)
+  for (t, key), xs in by.items():
+    p, done = rs["points"][(t, key)]["point"], [x for x in xs if x["state"] == "collected"]
+    head = f"{label(titles, 'targets', t)}  {p['slug']}  "
+    if len(done) == len(xs) and not sel:
+      print(head + rpaint(f"✓ {len(xs)} of {len(xs)}", "collected"))
+    else:
+      print(head + " · ".join(slot_text(s, x) for x in xs))
+  if getattr(args, "all", False) and rs["gone"]:
+    for a in y.q(f"SELECT * FROM attempts WHERE id IN ({','.join('?' * len(rs['gone']))}) ORDER BY id", rs["gone"]):
+      print(f"#{a['id']}  {label(titles, 'targets', a['target'])}  {a['slug']}  {slot_name(s, a['rep'])} {rpaint(a['state'], a['state'])}: no longer in the study")
+  elif rs["gone"]:
+    print(f"no longer in the study: {len(rs['gone'])} attempt{'s' if len(rs['gone']) > 1 else ''} (--all)")
+  return 0
+
+
+def cmd_points_points(y: Yard, args):
+  """Each repeat of the selection in a line: machine, data point, repeat, state (why), the attempt that counts, all of them."""
+  s = y.study(args.study)
+  with y.one_answer():
+    rs, slots = y.chosen_slots(s, chosen_of(y, args))
+    titles = y.config().titles()
+  for (t, _), x in slots:
+    p = rs["points"][(t, _)]["point"]
+    others = [a for a in x["attempts"] if a != x["attempt"]]
+    print(f"{label(titles, 'targets', t)}  {p['slug']}  {slot_text(s, x)}" + (f"  (also {', '.join(f'#{a}' for a in others)})" if others else ""))
+  if not slots:
+    print("No repeat chosen.")
+  return 0
+
+
+def cmd_points_jobs(y: Yard, args):
+  """The study's jobs (of Collect #K), the newest last: their Slurm job, state, why, attempts."""
+  s = y.study(args.study)
+  ks = getattr(args, "collect", None) or []
+  rows = y.q("SELECT j.*, (SELECT COUNT(*) FROM attempts t WHERE t.job = j.id) AS n FROM jobs j WHERE j.study=?"
+             + (f" AND j.batch IN ({','.join('?' * len(ks))})" if ks else "") + " ORDER BY j.id", (s.name, *ks))
+  titles = y.config().titles()
+  for j in rows:
+    print(f"j{j['id']}  #{j['batch']}  {label(titles, 'targets', j['target'])}  {j['kind']}  {j['job'] or '-'}  " + rpaint(j["state"], j["state"])
+          + (f" ({j['reason']})" if j["reason"] else "") + (f": {j['error']}" if j["error"] else "") + f"  {j['n']} attempt{'s' if j['n'] != 1 else ''}"
+          + (f"  after j{j['after']}" if j["after"] else ""))
+  if not rows:
+    print(f"{args.study}: no jobs" + (f" of {', '.join(f'#{k}' for k in ks)}" if ks else ""))
+  return 0
+
+
+def cmd_points_collects(y: Yard, args):
+  """batches of a study of data points: its Collects, the newest first; a note, to count or not."""
+  s = y.study(args.study)
+  if args.delete is not None:
+    raise SystemExit(f"{args.study}: a Collect's attempts: shipyard study delete {args.study} --collect {args.delete}")
+  for bid, kw in [*([(args.note[0], {"note": args.note[1]})] if args.note else []), *((i, {"counts": False}) for i in args.dont_count or []),
+                  *((i, {"counts": True}) for i in args.count or [])]:
+    if not str(bid).isdigit():
+      raise ValueError(f"--note {bid}: the number of a Collect, then its note")
+    y.set_batch(args.study, bid, **kw)
+  for b in y.q("SELECT * FROM batches WHERE study=? ORDER BY id DESC", (s.name,)):
+    n = defaultdict(int)
+    for a in y.q("SELECT t.state FROM attempts t JOIN jobs j ON j.id = t.job WHERE j.batch=?", (b["id"],)):
+      n[a["state"]] += 1
+    k = sum(n.values())
+    print(f"#{b['id']} · {b['kind'].capitalize()} · {k} attempt{'s' if k != 1 else ''}" + (": " + ", ".join(rpaint(f"{v} {st}", st) for st, v in n.items()) if n else "")
+          + f" · {day_time(b['created'])}" + (f' · "{b["note"]}"' if b["note"] else "") + (" · does not count" if not b["counts"] else ""))
+  return 0
+
+
+def find_attempt(y: Yard, s, point, target=None, rep=None) -> dict:
+  """An attempt by #ID, or a data point's (its slug; --target, --rep rN): of its repeat the attempt that counts, else the newest."""
+  from .study import target_id
+  if re.fullmatch(r"#?\d+", point):
+    a = y.q("SELECT * FROM attempts WHERE id=? AND study=?", (int(point.lstrip("#")), s.name))
+    if not a:
+      raise ValueError(f"{s.name}: no attempt {point}")
+    return a[0]
+  target, titles = target_id(y, target), y.config().titles()
+  rs = y.repeat_states(s)
+  slots = [(k, x) for k, o in rs["points"].items() if o["point"]["slug"] == point and (not target or target in (k[0], base_of(k[0])))
+           for x in o["slots"] if (x["attempt"] or x["newest"]) and (not rep or x["rep"] == rep + s.warmup)]
+  if not slots:
+    raise ValueError(f"{s.name}: no attempt of {point}" + (f" on {label(titles, 'targets', target)}" if target else "") + (f", r{rep}" if rep else "")
+                     + " (shipyard study points)")
+  if len(slots) > 1:
+    raise ValueError(f"{s.name} {point}: {len(slots)} repeats (" + ", ".join(f"{label(titles, 'targets', k[0])} {slot_name(s, x['rep'])} #{x['attempt'] or x['newest']}"
+                                                                          for k, x in slots) + "): --target and --rep choose, or #ID")
+  x = slots[0][1]
+  return y.one("SELECT * FROM attempts WHERE id=?", (x["attempt"] or x["newest"],))
+
+
+def attempt_head(y: Yard, s, a) -> str:
+  titles = y.config().titles()
+  return f"{s.name}: {label(titles, 'targets', a['target'])} {a['slug']} {slot_name(s, a['rep'])} (attempt #{a['id']}): " + rpaint(a["state"], a["state"])
+
+
+def cmd_points_history(y: Yard, args):
+  s = y.study(args.study)
+  a = find_attempt(y, s, args.point, args.target, args.rep)
+  print(attempt_head(y, s, a))
+  for e in y.attempt_history(s.name, a["id"]):
+    print(f"{time.localtime(e['at']).tm_mday:2d} {time.strftime('%b %H:%M:%S', time.localtime(e['at']))}  {rpaint(e['what'], e['what'])}" + (f" ({e['text']})" if e["text"] else ""))
+  return 0
+
+
+def cmd_points_errors(y: Yard, args):
+  s = y.study(args.study)
+  a = find_attempt(y, s, args.point, args.target, args.rep)
+  e = y.attempt_errors(s.name, a["id"])
+  print(attempt_head(y, s, a) + (f" ({exit_text(e['exit'])})" if exit_text(e["exit"]) else ""))
+  for k in ("error", "reason"):
+    if e[k]:
+      print(f"  {e[k]}")
+  for x in e["problems"]:
+    print(paint(f"  {x}", "stale"))
+  if e["stderr"]:
+    print("--- stderr (its end)\n" + e["stderr"].rstrip("\n"))
+  elif e["stderr"] is None:
+    print(f"  its files are not here: {sh_path(str(y.attempt_local(s, a)))}" + (f" (on the machine: {a['dir']})" if a["dir"] else ""))
+  return 0
+
+
+def cmd_points_log(y: Yard, args):
+  s = y.study(args.study)
+  a = find_attempt(y, s, args.point, args.target, args.rep)
+  local = y.attempt_local(s, a)
+  for k in ("stdout", "stderr"):
+    f = local / k
+    if f.exists():
+      text = f.read_bytes()[-args.bytes:].decode(errors="replace")
+      print(f"--- {k}\n" + text.rstrip("\n"), file=sys.stderr if k == "stderr" else sys.stdout, flush=True)
+  print(paint("--- " + attempt_head(y, s, a), "done"))
+  return 0
+
+
+def cmd_points_rerun(y: Yard, args):
+  r = y.rerun(args.study, chosen_of(y, args), note=args.note)
+  return collect_submitted(y, args, r)
+
+
+def cmd_points_more(y: Yard, args):
+  r = y.more(args.study, chosen_of(y, args, state=False), args.n, note=args.note)
+  return collect_submitted(y, args, r)
+
+
+def cmd_points_count(y: Yard, args):
+  ids = [int(str(i).lstrip("#")) for i in args.runs]
+  n = y.count_attempts(args.study, ids, off=args.off)
+  s = y.study(args.study)
+  rs = y.repeat_states(s)
+  for i in dict.fromkeys(ids):
+    e = rs["attempts"].get(i) or {}
+    say = "not to count" if args.off else "counts" if e.get("counts") else \
+      f"set to count, but it does not: {'outdated (study accept, if the change does not matter)' if e.get('current') == 'outdated' else e.get('aside') or 'it did not complete'}"
+    print(f"#{i}: {say}")
+  print(f"{n} set")
+  return 0
+
+
+def cmd_points_accept(y: Yard, args):
+  sel = {"attempts": args.run or None, **({"collect": [args.batch]} if args.batch is not None else {})}
+  if not sel["attempts"] and "collect" not in sel:
+    raise ValueError("which attempts? --run ID or --batch K (a Collect)")
+  n = y.accept_attempts(args.study, {k: v for k, v in sel.items() if v}, undo=args.undo)
+  print(f"{n} attempt{'s' if n != 1 else ''} " + ("outdated again" if args.undo else "accepted as current"))
+  return 0
+
+
+def cmd_points_fetch(y: Yard, args):
+  s = y.study(args.study)
+  sel = {"attempts": args.run or None, "points": args.point or None, "on": ons_of(y, args), **({"collect": [args.batch]} if args.batch is not None else {})}
+  rows = y.chosen_attempts(s, {k: v for k, v in sel.items() if v}, "counted" if not args.run else "all")
+  rs = y.repeat_states(s)
+  ids = [a["id"] for a in rows if args.run or rs["attempts"].get(a["id"], {}).get("missing")]
+  if args.look:
+    for i in ids:
+      print(f"#{i}: misses " + ", ".join(rs["attempts"][i]["missing"]))
+    print(f"{len(ids)} attempt{'s' if len(ids) != 1 else ''} with files missing" if ids else "No files missing.")
+    return 0
+  n = y.fetch_attempts(s.name, ids)
+  for t in list(getattr(y, "_apart", {}).values()):
+    t.join()
+  left = [i for i in ids if y.repeat_states(s)["attempts"].get(i, {}).get("missing")]
+  print(f"{n - len(left)} of {n} attempt{'s' if n != 1 else ''} with files missing {'have' if n - len(left) != 1 else 'has'} them all now" if n else "No files missing.")
+  return 1 if left else 0
+
+
+def cmd_points_cancel(y: Yard, args):
+  sel = chosen_of(y, args)
+  r = y.cancel_attempts(args.study, sel)
+  print(f"{r['cancelled']} attempts cancelled" + (f", {r['jobs']} jobs" if r["jobs"] else "") + (" (running ones: once the machine says so; shipyard study status shows it)" if r["cancelled"] else ""))
+  return 0
+
+
+def cmd_points_delete(y: Yard, args):
+  sel = chosen_of(y, args)
+  s = y.study(args.study)
+  rows = y.chosen_attempts(s, sel)
+  if not rows:
+    print("No attempt chosen.")
+    return 0
+  print(f"{len(rows)} attempt{'s' if len(rows) != 1 else ''}: their files here" + (" and on the machines" if args.there else "") + ", their history. It cannot be undone.")
+  if not args.yes and (not sys.stdin.isatty() or input("Delete them? [y/N] ").strip().lower() not in ("y", "yes")):
+    print("Nothing deleted (-y: without asking).")
+    return 0
+  r = y.delete_attempts(args.study, sel, there=args.there)
+  print(f"{r['deleted']} deleted" + (f"; {r['kept']} under way kept (cancel them first)" if r["kept"] else ""))
+  return 0
+
+
+def cmd_points_reset(y: Yard, args):
+  s = y.study(args.study)
+  a = find_attempt(y, s, args.point, args.target, args.rep)
+  r = y.delete_attempts(args.study, {"attempts": [a["id"]]}, there=True)
+  print(f"{attempt_head(y, s, a)}: " + ("deleted" if r["deleted"] else "under way: cancel it first"))
+  return 0 if r["deleted"] else 1
+
+
+def cmd_points_never(y: Yard, args):
+  out = y.never_points(args.study, chosen_of(y, args, state=False), why=args.why or "")
+  print(f"never run: {out['catches']} data point{'s' if out['catches'] != 1 else ''}" + (f" ({', '.join(out['points'])})" if out["points"] else ""))
+  return 0
+
+
 def add_points_parsers(ss):
   """The commands of a study of data points (§6)."""
   q = ss.add_parser("collect", help="Collect… of a study of data points: the repeats chosen (default: those to do, failed or "
@@ -105,3 +382,36 @@ def add_points_parsers(ss):
   q.add_argument("--note", help="A note of this Collect (shown with it).")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_points_collect)
+  q = ss.add_parser("points", help="Of a study of data points: each repeat chosen in a line (machine, data point, w1 r1 …, its state and why, "
+                    "the attempt that counts, its others).")
+  q.add_argument("study")
+  sel_args(q)
+  q.set_defaults(fn=cmd_points_points)
+  q = ss.add_parser("jobs", help="Of a study of data points: its jobs (their Slurm job, state, why, how many attempts).")
+  q.add_argument("study")
+  q.add_argument("--collect", action="append", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only those of Collect #K (several: repeat).")
+  q.set_defaults(fn=cmd_points_jobs)
+  q = ss.add_parser("rerun", help="Rerun… the repeats chosen (not those under way): a new attempt each, replacing the one that counts once it succeeds.")
+  q.add_argument("study")
+  sel_args(q)
+  q.add_argument("--note", help="A note of this Collect.")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
+  q.set_defaults(fn=cmd_points_rerun)
+  q = ss.add_parser("more", help="N more…: more repeats of the data points chosen, collected at once.")
+  q.add_argument("study")
+  sel_args(q, state=False)
+  q.add_argument("-n", type=int, default=1, help="How many more of each (default 1).")
+  q.add_argument("--note", help="A note of this Collect.")
+  q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
+  q.set_defaults(fn=cmd_points_more)
+  q = ss.add_parser("delete", help="Delete… the attempts of the repeats chosen that ended: their files here (--there: on the machines too), their rows and history.")
+  q.add_argument("study")
+  sel_args(q)
+  q.add_argument("--there", action="store_true", help="Their directories on the machines too.")
+  q.add_argument("-y", "--yes", action="store_true", help="Without asking.")
+  q.set_defaults(fn=cmd_points_delete)
+  q = ss.add_parser("never", help="Never run… the data points chosen: a rule per machine of study.toml catching them only.")
+  q.add_argument("study")
+  sel_args(q, state=False)
+  q.add_argument("--why", help="Why (shown with them).")
+  q.set_defaults(fn=cmd_points_never)

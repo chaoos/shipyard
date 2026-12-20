@@ -121,6 +121,12 @@ def attempt_print(a) -> str | None:
     return None
 
 
+def exit_text(code) -> str | None:
+  """An exit code as Slurm or the shell gives it, in words: 3:0 → exit 3, 0:9 → signal 9; 0 or none: None."""
+  ex, _, sig = str(code or "").partition(":")
+  return f"exit {ex}" if ex not in ("", "0") else f"signal {sig}" if sig not in ("", "0") else None
+
+
 def before_why(a) -> list[str]:
   """Why a run of before was outdated, of its attempts (runs/topoints.py: run_env's why)."""
   try:
@@ -197,7 +203,7 @@ def slot_states(s: Study, points: list[dict], rows, accepted: dict, missing: dic
           x["state"], x["why"] = "not run", newest.get("reason") or ("cancelled" if st == "cancelled" else None)
         elif st in FAILED:
           x["state"] = "failed"
-          x["why"] = newest.get("error") or ("submission failed" if st == SUBMIT_FAILED else newest.get("reason")) or st
+          x["why"] = newest.get("error") or ("submission failed" if st == SUBMIT_FAILED else newest.get("reason")) or exit_text(newest.get("exit_code")) or st
         else:  # (a state not known here: as failed, said)
           x["state"], x["why"] = "failed", st
         if p["never"] and x["state"] in TO_COLLECT:

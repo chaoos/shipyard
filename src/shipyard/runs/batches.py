@@ -127,6 +127,9 @@ class Batches:
     results; at once, the results anew); None: as it is. The batch."""
     s = self.study(name)
     self.batch_of(s, bid)
+    if s.data_points and counts is not None:  # (a Collect: its attempts)
+      self.count_collect(name, int(bid), off=not counts)
+      counts = None
     if note is not None:
       self.x("UPDATE batches SET note=? WHERE id=?", (" ".join(str(note).split()) or None, int(bid)))
     if counts is not None and self.x("UPDATE batches SET counts=? WHERE id=? AND counts!=?", (int(bool(counts)), int(bid), int(bool(counts))))[1]:

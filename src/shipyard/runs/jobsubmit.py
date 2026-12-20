@@ -25,6 +25,7 @@ from .pack import hms, step_study
 from .repeats import point_key
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"
+AS_SAID = {"collect": "Collect…", "rerun": "Rerun…", "more": "N more…"}  # (what a Collect was asked as: its event says it)
 JOB_FINAL = (*FINAL, SUBMIT_FAILED, "cancelled", "completed", "failed")
 
 
@@ -49,7 +50,7 @@ def attempt_dir(root: str, study: str, target: str, slug: str, aid) -> str:
 class JobSubmitting:
   """Yard: submitting a Collect's jobs."""
 
-  def collect_study(self, name, note=None, only_next=False, repin=False, **sel) -> dict:
+  def collect_study(self, name, note=None, only_next=False, repin=False, as_="collect", **sel) -> dict:
     """Collect…: the plan of the repeats chosen (collect_plan's selection) written down as a Collect (a batch, kind collect),
     its jobs and attempts, waiting for their builds (asked for). {batch (None: nothing to collect), attempts, jobs,
     builds: ids asked for, left, problems, plan}."""
@@ -106,11 +107,11 @@ class JobSubmitting:
         builds = self.request(todo) if todo else []
     machines = sorted({base_of(sh["target"]) for sh in plan["shapes"]})
     n = len(ids)
-    head = (f"Collect… → #{bid}: {n} repeat{'s' if n != 1 else ''} of {plan['points']} data point{'s' if plan['points'] != 1 else ''}"
+    head = (f"{AS_SAID.get(as_, 'Collect…')} → #{bid}: {n} repeat{'s' if n != 1 else ''} of {plan['points']} data point{'s' if plan['points'] != 1 else ''}"
             + (f" on {self.title_of('machines', machines[0])}" if len(machines) == 1 else f" on {len(machines)} machines")
             + f", {len(jobs)} job{'s' if len(jobs) != 1 else ''}" + (f": {note}" if note else ""))
     self.event("collect", "study", s.name, head, {"batch": bid, **({"builds": sorted(set(builds))} if builds else {})},
-               {"attempts": n, "jobs": len(jobs), **({"left": plan["left"]} if plan["left"] else {})},
+               {"attempts": n, "jobs": len(jobs), **({"left": plan["left"]} if plan["left"] else {}), **({"as": as_} if as_ != "collect" else {})},
                of=[*{("machine", m): 1 for m in machines}, *{("code", c): 1 for c, _, _ in cells}])
     self.wake.set()
     return {"batch": bid, "attempts": n, "jobs": len(jobs), "builds": builds, "left": plan["left"], "problems": plan["problems"], "plan": plan}
