@@ -130,7 +130,7 @@ class ToPointsTest(Base):
     with self.sb.patched_env():
       b = y.x("INSERT INTO batches (study, kind, created) VALUES ('old', 'run', 1)")[0]
       r1 = self.sb.add_run(y, "old", "n=1", warm=1, started=1, run_dir="/far/old/n=1/1", batch=b)
-      y.x("UPDATE runs SET points=? WHERE id=?", (json.dumps([{"slug": "n=1_kind=a", "values": {"n": 1, "kind": "a"}, "metrics": {"tx": 1.5, "ty": 2.5}},
+      y.x("UPDATE runs SET points=? WHERE id=?", (json.dumps([{"slug": "n=1_kind=a", "values": {"n": 1, "kind": "a"}, "metrics": {"tx": 1.5, "ty": 2.5, "hook": 7}},
                                                            {"slug": "n=1_kind=b", "values": {"n": 1, "kind": "b"}, "metrics": {}}]), r1))
       self.steps(y, r1, [step(1, "x in n=1_kind=a"), step(2, "y in n=1_kind=a"), step(3, "x in n=1_kind=b", "FAILED", "1:0"),
                          {**step(4, "batch"), "job_step": "batch"}])
@@ -143,6 +143,7 @@ class ToPointsTest(Base):
       here.mkdir(parents=True)
       for f in ("x.a.log", "y.a.log", "core"):
         (here / f).write_text(f)
+      (here.parent / "stdout").write_text("out")
       old, new, plan = self.plan(y, d, "old")
     self.assertEqual([j["old_run"] for j in plan["jobs"]], [r1, r0, r2, r3, r4])
     self.assertEqual(len(plan["attempts"]), 4 + 2 + 3 * 4)
@@ -158,14 +159,14 @@ class ToPointsTest(Base):
     self.assertEqual({(a["state"], a["reason"]) for k, a in of.items() if k[0] == r4}, {("not run", "cancelled")})
     a = of[(r1, "a", "x")]
     self.assertEqual((a["rep"], a["warm"], a["dir"], a["started"], a["exit_code"]), (1, 1, "/far/old/n=1/1/n=1_kind=a", 10.0, "0:0"))
-    self.assertEqual(json.loads(a["metrics"]), {"tx": 1.5})  # (its step's values only)
-    self.assertEqual(a["link"], {"src": str(here), "patterns": ["x.*.log"]})
+    self.assertEqual(json.loads(a["metrics"]), {"tx": 1.5, "hook": 7})  # (not another step's: one of no value taken stays, a hook's)
+    self.assertEqual(a["link"], {"src": str(here), "patterns": ["x.*.log"], "std": str(here.parent)})
     with self.sb.patched_env():
       ids = y.write_attempts("old", plan)
-      self.assertEqual(y.link_attempts(new, plan, ids), 2)
+      self.assertEqual(y.link_attempts(new, plan, ids), 2 + 2)  # (x.a.log, y.a.log; the job's stdout to each attempt of n=1_kind=a, the one here)
       self.assertEqual(y.link_attempts(new, plan, ids), 0)  # (again: what is there stays)
       mine = new.runs_dir / "local@default" / a["slug"] / str(ids[plan["attempts"].index(a)])
-      self.assertEqual(sorted(p.name for p in mine.iterdir()), ["x.a.log"])
+      self.assertEqual(sorted(p.name for p in mine.iterdir()), ["stdout", "x.a.log"])
       self.assertEqual((mine / "x.a.log").stat().st_ino, (here / "x.a.log").stat().st_ino)
       self.assertEqual(y.q("SELECT kind FROM batches WHERE id=?", (b,))[0]["kind"], "collect")
       self.assertEqual(y.q("SELECT count(*) n FROM jobs WHERE study='old' AND kind='run'")[0]["n"], 5)
@@ -202,6 +203,16 @@ class ToPointsTest(Base):
       st = y.repeat_states(new)
     self.assertEqual(st["counts"], {"collected": 2, "to do": 2})
     self.assertEqual({st["attempts"][i]["current"] for i in ids}, {"yes"})
+
+  def test_two_tuning_launches_each_of_its_step(self):
+    job = "#!/bin/bash\n{env}\n" + "".join(f"{{launcher}} {{prefix}}/bin/demo -s {k} --n {{n}}\n" * 2 for k in (1, 2))
+    y, d = self.convert("tune", TUNE, job)
+    with self.sb.patched_env():
+      self.sb.add_run(y, "tune", "n=1")  # (completed, no start kept: it ran)
+      old, new, plan = self.plan(y, d, "tune")
+    self.assertEqual([x["name"] for x in new.steps], ["demo", "demo_2"])
+    self.assertEqual([(json.loads(a["point"])["step"], a["rep"], a["warm"], a["state"]) for a in plan["attempts"]],
+                     [("demo", 1, 1, "completed"), ("demo", 2, 0, "completed"), ("demo_2", 1, 1, "completed"), ("demo_2", 2, 0, "completed")])
 
   def test_written_whole_or_not_at_all(self):
     y, d = self.convert("old", OLD, JOB)

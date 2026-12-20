@@ -21,7 +21,8 @@ from ..studies import SUBMIT_FAILED, Study
 from ..studies.tosteps import convert_study, toml_diff
 from ..studies.form import study_toml
 from ..studies.script import run_dir_name
-from ..studies.values import point_values, row_points
+from ..studies.keys import STD_FILES
+from ..studies.values import col_of, point_values, row_points
 from .helpers import UNDER_WAY
 from .repeats import point_key
 from .steps import SAY
@@ -133,8 +134,8 @@ class ToPoints:
         made = matched(mine, by_point.get(sub["slug"], []))
         x = st["points"].get(sub["slug"]) or {}
         steps_here = {ln["step"] for ln in mine if ln["step"]}
-        for ln, row in zip(mine, made):
-          name = next((y["step"] for y in mine[mine.index(ln) + 1:] if y["step"]), None) if ln["tune"] else ln["step"]
+        for i, (ln, row) in enumerate(zip(mine, made)):
+          name = next((y["step"] for y in mine[i + 1:] if y["step"]), None) if ln["tune"] else ln["step"]
           if name is None or not row and known and r["state"] == "completed" and ln["program"] not in ran:
             continue
           state, reason = self.attempt_state(r, row, known, len(subs) == 1 and len(mine) == 1)
@@ -153,13 +154,14 @@ class ToPoints:
             fp, env = f"run:{r['id']}", {"why": st.get("why") or []}
           off = json.loads(str(r["dont_count"])) if r["dont_count"] else None
           on = json.loads(str(r["do_count"])) if r["do_count"] else None
-          cols = {e["name"] for e in new.extract if e.get("step") in (None, name) and e.get("code") in (None, code)}
+          others = {col_of(e) for e in new.extract if e.get("step") not in (None, name)} - \
+                   {col_of(e) for e in new.extract if e.get("step") in (None, name)}  # (of another step only: not this one's)
           here = local / sub["slug"] if many else local
           link = None
           if len(steps_here) > 1:
-            pats = [glob_of(o["path"]) for o in new.outputs if o.get("step") == name] + \
-                   [glob_of(e["file"]) for e in new.extract if e.get("step") == name and e.get("file")]
-            link = {"src": str(here), "patterns": list(dict.fromkeys(pats))}
+            pats = [glob_of(o["path"]) for o in new.outputs if o.get("step") in (None, name)] + \
+                   [glob_of(e["file"]) for e in new.extract if e.get("step") in (None, name) and e.get("file")]  # (its own, and of every step)
+            link = {"src": str(here), "patterns": list(dict.fromkeys(pats)), "std": str(local)}  # (the job's stdout, stderr: its too)
           started = row["started"] if row else None if many or len(mine) > 1 else r["started"]
           finished = row["finished"] if row else None if many or len(mine) > 1 else r["finished"]
           elapsed = finished - started if started and finished else None
@@ -177,7 +179,7 @@ class ToPoints:
             "local": None if link else str(here.relative_to(new.dir)) if here.is_relative_to(new.dir) else str(here),
             "run_env": json.dumps({"fp": fp, **env}), "settings": r["settings"],
             "computed": json.dumps(sub["computed"]) if sub.get("computed") else r.get("computed"),
-            "metrics": json.dumps({k: v for k, v in (sub.get("metrics") or {}).items() if k in cols}),
+            "metrics": json.dumps({k: v for k, v in (sub.get("metrics") or {}).items() if k not in others}),
             "problems": json.dumps(sub.get("problems") or []), "error": r["error"] if state == r["state"] else None,
             "dont_count": int(off == 1 or isinstance(off, list) and sub["slug"] in off),
             "do_count": int(on == 1 or isinstance(on, list) and sub["slug"] in on) or None,
@@ -196,8 +198,8 @@ class ToPoints:
       return step_state(row)
     if r["state"] == SUBMIT_FAILED:
       return SUBMIT_FAILED, r["reason"]
-    if not r["started"]:
-      return "not run", SAY.get(r["state"], r["state"]) if r["state"] != "completed" else None
+    if not r["started"] and r["state"] != "completed":  # (a completed one of before kept no start: it ran)
+      return "not run", SAY.get(r["state"], r["state"])
     if known:  # (Slurm or its captures told of the others)
       return "not run", "no job step of it ran" if r["state"] == "completed" else f"the job ended before it ({SAY.get(r['state'], r['state'])})"
     if alone or r["state"] == "completed":
@@ -216,10 +218,11 @@ class ToPoints:
       if not isinstance(d, dict):
         out[k] = None
         continue
+      std = {p: v for p, v in d.items() if p in STD_FILES} if link else {}
       if sub:
         d = {p[len(sub) + 1:]: v for p, v in d.items() if p.startswith(sub + "/")}
       if link:
-        d = {p: v for p, v in d.items() if any(fnmatch.fnmatchcase(p, g) for g in link["patterns"])}
+        d = {**std, **{p: v for p, v in d.items() if any(fnmatch.fnmatchcase(p, g) for g in link["patterns"])}}
       out[k] = json.dumps(d)
     return out
 
@@ -250,7 +253,8 @@ class ToPoints:
   @staticmethod
   def link_attempts(new: Study, plan: dict, ids: list[int]) -> int:
     """Each attempt of a directory of several steps: its own here (runs/TARGET/SLUG/ID), with hard links of the files of its
-    outputs and extracts; done again it links what is not there yet. How many files linked."""
+    outputs and extracts (its step's and every step's) and of the job's stdout and stderr; done again it links what is not
+    there yet. How many files linked."""
     n = 0
     for a, aid in zip(plan["attempts"], ids):
       if not a["link"] or aid is None:
@@ -258,12 +262,14 @@ class ToPoints:
       src, dest = Path(a["link"]["src"]), new.runs_dir / run_dir_name(a["target"]) / a["slug"] / str(aid)
       if not src.is_dir():
         continue
+      wanted = [(Path(a["link"]["std"]) / x, x) for x in STD_FILES] if a["link"].get("std") else []  # (the job's stdout, stderr)
       for f in sorted(src.rglob("*")):
         rel = f.relative_to(src).as_posix()
-        if not f.is_file() or not any(fnmatch.fnmatchcase(rel, g) for g in a["link"]["patterns"]):
-          continue
+        if any(fnmatch.fnmatchcase(rel, g) for g in a["link"]["patterns"]):
+          wanted.append((f, rel))
+      for f, rel in wanted:
         to = dest / rel
-        if to.exists():
+        if not f.is_file() or to.exists():
           continue
         to.parent.mkdir(parents=True, exist_ok=True)
         os.link(f, to)
