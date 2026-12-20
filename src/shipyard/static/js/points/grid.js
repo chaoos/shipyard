@@ -11,8 +11,9 @@ import {bandsOf, colPx, roomOf} from '../runs/matrix.js';
 import {machineOf, targetShort} from '../runs/glance.js';
 import {worked} from '../runs/study.js';
 import {onFilter, renderRun} from '../runs/view.js';
-import {sqKeysOf, ptChosenGone, ptTick, rectKeys, chooseSqs} from './choose.js';
+import {sqKeysOf, ptChosenGone, ptChosenSave, ptTick, rectKeys, chooseSqs} from './choose.js';
 import {pointsBarHtml} from './cmdbar.js';
+import {ptTabKey, showPoint} from './ptab.js';
 import {gridRows, rowMatch, slotTip, sqCls, sqKey, stateChips} from './facts.js';
 const SQ = 13, PT_TICK = 26;  // (px a square takes, its gap too; the column of the rows' ticks)
 // The study's data points as the server has them now (app.ptData: {name, data} or {name, failed}); now: the user's action, waited for
@@ -85,7 +86,13 @@ export function wirePointGrid() {
   const v = document.querySelector('#run-view');
   if (v) new ResizeObserver(refit).observe(v);
   window.addEventListener('resize', refit);
-  v.addEventListener('click', ev => { if (view === 'run' && app.runTab === 'points' && ptClick(ev)) renderRun(); });
+  let before = new Set();  // (the choice before a first click)
+  v.addEventListener('click', ev => {
+    if (view !== 'run' || app.runTab !== 'points') return;
+    if (ev.detail === 2 && !ev.shiftKey && openPoint(before)) return;  // (a double click: its data point's tab; the grid is drawn anew between the clicks, no dblclick)
+    if (ev.detail === 1) before = new Set(app.ptChosen);
+    if (ptClick(ev)) renderRun();
+  });
   v.addEventListener('change', ev => {
     const c = ev.target.closest('select[data-ptcollect]');
     if (!c || !c.value) return;
@@ -99,6 +106,16 @@ export function wirePointGrid() {
     app.ptQ = ev.target.value;
     clearTimeout(typed); typed = setTimeout(renderRun, 120);
   });
+}
+// a double click on a square or a cell: its data point's tab (the square's attempt shown in it), the choice as it was before
+// its first click; of the one that click was on (the grid may have moved under the pointer since: the bar grew)
+function openPoint(was) {
+  const P = pointsNow(), L = app.ptLast, p = P && L && L.target && P.points.find(x => x.key === L.row && x.target === L.target);
+  if (!p) return false;
+  app.ptChosen = was; ptChosenSave();
+  const x = L.rep && p.slots.find(s => s.rep === L.rep);
+  showPoint(ptTabKey(p.target, p.slug), {att: x ? x.attempt || x.newest || null : null});
+  return true;
 }
 // a click on the grid that chooses (true: drawn anew): a square, a cell beside its squares, a tick, a state's chip; Shift:
 // the rectangle from the one clicked last

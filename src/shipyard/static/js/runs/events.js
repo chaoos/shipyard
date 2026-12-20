@@ -36,6 +36,7 @@ import {bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty,
 import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
 import {loadVerify, verifyGate} from './verify.js';
 import {loadPoints} from '../points/grid.js';
+import {showPoint} from '../points/ptab.js';
 // A change that draws the form anew (a value renamed …) waits for where the focus goes (Tab, a click): drawn then, the
 // focus kept there, so what is typed next goes in; or after 0 ms, the focus going nowhere. Read from app.runForm
 // meanwhile, which has the change (readStudyForm draws it first). A button pressed: after its click (lib/paint.js).
@@ -73,6 +74,7 @@ export async function showRunTab(tab) {
   if (app.runTab === 'settings' && tab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
   if (['process', 'plot'].includes(app.runTab) && !['process', 'plot'].includes(tab) && !leavePost()) { tabBack('rtab'); return false; }
   if (tab.startsWith('run:')) { await showRun(+tab.slice(4)); return true; }
+  if (tab.startsWith('pt:')) { await showPoint(tab.slice(3)); return true; }
   leaveTab(); app.runTab = tab; app.runMore = false; syncRoute();
   if (tab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
   if (tab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); await loadPost(); return true; }

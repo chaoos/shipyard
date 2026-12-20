@@ -9,6 +9,7 @@ import {mT, shownVal, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
 import {$, api, closeBtn, cls, esc, valText} from '../lib/util.js';
 import {syncRoute, view} from '../nav.js';
+import {pointTabItems} from '../points/ptab.js';
 import {showErrors} from './errors.js';
 import {showRunTab} from './events.js';
 import {MIXED, mixedSteps, runStateLabel, trueState} from './facts.js';
@@ -25,6 +26,7 @@ function setOpen(ids) { app.runOpen = ids; if (app.runSel) app.runOpenOf.set(app
 
 // The tab shown left: a run's state put aside with where it was scrolled to; of Runs that (there again on coming back)
 export function leaveTab() {
+  if (app.runTab === 'point' && app.ptTabs.has(app.ptPick)) { app.ptTabs.get(app.ptPick).scroll = window.scrollY; return; }  // (a data point's tab: its own)
   if (app.runTab !== 'run' || app.runPick == null) { app.tabScroll[app.runTab] = window.scrollY; return; }
   const S = stateOf(app.runPick);
   for (const [k, v] of Object.entries(OWN)) { S[k] = app[k]; app[k] = v; }
@@ -114,12 +116,13 @@ const closeRun = (id = app.runPick) => closeRuns([id]);
 // --- the strip: the fixed tabs (items: tabsHtml's), a divider, a tab per run open (its state's dot, '#435 a100 · nodes 1',
 // its ✕), 'N more ▾' with the menu of those that do not fit
 export function studyTabsHtml(items, d) {
-  const open = app.runOpen, last = open[open.length - 1], cur = app.runTab === 'run' ? `run:${app.runPick}` : app.runTab;
-  const ctx = runCtx(d), runs = open.map(id => runTabItem(id, d, ctx));
+  const open = app.runOpen, last = open[open.length - 1], cur = app.runTab === 'run' ? `run:${app.runPick}` : app.runTab === 'point' ? `pt:${app.ptPick}` : app.runTab;
+  const ctx = runCtx(d), runs = open.map(id => runTabItem(id, d, ctx)), pts = pointTabItems();  // (a study of data points: its data points' tabs)
   const more = `<button type="button" class="tmore" data-rtmore aria-haspopup="true" aria-expanded="${!!app.runMore}" aria-controls="rt-menu" title="The run tabs that do not fit, the latest first; Close others, Close all runs" hidden>more ▾</button>`;
-  const extra = k => k === 'settings' && open.length ? '<span class="tsep" role="presentation"></span>'
+  const extra = k => k === 'settings' && (open.length || pts.length) ? '<span class="tsep" role="presentation"></span>'
+    : k.startsWith('pt:') ? closeBtn(`data-ptclose="${esc(k.slice(3))}"`, `Close ${k.slice(3)}`, 'brx', 'Close (Escape in it; a middle click)')
     : k.startsWith('run:') ? closeBtn(`data-rtclose="${k.slice(4)}"`, `Close run ${k.slice(4)}`, 'brx', 'Close (Delete on it; Escape in it)') + (k === `run:${last}` ? more : '') : '';
-  return tabsHtml([...items, ...runs], cur, 'rtab', {label: 'The study', extra}) + (open.length ? `<div class="rtmenu" id="rt-menu"${app.runMore ? '' : ' hidden'}>
+  return tabsHtml([...items, ...pts, ...runs], cur, 'rtab', {label: 'The study', extra}) + (open.length ? `<div class="rtmenu" id="rt-menu"${app.runMore ? '' : ' hidden'}>
     ${[...runs].reverse().map(([k, html, title, c]) => `<div class="rtmi" data-rtmi="${k.slice(4)}"><button type="button" class="${c}${k === cur ? ' on' : ''}" data-rtab="${k}" title="${esc(title)}">${html}</button>${closeBtn(`data-rtclose="${k.slice(4)}"`, `Close run ${k.slice(4)}`, 'brx', 'Close')}</div>`).join('')}
     <div class="rtmacts"><button type="button" class="small" data-rtothers title="Close every run tab but the one shown">Close others</button><button type="button" class="small" data-rtall>Close all runs</button></div></div>` : '');
 }

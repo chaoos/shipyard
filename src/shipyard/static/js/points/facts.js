@@ -14,6 +14,11 @@ const P_TIPS = {
   'to do': 'no attempt yet (or none that counts): Collect… takes it', 'never run': 'a rule of the study (Never run) leaves its data point out'};
 export const isPoints = h => !!(h && h.data_points);  // (a study of data points: [[step]]; the others are of runs)
 export const sqCls = st => 'q ' + cls(st);
+// a repeat's state as a badge, what it means in its title
+export const pBadge = (st, why = '') => `<span class="badge ${cls(st)}" title="${esc(`${st}: ${P_TIPS[st] || ''}${why ? `\n${why}` : ''}`)}">${esc(st)}</span>`;
+// what a data point is on the whole (its tab's dot): the first of its repeats' states that needs looking at, else collected
+const PT_FIRST = ['failed', 'files missing', 'outdated', 'not run', 'running', 'queued', 'to do', 'collected', 'never run'];
+export const pointState = counts => PT_FIRST.find(k => (counts || {})[k]) || null;
 // the rows of the grid: a data point's values (its key), of each target its data point there; in the order of the values of each
 // name as the study gives them (its axes), step last; targets: those shown (none: all)
 export function gridRows(P, targets = null) {
@@ -39,7 +44,7 @@ export function rowMatch(row, q) {
   });
 }
 // a repeat's name: w1 … its warm-ups, r1 … the others (rep counts both: r1 is rep W+1)
-const slotName = (x, warmup) => x.rep <= warmup ? `w${x.rep}` : `r${x.rep - warmup}`;
+export const slotName = (x, warmup) => x.rep <= warmup ? `w${x.rep}` : `r${x.rep - warmup}`;
 // what a square says on hover: the repeat, its state and why, its attempt (the one that counts, else its newest): its Collect, job
 export function slotTip(P, p, x, warmup) {
   const id = x.attempt || x.newest, a = id && P.attempts[id], n = (x.attempts || []).length;

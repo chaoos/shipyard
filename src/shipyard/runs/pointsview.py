@@ -126,7 +126,11 @@ class PointsView:
       return {"act": act, "done": r["catches"]}
     s = self.points_study(name)
     rs, slots = self.chosen_slots(s, sel)
-    if act == "dont_count":
+    named = sorted({int(i) for i in sel.get("attempts") or []})
+    if named:  # (attempts named, an attempt's view: those only)
+      ok = {"dont_count": lambda e, st: e["counts"], "count": lambda e, st: not e["counts"] and st == "completed", "fetch": lambda e, st: e.get("missing")}[act]
+      ids = [a for a in named if ok(rs["attempts"][a], self.one("SELECT state FROM attempts WHERE id=?", (a,))["state"])]
+    elif act == "dont_count":
       ids = [x["attempt"] for _, x in slots if x["attempt"]]
     elif act == "count":  # (of each its newest completed attempt that does not count)
       ids = [a for _, x in slots for a in [next((a for a in reversed(x["attempts"]) if rs["attempts"][a]["counts"] is False

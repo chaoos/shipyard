@@ -2,9 +2,11 @@
 // is one of
 //   {view: 'activity', study, machine, code, who}  (the start page: '' each but the one its log is filtered by)
 //   {view: 'builds', cell: {code, machine, variant} | null, alts: [[c, m, v] …], build: ID | null, tab, q, st, m, c}
-//   {view: 'runs', study | null, isNew, tab, step, run: ID | null, batch: ID | null, data: TEXT | null, open: [ID …] | null, as: 'list' | null}
+//   {view: 'runs', study | null, isNew, tab, step, run: ID | null, batch: ID | null, data: TEXT | null, open: [ID …] | null, as: 'list' | null,
+//    point: 'TARGET/SLUG' | null, att: ID | null, popen: ['TARGET/SLUG' …] | null}
 //     (tab: overview, the study's own page, first; run: the run tab shown, tab 'run'; open: the run tabs open, in their order;
-//     as: Runs as a list, none: as the page last showed them)
+//     as: Runs as a list, none: as the page last showed them; point: a data point's tab shown, tab 'point', att: the attempt
+//     shown in it; popen: the data points' tabs open, in their order)
 //   {view: 'runid', run: ID}  (a run by its id alone)
 //   {view: 'config', kind | null, name | null, isNew, tab, step}
 //   {view: 'config', kind: 'cleanup', name: null, isNew: false, tab: 'form', step: null, machine | null}  (Clean up: of all machines, or one)
@@ -14,7 +16,8 @@
 // m= c= (the detail's tab, with a cell or build only; the filter typed, the state chip, the machines and codes picked).
 // Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]] (none: its Overview; TAB: runs, builds, verify, process, plot, results,
 // settings; STEP: of settings), /runs/STUDY/run/ID (a run's own tab); ?open=ID,ID (the run tabs open, in their order: on every
-// tab; not written when it is the run shown alone); ?as=list (Runs as a list); ?batch= (the runs of one Try or Run only: tab runs, with a run or not;
+// tab; not written when it is the run shown alone); /runs/STUDY/point/TARGET/SLUG (a data point's tab; ?att=ID: the attempt
+// shown in it); ?popen=TARGET/SLUG,… (the data points' tabs open, as open); ?as=list (Runs as a list); ?batch= (the runs of one Try or Run only: tab runs, with a run or not;
 // /runs/STUDY?batch=, a link of before the Overview: Runs, that batch); ?data= (the runs
 // process, plot and results take: a selection, lib/selection.js, or the name of a saved one; none: the current ones);
 // ?trial, ?kept=K of an old link: nothing now. /run/ID: a run; /run/NAME: an old link, a study.
@@ -56,7 +59,12 @@ function readQuery(s) {
 }
 const builds = (cell, alts, build, o) => ({view: 'builds', cell, alts, build, tab: (cell || build !== null) && BUILD_TABS.includes(o.tab) ? o.tab : 'log',
   q: o.q || '', st: ST_KEYS.includes(o.st) ? o.st : '', m: o.m || '', c: o.c || ''});
-const runs = (study, more = {}) => ({view: 'runs', study, isNew: false, tab: 'overview', step: null, run: null, batch: null, data: null, open: null, as: null, ...more});
+const runs = (study, more = {}) => ({view: 'runs', study, isNew: false, tab: 'overview', step: null, run: null, batch: null, data: null, open: null, as: null,
+  point: null, att: null, popen: null, ...more});
+// (a data point's tab: TARGET/SLUG, neither with a / or a comma)
+const PT_KEY = /^[^,\/]+\/[^,\/]+$/;
+const encPt = x => enc(x).replace(/%3D/g, '=');  // (a slug's n=1: as it is)
+const ptKeys = s => { const ks = [...new Set((s || '').split(',').filter(k => PT_KEY.test(k)))]; return ks.length ? ks : null; };
 // (?open=: the ids, each once; none: null)
 const openIds = s => { const ids = [...new Set((s || '').split(',').filter(x => /^\d+$/.test(x)).map(Number))]; return ids.length ? ids : null; };
 const config = (kind, name, isNew, tab, step) => ({view: 'config', kind, name, isNew, tab, step});
@@ -89,14 +97,18 @@ export function parseRoute(hash) {
     if (s[1] === '+new' && s[0] === 'runs') return runs(null, {isNew: true});
     if (!/^[\w.-]+$/.test(s[1])) return unknown;
     if (s[0] === 'run') return runs(s[1]);  // (the old link of a study)
-    const batch = /^\d+$/.test(o.batch || '') ? +o.batch : null, open = openIds(o.open);
+    const batch = /^\d+$/.test(o.batch || '') ? +o.batch : null, open = openIds(o.open), popen = ptKeys(o.popen);
+    if (s[2] === 'point' && s[3] && s[4] && PT_KEY.test(`${s[3]}/${s[4]}`)) {
+      const point = `${s[3]}/${s[4]}`, all = popen && (popen.includes(point) ? popen : [...popen, point]);  // (the one shown: open too)
+      return runs(s[1], {tab: 'point', point, att: /^\d+$/.test(o.att || '') ? +o.att : null, open, popen: all && all.length > 1 ? all : null});
+    }
     if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) {
       const run = +s[3], all = open && (open.includes(run) ? open : [...open, run]);  // (the run shown: open too)
-      return runs(s[1], {tab: 'run', run, batch, open: all && all.length > 1 ? all : null});  // (it alone: as its path says)
+      return runs(s[1], {tab: 'run', run, batch, open: all && all.length > 1 ? all : null, popen});  // (it alone: as its path says)
     }
     const tab = RUN_TABS.includes(s[2]) ? s[2] : batch !== null && !s[2] ? 'runs' : 'overview';  // (a batch of before: Runs)
     const st = OLD_STEPS[s[3]] || s[3], step = tab === 'settings' && FORM_STEPS.includes(st) && st !== FORM_STEPS[0] ? st : null;
-    return runs(s[1], {tab, step, batch: tab === 'runs' ? batch : null, data: (DATA_TABS.includes(tab) && (o.data || '').trim()) || null, open, as: tab === 'runs' && o.as === 'list' ? 'list' : null});
+    return runs(s[1], {tab, step, batch: tab === 'runs' ? batch : null, data: (DATA_TABS.includes(tab) && (o.data || '').trim()) || null, open, as: tab === 'runs' && o.as === 'list' ? 'list' : null, popen});
   }
   if (s[0] === 'config') {
     if (!s[1]) return config(null, null, false, 'form', null);
@@ -113,7 +125,7 @@ export function parseRoute(hash) {
 
 // the hash of a route (fields left out: as a parse without them gives)
 export function formatRoute(r) {
-  const qs = kv => { const s = kv.filter(([, v]) => v !== '' && v != null).map(([k, v]) => v === true ? k : `${k}=${enc(String(v))}`).join('&'); return s ? '?' + s : ''; };
+  const qs = kv => { const s = kv.filter(([, v]) => v !== '' && v != null).map(([k, v, raw]) => v === true ? k : `${k}=${raw ? v : enc(String(v))}`).join('&'); return s ? '?' + s : ''; };
   if (r.view === 'activity') return '#/activity' + qs([['study', r.study], ['machine', r.machine], ['code', r.code], ['who', r.who]]);
   if (r.view === 'builds') {
     const c = r.cell, path = r.build != null ? `/build/${r.build}`
@@ -121,10 +133,12 @@ export function formatRoute(r) {
     return '#' + path + qs([['tab', r.tab === 'log' || path === '/builds' ? '' : r.tab], ['q', r.q], ['st', r.st === 'all' ? '' : r.st], ['m', r.m], ['c', r.c]]);
   }
   if (r.view === 'runs') {
-    const tab = r.run != null ? 'run' : r.tab && r.tab !== 'run' ? r.tab : r.batch != null ? 'runs' : 'overview';  // (a batch's runs: on Runs)
-    const sub = r.run != null ? `/run/${r.run}` : tab !== 'overview' ? `/${tab}${tab === 'settings' && r.step && r.step !== FORM_STEPS[0] ? '/' + r.step : ''}` : '';
+    const pt = r.run == null && r.point && PT_KEY.test(r.point) ? r.point.split('/') : null;
+    const tab = r.run != null ? 'run' : pt ? 'point' : r.tab && r.tab !== 'run' && r.tab !== 'point' ? r.tab : r.batch != null ? 'runs' : 'overview';  // (a batch's runs: on Runs)
+    const sub = r.run != null ? `/run/${r.run}` : pt ? `/point/${encPt(pt[0])}/${encPt(pt[1])}` : tab !== 'overview' ? `/${tab}${tab === 'settings' && r.step && r.step !== FORM_STEPS[0] ? '/' + r.step : ''}` : '';
     const open = (r.open || []).length && !(r.run != null && r.open.length === 1 && r.open[0] === r.run) ? r.open.join(',') : '';  // (the run shown alone: its path says it)
-    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}${qs([...tab === 'runs' ? [['as', r.as === 'list' ? 'list' : '']] : [], ...tab === 'runs' || tab === 'run' ? [['batch', r.batch]] : DATA_TABS.includes(tab) ? [['data', r.data === 'current' ? '' : r.data]] : [], ['open', open]])}` : '');
+    const popen = (r.popen || []).length && !(pt && r.popen.length === 1 && r.popen[0] === r.point) ? r.popen.map(encPt).join(',') : '';
+    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}${qs([...tab === 'runs' ? [['as', r.as === 'list' ? 'list' : '']] : [], ...tab === 'runs' || tab === 'run' ? [['batch', r.batch]] : DATA_TABS.includes(tab) ? [['data', r.data === 'current' ? '' : r.data]] : [], ...pt ? [['att', r.att]] : [], ['open', open], ['popen', popen, true]])}` : '');
   }
   if (r.view === 'runid') return `#/run/${r.run}`;
   if (r.view === 'config' && r.kind === 'cleanup') return '#/config/cleanup' + qs([['machine', r.machine]]);

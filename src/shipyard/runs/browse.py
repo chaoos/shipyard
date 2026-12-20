@@ -194,27 +194,8 @@ class Browsing:
     rel = self.browse_rel(rel)
     root, m = self.browse_root(r, where)
     q = str(q or "").strip()
-    out = {"where": where, "wheres": wheres, "root": str(root), "dir": rel, "entries": [], "cut": False, "q": q if deep else ""}
-    if m is None:
-      base = Path(root) / rel
-      if not base.is_dir():
-        raise NotFound(f"no directory {sh_path(rel) or '.'} {self.BROWSE_WHERE[where]}")
-      if deep and q:
-        for f in base.rglob("*"):
-          if q.lower() in f.name.lower():
-            if len(out["entries"]) >= self.BROWSE_FIND:
-              out["cut"] = True
-              break
-            out["entries"].append(self.browse_entry(f, str(f.relative_to(base))))
-      else:
-        with os.scandir(base) as it:
-          for e in it:
-            if len(out["entries"]) >= self.BROWSE_MAX:
-              out["cut"] = True
-              break
-            out["entries"].append(self.browse_entry(Path(e.path), e.name))
-    else:
-      out.update(self.browse_remote(m, r["target"], str(root), rel, q if deep else ""))
+    out = {"where": where, "wheres": wheres, "root": str(root), "dir": rel, **self.ls_at(root, m, r["target"], where, rel, q, deep)}
+    if m is not None:
       if r["state"] in FINAL and "local" in wheres and where == "machine":  # (each: copied back too, or there only)
         local = self.local_run_dir(self.study(r["study"]), r) / rel
         for e in out["entries"]:
@@ -227,6 +208,30 @@ class Browsing:
       for e, x in zip(out["entries"], marks):
         e.update({k: x[k] for k in ("output", "output_path", "not_expected") if k in x})
     out["entries"].sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    return out
+
+  def ls_at(self, root, m, target, where, rel, q="", deep=False) -> dict:
+    """One directory's entries, here (m None) or on the machine: {entries, cut, q}; q with deep: the names below that have q."""
+    out = {"entries": [], "cut": False, "q": q if deep else ""}
+    if m is not None:
+      return {**out, **self.browse_remote(m, target, str(root), rel, q if deep else "")}
+    base = Path(root) / rel
+    if not base.is_dir():
+      raise NotFound(f"no directory {sh_path(rel) or '.'} {self.BROWSE_WHERE[where]}")
+    if deep and q:
+      for f in base.rglob("*"):
+        if q.lower() in f.name.lower():
+          if len(out["entries"]) >= self.BROWSE_FIND:
+            out["cut"] = True
+            break
+          out["entries"].append(self.browse_entry(f, str(f.relative_to(base))))
+    else:
+      with os.scandir(base) as it:
+        for e in it:
+          if len(out["entries"]) >= self.BROWSE_MAX:
+            out["cut"] = True
+            break
+          out["entries"].append(self.browse_entry(Path(e.path), e.name))
     return out
 
   @staticmethod
@@ -307,6 +312,11 @@ class Browsing:
     out = {"where": where, "path": rel, "start": bool(start)}
     if where != "shared":
       out.update({k: v for k, v in self.output_of(r, [{"name": rel}])[0].items() if k in ("output", "output_path", "not_expected")})
+    return {**out, **self.file_at(root, m, where, rel, start, nbytes, at, json.loads(r["times"] or "{}") if where == "local" else None)}
+
+  def file_at(self, root, m, where, rel, start=False, nbytes=20000, at=None, times=None) -> dict:
+    """run_file of a file below root, here (m None) or on the machine (times: the originals' of files copied back)."""
+    out = {"where": where, "path": rel, "start": bool(start)}
     # (its stdout, stderr not there (yet: a run under way, nothing written): empty, as the log has them)
     empty = {**out, "size": 0, "cut": False, "text": ""} if where != "shared" and rel in ("stdout", "stderr") else None
     if m is None:
@@ -317,7 +327,7 @@ class Browsing:
         raise NotFound(f"no file {sh_path(rel)} {self.BROWSE_WHERE[where]}")
       st = f.stat()
       size, out["mtime"] = st.st_size, st.st_mtime
-      if where == "local" and (t := json.loads(r["times"] or "{}").get(rel)):  # (the original's: copied back since they are kept)
+      if times and (t := times.get(rel)):  # (the original's: copied back since they are kept)
         out.update(ctime_there=t[1], btime_there=t[2])
       with open(f, "rb") as fh:
         head = fh.read(4096)

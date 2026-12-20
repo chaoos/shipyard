@@ -283,7 +283,9 @@ class RouteTest(unittest.TestCase):
               "#/runs/demo/run/7?open=5,7", "#/runs/demo/run/7?batch=12&open=7,5", "#/runs/demo?open=5,7", "#/runs/demo/runs?batch=3&open=5",
               "#/runs/demo/settings/script?open=9", "#/runs/demo/plot?data=all&open=9",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history", "#/config/machines/local/test",
-              "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local"):
+              "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local",
+              "#/runs/dp/point/local%25a/n=1_step=a", "#/runs/dp/point/local%25a/n=1_step=a?att=7&popen=local%25b/n=2_step=a,local%25a/n=1_step=a",
+              "#/runs/dp/points?popen=local/x", "#/runs/dp/settings?open=9&popen=local/x"):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
         self.assertTrue(run_js("lib/route.js", f"(r => JSON.stringify(m.parseRoute(m.formatRoute(r))) === JSON.stringify(r))(m.parseRoute({h!r}))"))
@@ -297,7 +299,7 @@ class RouteTest(unittest.TestCase):
     self.assertEqual([self.parse(h)["view"] for h in ("#/builds", "#?q=quda", "#?st=failed", "#?m=local", "#/build/3", "#demo@local%25default")], ["builds"] * 6)
     self.assertEqual(self.parse("#?q=quda")["q"], "quda")
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None, "open": None, "as": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None, "open": None, "as": None, "point": None, "att": None, "popen": None})  # (an old link of a study)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
@@ -335,6 +337,19 @@ class RouteTest(unittest.TestCase):
                                       "{view: 'runs', study: 'demo', tab: 'overview', open: [3, 7]}", "{view: 'runs', study: 'demo', tab: 'runs', open: []}",
                                       "{view: 'runs', study: 'demo', tab: 'settings', step: 'script', open: [3]}")],
                      ["#/runs/demo/run/7", "#/runs/demo/run/7?open=3,7", "#/runs/demo?open=3,7", "#/runs/demo/runs", "#/runs/demo/settings/script?open=3"])
+
+  def test_point_tabs(self):
+    """A data point's tab (#/runs/S/point/TARGET/SLUG, ?att= the attempt shown); those open (?popen=TARGET/SLUG,…) on every tab,
+    the one shown among them; a key with a comma or without its two parts: none."""
+    r = self.parse("#/runs/dp/point/local%25a/n=1_step=a?att=7&popen=local%25b/x")
+    self.assertEqual((r["tab"], r["point"], r["att"], r["popen"]), ("point", "local%a/n=1_step=a", 7, ["local%b/x", "local%a/n=1_step=a"]))
+    self.assertEqual([self.parse(h)["popen"] for h in ("#/runs/dp?popen=a/b,c,d/e/f", "#/runs/dp/points?popen=")], [["a/b"], None])
+    self.assertEqual(self.parse("#/runs/dp/point/local")["tab"], "overview")  # (no slug: the study)
+    fmt = lambda r: run_js("lib/route.js", f"m.formatRoute({r})")
+    self.assertEqual([fmt(r) for r in ("{view: 'runs', study: 'dp', tab: 'point', point: 'local/n=1', att: 3, popen: ['local/n=1']}",
+                                      "{view: 'runs', study: 'dp', tab: 'points', point: null, att: 3, popen: ['local/n=1', 'local/n=2']}",
+                                      "{view: 'runs', study: 'dp', tab: 'point', point: null, popen: []}")],
+                     ["#/runs/dp/point/local/n=1?att=3", "#/runs/dp/points?popen=local/n=1,local/n=2", "#/runs/dp"])
 
   def test_canonical(self):
     """What is so anyway is not written; a value not of the route's left out; a segment more: its base."""

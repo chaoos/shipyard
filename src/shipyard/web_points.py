@@ -22,10 +22,36 @@ class PointsRoutes:
     self.send_asked(arg, act.replace("_", " ").capitalize() or "the command", None, lambda: self.hub.points_act(
       name, act, arg.get("sel") or {}, int(arg.get("n") or 1), arg.get("note"), bool(arg.get("there")), str(arg.get("why") or "")))
 
+  def get_study_point(self, arg, name):  # (a data point's tab: its repeats and their attempts: runs/attview.py)
+    target, slug = arg.get("target") or "", arg.get("slug") or ""
+    self.send_kept(arg, f"point:{name}:{target}:{slug}", lambda: self.hub.point_detail(name, target, slug))
+
+  def get_attempt(self, arg, aid):  # (an attempt's view: its Collect and job, history, errors, where its files are)
+    self.send_kept(arg, f"attempt:{aid}", lambda: self.hub.attempt_info(int(aid)))
+
+  def get_attempt_ls(self, arg, aid):
+    where = arg.get("where") or None
+    self.send_attempt(arg, aid, "the attempt's files", where, lambda: self.hub.attempt_ls(int(aid), where, arg.get("dir") or "", arg.get("q") or "",
+                                                                                       arg.get("deep") in ("1", "true")))
+
+  def get_attempt_file(self, arg, aid):
+    where = arg.get("where") or "local"
+    self.send_attempt(arg, aid, "the file", where, lambda: self.hub.attempt_file(int(aid), where, arg.get("path") or "", arg.get("from") == "start",
+                                                                            int(arg.get("bytes", 20000))))
+
+  def send_attempt(self, arg, aid, what, where, fn):
+    """What of an attempt is asked of its machine (in the background), or is here (answered now)."""
+    on = self.hub.attempt_asks(int(aid), where)
+    self.send_asked(arg, what, on, fn) if on else self.send_json(fn())
+
 
 POINTS_ROUTES = [
   ("GET", r"/api/study/([\w.-]+)/points", PointsRoutes.get_study_points),
   ("POST", r"/api/study/([\w.-]+)/plan", PointsRoutes.post_study_plan),
   ("POST", r"/api/study/([\w.-]+)/collect", PointsRoutes.post_study_collect),
   ("POST", r"/api/study/([\w.-]+)/attempts", PointsRoutes.post_study_attempts),
+  ("GET", r"/api/study/([\w.-]+)/point", PointsRoutes.get_study_point),
+  ("GET", r"/api/attempt/(\d+)", PointsRoutes.get_attempt),
+  ("GET", r"/api/attempt/(\d+)/ls", PointsRoutes.get_attempt_ls),
+  ("GET", r"/api/attempt/(\d+)/file", PointsRoutes.get_attempt_file),
 ]

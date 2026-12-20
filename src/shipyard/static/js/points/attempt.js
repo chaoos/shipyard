@@ -1,0 +1,137 @@
+// An attempt's view (../../docs/plan/40-data-points.md §5), in its data point's tab below the repeats: a run's view one level
+// down. Its Collect and job (the step it is: sy<ID>), the version of the study it ran with, its state and why, whether it
+// counts and why not, its errors and history; its stdout, stderr and files, copied back or in its directory on the machine
+// (runs/attview.py); Count, Don't count, Accept, Fetch, Cancel of it alone
+import {app} from '../app.js';
+import {askingHtml} from '../lib/load.js';
+import {logView} from '../lib/log.js';
+import {tT} from '../lib/names.js';
+import {toast, toastError} from '../lib/toast.js';
+import {api, apiKept, asBtn, badge, esc, fmtH, fmtSecs, fmtSize, fmtWhen, pathCopy, q, shPath, tagOf} from '../lib/util.js';
+import {renderRun} from '../runs/view.js';
+import {slotName} from './facts.js';
+const AT_WHERE = {local: 'copied back', machine: 'on the machine'};
+const AT_WHY = {local: 'its files copied back (here)', machine: 'its directory on the machine (all it wrote, also what was not copied back)'};
+const AT_UNDER_WAY = ['waiting', 'submitting', 'queued', 'running'];  // (an attempt's states under way: runs/repeats.py)
+const attOf = id => { if (!app.ptAtts.has(id)) app.ptAtts.set(id, {pane: 'stdout', dir: '', files: {}}); return app.ptAtts.get(id); };
+export const attTag = id => { const A = id && app.ptAtts.get(id); return A ? [tagOf(A.data), A.failed && String(A.failed.message)] : null; };
+
+// The attempt as it is now (each poll while it is shown; now: after an action), and its pane: stdout and stderr (their ends)
+// the first time and when it changed since, Files when it is shown
+export async function loadAttempt(id, now = false) {
+  const A = attOf(id);
+  try {
+    const r = await apiKept(`/api/attempt/${id}`, {now});
+    if (r.data) {
+      const was = A.data;
+      A.data = r.data; A.failed = null;
+      if (!A.where || !r.data.wheres.includes(A.where)) A.where = r.data.where;
+      if (was && (was.state !== r.data.state || was.finished !== r.data.finished || was.copying !== r.data.copying)) A.files = {};  // (it ran on, or was copied back: its files anew)
+    }
+  } catch (e) { A.failed = e; }
+  if (A.data && A.where) await loadPane(id);
+}
+async function loadPane(id) {
+  const A = attOf(id);
+  if (A.pane === 'files') return loadLs(id);
+  if (A.pane === 'history') return;
+  const path = A.pane === 'file' ? A.open : A.pane, k = `${A.where}:${path}`;
+  if (!path || A.files[k]) return;
+  A.files[k] = {busy: true};
+  try { A.files[k] = await api(`/api/attempt/${id}/file?${q({where: A.where, path})}`); }
+  catch (e) { A.files[k] = {err: e.message}; }
+}
+async function loadLs(id, again = false) {
+  const A = attOf(id);
+  if (A.ls && !again && A.ls.where === A.where && A.ls.dir === A.dir) return;
+  A.lsBusy = true;
+  try { A.ls = await api(`/api/attempt/${id}/ls?${q({where: A.where, dir: A.dir})}`); A.lsErr = null; }
+  catch (e) { A.lsErr = e.message; }
+  A.lsBusy = false;
+}
+
+// The view (warmup: its study's, its repeat named as the tab's table names it): its head (state, counts, its commands), what it is (Collect, job, version, times, directory), its errors, then the
+// panes stdout, stderr, Files (a file opened from there: a pane of its own), History
+export function attemptHtml(id, warmup) {
+  const A = attOf(id), a = A.data;
+  if (!a) return A.failed ? `<div class="banner err">${esc(A.failed.message)}</div>` : '<p class="meta pulse">loading the attempt…</p>';
+  const rep = `${slotName(a, warmup)}${a.warm ? ' (a warm-up)' : ''}`;
+  const counts = a.counts ? '<span class="badge s-collected" title="this attempt counts: its repeat\'s result is its">counts</span>'
+    : a.state === 'completed' ? `<span class="meta" title="${esc([...a.why, a.aside, a.dont_count ? 'you said not to count it' : ''].filter(Boolean).join('\n'))}">does not count${a.dont_count ? ' (Don\'t count)' : a.aside ? `: ${esc(a.aside)}` : a.current === 'outdated' ? ': outdated' : ''}</span>` : '';
+  const head = `<div class="row atthead"><b id="att-head" tabindex="-1">Attempt #${a.id}</b><span class="meta">${esc(rep)} of ${esc(a.slug)} on ${esc(tT(a.target))}</span>${badge(a.state)}${counts}
+    <span style="margin-left:auto" class="row">${attActs(a)}</span></div>`;
+  const job = a.job ? `job ${a.job.job ? `<span class="mono">${esc(a.job.job)}</span>` : '(not submitted)'}${a.job.state ? ` ${esc(a.job.state)}` : ''}, step <span class="mono">${esc(a.step)}</span>` : 'no job';
+  const facts = [a.collect ? `Collect #${a.collect.id}${a.collect.note ? ` “${esc(a.collect.note)}”` : ''} of ${esc(fmtWhen(a.collect.created))}` : '', job,
+    a.settings ? `the study's version ${a.settings}` : '', a.replaces ? `a rerun of #${a.replaces}` : '',
+    a.started ? `started ${esc(fmtWhen(a.started))}` : '', a.finished ? `ended ${esc(fmtWhen(a.finished))}` : '', a.elapsed ? `took ${fmtSecs(a.elapsed)}` : '',
+    a.node_hours ? `${fmtH(a.node_hours)} node-hours` : ''].filter(Boolean);
+  const e = a.errors || {}, why = [a.exit, e.error, e.reason && e.reason !== e.error ? e.reason : '', ...(a.current === 'outdated' ? a.why : [])].filter(Boolean);
+  const errs = why.length || (e.problems || []).length ? `<div class="atterrs">${why.map(x => `<div>${esc(x)}</div>`).join('')}${(e.problems || []).map(x => `<div class="meta">${esc(typeof x === 'string' ? x : JSON.stringify(x))}</div>`).join('')}</div>` : '';
+  const missing = a.missing.length ? `<p class="meta">Files missing: ${a.missing.map(f => `<code>${esc(f)}</code>`).join(', ')} (Fetch copies them back)</p>` : '';
+  return `<div class="attview" data-att="${a.id}">${head}<p class="meta attfacts">${facts.join(' · ')}</p>${a.dir ? `<p class="meta">${pathCopy(a.dir, 'its directory on the machine')}</p>` : ''}${errs}${missing}${panesHtml(id)}</div>`;
+}
+// its commands: those that do something to it
+function attActs(a) {
+  const b = (act, label, title, on) => on ? `<button class="small" data-attact="${act}" title="${esc(title)}">${label}</button>` : '';
+  return [b('count', 'Count', 'Count this attempt: its repeat\'s result (also of a Collect not to count)', a.state === 'completed' && !a.counts && a.current !== 'outdated'),
+    b('dont_count', "Don't count", 'Not to count this attempt: its repeat is to do again (or another attempt of it counts)', a.counts),
+    b('accept', 'Accept', 'Accept what changed since it ran: it counts as current', a.current === 'outdated'),
+    b('fetch', 'Fetch', 'Copy its files back again from the machine', a.missing.length > 0),
+    b('cancel', 'Cancel', 'Cancel it: waiting or queued, skipped; running, its step cancelled', AT_UNDER_WAY.includes(a.state))].join('');
+}
+function panesHtml(id) {
+  const A = attOf(id), a = A.data, tab = (k, label, title) => `<button type="button" role="tab" class="${A.pane === k ? 'on' : ''}" aria-selected="${A.pane === k}" data-attpane="${k}" title="${esc(title)}">${label}</button>`;
+  const where = a.wheres.length > 1 ? a.wheres.map(w => `<button class="small${w === A.where ? ' on' : ''}" data-attwhere="${w}" title="${esc(AT_WHY[w])}">${AT_WHERE[w]}</button>`).join('')
+    : A.where ? `<span class="meta" title="${esc(AT_WHY[A.where])}">${AT_WHERE[A.where]}</span>` : '';
+  const strip = `<div class="row attpanes"><div class="tabs" role="tablist" aria-label="The attempt's output">${tab('stdout', 'stdout', 'its standard output')}${tab('stderr', 'stderr', 'its standard error')}${A.open ? tab('file', esc(shPath(A.open)), 'the file opened from Files') : ''}${tab('files', 'Files', 'its files: copied back, or in its directory on the machine')}${tab('history', `History (${a.history.length})`, 'what happened to it')}</div>
+    <span style="margin-left:auto" class="row">${where}<button class="small" data-attref title="Read it anew" aria-label="Read it anew">⟳</button></span></div>`;
+  if (A.pane === 'history') return strip + attHistHtml(a.history);
+  if (!A.where) return strip + '<p class="meta">No files yet: it has no directory on the machine, and nothing was copied back.</p>';
+  if (A.pane === 'files') return strip + lsHtml(id);
+  const path = A.pane === 'file' ? A.open : A.pane;
+  return strip + attFileHtml(id, A.files[`${A.where}:${path}`], path);
+}
+const attHistHtml = hs => hs.length ? `<table class="atthist">${hs.map(h => `<tr><td class="meta nobr">${esc(fmtWhen(h.at))}</td><td class="mono">${esc(h.what)}</td><td>${esc(h.text || '')}</td></tr>`).join('')}</table>` : '<p class="meta">Nothing yet.</p>';
+function attFileHtml(id, f, path) {
+  if (!f || f.busy) return f && f.wait ? askingHtml(f.wait.on, f.wait.since) : '<p class="meta pulse">loading…</p>';
+  if (f.err) return `<div class="banner err">${esc(f.err)}</div>`;
+  const shown = f.text === undefined ? 0 : new Blob([f.text]).size;
+  const head = `<div class="row meta" style="margin-bottom:4px"><code>${esc(shPath(path))}</code> · ${fmtSize(f.size || 0)}${f.mtime ? ` · modified ${esc(fmtWhen(f.mtime))}` : ''}${f.cut ? ` · its end shown (${fmtSize(shown)})` : ''}</div>`;
+  if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.</p>`;
+  return head + (f.text ? logView(f.text, `style="max-height:50vh" data-keep="att:${id}:${esc(path)}"`) : '<p class="meta">(empty)</p>');
+}
+function lsHtml(id) {
+  const A = attOf(id), d = A.ls;
+  if (!d || d.where !== A.where) return A.lsErr ? `<div class="banner err">${esc(A.lsErr)}</div>` : '<p class="meta pulse">listing…</p>';
+  const parts = d.dir ? d.dir.split('/') : [], top = d.root.split('/').filter(Boolean).pop() || d.root, at = p => (d.dir ? d.dir + '/' : '') + p;
+  const path = [`<a${asBtn()} data-attdir="" title="${esc(shPath(d.root))}">${esc(shPath(top))}</a>`, ...parts.map((p, i) => `<a${asBtn()} data-attdir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(shPath(p))}</a>`)].join(' / ') + ' /';
+  const rows = d.entries.map(e => e.dir ? `<tr tabindex="0" data-attdir="${esc(at(e.name))}"><td class="mono">▸ ${esc(shPath(e.name))}/</td><td class="num meta">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta">${esc(fmtWhen(e.mtime))}</td></tr>`
+    : `<tr tabindex="0" data-attopen="${esc(at(e.name))}" title="open it"><td class="mono">${esc(shPath(e.name))}</td><td class="num meta">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta">${esc(fmtWhen(e.mtime))}</td></tr>`).join('');
+  return `<div class="brpanel"><div class="brbar"><span class="brpath">${path}</span>${A.lsBusy ? ' <span class="meta pulse">…</span>' : ''}</div>${A.lsErr ? `<div class="banner err">${esc(A.lsErr)}</div>` : ''}
+    <div class="brlist"><table>${rows ? `<tr><th>name</th><th class="num">size</th><th>modified</th></tr>${rows}` : '<tr><td class="meta">(empty)</td></tr>'}</table>${d.cut ? '<p class="meta">the first entries only: there are more</p>' : ''}</div></div>`;
+}
+
+// a click in an attempt's view (true: it was one): a pane, where, a directory, a file, ⟳, a command
+export async function attClick(ev, reload) {
+  const t = ev.target, v = t.closest('.attview[data-att]');
+  if (!v) return false;
+  const id = +v.dataset.att, A = attOf(id), go = async () => { renderRun(); await loadPane(id); renderRun(); };
+  const p = t.closest('[data-attpane]'), w = t.closest('[data-attwhere]'), d = t.closest('[data-attdir]'), o = t.closest('[data-attopen]'), act = t.closest('[data-attact]');
+  if (p) { A.pane = p.dataset.attpane; await go(); return true; }
+  if (w) { A.where = w.dataset.attwhere; A.dir = ''; A.ls = null; await go(); return true; }
+  if (d) { A.dir = d.dataset.attdir; await go(); return true; }
+  if (o) { A.open = o.dataset.attopen; A.pane = 'file'; delete A.files[`${A.where}:${A.open}`]; await go(); return true; }
+  if (t.closest('[data-attref]')) { A.files = {}; if (A.pane === 'files') await loadLs(id, true); await loadAttempt(id, true); renderRun(); return true; }
+  if (act) { await attAct(id, act, reload); return true; }
+  return false;
+}
+async function attAct(id, btn, reload) {
+  const A = attOf(id), act = btn.dataset.attact;
+  btn.disabled = true;
+  try {
+    const r = await api(`/api/study/${encodeURIComponent(A.data.study)}/attempts`, {act, sel: {attempts: [id]}});
+    toast(r.done ? `${btn.textContent}: #${id}` : `${btn.textContent}: nothing to do of #${id}`);
+  } catch (e) { toastError(e); }
+  btn.disabled = false;
+  await reload();
+}

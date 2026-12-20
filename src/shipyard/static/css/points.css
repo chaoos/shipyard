@@ -30,5 +30,25 @@ table.pgrid td.pc { cursor: cell; }
 .ptline button.badge { border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
 .ptline button.badge:hover { filter: brightness(.95); box-shadow: inset 0 0 0 1px currentColor; }
 .ptbar .cmds { flex-wrap: wrap; }
+.cmdbar.ptbar { box-sizing: border-box; min-height: 42.5px; }  /* (as tall with nothing chosen as with its buttons: the grid stays where it is under the pointer, a double click lands on the square clicked) */
 pre.ptplan { white-space: pre-wrap; font-size: 12px; max-height: 42vh; overflow: auto; background: var(--code); padding: 8px 10px; border-radius: 8px; }
 pre.ptplan .e { color: var(--err); } pre.ptplan .w { color: var(--warn); }
+/* a data point's tab: its repeats, each with its attempts; an attempt's view below (js/points/ptab.js, attempt.js) */
+.ptdetail { margin-top: 10px; }
+.pthead { gap: 10px; flex-wrap: wrap; }
+.pthead #pt-head { font-size: 15px; overflow-wrap: anywhere; }
+table.ptreps { margin: 8px 0 12px; }
+table.ptreps td { vertical-align: middle; }
+table.ptreps tr.warm td:first-child { color: var(--muted); }
+table.ptreps td.atts { display: flex; flex-wrap: wrap; gap: 4px; }
+.attbtn { display: inline-flex; align-items: center; gap: 5px; }
+.attbtn.on { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 600; }
+.attview { border-top: 1px solid var(--line); padding-top: 10px; }
+.atthead { gap: 10px; flex-wrap: wrap; }
+.atthead #att-head { font-size: 14px; }
+.attfacts { margin: 6px 0; }
+.atterrs { margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: var(--err-bg); color: var(--err); overflow-wrap: anywhere; }
+.atterrs .meta { color: inherit; opacity: .85; }
+.attpanes { gap: 8px; flex-wrap: wrap; }
+.attpanes .tabs { margin: 8px 0 6px; }
+table.atthist td { vertical-align: top; }

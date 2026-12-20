@@ -213,3 +213,91 @@ class PointsChooseTest(PageTest):
     expect(pg.locator(".ptbar [data-ptact='count']")).to_have_text("Count 1")
     pg.locator(".ptbar [data-ptact='count']").click()
     expect(self.sq(pg, "step=a_n=1", 2)).to_have_class(re.compile(r"s-collected"))
+
+
+class PointTabTest(PageTest):
+  """A data point's tab (static/js/points/ptab.js, attempt.js): opened by a double click on a square (its attempt shown) or a
+  cell; its repeats, each with its attempts; an attempt's view: what it is, why it failed, stdout, stderr, its files, its
+  history; several tabs in the URL, kept through a reload, each closed by its ✕ or Escape; Don't count and Count of one."""
+  viewport = {"width": 1500, "height": 1000}
+
+  @classmethod
+  def prepare(cls, sb):
+    PointsGridTest.prepare.__func__(cls, sb)
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        a = y.one("SELECT * FROM attempts WHERE id=?", (cls.failed,))
+        d = y.attempt_local(y.study(NAME), a)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "stdout").write_text("hello out\n")
+        (d / "stderr").write_text("boom: it broke\n")
+        (d / "out.txt").write_text("result 42\n")
+        y.x("INSERT INTO attempt_events (attempt, at, seen, what, text) VALUES (?, 2, 2, 'failed', 'exit 3')", (cls.failed,))
+      finally:
+        y.db.close()
+
+  def grid(self):
+    pg = self.open(f"#/runs/{NAME}/points", wait="table.pgrid")
+    page_modules(pg)
+    return pg
+
+  def sq(self, pg, slug, rep, env="default"):
+    return PointsChooseTest.sq(self, pg, slug, rep, env)
+
+  def test_a_square_opens_its_data_point_with_its_attempt(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=1", 3).dblclick()
+    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")
+    self.assertIn(f"#/runs/{NAME}/point/local%25default/step=a_n=1?att={self.failed}", pg.url)
+    expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(1)
+    expect(pg.locator(".svhead [data-rtab^='pt:'].on")).to_contain_text("local default · step=a · n=1")
+    rows = pg.locator("table.ptreps tr")
+    expect(rows).to_have_count(4)  # (its head, w1, r1, r2)
+    expect(rows.nth(3)).to_contain_text("failed")
+    v = pg.locator(".attview")
+    expect(v.locator("#att-head")).to_have_text(f"Attempt #{self.failed}")
+    expect(v).to_contain_text("exit 3")
+    expect(v).to_contain_text(f"Collect #{self.batch}")
+    expect(v.locator(".logview, pre").first).to_contain_text("hello out")  # (stdout first)
+    v.locator("[data-attpane='stderr']").click()
+    expect(pg.locator(".attview")).to_contain_text("boom: it broke")
+    pg.locator(".attview [data-attpane='files']").click()
+    expect(pg.locator(".attview tr[data-attopen='out.txt']")).to_be_visible()
+    pg.locator(".attview tr[data-attopen='out.txt']").click()
+    expect(pg.locator(".attview")).to_contain_text("result 42")
+    pg.locator(".attview [data-attpane='history']").click()
+    expect(pg.locator(".attview table.atthist")).to_contain_text("exit 3")
+
+  def test_several_tabs_kept_through_a_reload_and_closed(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=1", 1).dblclick()
+    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")
+    pg.locator(".svhead [data-rtab='points']").click()
+    pg.wait_for_selector("table.pgrid")
+    pg.locator("table.pgrid td.pc").nth(5).dblclick(position={"x": 70, "y": 6})  # (a cell: no attempt shown)
+    expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(2)
+    expect(pg.locator("#ptatt")).to_contain_text("An attempt: its history")
+    self.assertIn("popen=", pg.url)
+    pg.reload()
+    pg.wait_for_selector("#pt-head")
+    expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(2)
+    pg.locator(".svhead [data-rtab^='pt:'].on + [data-ptclose]").click()
+    expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(1)
+    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")  # (the one on its left)
+    pg.locator("table.ptreps").click()
+    pg.keyboard.press("Escape")
+    pg.wait_for_selector("table.pgrid")
+    expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(0)
+
+  def test_dont_count_then_count_of_an_attempt(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=1", 2).dblclick()
+    v = pg.locator(".attview")
+    expect(v.locator(".atthead")).to_contain_text("counts")
+    v.locator("[data-attact='dont_count']").click()
+    expect(pg.locator(".attview .atthead")).to_contain_text("does not count (Don't count)")
+    expect(pg.locator("table.ptreps tr").nth(2)).to_contain_text("to do")
+    pg.locator(".attview [data-attact='count']").click()
+    expect(pg.locator(".attview [data-attact='dont_count']")).to_be_visible()
+    expect(pg.locator("table.ptreps tr").nth(2)).to_contain_text("collected")
