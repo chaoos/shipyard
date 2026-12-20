@@ -5,6 +5,7 @@ import {app} from '../app.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, esc, ico} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
+import {verifyGate} from '../runs/verify.js';
 import {renderRun} from '../runs/view.js';
 import {chosenOf, ptChosenSave} from './choose.js';
 import {askKeys, cmdCounts} from './facts.js';
@@ -69,6 +70,7 @@ async function collectAsk() {
   dl.addEventListener('change', ev => { if (ev.target.matches('[data-pcnext]')) { next = ev.target.checked; draw(); } });
   dl.addEventListener('close', async () => {
     if (dl.returnValue !== 'ok' || !plan) return;
+    if (!(await verifyGate(plan.machines, name))) return;  // (a machine whose step scripts are not verified: asked first)
     try {
       const r = await api(`/api/study/${encodeURIComponent(name)}/collect`, {sel, next, note: at('[data-pcnote]').value.trim()});
       toast(r.batch ? `Collect #${r.batch}: ${r.attempts} attempt${r.attempts === 1 ? '' : 's'} in ${r.jobs} job${r.jobs === 1 ? '' : 's'}${r.builds && r.builds.length ? `, ${r.builds.length} build${r.builds.length === 1 ? '' : 's'} first` : ''}` : 'Nothing to collect');

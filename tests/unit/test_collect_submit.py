@@ -215,10 +215,11 @@ class SubmitCollectTest(CollectCase):
     from shipyard.cli import points
     self.dp()
     args = argparse.Namespace(study=self.name, note="check", next=True, detach=True, attempt=None, point=None, on=None, collect=None, state=None, values=None)
-    out = io.StringIO()
-    with mock.patch("shipyard.cli.study.study_in_background") as bg, contextlib.redirect_stdout(out):
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch("shipyard.cli.study.study_in_background") as bg, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
       self.assertEqual(points.cmd_points_collect(self.y, args), 0)
     bg.assert_called_once()
+    self.assertIn("not verified: local%default (not verified)", err.getvalue())  # (its step scripts: verify first, it went in anyway)
     self.assertIn("Collect 2 repeats of 2 data points", out.getvalue())
     self.assertIn("→ #", out.getvalue())
     self.assertEqual(len(self.attempts()), 2)

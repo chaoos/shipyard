@@ -124,6 +124,7 @@ def cmd_study_verify(y: Yard, args):
     state = "disconnected" if off else u["state"]
     inst = " + ".join(build(f"{c}:{i}") for c, i in split_multi(u["instance"]) or [(u["code"], u["instance"])])  # (a run group: each build)
     print(f"{paint(state, {'verified': 'done', 'failed': 'failed', 'disconnected': 'failed'}.get(state, 'stale')):<24} {label(titles, 'targets', u['target'])}  {inst}"
+          + (f"  step {u['step']}" if u.get("step") else "")
           + (f"  ({said(titles, u['problem'])})" if u["problem"] else "") + (f"  (the last check: {u['state']})" if off and u["at"] else ""))
     if off:  # (nothing checked there: why, how to connect it)
       print(paint(f"    {u.get('error') or off.get('error') or 'not connected'}", "failed"))

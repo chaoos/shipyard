@@ -562,5 +562,47 @@ class ResultTest(unittest.TestCase):
     self.assertEqual(r["warnings"], 1)
 
 
+class PointsVerifyTest(OnMachine):
+  """A study of data points (docs/plan/40-data-points.md §5): each step script verified (per machine, build and step: what an
+  attempt of it launches, its setup before it); a version for other machines its own; the state per step; remembered."""
+
+  def points(self, b_script="{launcher} {prefix}/bin/two --n {n}\n", more=""):
+    self.sb.add_study("t", textwrap.dedent(f"""\
+      code = "demo"
+      targets = ["local%default"]
+      sbatch = ["--nodes=1"]
+      setup = "export A=1\\n"
+      [axes]
+      n = [1, 2]
+      [[step]]
+      name = "a"
+      time = "00:05:00"
+      script = "{{launcher}} {{prefix}}/bin/one --n {{n}}"
+      [[step]]
+      name = "b"
+      time = "00:05:00"
+      script = \'\'\'{b_script}\'\'\'
+      """) + more)
+    self.y = getattr(self, "y", None) or self.yard()
+    if not self.y.q("SELECT 1 FROM builds"):
+      self.y.x("INSERT INTO builds (code, machine, variant, state, kind, finished) VALUES ('demo', 'local%default', 'default', 'done', 'build', ?)", (time.time(),))
+
+  def test_each_step_script(self):
+    self.points()
+    self.put("one")
+    self.put("two", "broken")
+    us = self.verify()
+    self.assertEqual([(u["step"], u["label"], u["state"]) for u in us], [("a", "a", "verified"), ("b", "b", "failed")])
+    self.assertEqual([(p["word"], p["ok"]) for p in us[0]["result"]["programs"]], [("{prefix}/bin/one", True)])
+    self.assertEqual([(p["line"], p["in"], p["text"]) for p in us[0]["programs"]], [(1, "step", "{launcher} {prefix}/bin/one --n {n}")])  # (its line of the step script)
+    self.assertEqual(us[1]["result"]["programs"][0]["missing"], MISSING)
+    self.assertEqual(self.y.verify_notice("t").split(" — ")[0], "not verified: local%default (failed)")
+    self.put("two")
+    self.assertEqual([u["state"] for u in self.verify(units=[["local%default", "default", "demo", "b"]])], ["verified", "verified"])
+    self.assertIsNone(self.y.verify_notice("t"))
+    self.points("{launcher} {prefix}/bin/three --n {n}\n")  # (its step script changed: that step's check outdated)
+    self.assertEqual([u["state"] for u in self.y.verify_state("t")["units"]], ["verified", "outdated"])
+
+
 if __name__ == "__main__":
   unittest.main()

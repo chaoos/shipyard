@@ -54,7 +54,7 @@ export function verifyTabLabel() {
   const bad = v ? v.units.filter(u => u.state !== 'verified').length : 0;
   return v && v.units.length ? (bad ? `Verify <span class="badge s-not-verified" title="${bad} not verified (or changed since)">${bad}</span>` : 'Verify ✓') : 'Verify';
 }
-const verifyUnit = u => [u.target, u.instance, u.code];  // (its key, also in the API; code null: a run group)
+const verifyUnit = u => [u.target, u.instance, u.code, ...(u.step ? [u.step] : [])];  // (its key, also in the API; code null: a run group)
 const verifyKey = u => verifyUnit(u).join('\u0000');
 const verifyBusy = (v, u) => v.busy.has('all') || v.busy.has(verifyKey(u));
 const verifyShown = (u, busy) => busy ? 'checking' : u.offline ? 'disconnected' : u.state;  // (the state column)
@@ -76,7 +76,7 @@ async function doVerify(units) {  // (units: [verifyUnit]; none: all)
 }
 // a program: as the user wrote it, its line of the job script
 const wordHtml = p => `<span class="mono">${esc(p.word)}</span>`;
-const lineHtml = p => p.line ? `<span class="meta">line ${p.line}${p.text ? `: <code>${esc(p.text)}</code>` : ''}</span>` : '';
+const lineHtml = p => p.line && p.in ? `<span class="meta">${p.in === 'setup' ? 'setup' : 'step script'}, line ${p.line}${p.text ? `: <code>${esc(p.text)}</code>` : ''}</span>` : p.line ? `<span class="meta">line ${p.line}${p.text ? `: <code>${esc(p.text)}</code>` : ''}</span>` : '';
 const whyHtml = p => p.why ? ` <span class="${p.bad ? 'cellerr' : 'meta'}" title="${esc(msgT(p.why))}">(${p.bad ? 'no program to check' : 'not checked'})</span>` : '';
 const whyT = p => msgT((p.why || '').replace(`: ${p.path}`, ''));  // (its path is there already)
 const libsHtml = p => `${(p.missing || []).length ? `<div class="cellerr">not found: ${p.missing.map(x => `<code>${esc(x)}</code>`).join(', ')}</div>` : ''}${p.error ? `<div class="cellerr">${esc(p.error)}</div>` : ''}`;
@@ -128,18 +128,19 @@ export function verifyHtml(d) {
   const v = shownVerify();
   const ph = placeholder(v && v.data, {isEmpty: x => !x.units.length, empty: 'No runs to verify (none without problems).', retry: 'verify'});
   if (ph) return ph;
-  const us = v.data.units, multi = (d.codes || []).length > 1;
+  const us = v.data.units, multi = (d.codes || []).length > 1, steps = us.some(u => u.step);  // (a study of data points: each step script's)
+  const ofUnit = (u, p) => p.in === 'setup' ? 'the setup' : u.step ? `step ${u.step}` : u.script || 'the job script';
   const busyAll = v.busy.has('all');
-  return `<div class="row" style="padding:10px 12px"><span class="meta">Each machine's job script, with what is built: on a login node (in the run's uenv, if it has one), the build's env.sh and the run environment are loaded,
+  return `<div class="row" style="padding:10px 12px"><span class="meta">${steps ? "Each machine's step scripts, each as an attempt runs it (its setup first), with what is built:" : "Each machine's job script, with what is built:"} on a login node (in the run's uenv, if it has one), the build's env.sh and the run environment are loaded,
       the variables it must set checked, the launcher (<code>srun</code>, <code>mpirun</code> …) and every program of a line with <code>{launcher}</code> (what it goes through, e.g. <code>numactl</code>, a profiler, a wrapper script, and the program; as each point's runs get it), or of one that begins with <code>{prefix}/…</code>, found and <code>ldd</code> run on it;
       Slurm asked whether it accepts the job array (<code>sbatch --test-only</code>), and each build's environment compared with the one it was built with (a change: a warning).
-      Remembered until the job script, the environment or the build changes; Run… and Try… ask first while a machine is not verified. Click a state for all of it.</span>
+      Remembered until the ${steps ? 'step script' : 'job script'}, the environment or the build changes; ${steps ? 'Collect…' : 'Run… and Try…'} ask${steps ? 's' : ''} first while a machine is not verified. Click a state for all of it.</span>
     <button data-verify="all" class="primary${busyAll ? ' busy' : ''}" style="margin-left:auto" ${busyAll ? 'disabled' : ''} title="Verify on every machine (with what is built there)">Verify${us.length > 1 ? ` all ${us.length}` : ''}</button></div>
-    <table class="runs"><tr><th>target</th>${multi ? '<th>code</th>' : ''}<th>build</th><th>programs</th><th>state</th><th>checked</th><th></th></tr>
+    <table class="runs"><tr><th>target</th>${multi ? '<th>code</th>' : ''}<th>build</th>${steps ? '<th>step</th>' : ''}<th>programs</th><th>state</th><th>checked</th><th></th></tr>
     ${us.map((u, i) => {
       const busy = verifyBusy(v, u), st = verifyShown(u, busy);
-      return `<tr><td>${targetHtml(u.target)}</td>${multi ? `<td${u.code ? ' class="mono"' : ''}>${esc(u.code ? cT(u.code) : u.label)}</td>` : ''}<td class="mono">${esc(instT(u.instance))}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>
-        <td class="mono">${u.programs.map(p => `<span title="${esc(`${u.script || 'the job script'}, line ${p.line}${p.text ? ': ' + p.text : ''}`)}">${esc(p.word)}</span>${p.n > 1 ? ` <span class="meta" title="by the values of the points">(${p.n} programs)</span>` : ''}${whyHtml(p)}`).join('<br>') || `<span class="cellerr">${u.problem ? errHtml(u.problem) : 'none found'}</span>`}</td>
+      return `<tr><td>${targetHtml(u.target)}</td>${multi ? `<td${u.code ? ' class="mono"' : ''}>${esc(u.code ? cT(u.code) : u.label)}</td>` : ''}<td class="mono">${esc(instT(u.instance))}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>${steps ? `<td class="mono">${esc(u.step || '')}</td>` : ''}
+        <td class="mono">${u.programs.map(p => `<span title="${esc(`${ofUnit(u, p)}, line ${p.line}${p.text ? ': ' + p.text : ''}`)}">${esc(p.word)}</span>${p.n > 1 ? ` <span class="meta" title="by the values of the points">(${p.n} programs)</span>` : ''}${whyHtml(p)}`).join('<br>') || `<span class="cellerr">${u.problem ? errHtml(u.problem) : 'none found'}</span>`}</td>
         <td>${busy ? `<span class="badge ${cls(st)}" title="${esc(VERIFY_TIP.checking)}">checking …</span>` : `<a${asBtn()} data-vshow="${i}" style="cursor:pointer" title="${esc(VERIFY_TIP[st] || '')}"><span class="badge ${cls(st)}">${esc(st)}</span>${u.result && u.result.warnings && !u.offline ? ` <span class="badge s-not-verified" title="${u.result.warnings} warning(s): click">⚠ ${u.result.warnings}</span>` : ''}</a>`}</td>
         <td class="meta" data-sort="${u.at || 0}">${agoT(u.at)}</td>
         <td><button class="small${busy ? ' busy' : ''}" data-verify="${i}" ${busy ? 'disabled' : ''} title="Verify on ${esc(tT(u.target))}${us.filter(x => x.target === u.target).length > 1 ? ` (${esc(whatT(u))})` : ''} only">Verify</button></td></tr>`;
@@ -157,9 +158,9 @@ export async function verifyGate(on, name = app.runSel) {
   if (!bad.length) return true;
   const said = await new Promise(res => {
     const dl = openDialog(`<form method="dialog"><h4>Not verified</h4>
-      <p>The job script is not verified on ${bad.length === 1 ? 'this machine' : `these ${bad.length}`} (tab Verify: the run environment loads, the programs are there, <code>ldd</code> finds their libraries):</p>
-      <ul>${bad.map(u => `<li><b>${targetHtml(u.target)}</b> <span class="mono">${esc(new Set(st.units.map(x => x.code)).size > 1 ? whatT(u) : instT(u.instance))}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">Run anyway</button><button value="verify" class="primary">Verify first</button></div></form>`);
+      <p>The ${bad.some(u => u.step) ? 'step scripts are' : 'job script is'} not verified on ${bad.length === 1 ? 'this machine' : `these ${bad.length}`} (tab Verify: the run environment loads, the programs are there, <code>ldd</code> finds their libraries):</p>
+      <ul>${bad.map(u => `<li><b>${targetHtml(u.target)}</b> <span class="mono">${esc(new Set(st.units.map(x => x.code)).size > 1 ? whatT(u) : instT(u.instance))}${u.step ? ` · step ${esc(u.step)}` : ''}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">${bad.some(u => u.step) ? 'Collect' : 'Run'} anyway</button><button value="verify" class="primary">Verify first</button></div></form>`);
     dl.addEventListener('close', () => res(dl.returnValue));
   });
   if (!still()) return false;

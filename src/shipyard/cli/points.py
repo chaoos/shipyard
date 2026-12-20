@@ -79,6 +79,8 @@ def collect_submitted(y: Yard, args, r) -> int:
   if not r["batch"]:
     return 0
   print(f"→ #{r['batch']}: {r['attempts']} attempts in {r['jobs']} jobs" + (f"; builds: {', '.join(map(str, r['builds']))}" if r["builds"] else ""))
+  from .study import verify_notice
+  verify_notice(y, args.study, None)  # (its machines not verified: said; it went in anyway)
   if args.detach:
     study_in_background(y, args.study)
     return 0

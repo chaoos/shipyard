@@ -16,6 +16,7 @@ from ..hub import EOF
 from ..names import as_word, base_of, sh_path, variant_dir
 from ..studies import uenv_run, uenv_start, job_script, split_multi, run_dir_name, option_key
 from .helpers import cells_of, view_of, on_target
+from .pack import step_study
 from .launched import launched, shown, written
 
 if TYPE_CHECKING:
@@ -152,7 +153,9 @@ class Verifying:
     slug, ntasks, builds {cell: build id or None}, problem, fingerprint, before (the fingerprint of a check of before that
     looked for the same), rr (its first run: what of resolve_run the check needs), launch (its launch command), programs
     [{line, word (as written), text (that line), path, segs, kind, envs, more (lines of other runs' environment), sets, why
-    (not looked for), bad (an error)}]}]."""
+    (not looked for), bad (an error)}]}]. A study of data points: verify_point_units."""
+    if s.data_points:
+      return self.verify_point_units(s, on)
     runs, _ = self.runs_of(s)
     units = {}
     for run in runs:
@@ -171,13 +174,44 @@ class Verifying:
       self.unit_checked(s, u)
     return out
 
+  def verify_point_units(self, s: Study, on=None) -> list[dict]:
+    """verify_units of a study of data points: per machine, build and step script (its version there, as an attempt of it
+    runs it: the environment, the setup and the step script), its data points (step: the step script's name; unit:
+    CODE:INSTANCE/STEP; label: the step, of several codes the code too)."""
+    groups = {}
+    for p in self.data_points(s)[0]:
+      if not p["problem"] and p["instance"] and not p["never"] and on_target(p["target"], on):
+        groups.setdefault((p["target"], p["code"], p["instance"], p["step"]), []).append(p)
+    out = []
+    for (target, code, inst, step), mine in groups.items():
+      builds = {}
+      for c, t, i in cells_of(code, target, inst):
+        b = self.built(c, t, i)
+        builds[f"{c}:{i}"] = b["id"] if b else None
+      runs = [{"id": None, "target": target, "instance": inst, "rep": 1, "build": None, "code": code, "step_name": "sy0",
+               "step_time": s.step_for(step, target)["time"], "point": {"slug": p["slug"], "key": p["key"], "values": p["values"], "subs": None}} for p in mine]
+      u = {"target": target, "code": code, "instance": inst, "step": step, "label": f"{code} · {step}" if s.multi else step, "slug": mine[0]["slug"],
+           "unit": f"{code}:{inst}/{step}", "ntasks": len(mine), "builds": builds, "programs": [], "problem": None, "rr": None, "launch": None,
+           "view": step_study(s, mine[0]), "runs": runs}
+      out.append(u)
+      self.unit_checked(s, u)
+    return out
+
   def unit_checked(self, s: Study, u: dict, was=False):
     """u's programs (unit_programs; was: as a shipyard of before had them), its problem, its fingerprints."""
     try:
-      u["view"] = view_of(s, u["runs"][0])
+      if not u.get("step"):  # (an attempt's: its step study, given)
+        u["view"] = view_of(s, u["runs"][0])
       self.unit_programs(s, u, u["runs"], was)
+      if u.get("step"):  # (an attempt's script: #SBATCH lines, {env}, setup, the step script; a line as the user wrote it: of its step or the setup)
+        ts = s.target_settings(u["target"])
+        head, n_setup = 2 + len(ts["sbatch"]), len(ts["setup"].rstrip("\n").splitlines()) if ts["setup"].strip() else 0
+        for p in u["programs"]:
+          p["in"] = "setup" if head < p["line"] <= head + n_setup else "step"
+          p["line"] -= head if p["in"] == "setup" else head + n_setup
       if not u["programs"]:
-        u["problem"] = u["view"].job_said("no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)")
+        u["problem"] = (f"no program found in step {u['step']} ({{launcher}} PROGRAM)" if u.get("step")
+                        else u["view"].job_said("no program found in the job script ({launcher} PROGRAM, or a line beginning with {prefix}/…)"))
     except ValueError as e:
       u["problem"] = str(e)
     self.fingerprints(u)
@@ -210,9 +244,9 @@ class Verifying:
     """unit_programs of one run: those u has not yet. Kept with the study (read anew when its files or the configuration
     changed), its first run whole."""
     kept = s.__dict__.setdefault("verify_kept", {})
-    key = (u["target"], u["unit"], run["point"]["key"], run["rep"], tuple(u["builds"].values()), run.get("profiled", True))
+    key = (u["target"], u["unit"], run["point"]["key"], run["rep"], tuple(u["builds"].values()), run.get("profiled", True), u.get("step"))
     if key not in kept:
-      rr = self.resolve_run(s, dict(run, id="new"), ROOT, None, mark=True)
+      rr = self.resolve_run(u["view"] if u.get("step") else s, dict(run, id="new"), ROOT, None, mark=True)  # (an attempt's: as its step study has it)
       dirs = tuple(dict.fromkeys(str(v) for k, v in rr["values"].items() if OF_BUILD.fullmatch(k) and len(str(v)) > 1))
       small = {k: rr[k] for k in ("env_sh", "run_env", "requires_run_env", "sbatch", "launcher", "envs")}
       kept[key] = small, str(rr["values"].get("launcher") or "").strip() or None, *launched(rr["marked"], dirs)
@@ -277,11 +311,11 @@ class Verifying:
       unbuilt = [k for k, b in u["builds"].items() if b is None]
       state = ("not verified" if not r else "outdated" if r["fingerprint"] not in (u["fingerprint"], u["before"]) and r["fingerprint"] not in self.fingerprints_was(s, u)
                else "verified" if r["ok"] else "failed")
-      units.append({"target": u["target"], "code": u["code"], "instance": u["instance"], "label": u["label"], "slug": u["slug"], "state": state,
+      units.append({"target": u["target"], "code": u["code"], "instance": u["instance"], "label": u["label"], "slug": u["slug"], "state": state, "step": u.get("step"),
                     "script": getattr(u["view"], "script_file", None), "at": r["at"] if r else None, "result": res, "problem": u["problem"],
                     "not_built": unbuilt, "error": None, "offline": self.offline_of(conns, u["target"]),
                     "programs": [{"line": ps[0]["line"], "word": w, "text": ps[0]["text"], "n": len({p["path"] for p in ps}),
-                                  "why": next((p["why"] for p in ps if p["why"]), None), "bad": any(p["bad"] for p in ps)}
+                                  "why": next((p["why"] for p in ps if p["why"]), None), "bad": any(p["bad"] for p in ps), **({"in": ps[0]["in"]} if "in" in ps[0] else {})}
                                  for w, ps in by_word(p for p in u["programs"] if p["kind"] != "arg").items()]})
     return {"study": s.name, "units": units, "ok": all(x["state"] == "verified" for x in units)}
 
@@ -307,7 +341,7 @@ class Verifying:
     check of several builds: once). Remembered per machine, code and build; a machine not connected: nothing checked, the
     last check kept (its unit's error: why). -> verify_state."""
     s = self.study(name)
-    todo = [u for u in self.verify_units(s, on) if not units or any([u["target"], u["instance"], u["code"]][:len(x)] == x for x in units)]
+    todo = [u for u in self.verify_units(s, on) if not units or any([u["target"], u["instance"], u["code"], u.get("step")][:len(x)] == x for x in units)]
     conn = {}
     preps = [self.verify_prep(u, conn) for u in todo]
     checks = list(dict.fromkeys((p["target"], p["script"]) for p in preps if "script" in p))
