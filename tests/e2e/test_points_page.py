@@ -321,12 +321,12 @@ class JobsTabTest(PageTest):
         d.mkdir(exist_ok=True)
         (d / "job.sh").write_text("#!/bin/bash\necho the job\n")
         (d / "stdout").write_text("job says hi\n")
-        j = y.x("INSERT INTO jobs (study, target, batch, kind, state, job, dir, shape) VALUES (?, 'local%e2', ?, 'warm', 'running', '777', ?, ?)",
+        j = y.x("INSERT INTO jobs (study, target, batch, kind, state, job, dir, shape, reason) VALUES (?, 'local%e2', ?, 'warm', 'running', '777', ?, ?, 'None')",
                 (NAME, b, str(d), '["--nodes=1", "--time=00:05:00"]'))[0]
         cls.job = j
         cls.going = sb.add_attempt(y, NAME, "step=a_n=3", 1, "running", target="local%e2", batch=b, job=j)
         sb.add_attempt(y, NAME, "step=a_n=3", 2, "queued", target="local%e2", batch=b, job=j)
-        k = y.x("INSERT INTO jobs (study, target, batch, kind, state, job, dir, shape) VALUES (?, 'local%e3', ?, 'repeat', 'queued', '778', ?, '[]')", (NAME, b, str(d)))[0]
+        k = y.x("INSERT INTO jobs (study, target, batch, kind, state, job, dir, shape, reason) VALUES (?, 'local%e3', ?, 'repeat', 'queued', '778', ?, '[]', 'Priority')", (NAME, b, str(d)))[0]
         cls.job2 = k
         for slug in ("step=a_n=3", "step=b_n=3"):
           sb.add_attempt(y, NAME, slug, 2, "queued", target="local%e3", batch=b, job=k)
@@ -349,6 +349,8 @@ class JobsTabTest(PageTest):
     expect(row).to_contain_text("777")
     expect(row).to_contain_text("--nodes=1 --time=00:05:00")
     expect(row).to_contain_text("2 attempts")
+    expect(row).not_to_contain_text("None")  # (Slurm's reason of a job waiting: of one queued only)
+    expect(pg.locator(f"tr[data-job='{self.job2}']")).to_contain_text("Priority")
     expect(row.locator(".chips .badge")).not_to_have_count(0)  # (its attempts by state, as following has them: running, queued)
     row.locator("[data-jatts]").click()
     expect(pg.locator("tr.jatts")).to_contain_text("step=a_n=3")
@@ -361,6 +363,13 @@ class JobsTabTest(PageTest):
     pg.locator(f"tr.jatts [data-jatt='{self.going}']").click()
     expect(pg.locator("#pt-head")).to_have_text("step=a_n=3")
     expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.going}")
+
+  def test_fits_a_narrow_page(self):
+    pg = self.jobs()
+    pg.set_viewport_size({"width": 1024, "height": 900})
+    pg.wait_for_timeout(200)
+    self.assertFalse(pg.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"))
+    self.assertLessEqual(*pg.evaluate("[document.querySelector('table.jobs').getBoundingClientRect().right, document.querySelector('details.jcollect').getBoundingClientRect().right]"))
 
   def test_cancel_a_jobs_attempts(self):
     pg = self.jobs()
@@ -488,6 +497,7 @@ step = "b"
     head = rows.first.inner_text()
     for w in ("step", "n", "rep", "of", "t", "u"):
       self.assertIn(w, head.split())
+    self.assertNotIn("stdout", head.split())  # (the files kept: in results.csv, not as columns of paths)
     a = self.ids[("step=a_n=1", 2)]
     row = pg.locator("#run-view table.runs tr", has=pg.locator(f'a[href*="att={a}"]'))
     expect(row).to_contain_text(f"#{self.first}")
