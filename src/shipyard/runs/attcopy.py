@@ -176,14 +176,15 @@ class AttemptCopying:
     rows = rows if rows is not None else self.q("SELECT * FROM attempts WHERE study=? AND state='completed'", (s.name,))
     return {a["id"]: m for a in rows if a["state"] == "completed" and not a.get("copying") and (m := self.attempt_missing(s, a))}
 
-  def write_attempt_results(self, s: Study) -> bool:
-    """results.csv (and summary.csv, files/) of a study of data points."""
+  def write_attempt_results(self, s: Study, again=False) -> bool:
+    """results.csv (and summary.csv, files/) of a study of data points. again: the values taken anew from the attempts'
+    files copied back, and kept with them (after the values taken changed)."""
     keep = set()
 
     def put(src: Path, path: str):
       keep.add(s.results_dir / path)
       self.keep_file(s, src, s.results_dir / path)
-    out = self.results_of(s, CURRENT, put)  # (its attempts as runs: attsel.py)
+    out = self.results_of(s, CURRENT, put, again=again)  # (its attempts as runs: attsel.py)
     files = s.results_dir / "files"
     if files.is_dir():
       for p in sorted(files.rglob("*"), key=lambda p: -len(p.parts)):

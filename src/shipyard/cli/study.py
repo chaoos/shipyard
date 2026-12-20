@@ -545,8 +545,8 @@ def cmd_study_select(y: Yard, args):
   xs = y.selections(s)
   for x in xs:
     got = y.selection(s, x["name"], fall=True)
-    n = len(y.chosen_runs(s, got["sel"]))
-    print(f"{x['name']}: {x['data']}  ({n} run{'s' if n != 1 else ''})" + "".join(paint(f"; {w}", "failed") for w in got["said"]))
+    n, one = len(y.chosen_runs(s, got["sel"])), "attempt" if s.data_points else "run"
+    print(f"{x['name']}: {x['data']}  ({n} {one}{'s' if n != 1 else ''})" + "".join(paint(f"; {w}", "failed") for w in got["said"]))
   if not xs:
     print(f"{args.study}: no selections saved (shipyard study select {args.study} --save NAME SPEC)")
 

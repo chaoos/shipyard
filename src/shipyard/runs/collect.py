@@ -476,7 +476,7 @@ class Collecting:
 
   def _write_results(self, s: Study, again) -> bool:
     if s.data_points:  # (a row per attempt that counts: attcopy.py)
-      return self.write_attempt_results(s)
+      return self.write_attempt_results(s, again)
     keep = self.files_kept(s, [r for r in self.q("SELECT * FROM runs WHERE study=?", (s.name,)) if not self.local_run_dir(s, r).is_dir()])
 
     def put(src: Path, path: str):

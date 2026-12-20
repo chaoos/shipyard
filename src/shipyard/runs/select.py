@@ -191,8 +191,8 @@ class Selecting:
         off = self.attempt_off(s, r) if r.get("of_attempt") else self.not_expected(s, r).get(r["slug"], ())
         metrics, problems = extract_metrics(s, local, values if r.get("of_attempt") else point_values(r), off=off)
         problems = [x for x in json.loads(r["problems"] or "[]") if x.startswith("collect: ")] + problems  # (of its copy: still so)
-        if again and not r.get("of_attempt") and (json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]")):
-          self.x("UPDATE runs SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
+        if again and (json.dumps(metrics) != (r["metrics"] or "{}") or json.dumps(problems) != (r["problems"] or "[]")):
+          self.x(f"UPDATE {'attempts' if r.get('of_attempt') else 'runs'} SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), r["id"]))
       under_point = f"files/{run_dir_name(r['target'])}/{ps}/{r['id']}"
       under_run = f"files/{run_dir_name(r['target'])}/{r['slug']}/{r['id']}"  # (a file all the points of a run share: once)
       rc = point_values(r).get("code")
