@@ -316,7 +316,7 @@ class ToPoints:
       return out
     if not converted:
       self.backup_db()
-      for rel in [old.data.get("script") or "job.sbatch", *(j.get("script") for j in old.data.get("job") or [] if j.get("script"))]:
+      for rel in [old.data.get("script") or "job.sbatch", *(j.get("script") for j in old.data.get("job") or [] if isinstance(j.get("script"), str))]:
         f = old.dir / rel
         if f.is_file() and not f.with_name(f.name + BEFORE).exists():
           shutil.copy2(f, f.with_name(f.name + BEFORE))

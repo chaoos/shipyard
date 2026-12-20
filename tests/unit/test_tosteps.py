@@ -198,6 +198,9 @@ def codes(extra="", gpu=""):
   return CODES.replace("EXTRA", extra).replace("GPU", gpu)
 
 
+HEAD_SBATCH = 'code = "demo"\ntargets = ["local%default"]\nsbatch = ["-o x"]\n[axes]\nn = [1]\n[[step]]\nname = "a"\ntime = "00:05:00"\nscript = "{launcher} x\\n"\n'
+
+
 class ScriptTest(unittest.TestCase):
   """A job script taken apart."""
 
@@ -311,12 +314,28 @@ class ConvertTest(Loose):
     self.assertEqual(s.target_settings("local%other")["profile"]["tool"], "ncu")
     self.assertEqual(s.target_settings("local%default")["profile"]["tool"], "nsys")
 
+  def test_what_is_shipyards_and_a_time_that_is_none(self):
+    r, _ = self.convert(KIND_STUDY, {"job.sbatch": KINDS.replace("#SBATCH --time=04:00:00", "#SBATCH --time={t}\n#SBATCH --job-name=bench\n#SBATCH -o out.txt")})
+    self.assertEqual(r["data"]["sbatch"], ["--nodes={nodes}"])
+    self.assertNotIn("job_time", r["data"])
+    self.assertEqual({s["time"] for s in r["data"]["step"]}, {"00:30:00"})
+    self.assertTrue(any("--job-name=bench dropped: shipyard's" in x for x in r["notes"]))
+    self.assertTrue(any("-o out.txt dropped" in x for x in r["notes"]))
+    self.assertTrue(any("--time={t}: not a time" in x for x in r["notes"]))
+    self.written(r, {})
+    with self.assertRaises(ValueError) as e:
+      self.load(HEAD_SBATCH)
+    self.assertIn("-o is shipyard's", str(e.exception))
+
   def test_what_it_cannot_take(self):
     r, _ = self.convert(KIND_STUDY, {"job.sbatch": "#!/bin/bash\n{env}\necho nothing\n"})
     self.assertIn("the job script launches nothing ({launcher}): no step script", r["problems"])
     r, _ = self.convert(KIND_STUDY, {})
     self.assertIsNone(r["data"])
     self.assertIn("job.sbatch: No such file or directory", r["problems"])
+    r, _ = self.convert(CODE_STUDY.replace('script = "job.sbatch"', 'script = { demo = "a.sh", mini = "b.sh" }'), {})
+    self.assertEqual(r["data"], None)
+    self.assertIn("a job script per code or run group", r["problems"][0])
     r, _ = self.convert(CODE_STUDY, {"job.sbatch": codes("", ""),
                                      "job.other.sh": "{launcher} {demo.build}/bin/other\n"})
     self.assertIn("[[job]] of local%other: line 1 launches other, which the study's job script does not: left out", r["problems"])

@@ -18,7 +18,7 @@ import shlex
 import textwrap
 from pathlib import Path
 
-from .steps import LAUNCHER
+from .steps import LAUNCHER, SHIPYARDS
 from .values import time_hours
 
 FOR_RE = re.compile(r"^\s*#\s*shipyard:\s*for\s+(.*?)\s*$")
@@ -116,6 +116,8 @@ def parse_script(text: str, codes: list[str]) -> dict:
       key = re.split(r"[=\s]", opt, 1)[0]
       if key in ("--time", "-t"):
         time = re.split(r"[=\s]+", opt, 1)[1].strip() if re.search(r"[=\s]", opt) else None
+      elif key in SHIPYARDS:
+        notes.append(f"line {n}: #SBATCH {opt} dropped: shipyard's (a job's name, output, array and dependency are its own)")
       elif opt:
         sbatch.append(opt)
       continue
@@ -244,6 +246,9 @@ def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
   data = copy.deepcopy(data)  # (its tables are changed: the caller's stay as they were)
   codes = data["code"] if isinstance(data.get("code"), list) else [data.get("code")]
   notes, problems = [], []
+  if isinstance(data.get("script"), dict) or any(isinstance(g, dict) and g.get("script") for g in data.get("run_groups") or []):
+    problems.append("a job script per code or run group: not converted (one job script for all first: script = \"file\")")
+    return {"data": None, "steps": [], "launches": {}, "notes": notes, "problems": problems}
   main = read_script(d, data.get("script") or "job.sbatch", codes, problems)
   if main is None:
     return {"data": None, "steps": [], "launches": {}, "notes": notes, "problems": problems}
@@ -253,7 +258,10 @@ def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
   if not kept:
     problems.append("the job script launches nothing ({launcher}): no step script")
   names = names_of(kept)
-  per = seconds_of(main["time"]) / max(1, len(main["launches"])) if main["time"] else None
+  whole = seconds_of(main["time"]) if main["time"] else None
+  if main["time"] and whole is None:
+    notes.append(f"#SBATCH --time={main['time']}: not a time: no job_time (the machine's limit), each step 30 minutes")
+  per = whole / max(1, len(main["launches"])) if whole else None
   steps = []
   for name, x in zip(names, kept):
     took = (measured or {}).get(name)
@@ -269,7 +277,7 @@ def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
     out["setup"] = main["setup"]
   if main["sbatch"]:
     out["sbatch"] = main["sbatch"]
-  if main["time"]:
+  if whole:
     out["job_time"] = main["time"]
   launches = {None: launch_names(main["launches"], tuning, names)}
   machines = []
@@ -321,7 +329,7 @@ def convert_job(d: Path, job: dict, codes: list[str], main: dict, kept: list[dic
       m["setup"] = sc["setup"]
     if sc["sbatch"] != main["sbatch"]:
       m["sbatch"] = sc["sbatch"]
-    if sc["time"] and sc["time"] != main["time"]:
+    if sc["time"] and sc["time"] != main["time"] and seconds_of(sc["time"]):
       m["job_time"] = sc["time"]
     used, mine_names = set(), []
     for x in mine:  # (each launch: the study's step of its program and code, in order)

@@ -122,8 +122,9 @@ class StudySteps:
     if not isinstance(sb, list) or not all(isinstance(x, str) and x.strip().startswith("-") for x in sb):
       raise ValueError(f"{self.name}: {what} = [the options every job asks for, e.g. \"--nodes={{nodes}}\", \"--partition=gpu\"]")
     for x in sb:
-      if x.split("=", 1)[0].strip() in SHIPYARDS:
-        raise ValueError(f"{self.name}: {what}: {x.split('=', 1)[0].strip()} is shipyard's (a job's time: the sum of its steps', at most job_time)")
+      key = re.split(r"[=\s]", x.strip(), 1)[0]  # (--output=x, -o x)
+      if key in SHIPYARDS:
+        raise ValueError(f"{self.name}: {what}: {key} is shipyard's (a job's time: the sum of its steps', at most job_time)")
     return [x.strip() for x in sb]
 
   def read_machines(self, rows) -> list[dict]:
