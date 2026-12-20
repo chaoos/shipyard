@@ -10,7 +10,7 @@ import unittest
 from tests.support import Sandbox
 from shipyard.runs.topoints import matched, step_state, without_step
 from shipyard.studies import SUBMIT_FAILED, Study
-from shipyard.studies.convert import convert_study
+from shipyard.studies.tosteps import convert_study
 from shipyard.studies.form import study_toml
 
 OLD = '''\

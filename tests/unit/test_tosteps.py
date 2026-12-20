@@ -1,4 +1,4 @@
-"""A study of runs converted to step scripts (studies/convert.py, docs/plan/40-data-points.md §7): the job script's setup,
+"""A study of runs converted to step scripts (studies/tosteps.py, docs/plan/40-data-points.md §7): the job script's setup,
 sbatch options and longest job; a step script per launch, named after its program, of its code block's code; a tuning
 launch a warm-up; [[job]] a [[machine]] and [[step.machines]]; outputs, extracts and plots of one step; study.toml written
 (nothing of before lost) and read as a study of data points. Job scripts shaped as the user's studies (1, 2, 3, test)."""
@@ -7,7 +7,7 @@ import tomllib
 import unittest
 
 from tests.unit.test_step_scripts import Loose
-from shipyard.studies.convert import convert_study, parse_script, program_of, written_by, toml_diff
+from shipyard.studies.tosteps import convert_study, parse_script, program_of, written_by, toml_diff
 from shipyard.studies.form import study_toml
 
 LAUNCH = ("shipyard_capture -f {p}.{{kind}}.log -t -- {{launcher}} {{one_gpu}} {{build}}/benchmarks/{p} {m}\\\n"
