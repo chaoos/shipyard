@@ -24,6 +24,7 @@ from ..status import AllJobs, brief
 from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field, never_field
 from ..studies.values import point_values
 from .helpers import UNDER_WAY, dir_kb
+from .repeats import UNDER_WAY as ATT_UNDER_WAY
 from .migrate import ANEW, Busy, migrate
 from .states import run_order
 from .steps import loads
@@ -349,25 +350,32 @@ class Catalog:
     return {"name": name, "path": str(f), "base": self.study_base(name)}
 
   def delete_study(self, name) -> dict:
-    """Remove a study: its directory (definition, collected outputs, results) and its runs in the database. Not
-    while runs are under way, or one cancelled while it went in is still looked for; the runs' directories on the
+    """Remove a study: its directory (definition, collected outputs, results) and its runs (its attempts, jobs) in the
+    database. Not while runs (attempts) are under way, or one cancelled while it went in is still looked for; the runs' directories on the
     machines stay, and what Verify left there (<root>/studies/NAME/verify)."""
     f, _ = self.study_entry(name)
     if self.q(f"SELECT 1 FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))}) LIMIT 1", (name, *UNDER_WAY)):
       raise ValueError(f"{name} has runs under way: cancel them first")
+    if self.q(f"SELECT 1 FROM attempts WHERE study=? AND state IN ({','.join('?' * len(ATT_UNDER_WAY))}) LIMIT 1", (name, *ATT_UNDER_WAY)):
+      raise ValueError(f"{name} has attempts under way: cancel them first")
     rows = self.q("SELECT * FROM runs WHERE study=?", (name,))
     self.settled(rows)
-    kb, there = dir_kb(f.parent), sum(bool(r["run_dir"]) and not r["dir_gone"] for r in rows)  # (what goes with it, said in its event)
-    said = "removed" + (f": {len(rows)} run{'s' if len(rows) != 1 else ''}" if rows else "") + (f"{', ' if rows else ': '}{size_said(kb)} here" if kb else "")
+    atts = self.q("SELECT id, batch, dir FROM attempts t LEFT JOIN (SELECT id AS jid, batch FROM jobs) j ON j.jid = t.job WHERE t.study=?", (name,))
+    kb = dir_kb(f.parent)  # (what goes with it, said in its event)
+    there = sum(bool(r["run_dir"]) and not r["dir_gone"] for r in rows) + sum(bool(a["dir"]) for a in atts)
+    n, one = (len(atts), "attempt") if atts else (len(rows), "run")
+    said = "removed" + (f": {n} {one}{'s' if n != 1 else ''}" if n else "") + (f"{', ' if n else ': '}{size_said(kb)} here" if kb else "")
     said += "; its directories on the machines stay" if there else ""
     with self.lock:
       self.x("DELETE FROM accepted WHERE run IN (SELECT id FROM runs WHERE study=?)", (name,))
-      for table in ("arrays", "runs", "batches", "selections", "version_names", "verifications"):  # (verifications: tab Verify, what it verified)
+      for table in ("attempt_accepted", "attempt_events"):  # (of its attempts: theirs)
+        self.x(f"DELETE FROM {table} WHERE attempt IN (SELECT id FROM attempts WHERE study=?)", (name,))
+      for table in ("arrays", "runs", "attempts", "jobs", "batches", "selections", "version_names", "verifications"):  # (verifications: tab Verify, what it verified)
         self.x(f"DELETE FROM {table} WHERE study=?", (name,))
       self.x("DELETE FROM settings WHERE key=?", (ANEW + name,))
       self.x("DELETE FROM studies WHERE name=?", (name,))
       self.history_sync("studies", name)
-    with self.history_hold("studies", name), self.event_as("removed", "you", said, {"runs": len(rows), "kb": kb, "batches": len({r["batch"] for r in rows if r["batch"]})}):
+    with self.history_hold("studies", name), self.event_as("removed", "you", said, {"runs": n, "kb": kb, "batches": len({r["batch"] for r in [*rows, *atts] if r["batch"]})}):
       shutil.rmtree(f.parent)
       self.history_record("studies", name, {}, "deleted", path=str(f))
     self.forget(name)

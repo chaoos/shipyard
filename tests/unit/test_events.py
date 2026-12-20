@@ -561,6 +561,39 @@ class ActionsTest(Case):
     self.assertEqual([a[3] for a in self.acts()], [f"Run… → #{r['batch']}: 2 runs on local (with v{v})", "Update: demo on local (1 build)"])
 
 
+class PointActionsTest(PointCase):
+  """The actions of a study of data points that are not of its repeats (those: test_collect_events.py)."""
+
+  def setUp(self):
+    self.since = self.y.events_of(limit=1)["newest"]
+
+  def acts(self):
+    return [(e["what"], e["kind"], e["subject"], e["summary"]) for e in self.y.events_of(since=self.since, group="action")["events"]][::-1]
+
+  def test_removed_copied(self):
+    """Removed: its attempts, jobs, Collects and what was said of its attempts go with it; not while one is under way."""
+    self.study(tail=OUT.format("out.txt"))
+    a, b = self.att(), self.att("step=a_n=2", dir="/far/x")
+    self.local(b, **{"out.txt": "x" * 2048})
+    self.y.x("INSERT INTO attempt_events (attempt, at, seen, what) VALUES (?, 1, 1, 'x')", (a,))
+    self.y.x("INSERT INTO attempt_accepted (attempt, fp_then, fp_now, at) VALUES (?, 'a', 'b', 1)", (a,))
+    c = self.y.copy_study(self.name, id=f"{self.name}_c")
+    self.assertEqual(self.acts()[-1], ("copy", "study", self.name, f"copied to {c['name']}"))
+    w = self.att(rep=2, state="queued")
+    with self.assertRaisesRegex(ValueError, "has attempts under way: cancel them first"):
+      self.y.delete_study(self.name)
+    self.y.x("UPDATE attempts SET state='cancelled' WHERE id=?", (w,))
+    self.y.delete_study(self.name)
+    e = self.y.events_of(since=self.since, kind="study", subject=self.name, limit=1)["events"][0]
+    self.assertEqual((e["what"], e["group"]), ("removed", "change"))
+    self.assertRegex(e["summary"], r"^removed: 3 attempts, \d+ kB here; its directories on the machines stay$")
+    self.assertEqual((e["detail"]["runs"], e["detail"]["batches"], e["detail"]["origin"]), (3, 3, "deleted"))
+    left = [self.y.one(f"SELECT COUNT(*) AS n FROM {x} WHERE {k} IN ({','.join('?' * 3)})", (a, b, w))["n"]
+            for x, k in (("attempts", "id"), ("attempt_events", "attempt"), ("attempt_accepted", "attempt"))]
+    self.assertEqual(left + [self.y.one("SELECT COUNT(*) AS n FROM jobs WHERE study=?", (self.name,))["n"],
+                             self.y.one("SELECT COUNT(*) AS n FROM batches WHERE study=?", (self.name,))["n"]], [0] * 5)
+
+
 class OutcomesTest(PointCase):
   """What came of it (events_sweep, and where Fetch and Verify end): each once, of all shipyards; nothing when nothing
   happened."""
