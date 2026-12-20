@@ -1,4 +1,4 @@
-"""The runs of a study converted to step scripts (studies/convert.py) as jobs and attempts (docs/plan/40-data-points.md §7):
+"""The runs of a study converted to step scripts (studies/tosteps.py) as jobs and attempts (docs/plan/40-data-points.md §7):
 each run a job (its batch the Collect of the same number); each of its points × the step scripts of its code an attempt,
 its slot the run's place (a tuning launch: the warm-up), its state what Slurm or its capture said of that launch (the
 run's steps, runs/steps.py), else what the run says; current then, current now (an outdated one stays so, with its reason
@@ -12,17 +12,19 @@ import fnmatch
 import json
 import os
 import re
+import shutil
+import sqlite3
+import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from ..studies import SUBMIT_FAILED
+from ..studies import SUBMIT_FAILED, Study
+from ..studies.tosteps import convert_study, toml_diff
+from ..studies.form import study_toml
 from ..studies.script import run_dir_name
 from ..studies.values import point_values, row_points
+from .helpers import UNDER_WAY
 from .repeats import point_key
 from .steps import SAY
-
-if TYPE_CHECKING:
-  from ..studies import Study
 
 SLURM = {"COMPLETED": "completed", "FAILED": "failed", "TIMEOUT": "timeout", "OUT_OF_MEMORY": "oom", "NODE_FAIL": "node_fail",
          "PREEMPTED": "preempted", "CANCELLED": "cancelled", "BOOT_FAIL": "failed", "DEADLINE": "timeout"}
@@ -32,6 +34,7 @@ ATTEMPT_COLS = ("study", "target", "pkey", "slug", "point", "rep", "warm", "seq"
                 "started", "finished", "elapsed", "node_hours", "dir", "local", "run_env", "settings", "computed", "metrics", "problems",
                 "error", "dont_count", "do_count", "assumed", "asked", "fetched", "copied", "copied_at", "times")
 PH = re.compile(r"\{[^{}]*\}")
+BEFORE = ".before-points"  # (the backups: the database once, study.toml and its job scripts)
 
 
 def step_rows(rows: list[dict], slugs: set, alone: str) -> dict[str, list[dict]]:
@@ -250,7 +253,7 @@ class ToPoints:
     outputs and extracts; done again it links what is not there yet. How many files linked."""
     n = 0
     for a, aid in zip(plan["attempts"], ids):
-      if not a["link"]:
+      if not a["link"] or aid is None:
         continue
       src, dest = Path(a["link"]["src"]), new.runs_dir / run_dir_name(a["target"]) / a["slug"] / str(aid)
       if not src.is_dir():
@@ -266,3 +269,86 @@ class ToPoints:
         os.link(f, to)
         n += 1
     return n
+
+  def convert_to_points(self, name: str, write: bool = False) -> dict:
+    """study convert: the study as a study of data points: {diff: of study.toml, notes, problems, counts: its attempts by
+    state, jobs, attempts, refused: why it is not converted (None), done, linked}. write: backups first (the database once,
+    study.toml and its job scripts), then the jobs and attempts in one transaction, study.toml, the links; again after it
+    was cut short: what is not done yet."""
+    s = self.study(name)
+    backup = s.path.with_name(s.path.name + BEFORE)
+    converted = bool(self.q("SELECT 1 FROM jobs WHERE study=? AND old_run IS NOT NULL LIMIT 1", (name,)))
+    if s.data_points:
+      if not (converted and backup.exists()):
+        return {"refused": f"{name} is a study of data points already", "diff": "", "notes": [], "problems": [], "counts": {}}
+      old, new = Study(backup, self.config()), s  # (cut short after study.toml: the links left)
+      old.name = name
+    else:
+      old, new = s, None
+    text = old.path.read_text()
+    conv = convert_study(old.dir, tomllib.loads(text))
+    out = {"diff": "", "notes": conv["notes"], "problems": conv["problems"], "counts": {}, "jobs": 0, "attempts": 0, "refused": None, "done": False}
+    if conv["data"] is None:
+      return {**out, "refused": "; ".join(conv["problems"])}
+    tmp = old.dir / ".study.points.toml"
+    try:
+      tmp.write_text(study_toml(conv["data"]))
+      first = Study(tmp, self.config())
+    except (OSError, ValueError) as e:
+      return {**out, "refused": f"the converted study: {e}"}
+    finally:
+      tmp.unlink(missing_ok=True)
+    first.name = name
+    plan = self.runs_as_attempts(old, first, conv)
+    took = {}  # (each step's longest of before: its time × 2)
+    for a in plan["attempts"]:
+      if a["state"] == "completed" and a["elapsed"]:
+        step = json.loads(a["point"]).get("step")
+        took[step] = max(took.get(step, 0), a["elapsed"])
+    conv = convert_study(old.dir, tomllib.loads(text), took)
+    after = study_toml(conv["data"])
+    out.update(diff=toml_diff(text, after), notes=conv["notes"], counts=plan["counts"], jobs=len(plan["jobs"]), attempts=len(plan["attempts"]))
+    busy = self.q(f"SELECT count(*) n FROM runs WHERE study=? AND (state IN ({','.join('?' * len(UNDER_WAY))}) OR copying IS NOT NULL "
+                  "OR fetching IS NOT NULL)", (name, *UNDER_WAY))[0]["n"]
+    if busy and not converted:
+      out["refused"] = f"{busy} of its runs under way (or being copied back): when they ended (or are cancelled)"
+    if not write or out["refused"]:
+      return out
+    if not converted:
+      self.backup_db()
+      for rel in [old.data.get("script") or "job.sbatch", *(j.get("script") for j in old.data.get("job") or [] if j.get("script"))]:
+        f = old.dir / rel
+        if f.is_file() and not f.with_name(f.name + BEFORE).exists():
+          shutil.copy2(f, f.with_name(f.name + BEFORE))
+      if not backup.exists():
+        shutil.copy2(old.path, backup)
+      ids = self.write_attempts(name, plan)
+    else:  # (written before: its ids, by the job of each run and its place there)
+      have = {(x["old_run"], x["seq"]): x["id"] for x in self.q(
+        "SELECT j.old_run, t.seq, t.id FROM attempts t JOIN jobs j ON j.id = t.job WHERE t.study=? AND j.old_run IS NOT NULL", (name,))}
+      ids = [have.get((plan["jobs"][a["job"]]["old_run"], a["seq"])) for a in plan["attempts"]]
+    if new is None:
+      part = s.path.with_name(f".{s.path.name}.converting")
+      part.write_text(after)
+      part.replace(s.path)
+      new = Study(s.path, self.config())
+    out["linked"] = self.link_attempts(new, plan, ids)
+    out["done"], out["again"] = True, converted
+    if not converted:
+      self.event("convert", "study", name, f"converted to step scripts: {len(plan['jobs'])} runs → {len(plan['attempts'])} attempts",
+                 detail={"counts": plan["counts"], "backup": backup.name})
+    return out
+
+  def backup_db(self) -> Path:
+    """The database as it was before the first study was converted (once): shipyard.sqlite.before-points."""
+    to = self.dir / f"shipyard.sqlite{BEFORE}"
+    if not to.exists():
+      part = to.with_name(to.name + ".part")
+      dst = sqlite3.connect(part)
+      try:
+        with self.lock:
+          self.db.backup(dst)
+      finally:
+        dst.close()
+      part.replace(to)
+    return to

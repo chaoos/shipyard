@@ -645,6 +645,29 @@ def cmd_study_reset(y: Yard, args):
   return 1 if out["error"] else 0
 
 
+def cmd_study_convert(y: Yard, args):
+  out = y.convert_to_points(args.study, write=not args.show)
+  if out["diff"]:
+    print(out["diff"], end="" if out["diff"].endswith("\n") else "\n")
+  for x in out["notes"]:
+    print(f"note: {x}")
+  for x in out["problems"]:
+    print(paint(f"problem: {x}", "stale"))
+  if out.get("attempts"):
+    print(f"{out['jobs']} runs → {out['attempts']} attempts: " + ", ".join(f"{n} {st}" for st, n in sorted(out["counts"].items(), key=lambda x: -x[1])))
+  if out["refused"]:
+    print(paint(f"{args.study}: not converted: {out['refused']}", "failed"))
+    return 0 if args.show else 1
+  if out["done"] and out.get("again"):
+    print(f"{args.study}: converted already" + (f" ({out['linked']} files linked that were not yet)" if out["linked"] else ""))
+  elif out["done"]:
+    print(paint(f"{args.study}: converted", "done") + f" ({out['linked']} files linked; backups: study.toml.before-points, "
+          "its job scripts as SCRIPT.before-points, the database as shipyard.sqlite.before-points)")
+  else:
+    print(f"{args.study}: nothing written (--show)")
+  return 0
+
+
 def add_study_parser(sub):
   p = sub.add_parser("study", help="Studies: runs of a code over parameters (shipyard study -h).")
   ss = p.add_subparsers(dest="scmd", required=True)
@@ -816,6 +839,12 @@ def add_study_parser(sub):
   q.add_argument("--title", help="Its title (default: \"… (copy)\").")
   q.add_argument("--location", help="Where it goes: a directory of the studies globs, or the glob (default: the original's).")
   q.set_defaults(fn=cmd_study_copy)
+  q = ss.add_parser("convert", help="Make it a study of data points: its job script's launches step scripts, its runs jobs and attempts "
+                    "(the same files, here and on the machines). Shows the new study.toml as a diff and what its runs become; backups "
+                    "first (study.toml, its job scripts, the database once: *.before-points). Not while runs of it are under way.")
+  q.add_argument("study")
+  q.add_argument("--show", action="store_true", help="Only show what it would be; nothing is written.")
+  q.set_defaults(fn=cmd_study_convert)
   q = ss.add_parser("drive")  # (internal: submit -d)
   q.add_argument("study")
   q.set_defaults(fn=cmd_study_drive)

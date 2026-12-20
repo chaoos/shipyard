@@ -4,6 +4,7 @@ run's; its slot the run's (a tuning launch: the warm-up); current stays current,
 steps in one directory: each attempt its own, with hard links; written in one transaction."""
 
 import json
+import shutil
 import tomllib
 import unittest
 
@@ -88,7 +89,7 @@ class PureTest(unittest.TestCase):
     self.assertEqual(without_step("code=demo_step=x_n=1", "x"), "code=demo_n=1")
 
 
-class ToPointsTest(unittest.TestCase):
+class Base(unittest.TestCase):
   @classmethod
   def setUpClass(cls):
     cls.sb = Sandbox()
@@ -103,6 +104,7 @@ class ToPointsTest(unittest.TestCase):
         self.sb.yard().x(f"DELETE FROM {t}")
 
   def convert(self, name, toml, job):
+    shutil.rmtree(self.sb.studies / name, ignore_errors=True)
     d = self.sb.add_study(name, toml, script=job)
     with self.sb.patched_env():
       y = self.sb.yard()
@@ -120,6 +122,9 @@ class ToPointsTest(unittest.TestCase):
       cols = {"run": run, **x}
       y.x(f"INSERT INTO run_steps ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(cols.values()))
 
+
+
+class ToPointsTest(Base):
   def test_runs_of_several_points_and_steps(self):
     y, d = self.convert("old", OLD, JOB)
     with self.sb.patched_env():
@@ -208,6 +213,64 @@ class ToPointsTest(unittest.TestCase):
         y.write_attempts("old", plan)
       self.assertEqual(y.q("SELECT count(*) n FROM attempts")[0]["n"], 0)
       self.assertEqual(y.q("SELECT count(*) n FROM jobs")[0]["n"], 0)
+
+
+class ConvertCommandTest(Base):
+  """study convert: shown, refused while runs are under way, backups first, written, again after it was cut short."""
+
+  def test_shown_refused_written_and_again(self):
+    y, d = self.convert("old", OLD, JOB)
+    with self.sb.patched_env():
+      r = self.sb.add_run(y, "old", "n=1", started=1, run_dir="/far/old/n=1/1")
+      self.steps(y, r, [step(1, "x in n=1_kind=a", finished=10.0 + 400), step(2, "y in n=1_kind=a"), step(3, "x in n=1_kind=b"), step(4, "y in n=1_kind=b")])
+      busy = self.sb.add_run(y, "old", "n=2", state="pending")
+    shown = self.sb.cli("study", "convert", "old", "--show").stdout
+    self.assertIn('-script = "job.sh"', shown)
+    self.assertIn("2 runs → 8 attempts", shown)
+    self.assertIn("old: not converted: 1 of its runs under way", shown)
+    self.assertIn('script = "job.sh"', (d / "study.toml").read_text())
+    r2 = self.sb.cli("study", "convert", "old", check=False)
+    self.assertEqual(r2.returncode, 1)
+    self.assertIn("not converted: 1 of its runs under way", r2.stdout)
+    self.assertFalse((d / "study.toml.before-points").exists())
+    with self.sb.patched_env():
+      y.x("UPDATE runs SET state='cancelled' WHERE id=?", (busy,))
+    done = self.sb.cli("study", "convert", "old").stdout
+    self.assertIn("old: converted", done)
+    self.assertEqual((d / "study.toml.before-points").read_text(), OLD)
+    self.assertEqual((d / "job.sh.before-points").read_text(), JOB)
+    self.assertTrue((self.sb.state / "shipyard.sqlite.before-points").exists())
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      s = y.study("old")
+      self.assertTrue(s.data_points)
+      self.assertEqual({x["name"]: x["time"] for x in s.steps}, {"x": "00:15:00", "y": "00:05:00"})  # (x took 400 s: × 2, up to 5 minutes)
+      self.assertEqual(y.q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 8)
+      self.assertEqual(y.q("SELECT count(*) n FROM events WHERE what='convert' AND subject='old'")[0]["n"], 1)
+      st = y.repeat_states(s)
+    self.assertEqual(st["counts"]["collected"], 4)
+    again = self.sb.cli("study", "convert", "old").stdout
+    self.assertIn("old: converted already", again)
+    with self.sb.patched_env():
+      self.assertEqual(self.sb.yard().q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 8)
+
+  def test_cut_short_after_the_database(self):
+    y, d = self.convert("old", OLD, JOB)
+    with self.sb.patched_env():
+      self.sb.add_run(y, "old", "n=1", started=1)
+      old, new, plan = self.plan(y, d, "old")
+      y.write_attempts("old", plan)  # (then shipyard was stopped: study.toml as before)
+      (d / "study.toml.before-points").write_text(OLD)
+      out = y.convert_to_points("old", write=True)
+      self.assertTrue(out["done"] and out["again"])
+      self.assertEqual(y.q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 4)  # (none twice)
+      self.assertTrue(Study(d / "study.toml", y.config()).data_points)
+
+  def test_a_study_of_data_points_is_not_converted(self):
+    y, d = self.convert("dp", 'code = "demo"\ntargets = ["local%default"]\n[axes]\nn = [1]\n[[step]]\nname = "a"\ntime = "00:05:00"\n'
+                        'script = "{launcher} {prefix}/bin/demo\\n"\n', JOB)
+    with self.sb.patched_env():
+      self.assertEqual(y.convert_to_points("dp", write=True)["refused"], "dp is a study of data points already")
 
 
 if __name__ == "__main__":
