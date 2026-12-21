@@ -34,7 +34,7 @@ const PROF_OPEN = {nsys: 'Nsight Systems', ncu: 'Nsight Compute', rocprofv3: 'Pe
 export const profCommand = pr => ((pr && pr.command) || '').trim() || (PROFILERS[(pr || {}).tool] || [])[1] || '';
 export function profIsHtml(pr) {
   const c = profCommand(pr);
-  return c ? `<code>{profile}</code> in the job script is, in every run:<pre class="mono profis">${esc(c)}</pre>`
+  return c ? `<code>{profile}</code> is, in every run:<pre class="mono profis">${esc(c)}</pre>`
     : '<code>{profile}</code>: the command above, once there is one';
 }
 export const profOf = k => app.runProf[k] || (app.runProf[k] = {busy: false, out: null});

@@ -256,8 +256,8 @@ details.about > .meta { margin-top: 4px; }
 .vrow .had { font-size: 13px; margin: 0 0 8px; } .vrow .had label { color: var(--fg); white-space: nowrap; } .vrow .had input[type=text] { width: 160px; max-width: 100%; }
 .vrow > .fielderr { grid-column: 1 / -1; margin: -2px 0 6px; }  /* (a field's problem: across its row) */
 @media (min-width: 701px) and (max-width: 1450px) {  /* (what varies: pairing, in one run and Remove below the row, else no width is left for its values) */
-  .vtab:has(.onerun) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); } .vtab:has(.onerun) .vhead > :last-child { display: none; }
-  .vtab:has(.onerun) .vextra { grid-column: 2 / -1; padding-top: 0; border-top: 0; }
+  .vtab:has(.vextra) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); } .vtab:has(.vextra) .vhead > :last-child { display: none; }
+  .vtab:has(.vextra) .vextra { grid-column: 2 / -1; padding-top: 0; border-top: 0; }
 }
 @media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint, .vrow .vused { grid-column: 1; } .vrow.vhead { display: none; } }
 .srow.extract { display: grid; grid-template-columns: 120px 220px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }

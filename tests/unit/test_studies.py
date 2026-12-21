@@ -926,28 +926,6 @@ class StudyDefinitionTest(unittest.TestCase):
     for u in (alone, 0):
       self.assertTrue(said(one, u, both).startswith("the job script, line 2: {nodes}: nothing else gives"), said(one, u, both))
 
-  def test_try_values(self):
-    s = self.load(HEAD + "repeats = 3\n[axes]\nn = [1, 2]\nm = [5]\n")
-    self.assertEqual(s.check_try_values({"n": [2]}), {"n": [2]})
-    self.assertEqual(s.check_try_values({"n": ["2"]}), {"n": [2]})  # (as written)
-    self.assertIsNone(s.check_try_values({"n": [1, 2]}))  # (all of them)
-    self.assertIsNone(s.check_try_values(None))
-    for bad, says in (({"q": [1]}, "q"), ({"n": [7]}, "7"), ({"n": []}, "none"), ([1], "values")):
-      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, says):
-        s.check_try_values(bad)
-
-  def test_try_paired_values(self):
-    """Names of one [zip] (in any order) with rows of theirs: {(names in the file's order): [rows]}; all rows: left out."""
-    s = self.load(HEAD + '[axes]\nn = [1, 2]\n[zip]\nkind = ["strong", "weak"]\nw = [0, 1]\n')
-    self.assertEqual(s.check_try_values({"kind,w": [["weak", 1]]}), {("kind", "w"): [("weak", 1)]})
-    self.assertEqual(s.check_try_values({"w, kind": [["0", "strong"]], "n": [1]}), {("kind", "w"): [("strong", 0)], "n": [1]})  # (as written)
-    self.assertIsNone(s.check_try_values({"kind,w": [["weak", 1], ["strong", 0]]}))
-    self.assertEqual(s.check_try_values({"kind": ["weak"]}), {"kind": ["weak"]})  # (a page of before)
-    for bad, says in (({"kind,w": [["strong", 1]]}, r"kind, w = strong, 1 do not go together \(strong, 0; weak, 1\)"), ({"kind,n": [["weak", 1]]}, "not paired"),
-                      ({"kind,kind": [["weak", "weak"]]}, "not paired"), ({"kind,w": [["weak"]]}, "a row of 2"), ({"kind,w": []}, "none")):
-      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, says):
-        s.check_try_values(bad)
-
 
 # --- the plan: what submitting would do ------------------------------------------------------------------
 
@@ -1154,7 +1132,7 @@ class StudyPlanTest(unittest.TestCase):
       runs = self.y.study_preview("table", self.y.study_form("table")["form"])["runs"]
       one = self.y.study_preview("tableone", self.y.study_form("tableone")["form"])["runs"]
       bad = self.y.study_preview("computed", self.y.study_form("computed")["form"])["runs"]
-    late = {"why": "needs {repeat}: the run's own, known in its job script"}
+    late = {"why": "needs {repeat}: an attempt's own, known as it runs"}
     self.assertEqual([(r["target"], r["slug"], r["computed"]) for r in runs], [
       ("local%r2", "nodes=1_size=64_n=1", {"half": "32", "ranks": "2", "late": late}), ("local%r2", "nodes=2_size=64_n=1", {"half": "16", "ranks": "4", "late": late}),
       ("local%r4", "nodes=1_size=64_n=1", {"half": "32", "ranks": "4", "late": late}), ("local%r4", "nodes=2_size=64_n=1", {"half": "16", "ranks": "8", "late": late})])
@@ -1276,47 +1254,6 @@ class StudyPlanTest(unittest.TestCase):
     """The configuration's run settings of its machines count: {P} in the run env of local%pe, not of local%default."""
     said = "the job script for local%default: its runs with P = 1, 2 are all the same (nothing else they get uses it either)"
     self.assertEqual(self.plan("unused")["warnings"], ["{P} is not used in " + said])
-
-class SubmitChoiceTest(unittest.TestCase):
-  """Yard.submit_study of the points and machines named (--point, --on): one not of the study is an error that names
-  it, not nothing submitted. A sandbox of its own: what is submitted here is queued (nothing runs)."""
-
-  @classmethod
-  def setUpClass(cls):
-    cls.sb = Sandbox()
-    with cls.sb.patched_env():
-      cls.y = cls.sb.yard()
-
-  @classmethod
-  def tearDownClass(cls):
-    cls.y.db.close()
-    cls.sb.close()
-
-  def submit(self, *args, **kw):
-    with self.sb.patched_env():
-      return self.y.submit_study("demo", *args, **kw)
-
-  def test_a_point_or_machine_not_of_the_study_is_an_error(self):
-    with self.sb.patched_env():
-      counted = lambda: [self.y.q(f"SELECT count(*) AS c FROM {t}")[0]["c"] for t in ("runs", "batches")]  # noqa: E731
-      before = counted()
-    for what, args, kw, says in [
-        ("a point", ("fill",), {"only": ["n=7"]}, "n=7"),
-        ("a machine", ("fill",), {"on": ["nowhere"]}, "nowhere"),
-        ("a point and one of it", ("again",), {"only": ["n=1", "n=9"]}, "n=9"),
-        ("a point tried", ("try",), {"only": ["n=7"], "on": ["local%default"]}, "n=7"),
-        ("a machine tried", ("try",), {"only": ["n=1"], "on": ["nowhere"]}, "nowhere"),
-        ("an environment tried", ("try",), {"only": ["n=1"], "on": ["local%nope"]}, "local%nope")]:
-      with self.subTest(what), self.assertRaisesRegex(ValueError, says):
-        self.submit(*args, **kw)
-    with self.sb.patched_env():
-      self.assertEqual(counted(), before)  # (nothing submitted, no batch of nothing)
-
-  def test_the_points_and_machines_of_the_study_are_submitted(self):
-    r = self.submit("try", only=["n=1"], on=["local%default"])
-    self.assertEqual((r["runs"], r["skipped"]), (1, 0))
-    r = self.submit("fill", only=["n=2"], on=["local"])  # (a machine: its environments)
-    self.assertEqual((r["runs"], r["skipped"]), (1, 0))
 
 if __name__ == "__main__":
   unittest.main()

@@ -9,7 +9,7 @@ import {comboHtml, fieldRow, helpFold, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
 import {conflictBox, restoreBanner, runList, runMeta, runToml, studyHistHtml, studyTomlHtml, studyTomlSeg} from '../runs/study.js';
 import {prereqHtml} from '../runs/view.js';
-import {ONE_TIP, axisValues, buildIds, codeSelHtml, curUnit, errHtml, formCodes, formUnits, rangeNoteHtml, runGroupsHtml, scalingBad, scalingBadText, scriptCodesHtml, sfld, sselect, tasksHint, unitCodes, zipOf} from './fields.js';
+import {ONE_TIP, buildIds, codeSelHtml, curUnit, errHtml, formCodes, formUnits, rangeNoteHtml, runGroupsHtml, scalingBad, scalingBadText, scriptCodesHtml, sfld, sselect, tasksHint, unitCodes, zipOf} from './fields.js';
 import {hadHtml} from './had.js';
 import {buildTabHtml, progsHtml} from './build.js';
 import {PROFILERS, jobAddHtml, jobCardsHtml, jobCaret, jobIsOpen, jobPickHtml, jobProfiles, jobsOf, profCommand, profWarnHtml, profileHtml, runShared, sharedHtml} from './jobs.js';
@@ -156,7 +156,7 @@ export function studyEditorHtml(isNew) {
       ${sfld('machines', '', '', {html: checks('targets', tItems) || noTargetsHtml(fc, codes), hint: 'where it runs (where the chosen variants are built)'})}
       ${sfld('commit', '', '', {html: sselect('commit', f.commit, [['pin', 'the commit when first submitted (later changes of the code do not change the study)'], ['follow', 'whatever the code is when a run is submitted']])})}
     </div>
-    <div class="subhead">Never run <span class="help">points a machine will not take (sbatch refuses them, e.g. QOSMaxNodePerJobLimit): Try and Run leave them out, the matrix shows them grey with why; the runs there are of them stay. <b>Never run…</b> of a run or of a point in the tab Runs makes one of its point.</span><button class="small" data-sadd="never">+ Never run</button></div>
+    <div class="subhead">Never run <span class="help">points a machine will not take (sbatch refuses them, e.g. QOSMaxNodePerJobLimit): Collect leaves them out, the matrix shows them grey with why; the runs there are of them stay. <b>Never run…</b> of a run or of a point in the tab Runs makes one of its point.</span><button class="small" data-sadd="never">+ Never run</button></div>
     ${(f.never || []).length ? `<div class="srow never head meta"><span>machine</span><span>only if</span><span>why</span><span></span></div>${f.never.map(neverRow).join('')}<datalist id="sf-never-ms">${nvWords.map(w => `<option value="${esc(w)}">`).join('')}</datalist>` : ''}
     <details style="margin-top:14px"${f.hooks || f.array_limit || f.launcher ? ' open' : ''}><summary class="meta">Advanced: how the runs are launched, hooks</summary><div class="fields">
       ${sfld('scheduler', '', '', {html: sselect('launcher', f.launcher, [['', 'as configured for each machine (default: Slurm)'], ['slurm', 'Slurm job arrays'], ['shell', 'none: one run after another']]),
@@ -181,7 +181,7 @@ export function studyEditorHtml(isNew) {
         ${isNew ? '' : `<button class="small${runShared.busy ? ' busy' : ''}" data-shlist title="List the study's shared directories on its machines (ssh), with their sizes: to delete old ones">On the machines…</button>`}</div>
         <div id="sf-shared" class="notform">${sharedHtml()}</div>`,
         hint: 'a directory on the machine for what runs pass on to each other, e.g. a tune cache: <code>export KTUNE_CACHE_FILE={shared_dir}/ktune_cache.dat</code> in the job script. The job makes it; shipyard never empties it and does not copy it back. With repeats: warm-up repeats write it first, the others read it. A new one for each build: a rebuild never reads what an old build wrote'}))(f.shared || {})}</div>
-      <div class="meta" id="sf-rcount" style="margin:8px 0 4px">${countHtml(f, ['varies', 'repeats'])}</div>${jobProfiles(f).some(pr => pr.tool) && +f.repeats > 1 ? '<p class="meta">Profiling (Job script) profiles every run: their times include the profiler\'s overhead.</p>' : ''}`],
+      <div class="meta" id="sf-rcount" style="margin:8px 0 4px">${countHtml(f, ['varies', 'repeats'])}</div>${jobProfiles(f).some(pr => pr.tool) && +f.repeats > 1 ? `<p class="meta">Profiling (${f.points ? 'Job' : 'Job script'}) profiles every run: their times include the profiler's overhead.</p>` : ''}`],
     ['build', 'Build', 'Build', `What a build of the study changes in the code, and the builds the runs need. A value of the study in a change to the build (<code>{size}</code> in a CMake argument, a patch, a marker …) makes a build per value; a value used elsewhere (the job script, the input files) is filled into the runs, all its values sharing one build.`,
       buildTabHtml(f)],
     ['files', 'Input', 'Input files for each run', `Files the program reads (an input deck, a parameter file, …), written into each run's directory before the job script runs. With <i>fill in placeholders</i>, <code>{NAME}</code> is replaced by the run's value; off: written exactly as it is. A file that is on the machine already: give its path in the job script.`,

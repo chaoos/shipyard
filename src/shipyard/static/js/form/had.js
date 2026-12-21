@@ -33,7 +33,7 @@ function askedOf(f) {
 // what is typed there, of the names asked: {name: value}
 export const hadOf = f => Object.fromEntries(Object.keys(askedOf(f)).map(n => [n, String((f.had || {})[n] || '').trim()]).filter(([, v]) => v));
 // one value as another, both as typed ("cg" and cg, 2 and 2.0)
-export function sameTyped(a, b) {
+function sameTyped(a, b) {
   const [x, y] = [a, b].map(v => String(v).trim().replace(/^["']|["']$/g, ''));
   return x === y || (x !== '' && y !== '' && Number(x) === Number(y));
 }

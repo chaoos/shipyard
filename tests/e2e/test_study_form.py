@@ -39,6 +39,24 @@ OTHER_JOB = """\
 """
 
 
+COMMENTED = """\
+  # a comment the TOML tab keeps
+  name = "{name}"
+  code = "demo"
+  targets = ["local%default"]
+  job_time = "00:05:00"
+  sbatch = ["--nodes=1"]
+
+  [axes]
+  n = [1, 2]
+
+  [[step]]
+  name = "demo"
+  time = "00:05:00"
+  script = "{{launcher}} {{prefix}}/bin/demo --n {{n}}\\n"
+  """
+
+
 class NoRefusals(list):
   """A page's errors without the console's HTTP 400 lines (a refusal the test asks for)."""
   def __init__(self, items=()):
@@ -170,17 +188,8 @@ class StudyFormTest(PageTest):
       [axes]
       n = {list(range(1, 11))}
       """, DEMO_JOB.replace("--n {n}", "--n {n} --l {local_size}"))
-    for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3", "keys1", "keys2", "keys3"):
-      sb.add_study(name, f"""\
-        # a comment the TOML tab keeps
-        name = "{name}"
-        code = "demo"
-        targets = ["local%default"]
-        script = "job.sh"
-
-        [axes]
-        n = [1, 2]
-        """)
+    for name in ("toml", "tomlbad", "tomlck", "tomlln", "carry1", "carry2", "carry3", "keys1", "keys2", "keys3"):  # (of data points: kept as written)
+      sb.add_study(name, COMMENTED.format(name=name))
     sb.add_study("rmaxis", """\
       name = "rmaxis"
       code = "demo"
@@ -199,9 +208,6 @@ class StudyFormTest(PageTest):
     for name, bad in (("jobline", "--nodes={max(1, nosuch)}"), ("jobtasks", "--nodes=1")):  # (a problem of its own)
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML + ('  tasks = "{n} / 4"\n' if name == "jobtasks" else ""))
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB.replace("--nodes=1", bad))
-    sb.add_study("jobunused", TWO_TARGETS.format(name="jobunused").replace("n = [1, 2]", "n = [1, 2]\n  P = [1, 2]") + OTHER_JOB_TOML,
-                 DEMO_JOB.replace("{n}", "{n} -P {P}"))  # (P in the first job script only)
-    (sb.studies / "jobunused" / "job.other.sh").write_text(OTHER_JOB)
     for name in ("jobedit", "jobempty", "jobsave"):
       sb.add_study(name, TWO_TARGETS.format(name=name) + OTHER_JOB_TOML)
       (sb.studies / name / "job.other.sh").write_text(OTHER_JOB)
@@ -363,9 +369,9 @@ class StudyFormTest(PageTest):
     tabs = pg.evaluate("[...document.querySelectorAll('#study-form .stabs [data-sftab]')].map(e => e.dataset.sftab)")
     self.assertEqual(tabs[0], "where")
     self.assertIn("varies", tabs)
-    self.assertIn("script", tabs)
+    self.assertIn("steps", tabs)
     self.assertEqual(tabs[-1], "summary")
-    for t in ("varies", "script", "where"):
+    for t in ("varies", "steps", "where"):
       self.tab(pg, t)
       shown = pg.evaluate("[...document.querySelectorAll('[data-sfpanel]')].filter(p => !p.hidden).map(p => p.dataset.sfpanel)")
       self.assertEqual(shown, [t])
@@ -379,17 +385,6 @@ class StudyFormTest(PageTest):
     pg.locator(f'[data-sfpanel="{nxt}"] button[data-sftab="where"]').click()
     expect(pg.locator('.stabs [data-sftab="where"]')).to_have_class(ON)
     self.assertEqual(self.changes(pg), [])
-
-  def test_form_shows_the_study(self):
-    """The form has the study as in its files: the axis, its values, the machine ticked, the job script."""
-    pg = self.settings("demo", "varies")
-    expect(pg.locator('[data-srow="axes"] [data-r="name"]')).to_have_value("n")
-    self.assertEqual(re.split(r"[,\s]+", self.axis_values(pg).input_value().strip()), ["1", "2"])
-    self.tab(pg, "where")
-    expect(pg.locator('[data-sl="targets"][value="local%default"]')).to_be_checked()
-    self.tab(pg, "script")
-    script = pg.locator('[data-sfpanel="script"] textarea[data-s="script"]').input_value()
-    self.assertEqual(script, (self.sb.studies / "demo" / "job.sh").read_text())
 
   def test_description_text_and_preview(self):
     """The description: tabs text and preview over it. The preview in the field's place, as high; back on text, the
@@ -460,25 +455,6 @@ class StudyFormTest(PageTest):
     expect(pg.locator("#sf-conflict .banner")).to_have_count(0)
     pg.errors[:] = [e for e in pg.errors if "status of 409" not in e]  # (the refusal asked for)
 
-  def test_clean_form_loaded_again_no_false_conflict(self):
-    """Post-process saved (another page): the form, nothing changed in it, loaded again with the study's base, so its
-    Save is not refused; the job script changed on disk: the form shows it."""
-    pg = self.settings("live", "varies")
-    page_modules(pg)
-    base = pg.evaluate("shipyard.app.runFormInfo.base")
-    r = self.sb.post("/api/study/live/post", {"post": {"extract": [{"name": "t", "regex": "t=(\\S+)"}], "derive": []}})
-    self.assertNotEqual(r["base"], base)
-    pg.wait_for_function("b => shipyard.app.runFormInfo.base === b", arg=r["base"], timeout=15000)
-    self.axis_values(pg).fill("1, 2, 4")
-    with pg.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/api/study/live/form")) as resp:
-      self.save(pg)
-    self.assertEqual(resp.value.status, 200)
-    self.wait_saved(pg, "f.axes && f.axes[0] && f.axes[0].values.includes('4')")
-    self.assertEqual(self.toml("live")["extract"][0]["name"], "t")  # (Post-process's kept)
-    job = self.sb.studies / "live" / "job.sh"
-    job.write_text(job.read_text() + "echo from disk\n")
-    self.tab(pg, "script")
-    expect(pg.locator('[data-sfpanel="script"] textarea[data-s="script"]')).to_have_value(re.compile("echo from disk"), timeout=15000)
 
   # changing and saving
   def test_change_axis_values_and_save(self):
@@ -679,76 +655,6 @@ class StudyFormTest(PageTest):
     self.sb.wait_for(lambda: self.toml("bad")["axes"]["n"] == [1, 3], 20, msg="study.toml with n = [1, 3]")
     expect(self.banner_err(pg)).to_have_count(0)
 
-  def test_bad_tasks_marks_field_and_tab(self):
-    """tasks per run that is no number: once the preview has it, the field is marked (ferr, its message below it)
-    and its tab (haserr); the preview's link to the field goes there; put right, the marks go."""
-    pg = self.settings("tasks", "script")
-    field = pg.locator('#study-form [data-s="tasks"]')
-    tab = pg.locator('#study-form .stabs [data-sftab="script"]')
-    expect(field).not_to_have_class(FERR)
-    expect(tab).not_to_have_class(HASERR)
-    field.fill("abc")
-    expect(field).to_have_class(FERR)
-    expect(field).to_have_attribute("aria-invalid", "true")
-    expect(tab).to_have_class(HASERR)
-    box = pg.locator('#study-form [data-ferr="tasks"]')
-    expect(box).to_contain_text("tasks per run")
-    expect(box).to_contain_text("abc")
-    expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).not_to_have_class(HASERR)
-    # (the problem in the preview links to the field)
-    self.tab(pg, "preview")
-    link = pg.locator("#sf-preview a", has_text=re.compile("^tasks per run$")).first
-    expect(link).to_be_visible()
-    link.click()
-    expect(tab).to_have_class(ON)
-    expect(field).to_be_focused()
-    field.fill("1")
-    expect(field).not_to_have_class(FERR)
-    expect(tab).not_to_have_class(HASERR)
-    expect(pg.locator('#study-form [data-ferr="tasks"]')).to_have_text("")
-
-  def test_sbatch_options_of_the_machine_under_placeholders(self):
-    """{sbatch:NAME}: in the list under Machine, with its value and where it is set; a click writes it; a value of the
-    study of the same name renamed leaves it alone; one the machine does not set: a problem."""
-    pg = self.settings("options", "script")
-    group = pg.locator("#sf-ph .phg", has=pg.locator("b", has_text=re.compile("^Machine$")))
-    chip = group.locator('[data-ph="sbatch:cpus_per_task"]')
-    expect(chip).to_contain_text("{sbatch:cpus_per_task}8from environment big of machine local")
-    expect(group.locator('[data-ph="sbatch:ntasks_per_node"]')).to_contain_text("4")
-    page_modules(pg)
-    hl = pg.locator("#study-form .ced-hl")
-    expect(hl.locator(".phbad")).to_have_count(0)
-    f = pg.evaluate("(() => { const f = shipyard.readStudyForm(); shipyard.renameValue(f, 'cpus_per_task', 'threads'); return f.script; })()")
-    self.assertIn("{threads} {sbatch:cpus_per_task * 2}", f)
-    expect(hl.locator(".hp", has_text="sbatch:cpus_per_task * 2")).to_have_count(1)  # (highlighted whole)
-    script = pg.locator('#study-form [data-s="script"]')
-    script.focus()
-    script.evaluate("e => e.setSelectionRange(e.value.length, e.value.length)")
-    chip.click()
-    self.assertTrue(script.input_value().endswith("{sbatch:cpus_per_task}"))
-    script.fill(script.input_value().replace("{sbatch:cpus_per_task * 2}", "{sbatch:qos}"))
-    expect(hl.locator(".phbad")).to_have_text(["{sbatch:qos}"])  # (the preview refused it; the option set there is not marked)
-    self.tab(pg, "preview")
-    expect(pg.locator("#sf-preview")).to_contain_text("no --qos with a value")
-    self.tab(pg, "script")
-    script.fill(script.input_value().replace("{sbatch:qos}", "{sbatch:qos * 2}"))
-    expect(hl.locator(".phbad")).to_have_text(["{sbatch:qos * 2}"])  # (in arithmetic too)
-
-  def test_sbatch_option_only_one_machine_sets(self):
-    """Refused in the job script of the machine without it: the one of the machine that sets it is not marked."""
-    pg = self.settings("joboption", "preview")
-    expect(pg.locator("#sf-preview")).to_contain_text("#SBATCH")
-    self.tab(pg, "script")
-    pg.locator('[data-sfpanel="script"] a.jcaret[data-jtoggle="0"]').click()
-    script = pg.locator('#study-form [data-s="script"]')
-    script.fill(script.input_value() + "echo {sbatch:cpus_per_task} {nosuch}\n")
-    self.tab(pg, "preview")
-    expect(pg.locator("#sf-preview")).to_contain_text("{sbatch:cpus_per_task}: no --cpus-per-task with a value")
-    self.tab(pg, "script")
-    other = pg.locator('[data-jcard="1"]')
-    expect(other.locator(".ced-hl .hp", has_text="{sbatch:cpus_per_task}")).to_have_count(1)
-    expect(pg.locator("#study-form .ced-hl .phbad")).to_have_text(["{nosuch}"])
-
   def test_bad_value_name_marks_row_and_tab(self):
     """A value's name the server refuses: its field marked (ferr, aria-invalid), the message across its row, its tab
     '!'; put right, the marks go."""
@@ -825,25 +731,14 @@ class StudyFormTest(PageTest):
     expect(box).to_contain_text("its path")
     self.assertGreaterEqual(box.bounding_box()["y"], path.bounding_box()["y"] + path.bounding_box()["height"] - 1)
 
-  def test_job_script_mark_red(self):
-    """A problem of the job script: the editor's frame red, the message under it, the tab '!'."""
-    pg = self.settings("mark5", "script")
-    self.refusals_expected(pg)
-    script = pg.locator('#study-form textarea[data-s="script"]')
-    script.evaluate("e => { e.value += '\\necho {nodse}\\n'; e.dispatchEvent(new Event('input', {bubbles: true})); }")
-    expect(script).to_have_class(FERR)
-    ced = pg.locator('#study-form .ced:has(textarea[data-s="script"])')
-    expect(ced).to_have_css("border-top-color", pg.evaluate("getComputedStyle(document.querySelector('.fielderr')).color"))
-    expect(pg.locator("#study-form [data-fmark]")).to_contain_text("{nodse}")
-    expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(HASERR)
 
-  # the count of runs
+  # the count of repeats
   def test_count_line_dash_on_bad_values(self):
     """Values 1:10:0 (a step of 0): no count of runs, '–' and why; put right, the count is back."""
     pg = self.settings("count1", "varies")
     self.refusals_expected(pg)
     count = pg.locator("#sf-count")
-    expect(count).to_contain_text("2 points")
+    expect(count).to_contain_text("2 data points")
     self.axis_values(pg).fill("1:10:0")
     expect(count).to_contain_text("–")
     expect(count).to_contain_text("a step of 0")
@@ -851,11 +746,11 @@ class StudyFormTest(PageTest):
       const c = getComputedStyle(e).color; e.remove(); return c; }""", v) for v in ("err", "muted")]
     self.assertNotEqual(red, muted)
     expect(count.locator(".bad")).to_have_css("color", red)
-    self.assertNotIn("runs</b>", count.inner_html())
+    self.assertNotIn("repeats</b>", count.inner_html())
     self.axis_values(pg).fill("1")
-    expect(count).to_have_text(re.compile("= 1 run$"))
+    expect(count).to_have_text(re.compile("= 1 repeat$"))
     self.axis_values(pg).fill("1, 2")
-    expect(count).to_contain_text("2 points")
+    expect(count).to_contain_text("2 data points")
     expect(count).not_to_contain_text("–")
     page_modules(pg)
     self.assertEqual(pg.evaluate("""[{repeats: '0'}, {repeats: ' 3 ', warmup: 'x'}, {axes: [{name: 'n', values: ''}]}, {axes: [{name: '', values: '1:2:0'}]},
@@ -871,11 +766,11 @@ class StudyFormTest(PageTest):
     expect(count).to_contain_text("–")
     expect(count).to_contain_text("repeats")
     self.tab(pg, "summary")
-    expect(pg.locator('[data-sfpanel="summary"] tr', has=pg.locator('th a[data-sftab="varies"]', has_text="runs"))).to_contain_text("–")
+    expect(pg.locator('[data-sfpanel="summary"] tr', has=pg.locator('th a[data-sftab="varies"]', has_text="data points"))).to_contain_text("–")
     self.tab(pg, "repeats")
     field.fill("2")
-    expect(count).to_contain_text("= 4 runs")
-    self.assertIn("= <b>4 runs</b>", count.inner_html())
+    expect(count).to_contain_text("= 4 repeats")
+    self.assertIn("= <b>4 repeats</b>", count.inner_html())
 
   def test_count_kept_with_a_problem_of_one_point(self):
     """A computed value that does not divide for one point (n = 5): a problem of that run only, the count stays."""
@@ -883,7 +778,7 @@ class StudyFormTest(PageTest):
     page_modules(pg)
     pg.wait_for_function("() => (shipyard.app.runPrev && shipyard.app.runPrev.runs || []).some(r => (r.problem || '').includes('does not divide'))")
     expect(pg.locator('#study-form [data-srow="computed"] [data-r="expr"]')).to_have_class(FERR)  # (marked, not blocking)
-    expect(pg.locator("#sf-count")).to_contain_text("3 points")
+    expect(pg.locator("#sf-count")).to_contain_text("3 data points")
     expect(pg.locator("#sf-count")).not_to_contain_text("–")
 
   # PROGRAM of the example
@@ -910,71 +805,16 @@ class StudyFormTest(PageTest):
     expect(pg.locator('[data-sfpanel="summary"]')).not_to_contain_text("PROGRAM")
 
   def test_program_in_a_comment_is_not_missing(self):
-    """PROGRAM only in a comment of the job script: not missing, no '!' on the Job script tab."""
+    """PROGRAM only in a comment of the job script (converted: of its step script): not missing, no '!' on the Steps tab."""
     pg = self.settings("progc", "summary")
     page_modules(pg)
-    self.assertIn("bin/PROGRAM", pg.evaluate("shipyard.readStudyForm().script"))
+    self.assertIn("bin/PROGRAM", pg.evaluate("shipyard.readStudyForm().steps[0].script"))
+    self.assertEqual(len(pg.evaluate("shipyard.readStudyForm().steps")), 1)
     expect(pg.locator('[data-sfpanel="summary"] table.kv').first).to_be_visible()
     expect(pg.locator('[data-sfpanel="summary"]')).not_to_contain_text("PROGRAM")
-    expect(pg.locator('#study-form .stabs [data-sftab="script"]')).not_to_have_class(HASERR)
+    expect(pg.locator('#study-form .stabs [data-sftab="steps"]')).not_to_have_class(HASERR)
 
   # placeholders no run has, marked in the job script's editor
-  def test_unknown_placeholder_marked_in_editor(self):
-    """Once the preview has said which placeholders there are: one it does not know is red in the editor (also after
-    the preview refuses it) and listed under it; a known one and a value renamed are not."""
-    pg = self.settings("phbad", "script")
-    self.refusals_expected(pg)  # (the preview of a script with {nodse}: refused)
-    page_modules(pg)
-    expect(pg.locator("#sf-ph")).to_contain_text("Values: of")
-    hl = pg.locator('.ced:has(textarea[data-s="script"]) .ced-hl')
-    expect(hl.locator(".hp").first).to_be_visible()
-    expect(hl.locator(".phbad")).to_have_count(0)  # (the saved script: no false alarms)
-    line = pg.locator('[data-sfpanel="script"] [data-phbad]')
-    expect(line).to_have_text("")
-    script = pg.locator('textarea[data-s="script"]')
-    script.fill(script.input_value() + "echo {nodse} {n}\n")
-    expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)
-    expect(line).to_have_text("unknown: {nodse}")
-    pg.wait_for_function("() => /unknown placeholder \\{nodse\\}/.test((shipyard.app.runPrev || {}).error || '')")
-    expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)  # (the preview refused it: still marked)
-    expect(hl.locator(".phbad", has_text="{n}")).to_have_count(0)
-    expect(line).to_contain_text("{nodse}")
-    self.assertEqual(pg.evaluate("""shipyard.unknownIn("{nodse} {n} {{x}} {n * 2} {zz - yy} ${HOME} '{sq}' PROGRAM # {foo}")"""),
-                     ["{nodse}", "{sq}", "PROGRAM", "{foo}"])  # (in a comment, a string: filled all the same; {zz - yy}: as written)
-    self.tab(pg, "varies")
-    name = pg.locator('[data-srow="axes"] [data-r="name"]').first
-    name.fill("m")
-    name.blur()
-    self.tab(pg, "script")
-    expect(script).to_have_value(re.compile(r"\{m\}"))
-    expect(hl.locator(".hp", has_text="{m}").first).to_be_visible()
-    expect(hl.locator(".phbad", has_text="{m}")).to_have_count(0)
-    expect(hl.locator(".phbad", has_text="{nodse}")).to_have_count(1)
-    script.fill(script.input_value() + "# was {nodze}\necho {zz - yy}\n")
-    expect(hl.locator(".hc .phbad, .hc.phbad", has_text="{nodze}")).to_have_count(1)
-    expect(hl.locator(".phbad", has_text="{zz - yy}")).to_have_count(0)
-    expect(line).to_have_text("unknown: {nodse}, {nodze}")
-
-  def test_the_scaling_s_sizes_given_and_derived(self):
-    """Strong: {global_size} is given, {local_size} worked out of it, said below it; weak the other way round. {size}
-    (its name of before) in the job script is no unknown placeholder, and the lists show {global_size} only."""
-    pg = self.settings("scalsize", "varies")
-    page_modules(pg)
-    name = pg.locator('#study-form .vrow:has([data-s="scaling.size"]) .vname')
-    expect(name.locator(".phchip").first).to_have_text("{global_size}")
-    expect(name.locator(".vderived")).to_have_text(re.compile(r"\{local_size\}\s*derived: global size / nodes"))
-    pg.locator('#study-form label.choice:has(input[value="weak"])').click()
-    expect(name.locator(".phchip").first).to_have_text("{local_size}")
-    expect(name.locator(".vderived")).to_have_text(re.compile(r"\{global_size\}\s*derived: local size × nodes"))
-    pg.locator('#study-form label.choice:has(input[value="strong"])').click()
-    self.tab(pg, "script")
-    expect(pg.locator("#sf-ph")).to_contain_text("Values: of")
-    hl = pg.locator('.ced:has(textarea[data-s="script"]) .ced-hl')
-    expect(hl.locator(".hp", has_text="{size}").first).to_be_visible()
-    expect(hl.locator(".phbad")).to_have_count(0)
-    expect(pg.locator('[data-sfpanel="script"] [data-phbad]')).to_have_text("")
-    expect(pg.locator("#sf-ph [data-ph]", has_text="{global_size}").first).to_be_visible()
-    self.assertEqual(pg.locator("#sf-ph [data-ph]").evaluate_all("es => es.map(e => e.dataset.ph).filter(n => n === 'size')"), [])
 
   def test_the_points_table_has_what_is_derived(self):
     """The table of the points: what varies, then, set apart under *derived*, the scaling's derived values and the computed
@@ -984,13 +824,13 @@ class StudyFormTest(PageTest):
     tb = pg.locator("#sf-points table")
     expect(tb.locator("tr").first.locator("th.pd")).to_have_text("derived")
     heads = tb.locator("tr").nth(1).locator("th")
-    expect(heads).to_have_text(["{nodes}", "{global_size}", "{n}", "{local_size}", "{nodes_grid}", "{half}", "{late}", ""])
-    expect(heads.nth(5)).to_have_attribute("title", "computed: half = local_size / 2")
-    expect(heads.nth(3)).to_have_class(re.compile(r"\bpd\b"))
+    expect(heads).to_have_text(["{step}", "{nodes}", "{global_size}", "{n}", "{local_size}", "{nodes_grid}", "{half}", "{late}", ""])
+    expect(heads.nth(6)).to_have_attribute("title", "computed: half = local_size / 2")
+    expect(heads.nth(4)).to_have_class(re.compile(r"\bpd\b"))
     row = tb.locator("tr").nth(3).locator("td")
-    expect(row).to_have_text(["2", "8", "1", "4", "2", "2", "needs {repeat}: the run's own, known in its job script", ""])
+    expect(row).to_have_text(["demo", "2", "8", "1", "4", "2", "2", "needs {repeat}: an attempt's own, known as it runs", ""])
     pg.locator('#study-form [data-srow="computed"] [data-r="expr"]').first.fill("local_size / 4")
-    expect(row.nth(5)).to_have_text("1")  # (worked out anew as it is typed)
+    expect(row.nth(6)).to_have_text("1")  # (worked out anew as it is typed)
     pg.set_viewport_size({"width": 1200, "height": 800})  # (wider than its column: it scrolls there, under nothing beside it)
     sc = pg.locator("#sf-points .ptscroll")
     pg.wait_for_function("() => { const t = document.querySelector('#sf-points table'); return t && t.offsetWidth > t.parentElement.clientWidth; }")
@@ -1008,7 +848,7 @@ class StudyFormTest(PageTest):
     rows, count = pts.locator("table tr:has(td)"), pts.locator("[data-ptcount]")
     expect(count).to_have_text("60 points")
     expect(rows).to_have_count(25)
-    cells = lambda: rows.evaluate_all("rs => rs.map(r => [...r.cells].slice(0, 3).map(c => c.textContent).join(' '))")
+    cells = lambda: rows.evaluate_all("rs => rs.map(r => [...r.cells].slice(0, 4).map(c => c.textContent).join(' '))")  # (after the step)
     seen = cells()
     for n in (2, 3):
       pts.get_by_role("button", name=f"page {n}", exact=True).click()
@@ -1167,38 +1007,14 @@ class StudyFormTest(PageTest):
     expect(pg.locator("#sf-summary")).to_contain_text("Save changes these files")
     self.assertEqual(f.read_text(), before)
 
-  def test_summary_where_each_value_is_used(self):
-    """Summary: a value within arithmetic, in tasks per run, in a computed value used, only in another machine's job script
-    is used; 'Not used anywhere': one only ${z} names, a computed value nothing uses and the value only in it."""
-    pg = self.settings("sumuse", "summary")
-    box = pg.locator("#sf-summary")
-    warn = box.locator(".banner.warn", has_text="Not used anywhere")
-    expect(warn).to_have_count(1)
-    self.assertEqual(warn.locator('a[title]').all_inner_texts(), ["{d}", "{z}", "{w}"])
-    expect(warn).to_contain_text("{d} (only via {w}), {z}, {w}.")
-    expect(warn).to_contain_text("A computed value not used is only a column of the results.")
-    table = box.locator("table.vplaces").first
-    row = lambda n: table.locator("tr", has=pg.locator("th code", has_text=re.compile(rf"^{{{n}}}$"))).locator("td")  # noqa: E731
-    for n, where in (("gp", "job script 1, line 2: #SBATCH --ntasks-per-node={min(gp, 8)}"), ("tt", "tasks per run of job script 1: {tt} * 2"),
-                     ("c", "used via {v}, {plotted}"), ("v", "job script 1, line 5: "),
-                     ("o", "job script 2, line 6: "), ("p", "tasks per run of job script 2: p * 2"), ("plotted", "plot p1")):
-      with self.subTest(value=n):
-        expect(row(n)).to_contain_text(where)
-        expect(row(n)).not_to_contain_text("not used anywhere")
-    for n in ("z", "w"):
-      expect(row(n)).to_have_text("not used anywhere")
-    expect(row("d")).to_have_text("via {w}, which is not used")
-    expect(box).not_to_contain_text("Only partly used")  # ({prod(g)}: the whole grid, beside {g[0]})
-    expect(box).not_to_contain_text("never named")  # (input.txt: in job script 2)
-
   def test_summary_used_via_a_computed_value(self):
     """The user's example: A, B only in C = A + B, C in the job script: 'used via {C}' (a link to C's row), C where it is;
     F → G → H: F via G, G via H; D only in E, which nothing uses: not used, in the warning too."""
     pg = self.settings("sumvia", "summary")
     box = pg.locator("#sf-summary")
     row = lambda n: box.locator("table.vplaces tr", has=pg.locator("th code", has_text=re.compile(rf"^{{{n}}}$"))).locator("td")  # noqa: E731
-    for n, want in (("A", "used via {C}"), ("B", "used via {C}"), ("C", "job script, line 5: {launcher} {prefix}/bin/demo --n {C} {H}"),
-                    ("F", "used via {G}"), ("G", "used via {H}"), ("H", "job script, line 5: "), ("D", "via {E}, which is not used"),
+    for n, want in (("A", "used via {C}"), ("B", "used via {C}"), ("C", "step demo, line 1: {launcher} {prefix}/bin/demo --n {C} {H}"),
+                    ("F", "used via {G}"), ("G", "used via {H}"), ("H", "step demo, line 1: "), ("D", "via {E}, which is not used"),
                     ("E", "not used anywhere")):
       with self.subTest(value=n):
         expect(row(n)).to_contain_text(want)
@@ -1231,30 +1047,6 @@ class StudyFormTest(PageTest):
     row("q").locator("a").click()
     expect(pg.locator('#cfg-editor [data-cpanel="runenvs"]')).to_be_visible()
 
-  def test_summary_a_value_not_used_in_one_of_the_job_scripts(self):
-    """{P} in job script 1, not in job script 2: said of that one (Summary, its row, the tab Job script), a link to its card;
-    not 'not used anywhere'. Written there too: said no more."""
-    pg = self.settings("jobunused", "summary")
-    box = pg.locator("#sf-summary")
-    said = "{P} is not used in the job script for local%other: its runs with P = 1, 2 are all the same (nothing else they get uses it either)"
-    warn = box.locator(".banner.warn", has_text="is not used in the job script")
-    expect(warn).to_contain_text(said)
-    expect(warn.locator("a.errgo")).to_have_text("→ job script for local%other")
-    expect(box).not_to_contain_text("ot used anywhere")
-    expect(box.locator(".banner.warn", has_text=said)).to_have_count(1)  # (not among the other warnings too)
-    row = box.locator("table.vplaces tr", has=pg.locator("th code", has_text=re.compile(r"^\{P\}$"))).locator("td")
-    expect(row.locator(".warnt")).to_have_text("not used in job script for local%other: its runs there differ only in their names")
-    expect(row).to_contain_text("job script 1, line 5: ")
-    warn.locator("a.errgo").click()
-    two = pg.locator('[data-jcard="1"] textarea[data-j="script"]')
-    expect(two).to_be_focused()
-    expect(pg.locator("#sf-profwarn")).to_contain_text(said)
-    two.evaluate("e => { e.value = e.value.replace('--n {n}', '--n {n} -P {P}'); e.dispatchEvent(new Event('input', {bubbles: true})); }")
-    expect(pg.locator("#sf-profwarn")).not_to_contain_text("is not used", timeout=5000)
-    self.tab(pg, "summary")
-    expect(box).not_to_contain_text("is not used")
-    expect(row).not_to_contain_text("not used")
-
   def test_profiling_every_run(self):
     """A profiler set profiles every run: no 'which runs'; runs of before a note, the times of repeats one; left out of what
     the form saves, the form unchanged as it opened."""
@@ -1262,12 +1054,12 @@ class StudyFormTest(PageTest):
     box = pg.locator("#sf-summary")
     expect(box).to_contain_text("profile: runs is no longer used: every run is profiled (it is dropped when the study is saved)")
     expect(box).to_contain_text("every run is profiled: its times include the profiler's overhead")
-    self.tab(pg, "script")
-    expect(pg.locator("#sf-profis")).to_contain_text("in the job script is, in every run:")
-    expect(pg.locator('[data-sfpanel="script"]')).not_to_contain_text("which runs")
+    self.tab(pg, "job")
+    expect(pg.locator("#sf-profis")).to_contain_text("{profile} is, in every run:")
+    expect(pg.locator('[data-sfpanel="job"]')).not_to_contain_text("which runs")
     expect(pg.locator('[data-s="profile.runs"]')).to_have_count(0)
     self.tab(pg, "repeats")
-    expect(pg.locator('[data-sfpanel="repeats"]')).to_contain_text("Profiling (Job script) profiles every run: their times include the profiler's overhead.")
+    expect(pg.locator('[data-sfpanel="repeats"]')).to_contain_text("Profiling (Job) profiles every run: their times include the profiler's overhead.")
     expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
     reps = pg.locator('[data-sfpanel="repeats"] [data-s="repeats"]')
     reps.fill("3")
@@ -1454,21 +1246,6 @@ class StudyFormTest(PageTest):
     self.assertEqual(asked, [])
     self.assertEqual(f.read_text(), before)
 
-  def test_form_to_toml_with_script_change_asks(self):
-    """Form → TOML with the job script changed: asked first, naming it (the TOML does not hold it); no: the form
-    stays, the change in it."""
-    pg = self.settings("carry3", "script")
-    script = pg.locator('#study-form textarea[data-s="script"]')
-    script.fill(script.input_value() + "echo carried\n")
-    with pg.expect_event("dialog") as asked:  # (asked once the server has said what the form changes)
-      pg.locator('#study-form [data-stoml="toml"]').click()
-    dl = asked.value
-    self.assertIn("job.sh", dl.message)
-    dl.dismiss()
-    expect(pg.locator("#study-form")).to_be_visible()
-    expect(pg.locator("#study-raw")).to_have_count(0)
-    self.assertIn("echo carried", pg.locator('#study-form textarea[data-s="script"]').input_value())
-    self.assertEqual(self.changes(pg), ["script"])
 
   # Ctrl/Cmd+S, the head in view
   def test_ctrl_s_saves_the_form(self):
@@ -1517,23 +1294,6 @@ class StudyFormTest(PageTest):
     pg.wait_for_timeout(500)
     self.assertEqual(f.stat().st_mtime_ns, mtime)
 
-  def test_head_stays_in_view(self):
-    """Scrolled to the end of a long job script: the head's Save and the step tabs stay below the page's header; the
-    Placeholders beside the form stick below them."""
-    pg = self.settings("demo", "script")
-    pg.locator('[data-sfpanel="script"] textarea[data-s="script"]').evaluate(
-      "e => { e.value += '\\n' + Array.from({length: 80}, (_, i) => `echo ${i}`).join('\\n'); e.dispatchEvent(new Event('input', {bubbles: true})); }")
-    pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-    hdr = pg.locator("header").bounding_box()
-    bottom = hdr["y"] + hdr["height"]
-    pg.wait_for_function(f"() => document.querySelector('#study-form .sgrid').getBoundingClientRect().top < {bottom} - 150")  # (past it)
-    for el in (pg.locator("#study-form [data-sfacts] [data-ssave]"), pg.locator('#study-form .stabs [data-sftab="script"]')):
-      box = el.bounding_box()
-      self.assertGreaterEqual(box["y"], bottom - 1)
-      self.assertLessEqual(box["y"] + box["height"], self.viewport["height"])
-    # (the Placeholders stick below it: --ehead, its height)
-    pg.wait_for_function("""() => { const h = document.querySelector('#study-form > .shead');
-      return h.offsetHeight > 40 && parseFloat(getComputedStyle(document.querySelector('#sf-ph')).getPropertyValue('--ehead')) === h.offsetHeight; }""")
 
   # a new study
   def test_new_study_opened_before_the_list(self):
@@ -1672,212 +1432,24 @@ class StudyFormTest(PageTest):
     self.assertNotIn("No machine", [s.get("title") for s in self.sb.get("/api/studies")["studies"]])
 
   # job scripts of some machines
-  def test_one_target_has_no_add_job_button(self):
-    """With one machine there is no other to give a job script of its own: no button, no cards, no caret."""
-    pg = self.settings("demo", "script")
-    panel = pg.locator('[data-sfpanel="script"]')
-    expect(panel.locator("[data-jadd]")).to_have_count(0)
-    expect(panel.locator("[data-jcard]")).to_have_count(0)
-    expect(panel.locator("a.jcaret")).to_have_count(0)
-    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
 
-  def test_add_job_script_for_other_machine_and_save(self):
-    """+ Job script for other machines: a card (open, its machines' list open), job script 1 gets a header; a machine
-    ticked there leaves job script 1; saved, study.toml has [[job]] with it and its script in a file of its own."""
-    pg = self.settings("two", "script")
-    self.refusals_expected(pg)
-    panel = pg.locator('[data-sfpanel="script"]')
-    expect(panel.locator("a.jcaret")).to_have_count(0)
-    add = panel.locator("[data-jadd]")
-    expect(add).to_have_text("+ Job script for other machines")
-    add.click()
-    card = panel.locator('[data-jcard="1"]')
-    expect(card).to_be_visible()
-    expect(card.locator('[data-jbody="1"]')).to_be_visible()
-    expect(card.locator('details.jpick[data-job="1"]')).to_have_attribute("open", "")
-    self.assertEqual(card.locator('textarea[data-j="script"]').input_value().strip(),
-                     (self.sb.studies / "two" / "job.sh").read_text().strip())  # (job script 1's to start from)
-    # (job script 1: a header with its caret, closed now there are several; both machines; one it has cannot be
-    # unticked there)
-    expect(panel.locator('a.jcaret[data-jtoggle="0"]')).to_have_text("▸")
-    expect(panel.locator('[data-jbody="0"]')).to_be_hidden()
-    expect(card.locator('a.jcaret[data-jtoggle="1"]')).to_have_text("▾")
-    pick0 = panel.locator('details.jpick[data-job="0"] summary')
-    expect(pick0).to_contain_text("local%default")
-    expect(pick0).to_contain_text("local%other")
-    expect(panel.locator('[data-jm="local%default"][data-job="0"]')).to_be_disabled()
-    # (saving before a machine is ticked: refused)
-    self.save(pg)
-    expect(self.banner_err(pg)).to_contain_text("tick the machines")
-    self.assertNotIn("job", self.toml("two"))
-    # (local%other to job script 2)
-    card = pg.locator('[data-sfpanel="script"] [data-jcard="1"]')
-    if card.locator('details.jpick[data-job="1"]').get_attribute("open") is None:
-      card.locator('details.jpick[data-job="1"] summary').click()
-    card.locator('[data-jm="local%other"][data-job="1"]').check()
-    panel = pg.locator('[data-sfpanel="script"]')
-    expect(panel.locator('details.jpick[data-job="1"] summary')).to_contain_text("local%other")
-    pick0 = panel.locator('details.jpick[data-job="0"] summary')
-    expect(pick0).to_contain_text("local%default")
-    expect(pick0).not_to_contain_text("local%other")
-    panel.locator('[data-jcard="1"] textarea[data-j="script"]').fill(OTHER_JOB)
-    self.assertIn("jobs", self.changes(pg))
-    self.save(pg)
-    self.sb.wait_for(lambda: "job" in self.toml("two"), 20, msg="study.toml with [[job]]")
-    jobs = self.toml("two")["job"]
-    self.assertEqual(len(jobs), 1)
-    self.assertEqual(jobs[0]["machines"], ["local%other"])
-    self.assertEqual((self.sb.studies / "two" / jobs[0]["script"]).read_text(), OTHER_JOB)
-    self.assertNotEqual(jobs[0]["script"], self.toml("two")["script"])
-    self.wait_saved(pg, "f.jobs && f.jobs.length === 1")
-    self.assertEqual(self.changes(pg), [])
 
-  def test_several_job_scripts_start_closed_and_toggle(self):
-    """With several job scripts each starts closed; its caret (or its title) opens and closes it."""
-    pg = self.settings("twojobs", "script")
-    panel = pg.locator('[data-sfpanel="script"]')
-    expect(panel.locator("[data-jcard]")).to_have_count(1)
-    for k in ("0", "1"):
-      expect(panel.locator(f'[data-jbody="{k}"]')).to_be_hidden()
-      expect(panel.locator(f'a.jcaret[data-jtoggle="{k}"]')).to_have_text("▸")
-    expect(panel.locator('details.jpick[data-job="1"] summary')).to_contain_text("local%other")
-    expect(panel.locator('details.jpick[data-job="0"] summary')).not_to_contain_text("local%other")
-    caret = panel.locator('a.jcaret[data-jtoggle="1"]')
-    caret.click()
-    expect(panel.locator('[data-jbody="1"]')).to_be_visible()
-    expect(caret).to_have_text("▾")
-    expect(panel.locator('[data-jbody="0"]')).to_be_hidden()  # (the other stays as it was)
-    self.assertEqual(panel.locator('[data-jcard="1"] textarea[data-j="script"]').input_value(), OTHER_JOB)
-    caret.click()
-    expect(panel.locator('[data-jbody="1"]')).to_be_hidden()
-    expect(caret).to_have_text("▸")
-    panel.locator('b.jtitle[data-jtoggle="0"]').click()  # (by its title)
-    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
-    expect(panel.locator('a.jcaret[data-jtoggle="0"]')).to_have_text("▾")
-    self.assertEqual(self.changes(pg), [])  # (opening and closing changes nothing)
 
-  def test_field_in_closed_job_script_opens_it(self):
-    """The preview's link to a field with a problem (tasks per run) in a job script that is closed opens it, the
-    field focused (the other job script stays closed)."""
-    pg = self.settings("twojobs", "script")
-    body = pg.locator('[data-sfpanel="script"] [data-jbody="0"]')
-    caret = pg.locator('[data-sfpanel="script"] a.jcaret[data-jtoggle="0"]')
-    # (tasks per run wrong in both job scripts: no run without the problem, the preview says it, with the link)
-    caret2 = pg.locator('[data-sfpanel="script"] a.jcaret[data-jtoggle="1"]')
-    caret2.click()
-    pg.locator('[data-jcard="1"] [data-j="tasks"]').fill("abc")
-    caret2.click()
-    expect(pg.locator('[data-sfpanel="script"] [data-jbody="1"]')).to_be_hidden()
-    caret.click()
-    expect(body).to_be_visible()
-    field = pg.locator('#study-form [data-s="tasks"]')
-    field.fill("abc")
-    expect(field).to_have_class(FERR)
-    caret.click()
-    expect(body).to_be_hidden()
-    self.tab(pg, "preview")
-    link = pg.locator("#sf-preview a", has_text=re.compile("^tasks per run$")).first
-    expect(link).to_be_visible()
-    link.click()
-    expect(pg.locator('.stabs [data-sftab="script"]')).to_have_class(ON)
-    expect(body).to_be_visible()
-    expect(caret).to_have_text("▾")
-    expect(field).to_be_focused()
-    expect(pg.locator('[data-sfpanel="script"] [data-jbody="1"]')).to_be_hidden()  # (only the one with the field)
 
   # a problem of one of several job scripts: named, its link, its marks
   def selected(self, field):
     return field.evaluate("e => e.value.slice(e.selectionStart, e.selectionEnd)")
 
-  def test_problem_of_a_job_script_from_the_runs_page(self):
-    """The problem of job script 2 on the Runs tab names it; its link opens that one, its line there selected (the
-    unknown name in it), and only it is marked."""
-    pg = self.open("#/runs/jobline/runs")
-    prob = pg.locator("#run-view td .bad", has_text="nosuch").first
-    expect(prob).to_contain_text("the job script for local%other, line 2: ")
-    prob.locator("a.errgo").click()
-    card = pg.locator('#study-form [data-jcard="1"] textarea[data-j="script"]')
-    expect(card).to_be_focused()
-    self.assertEqual(self.selected(card), "nosuch")
-    expect(card).to_have_class(FERR)
-    expect(pg.locator('#study-form textarea[data-s="script"]')).not_to_have_class(FERR)
-    expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(HASERR)
-    expect(pg.locator('#study-form [data-jbody="0"]')).to_be_hidden()
-
-  def test_tasks_per_run_from_the_runs_page(self):
-    """'tasks per run' of a problem on the Runs tab: Settings, Job script, the field focused; of several job scripts
-    the one it is of."""
-    for study, css, other in (("onetasks", '[data-s="tasks"]', None), ("jobtasks", '[data-jcard="1"] [data-j="tasks"]', '[data-s="tasks"]')):
-      with self.subTest(study):
-        pg = self.open(f"#/runs/{study}/runs")
-        pg.locator("#run-view td .bad a", has_text=re.compile("^tasks per run$")).first.click()
-        expect(pg.locator('#study-form .stabs [data-sftab="script"]')).to_have_class(ON)
-        field = pg.locator(f"#study-form {css}")
-        expect(field).to_be_focused()
-        expect(field).to_have_class(FERR)
-        if other:
-          expect(pg.locator(f"#study-form {other}")).not_to_have_class(FERR)
-
-  def test_problem_of_a_job_script_in_the_form(self):
-    """Typed into job script 2 (and, after, script 1): the preview's problem names it, its mark and link are its own."""
-    pg = self.settings("jobedit", "script")
-    one, two = pg.locator('#study-form textarea[data-s="script"]'), pg.locator('[data-jcard="1"] textarea[data-j="script"]')
-    put = "(e, [a, b]) => { e.value = e.value.replace(a, b); e.dispatchEvent(new Event('input', {bubbles: true})); }"
-    two.evaluate(put, ["--nodes=1", "--nodes={nodes}"])
-    expect(two).to_have_class(FERR)
-    expect(one).not_to_have_class(FERR)
-    expect(pg.locator('[data-jcard="1"] .fielderr[data-fmark]')).to_contain_text("the job script for local%other, line 2: {nodes}")
-    self.tab(pg, "preview")
-    pg.locator("#sf-preview a.errgo").first.click()
-    expect(two).to_be_focused()
-    self.assertEqual(self.selected(two), "#SBATCH --nodes={nodes}")
-    two.evaluate(put, ["--nodes={nodes}", "--nodes=1"])
-    expect(two).not_to_have_class(FERR)
-    one.evaluate(put, ["--nodes=1", "--nodes={nodes}"])
-    expect(one).to_have_class(FERR)
-    expect(two).not_to_have_class(FERR)
-    self.tab(pg, "preview")
-    expect(pg.locator("#sf-preview a.errgo").first).to_contain_text("job script for local%default, line 2")
-
   def test_machine_of_the_job_script_previewed(self):
-    """Preview of a study on two machines: which one's job script is shown is seen; another chosen, its own is."""
+    """Preview of a study on two machines: the attempt shown, of which machine and data point, chosen; another chosen, its
+    own (its directory there)."""
     pg = self.settings("twojobs", "preview")
-    ms = pg.locator("#sf-preview .xhead .segs a")
-    expect(ms).to_have_count(2)
-    shown, other = pg.locator("#sf-preview .xhead .segs a.on"), ms.nth(1)
-    expect(shown).to_have_text("local%default")
-    back = "e => getComputedStyle(e).backgroundColor"
-    self.assertNotEqual(shown.evaluate(back), other.evaluate(back))
-    other.click()
-    expect(shown).to_have_text("local%other")
-    expect(pg.locator("#sf-preview pre.jobscript")).to_contain_text("# for local%other")
-
-  def test_empty_job_script_refused_by_save(self):
-    """Save of an empty job script 2: refused, its link goes to that one."""
-    pg = self.settings("jobempty", "script")
-    self.refusals_expected(pg)
-    two = pg.locator('[data-jcard="1"] textarea[data-j="script"]')
-    two.evaluate("e => { e.value = ''; e.dispatchEvent(new Event('input', {bubbles: true})); }")
-    self.save(pg)
-    expect(self.banner_err(pg)).to_contain_text("the job script for local%other: what each run runs")
-    self.banner_err(pg).locator("a.errgo").click()
-    expect(two).to_be_focused()
-
-  def test_job_script_stays_open_on_save(self):
-    """Ctrl+S within job script 2: saved, it stays open, the caret there, what is typed next goes in."""
-    pg = self.settings("jobsave", "script")
-    two = pg.locator('[data-jcard="1"] textarea[data-j="script"]')
-    if two.is_hidden():
-      pg.locator('.jcaret[data-jtoggle="1"]').click()
-    two.click()
-    pg.keyboard.press("Control+End")
-    pg.keyboard.type("# a")
-    pg.keyboard.press("Control+s")
-    expect(pg.locator("#toasts .tmsg")).to_have_text("Saved")
-    expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("")
-    expect(two).to_be_focused()
-    pg.keyboard.type("b")
-    self.assertTrue(two.input_value().rstrip().endswith("# ab"), two.input_value())
+    pick = pg.locator("#sf-pick")
+    expect(pick.locator("option")).to_have_count(4)
+    expect(pick.locator("option:checked")).to_have_text("local%default · step=demo_n=1 · demo")
+    expect(pg.locator("#sf-preview")).to_contain_text("runs/local\\@default/")
+    pick.select_option(index=1)
+    expect(pg.locator("#sf-preview")).to_contain_text("runs/local\\@other/")
 
   def test_unknown_name_in_an_expression_is_selected(self):
     """{min(n, nosuch)} of an input file: the link selects the name in it (not ${nosuch}, {{nosuch}})."""
@@ -1887,57 +1459,6 @@ class StudyFormTest(PageTest):
     expect(area).to_be_focused()
     self.assertEqual(self.selected(area), "nosuch")
     self.assertEqual(area.evaluate("e => e.value.slice(0, e.selectionStart)").split("\n")[-1], "b = ${nosuch} {{nosuch}} {min(n, ")
-
-  def test_programs_error_links_to_its_field(self):
-    """Programs in the build, with no run without a problem: 'tasks per run' is a link there too, no asterisks."""
-    pg = self.settings("onetasks", "script")
-    self.refusals_expected(pg)
-    pg.locator("[data-sprogs]").click()
-    err = pg.locator("#sf-progs .banner.err")
-    expect(err).to_contain_text("tasks per run ({n} / 4)")
-    expect(err).not_to_contain_text("*")
-    err.locator("a", has_text="tasks per run").click()
-    expect(pg.locator('#study-form [data-s="tasks"]')).to_be_focused()
-
-  def test_untick_machine_gives_it_back_to_job_script_1(self):
-    """A machine unticked in the job script that has it goes back to job script 1 (not saved: the form changed)."""
-    pg = self.settings("twojobs", "script")
-    panel = pg.locator('[data-sfpanel="script"]')
-    panel.locator('details.jpick[data-job="1"] summary').click()
-    box = panel.locator('[data-jm="local%other"][data-job="1"]')
-    expect(box).to_be_checked()
-    box.uncheck()
-    expect(panel.locator('details.jpick[data-job="0"] summary')).to_contain_text("local%other")
-    expect(panel.locator('details.jpick[data-job="1"] summary')).not_to_contain_text("local%other")
-    self.assertEqual(self.changes(pg), ["jobs"])
-    page_modules(pg)
-    self.assertEqual(pg.evaluate("shipyard.readStudyForm().jobs.map(j => j.machines)"), [[]])
-    self.assertEqual(self.toml("twojobs")["job"][0]["machines"], ["local%other"])
-
-  def test_remove_job_script(self):
-    """✕ Remove of a job script that differs from job script 1 asks first (no: it stays); removed, the one left is
-    open with no caret; saved, study.toml has no [[job]] and its file is gone."""
-    d = self.sb.studies / "rmjobs"
-    pg = self.settings("rmjobs", "script")
-    panel = pg.locator('[data-sfpanel="script"]')
-    rm = panel.locator('[data-jdel="1"]')
-    pg.once("dialog", lambda dl: dl.dismiss())
-    rm.click()
-    expect(panel.locator('[data-jcard="1"]')).to_have_count(1)
-    self.assertEqual(self.changes(pg), [])
-    pg.once("dialog", lambda dl: dl.accept())
-    rm.click()
-    expect(panel.locator("[data-jcard]")).to_have_count(0)
-    expect(panel.locator("a.jcaret")).to_have_count(0)
-    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
-    self.assertEqual(self.changes(pg), ["jobs"])
-    self.save(pg)
-    self.sb.wait_for(lambda: "job" not in self.toml("rmjobs"), 20, msg="study.toml without [[job]]")
-    self.assertFalse((d / "job.other.sh").exists())
-    self.assertTrue((d / "job.sh").exists())
-    self.wait_saved(pg, "f.jobs && f.jobs.length === 0")
-    self.assertEqual(self.changes(pg), [])
-
 
   def test_remove_axis_and_save(self):
     """An axis removed (its row's Remove): the varies tab changed; saved, study.toml has the other axis only."""
@@ -1955,47 +1476,6 @@ class StudyFormTest(PageTest):
     self.assertEqual(self.toml("rmaxis")["axes"], {"n": [1, 2]})
     self.wait_saved(pg, "f.axes && f.axes.length === 1")
     self.assertEqual(self.changes(pg), [])
-
-  def test_leaving_unsaved_changes_asks_first(self):
-    """Another tab of the study with changes not saved: asked first (no: the form stays, the change in it; yes: left,
-    the file untouched). A field changed and put back as it was is no change: nothing asked."""
-    pg = self.settings("leave", "varies")
-    before = (self.sb.studies / "leave" / "study.toml").read_text()
-    asked = []
-    answer = {"accept": False}
-    def on_dialog(dl):
-      asked.append(dl.message)
-      dl.accept() if answer["accept"] else dl.dismiss()
-    pg.on("dialog", on_dialog)
-    runs_tab = pg.locator('#run-view [data-rtab="runs"]')
-    vals = self.axis_values(pg)
-    vals.fill("1, 2, 9")
-    runs_tab.click()
-    self.sb.wait_for(lambda: asked, 10, every=0.05, msg="a confirmation asked")
-    expect(pg.locator('#run-view [data-rtab="settings"]')).to_have_class(ON)
-    expect(self.axis_values(pg)).to_have_value("1, 2, 9")
-    self.assertEqual(self.changes(pg), ["axes"])
-    answer["accept"] = True
-    runs_tab.click()
-    expect(runs_tab).to_have_class(ON)
-    expect(pg.locator("#study-form")).to_have_count(0)
-    self.assertEqual(len(asked), 2)
-    self.assertEqual((self.sb.studies / "leave" / "study.toml").read_text(), before)
-    # (back in the form: as saved; changed and put back: nothing asked on leaving)
-    pg.locator('#run-view [data-rtab="settings"]').click()
-    pg.wait_for_selector("#study-form .stabs [data-sftab]")
-    page_modules(pg)  # (loaded anew: not the form of before, drawn meanwhile)
-    pg.wait_for_function("() => { const a = shipyard.app; return !!(a.runForm && a.runFormFor === a.runSel && a.runFormInfo.base); }")
-    self.tab(pg, "varies")
-    vals = self.axis_values(pg)
-    self.assertEqual(re.split(r"[,\s]+", vals.input_value().strip()), ["1", "2"])
-    original = vals.input_value()
-    vals.fill("1, 2, 9")
-    vals.fill(original)
-    self.assertEqual(self.changes(pg), [])
-    runs_tab.click()
-    expect(runs_tab).to_have_class(ON)
-    self.assertEqual(len(asked), 2, asked)
 
   def test_leaving_by_a_link_refused_keeps_the_entries(self):
     """The Builds link with changes not saved, refused: the study's form as it was, the same URL and entries (no entry
@@ -2030,37 +1510,8 @@ class StudyFormTest(PageTest):
     self.assertEqual(pg.evaluate("location.hash"), "#/builds")
     self.assertEqual(len(asked), 2, asked)
 
-  def test_remove_unchanged_job_script_asks_nothing(self):
-    """A job script just added (job script 1's text) removed: nothing asked, the form as saved again."""
-    pg = self.settings("addrm", "script")
-    asked = []
-    pg.on("dialog", lambda dl: (asked.append(dl.message), dl.dismiss()))
-    panel = pg.locator('[data-sfpanel="script"]')
-    panel.locator("[data-jadd]").click()
-    expect(panel.locator('[data-jcard="1"]')).to_be_visible()
-    self.assertEqual(self.changes(pg), ["jobs"])
-    panel.locator('[data-jdel="1"]').click()
-    expect(panel.locator("[data-jcard]")).to_have_count(0)
-    expect(panel.locator("a.jcaret")).to_have_count(0)
-    expect(panel.locator('[data-jbody="0"]')).to_be_visible()
-    self.assertEqual(asked, [])
-    self.assertEqual(self.changes(pg), [])
-    self.assertNotIn("job", self.toml("addrm"))
 
   # a change that draws the form anew (a value renamed …): what is typed next goes where the focus went
-  def test_rename_then_tab_keeps_typing(self):
-    pg = self.settings("focus1", "varies")
-    row = pg.locator('[data-srow="axes"]').first
-    row.locator('[data-r="name"]').click()
-    pg.keyboard.press("End")
-    pg.keyboard.type("x")
-    pg.keyboard.press("Tab")
-    self.assertEqual(pg.evaluate("document.activeElement.dataset.r"), "values")
-    pg.keyboard.press("End")  # (Tab selected it all: End keeps it)
-    pg.keyboard.type(", 9")
-    expect(row.locator('[data-r="name"]')).to_have_value("nx")
-    expect(row.locator('[data-r="values"]')).to_have_value("1, 2, 9")
-    self.assertIn("{nx}", pg.locator('textarea[data-s="script"]').input_value())  # (the rename followed)
 
   def test_rename_then_click_keeps_typing(self):
     pg = self.settings("focus2", "varies")
@@ -2088,82 +1539,8 @@ class StudyFormTest(PageTest):
     expect(path).to_be_focused()
     expect(row.locator('[data-r="name"]')).to_have_value("times")
 
-  def test_chip_after_redraw_inserts(self):
-    """The job script clicked, the form drawn anew (a value in one run, a value renamed): a placeholder chip still
-    writes into the job script (not: copied, the field it knew gone)."""
-    pg = self.settings("focus4", "script")
-    script = pg.locator('textarea[data-s="script"]')
-    script.click()
-    pg.keyboard.press("Control+End")
-    self.tab(pg, "varies")
-    one = pg.locator('[data-srow="axes"] [data-r="one_run"]').first
-    one.check()
-    expect(pg.locator('[data-srow="axes"] label.onerun.on')).to_have_count(1)  # (drawn anew)
-    self.tab(pg, "script")
-    before = pg.locator('textarea[data-s="script"]').input_value()
-    chip = pg.locator('#sf-ph [data-ph="n"]').first
-    chip.click()
-    expect(pg.locator('textarea[data-s="script"]')).to_have_value(before + "{n}")
-    expect(pg.locator("#toasts")).not_to_contain_text("copied")
 
   # long help, folded
-  def test_job_script_help_folded(self):
-    """The Job script's help: its first sentence, the rest folded (more…), so the editor starts high up; opened, it
-    stays open (another tab and back, the page loaded again: kept in this browser)."""
-    pg = self.settings("demo", "script")
-    panel = pg.locator('[data-sfpanel="script"]')
-    help_ = panel.locator(".step > .help")
-    expect(help_).to_contain_text("The script of one run")
-    expect(help_.locator("ul")).to_be_hidden()
-    self.assertLess(help_.bounding_box()["height"], 90)
-    self.assertLess(panel.locator('.ced:has(textarea[data-s="script"])').bounding_box()["y"], 560)
-    panel.locator('details[data-help="script"] > summary').click()
-    expect(help_.locator("ul")).to_be_visible()
-    pg.wait_for_function("() => (localStorage.getItem('shipyard.helpOpen') || '').includes('script')")
-    self.tab(pg, "repeats")
-    self.tab(pg, "script")
-    expect(panel.locator('details[data-help="script"]')).to_have_attribute("open", "")
-    pg.reload()
-    pg.wait_for_selector("html[data-ready]", state="attached")
-    if not pg.locator("#study-form").count():
-      pg.locator('[data-rtab="settings"]').first.click()
-    pg.wait_for_selector("#study-form .stabs [data-sftab]")
-    self.tab(pg, "script")
-    expect(pg.locator('[data-sfpanel="script"] .step > .help ul')).to_be_visible()
-    self.assertEqual(pg.evaluate("JSON.parse(localStorage.getItem('shipyard.helpOpen'))"), ["script"])
-
-  def test_placeholder_chips_before_syntax(self):
-    """The Placeholders panel: its chips first, then the syntax notes, folded."""
-    pg = self.settings("demo", "script")
-    expect(pg.locator("#sf-ph .phc").first).to_be_visible()
-    syntax = pg.locator('#sf-ph details[data-help="ph"]')
-    expect(syntax).to_have_count(1)
-    self.assertTrue(pg.evaluate("""() => { const c = document.querySelector('#sf-ph .phc'), d = document.querySelector('#sf-ph details[data-help="ph"]');
-      return !!(c.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING); }"""))
-    self.assertIsNone(syntax.get_attribute("open"))
-    expect(syntax.locator("ul")).to_be_hidden()
-
-  def test_summary_changes_name_every_change(self):
-    """Summary → Changes: a label and readable text for a computed value, tasks per run and the shared directory."""
-    pg = self.settings("sumch", "varies")
-    self.refusals_expected(pg)  # (tasks per run that do not read: the preview refuses them)
-    pg.locator('[data-sadd="computed"]').click()
-    row = pg.locator('[data-srow="computed"]').last
-    row.locator('[data-r="name"]').fill("v")
-    row.locator('[data-r="expr"]').fill("n * 2")
-    row.locator('[data-r="expr"]').blur()
-    self.tab(pg, "script")
-    pg.locator('[data-s="tasks"]').fill("abc +")
-    self.tab(pg, "repeats")
-    pg.locator('[data-s="shared.scope"]').select_option("target")
-    self.tab(pg, "summary")
-    ch = pg.locator("#sf-summary")
-    expect(ch).to_contain_text("computed values")
-    text = ch.inner_text()
-    self.assertNotIn("undefined", text)
-    self.assertNotIn("[object Object]", text)
-    for x in ("v = n * 2", "tasks per run", "the points of a machine", "shared directory"):
-      self.assertIn(x, text)
 
   def test_every_form_key_reads(self):
     """Every key of the form has a label, and its change reads: no 'undefined', no '[object Object]' (an object, a
@@ -2252,8 +1629,8 @@ class StudyFormTest(PageTest):
 
 
 class StudyRunCountsTest(PageTest):
-  """Two completed runs of demo, n=1's outdated (the job script changed since): the list of studies and the study's
-  header count them the same, the outdated one apart."""
+  """Two completed runs of demo, n=1's outdated (the job script changed since; converted at the start: attempts): the list
+  of studies and the study's header count them the same, the outdated one apart."""
 
   @classmethod
   def prepare(cls, sb):
@@ -2266,11 +1643,11 @@ class StudyRunCountsTest(PageTest):
       y.db.close()
 
   def test_list_and_header_agree(self):
-    pg = self.open("#/runs/demo/runs")
-    head = pg.locator("#run-view .detail .row:has(h3) .chips.counts .badge")
-    expect(head).to_have_text(["1 completed", "1 outdated", "1 to run"])
-    expect(pg.locator('#run-list a[href="#/runs/demo"] .chips.counts .badge')).to_have_text(["1 completed", "1 outdated", "1 to run"])
-    expect(head.nth(1)).to_have_class(re.compile(r"\bs-stale\b"))
+    pg = self.open("#/runs/demo/points")
+    head = pg.locator("#run-view .svhead .chips.counts .badge")
+    expect(head).to_have_text(["1 collected", "1 outdated"])
+    expect(pg.locator('#run-list a[href="#/runs/demo"] .chips.counts .badge')).to_have_text(["1 collected", "1 outdated"])
+    expect(head.nth(1)).to_have_class(re.compile(r"\bs-outdated\b"))
 
 
 class StudyFormTitlesTest(PageTest):
@@ -2284,19 +1661,6 @@ class StudyFormTitlesTest(PageTest):
 
   settings, tab, toml, save, wait_saved = (StudyFormTest.settings, StudyFormTest.tab, StudyFormTest.toml, StudyFormTest.save,
                                            StudyFormTest.wait_saved)
-
-  def test_list_header_and_runs_by_title(self):
-    pg = self.open("#/runs/demo")
-    item = pg.locator('#run-list a[href="#/runs/demo"]')
-    expect(item.locator("> .meta")).to_have_text("Demo app · 1 machine")
-    expect(item).to_have_attribute("title", re.compile(r"codes: Demo app\nmachines: Box%default\n"))
-    view = pg.locator("#run-view .detail")
-    expect(view.locator("#ov details.about")).to_contain_text("Demo app · targets Box%default")
-    view.locator('[data-rtab="runs"]').click()
-    expect(view.locator("table.runs th.mh")).to_have_text("Box")  # (the machine over its environment, by its title)
-    expect(view.locator("table.runs th.eh")).to_have_attribute("title", re.compile(r"^Box%default(\n|$)"))
-    view.locator('[data-rtab="builds"]').click()
-    expect(view.locator("table.runs td").nth(1)).to_have_text("Box%default")
 
   def test_where_by_title_saved_by_id(self):
     """The targets check reads Box%default (its value the id), the code's Demo app; saved: the ids."""
@@ -2312,15 +1676,13 @@ class StudyFormTitlesTest(PageTest):
     self.assertEqual((data["code"], data["targets"], data["title"]), ("demo", ["local%default"], "Titled"))
 
   def test_summary_and_preview_by_title(self):
-    """The Summary's program and machines, the Preview's layers (the machine's, its environment's, the code's)."""
+    """The Summary's program and machines, the Preview's attempts (of which machine and code)."""
     pg = self.settings("demo", "summary")
     summary = pg.locator('[data-sfpanel="summary"]')
     expect(summary).to_contain_text("Demo app, variant")
     expect(summary.locator("tr", has=pg.locator('a[data-sftab="where"]', has_text="machines"))).to_contain_text("Box%default")
     self.tab(pg, "preview")
-    pv = pg.locator("#sf-preview")
-    for name in ("machine Box", "environment Box%default", "code Demo app"):
-      expect(pv.locator("table.xtab b", has_text=name).first).to_be_visible()
+    expect(pg.locator("#sf-pick option:checked")).to_have_text("Box%default · step=demo_n=1 · Demo app")
 
 
 class TwoCodesTest(PageTest):

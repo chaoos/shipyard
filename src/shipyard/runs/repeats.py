@@ -60,6 +60,8 @@ class Repeats:
           ref = None
           if not problem:
             try:
+              if s.computed:  # (a computed value that does not work out of the point's values: 12 / 5 does not divide)
+                sv.computed_of(dict(p["values"]), partial=True)
               ref = sv.ref_of(p["values"]) if sv.has_ref() else None
               if (c, v, ref) not in commits:
                 commits[(c, v, ref)] = self.pin_of(sv, v, ref=ref)[0]

@@ -105,7 +105,7 @@ export function countBlock(f) {
   return '';
 }
 // The count of runs, or '–' and why there is none (the form's own checks, else a mark Save would refuse on those tabs)
-export const countHtml = (f, tabs) => (b => b ? `<span class="bad">– runs: ${esc(b)}</span>` : pointCount(f))(countBlock(f) || marksOn(tabs));
+export const countHtml = (f, tabs) => (b => b ? `<span class="bad">– ${f.points ? '' : 'runs: '}${esc(b)}</span>` : pointCount(f))(countBlock(f) || marksOn(tabs));
 export function paintCounts(f = readStudyForm()) {  // (What varies', Repeats')
   if (!f) return;
   for (const [id, tabs] of [['#sf-count', ['varies']], ['#sf-rcount', ['varies', 'repeats']]]) { const c = $(id); if (c) c.innerHTML = countHtml(f, tabs); }

@@ -50,7 +50,7 @@ def computed_shown(s: Study, vals: dict, point: dict | None = None) -> dict:
       have[k] = out[k] = grid_text(calc(expr, have))
     except UnknownName as e:
       n = e.name
-      why[k] = why.get(n) or (n, f"{vals[n].why}" if isinstance(vals.get(n), Unmet) else "the run's own, known in its job script"
+      why[k] = why.get(n) or (n, f"{vals[n].why}" if isinstance(vals.get(n), Unmet) else "an attempt's own, known as it runs"
                               if n in (*RUN_NAMES, "launcher", "env_name") else unknown_ph(n, vals))
       out[k] = {"why": f"needs {{{why[k][0]}}}: {why[k][1]}"}
     except (ValueError, ZeroDivisionError, TypeError) as e:
@@ -352,7 +352,7 @@ class Resolving:
       bs = g.unit if group else [unit]
       for t in dict.fromkeys(x for c, v in bs for x in s.targets_of[c][v]):
         here, settings = g.for_target(t), self.run_settings(g, t, bs)
-        for name, x in self.layer_uses(here, settings, group):
+        for name, x in self.layer_uses(here, settings, group, t):
           where = x.pop("where")
           kind, id = where.split(".")[:2]
           x = {"label": f"{x['label']} of {run_layer_name(cfg, where)}", "line": x["line"], "kind": kind, "id": id,
@@ -365,14 +365,15 @@ class Resolving:
     """Study.unused_values, with what the run settings of the configuration use on each machine (layer_uses)."""
     def config(g, t, bs):
       try:
-        return {n for n, _ in self.layer_uses(g.for_target(t), self.run_settings(g, t, bs), g.group is not None)}
+        return {n for n, _ in self.layer_uses(g.for_target(t), self.run_settings(g, t, bs), g.group is not None, t)}
       except (ValueError, KeyError):  # (said where the run is worked out)
         return None
     return s.unused_values(config)
 
   @staticmethod
-  def layer_uses(s: Study, settings: dict, group: bool) -> list[tuple[str, dict]]:
-    """config_uses of the runs of one build or run group (s: its view of the study) on a target (settings: run_settings)."""
+  def layer_uses(s: Study, settings: dict, group: bool, target: str | None = None) -> list[tuple[str, dict]]:
+    """config_uses of the runs of one build or run group (s: its view of the study) on a target (settings: run_settings; a
+    study of data points: what its attempts there run, their sbatch options, setup and step scripts)."""
     launcher = s.launcher or settings["run"]["launcher"] or "slurm"
     env, options, launch, rv = [], {}, {}, {}  # (each text with its layer; of one set again the last; the builds of a run group: each its run vars)
     for where, layer in settings["layers"]:
@@ -382,6 +383,9 @@ class Resolving:
       launch.update({k: (str(tbl[k] or ""), where) for k in ("srun", "rank_wrapper") if k in tbl})
       rv.update({(k, where if group else ""): (text_of(x), where) for k, x in tbl.get("vars", {}).items()})
     script = s.script_text if isinstance(getattr(s, "script_text", None), str) else ""
+    if getattr(s, "data_points", False) and target:
+      ts = s.target_settings(target)
+      script = "".join(f"#SBATCH {o}\n" for o in ts["sbatch"]) + "\n".join([ts["setup"] or "", *(s.step_for(st["name"], target)["text"] or "" for st in s.steps)])
     lines = script.splitlines(keepends=True)
     own = {option_key(o) for o in sbatch_templates("".join(lines[:script_header_end(lines)]))}  # (the script's win: that option is not the job's)
     gets = [] if launcher != "slurm" else [k for k in options if "--" + k[7:].replace("_", "-") not in own]

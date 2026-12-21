@@ -37,7 +37,7 @@ function phMark(cls, t) {
   return phNames(t).some(n => n === badNamed || (!known.has(n) && !asWritten(n))) ? 'phbad' : '';
 }
 export function wirePhMarks() { hlMarks.study = phMark; }
-export const unknownIn = text => [...new Set(hlPieces(String(text || ''), 'sh').filter(([, t, as]) => phMark(as, t)).map(x => x[1]))];
+const unknownIn = text => [...new Set(hlPieces(String(text || ''), 'sh').filter(([, t, as]) => phMark(as, t)).map(x => x[1]))];
 // The line under a job script (PROGRAM: said by its mark, form/marks.js); {args} of before: what instead
 const ARGS_GONE = '{args} is no longer used: write the values ({NAME}) there';
 export const phBadText = text => { const xs = unknownIn(text), bad = xs.filter(x => x !== 'PROGRAM' && x !== '{args}');

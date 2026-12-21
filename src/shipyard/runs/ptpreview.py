@@ -10,6 +10,7 @@ from ..studies import RUN_SCRIPT, runs_dropped
 from ..studies.values import time_hours
 from .jobscript import STEP_SCRIPT, attempt_files, job_text, step_label
 from .pack import hms, shape_options
+from .resolve import computed_shown
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -25,7 +26,8 @@ class PointPreviews:
     pts, problems = self.data_points(s)
     out = {"points": True, "problems": problems,
            "runs": [{"target": p["target"], "slug": p["slug"], "rep": 1, "step": p["step"], "code": p["code"], "values": p["values"],
-                     "problem": p["problem"] or (f"never run: {p['never']}" if p["never"] else None)} for p in pts]}
+                     "problem": p["problem"] or (f"never run: {p['never']}" if p["never"] else None),
+                     **({"computed": computed_shown(s, p["values"])} if s.computed and not p["problem"] else {})} for p in pts]}
     pick = pick or {}
     p = next((p for p in pts if p["target"] == pick.get("target") and p["slug"] == pick.get("slug") and not p["problem"]), None)
     p = p or next((p for p in pts if not p["problem"] and not p["never"]), None) or next((p for p in pts if not p["problem"]), None)
@@ -57,5 +59,5 @@ class PointPreviews:
     out["node_hours"] = s.node_hours({**rr["res"], "time": st["time"]})
     out["placeholders"] = self.preview_placeholders(s, rr)
     warns = [f"step {x['name']}: {w}" for x in s.steps for w in x["warnings"]]
-    out["warnings"] = list(dict.fromkeys(runs_dropped(old) + warns))
+    out["warnings"] = list(dict.fromkeys(runs_dropped(old) + warns + s.profile_notes()))  # (profiled: its times include the profiler's overhead)
     return out
