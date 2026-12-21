@@ -22,7 +22,7 @@ from ..names import base_of
 from ..studies import OWNER_FILE, SUBMIT_FAILED, FINAL, Study, run_dir_name
 from .helpers import cells_of, refused
 from .jobscript import DONE_FILE, STEP_SCRIPT, attempt_files, job_text, step_label
-from .pack import hms, step_study
+from .pack import hms, job_time_of, step_study
 from .repeats import own_key, point_key
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"
@@ -70,7 +70,7 @@ class JobSubmitting:
       try:
         bid = self.db.execute("INSERT INTO batches (study, kind, created, note) VALUES (?, 'collect', ?, ?)", (s.name, now, note)).lastrowid
         for sh in plan["shapes"]:
-          jt = s.target_settings(sh["target"])["job_time"]
+          jt = job_time_of(s, sh["target"], sel.get("job_time"))
           cap = (lambda t: min(t, time_seconds(jt))) if jt else (lambda t: t)
           wait_job = sh["after"] if (sh["after"] or 0) > 0 else None  # (the job of the warm-ups its data points wait for)
           for ch in sh["chunks"]:

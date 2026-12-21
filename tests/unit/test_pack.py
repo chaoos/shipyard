@@ -175,6 +175,27 @@ class PackTest(unittest.TestCase):
     self.assertEqual(len(p["long"]), 4)
     self.assertIn("longer than job_time (00:15:00)", p["long"][0])
 
+  def test_the_longest_job_of_a_run_instead_of_the_studys(self):
+    self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\njob_time = "00:25:00"\n'))
+    p = self.plan()
+    self.assertEqual(len(p["shapes"][0]["chunks"]), 4)
+    [o] = p["job_times"]
+    self.assertEqual((o["target"], o["study"], o["used"], o["alone"]), (T, "00:25:00", "00:25:00", 20 * 60))
+    self.assertGreaterEqual(o["fewest"], 4 * 20 * 60)
+    more = self.plan(job_time="01:00:00")  # (longer: more data points in a job, fewer jobs)
+    self.assertEqual(len(more["shapes"][0]["chunks"]), 2)
+    self.assertLess(more["jobs"], p["jobs"])
+    self.assertEqual(more["job_times"][0]["used"], "01:00:00")
+    self.assertIn(f"longest job on {T}: 01:00:00 for this Run (the study's: 00:25:00)", plan_text(more))
+    self.assertEqual(len(self.plan(job_time={T: ""})["shapes"][0]["chunks"]), 1)  # (no limit: one chunk)
+    self.assertEqual(len(self.plan(job_time={"other": "01:00:00"})["shapes"][0]["chunks"]), 4)  # (another machine's: the study's here)
+    self.assertEqual(len(self.plan(job_time=hms(o["fewest"]))["shapes"][0]["chunks"]), 1)  # (fewest from there)
+    self.assertNotIn("longest job on", " ".join(plan_text(p)))
+    for bad in ("4h", "0", "x:y"):
+      with self.assertRaises(ValueError) as e, self.sb.patched_env():
+        self.y.collect_plan("dp", job_time=bad)
+      self.assertIn("is not a time", str(e.exception))
+
   def test_an_attempt_runs_its_step_named_and_limited(self):
     with self.sb.patched_env():
       s = self.y.study("dp")
@@ -246,6 +267,8 @@ class PackTest(unittest.TestCase):
     r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=9", check=False)  # (not one of the study: said, as the old submit did)
     self.assertNotEqual(r.returncode, 0)
     self.assertIn("dp: no data point step=a_n=9", r.stdout + r.stderr)
+    r = self.sb.cli("study", "plan", "dp", "--job-time", "00:25:00")
+    self.assertIn(f"longest job on {T}: 00:25:00 for this Run (the study's: no limit)", r.stdout)
 
 if __name__ == "__main__":
   unittest.main()

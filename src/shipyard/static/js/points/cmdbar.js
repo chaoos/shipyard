@@ -12,7 +12,7 @@ import {ptAccept} from './accept.js';
 import {chosenOf, ptChosenSave} from './choose.js';
 import {askKeys, cmdCounts} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
-import {planHtml} from './plan.js';
+import {jobTimeHint, jobTimesHtml, planHtml} from './plan.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
 const CMDS = [
@@ -50,32 +50,50 @@ export function collectBtnHtml() {
 }
 // the selection the server takes of the chosen (curate.py chosen_slots: slots)
 const ptSelOf = chosen => ({slots: chosen.map(([p, x]) => [p.target, p.slug, x.rep])});
-// Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted
+// Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted; the longest job of
+// each machine as the study has it, changed for this Run: the plan again (jt: {target: time, '': no limit})
 async function collectAsk() {
-  const P = pointsNow(), chosen = P ? chosenOf(P) : [], sel = chosen.length ? ptSelOf(chosen) : null, name = app.runSel;
-  let next = false, plan = null;
+  const P = pointsNow(), chosen = P ? chosenOf(P) : [], sel = chosen.length ? ptSelOf(chosen) : null, name = app.runSel, jt = {};
+  let next = false, plan = null, seq = 0, jtOf = '';
   const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Run${chosen.length ? ` of the ${chosen.length} chosen` : ''}</h4>
     <p class="meta">${chosen.length ? 'Those of the chosen that are to do, failed or not run' : 'Every repeat of the study that is to do, failed or not run'}: the jobs shipyard would submit, a warm-up first where a data point needs one (its repeats wait for it). The builds they need are built first.</p>
     <label class="askopt"><input type="checkbox" data-pcnext><span>only the next of each data point <span class="meta">(its warm-up, else its next repeat)</span></span></label>
+    <div data-pcjts></div>
     <div data-pcplan><p class="meta pulse">working out the plan…</p></div>
     <label style="display:block;margin-top:10px">Note <input type="text" data-pcnote maxlength="200" placeholder="what it is for (shown with it)" style="width:100%"></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-pcgo disabled>Run</button></div></form>`, {cls: 'ask wide'});
   const at = s => dl.querySelector(s);
   const draw = async () => {
+    const mine = ++seq;
     at('[data-pcgo]').disabled = true; at('[data-pcplan]').innerHTML = '<p class="meta pulse">working out the plan…</p>';
-    try { plan = await api(`/api/study/${encodeURIComponent(name)}/plan`, {sel, next}); }
-    catch (e) { plan = null; if (dl.open) at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
-    if (!dl.open) return;
-    const n = plan.repeats + plan.warmups;
+    let p;
+    try { p = await api(`/api/study/${encodeURIComponent(name)}/plan`, {sel, next, job_time: jt}); }
+    catch (e) { if (mine === seq) plan = null; if (dl.open && mine === seq) at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
+    if (!dl.open || mine !== seq) return;  // (an older plan, a field changed since)
+    plan = p;
+    const n = plan.repeats + plan.warmups, of = plan.job_times.map(o => o.target).join('\n');
+    if (of !== jtOf) { jtOf = of; at('[data-pcjts]').innerHTML = jobTimesHtml(plan); }  // (the fields kept as they are typed in)
+    else for (const o of plan.job_times) { const h = [...dl.querySelectorAll('[data-pcjth]')].find(x => x.dataset.pcjth === o.target); if (h) h.innerHTML = jobTimeHint(o); }
     at('[data-pcplan]').innerHTML = planHtml(plan);
     at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
-  dl.addEventListener('change', ev => { if (ev.target.matches('[data-pcnext]')) { next = ev.target.checked; draw(); } });
+  const setJt = (i, v) => { if (v != null) i.value = v; const t = i.dataset.pcjt, now = i.value.trim(); if (jt[t] === now || (!(t in jt) && plan && (plan.job_times.find(o => o.target === t) || {}).used === (now || null))) return; jt[t] = now; draw(); };
+  dl.addEventListener('change', ev => {
+    if (ev.target.matches('[data-pcnext]')) { next = ev.target.checked; draw(); }
+    else if (ev.target.matches('[data-pcjt]')) setJt(ev.target);
+  });
+  dl.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches('[data-pcjt]')) { ev.preventDefault(); setJt(ev.target); } });  // (not the form's Cancel)
+  dl.addEventListener('click', ev => {
+    const a = ev.target.closest('[data-pcjtset]');
+    if (!a) return;
+    ev.preventDefault();
+    setJt(a.closest('.pjtrow').querySelector('[data-pcjt]'), a.dataset.pcjtset);
+  });
   dl.addEventListener('close', async () => {
     if (dl.returnValue !== 'ok' || !plan) return;
     if (!(await verifyGate(plan.machines, name))) return;  // (a machine whose step scripts are not verified: asked first)
     try {
-      const r = await api(`/api/study/${encodeURIComponent(name)}/collect`, {sel, next, note: at('[data-pcnote]').value.trim()});
+      const r = await api(`/api/study/${encodeURIComponent(name)}/collect`, {sel, next, job_time: jt, note: at('[data-pcnote]').value.trim()});
       toast(r.batch ? `Run #${r.batch}: ${r.attempts} attempt${r.attempts === 1 ? '' : 's'} in ${r.jobs} job${r.jobs === 1 ? '' : 's'}${r.builds && r.builds.length ? `, ${r.builds.length} build${r.builds.length === 1 ? '' : 's'} first` : ''}` : 'Nothing to run');
     } catch (e) { toastError(e, 'Run: '); }
     await loadPoints(true); renderRun();

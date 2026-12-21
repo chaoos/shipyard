@@ -100,14 +100,15 @@ class PointsView:
       raise ValueError(f"{name}: none of the repeats chosen is to run (to do, failed or not run): {said}")
     return {"chosen": chosen}
 
-  def points_plan(self, name, sel: dict | None = None, only_next=False) -> dict:
-    """Run…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it."""
-    p = self.collect_plan(name, only_next=only_next, **self.collect_sel(name, sel))
+  def points_plan(self, name, sel: dict | None = None, only_next=False, job_time=None) -> dict:
+    """Run…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it.
+    job_time: {target: the longest job of this Run ("": no limit)}, those not given the study's."""
+    p = self.collect_plan(name, only_next=only_next, job_time=job_times_of(job_time), **self.collect_sel(name, sel))
     return {**p, "text": plan_text(p, self.title_of)}
 
-  def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False) -> dict:
-    """Run… of the repeats chosen (collect_study)."""
-    return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, **self.collect_sel(name, sel))
+  def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False, job_time=None) -> dict:
+    """Run… of the repeats chosen (collect_study), job_time as points_plan's."""
+    return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, job_time=job_times_of(job_time), **self.collect_sel(name, sel))
 
   def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="", look=False) -> dict:
     """A command of the command bar on the repeats chosen: rerun, more (n), count, dont_count, accept, unaccept, fetch, cancel,
@@ -179,6 +180,15 @@ def axes_of(s, points: list[dict]) -> list[str]:
   names = list(dict.fromkeys(k for p in points for k in p["values"]))
   first = [k for k in getattr(s, "axes", {}) if k in names and k != "step"]
   return [*first, *(k for k in names if k not in first and k != "step"), *(["step"] if "step" in names else [])]
+
+
+def job_times_of(given) -> dict | None:
+  """Run…'s longest job per target as the page sends it ({target: "4:00:00" | "": no limit}; None: the study's)."""
+  if given is None:
+    return None
+  if not isinstance(given, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in given.items()):
+    raise ValueError("job_time: {machine: a time, or \"\": no limit}")
+  return given
 
 
 def count_of(xs) -> dict:

@@ -15,7 +15,7 @@ from ..studies import split_multi
 from ..studies.selection import HELP as SPEC_HELP
 from .text import counts_text, day_time, first_line, paint, rpaint, said, label, spec_word
 from .points import (add_points_parsers, cmd_points_accept, cmd_points_cancel, cmd_points_collects, cmd_points_count, cmd_points_errors,
-                     cmd_points_fetch, cmd_points_history, cmd_points_log, cmd_points_plan, cmd_points_reset, cmd_points_status, sel_args)
+                     cmd_points_fetch, cmd_points_history, cmd_points_log, cmd_points_plan, cmd_points_reset, cmd_points_status, job_time_arg, sel_args)
 from .builds import start_engine, run_jobs
 
 if TYPE_CHECKING:
@@ -406,6 +406,7 @@ def add_study_parser(sub):
   q.add_argument("study")
   sel_args(q)
   q.add_argument("--next", action="store_true", help="Of each data point only the next repeat (its warm-up first).")
+  job_time_arg(q)
   q.set_defaults(fn=cmd_study_plan)
   add_points_parsers(ss)
   q = ss.add_parser("verify", help="Verify its step scripts on the machines (with what is built): on a login node, in "

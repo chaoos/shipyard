@@ -107,6 +107,16 @@ class SubmitCollectTest(CollectCase):
     self.done()
     self.assertEqual([self.step_of(x)["state"] for x in self.attempts()], ["completed"] * 6)
 
+  def test_the_longest_job_of_this_run_fewer_jobs(self):
+    self.name = self.id().rpartition(".")[2]  # (a data point's warm-up and r1: 10 minutes; each one a job then)
+    self.sb.add_study(self.name, STUDY.format(name=self.name).replace("warmup = 1\n", 'warmup = 1\njob_time = "00:10:00"\n'))
+    self.assertEqual(self.y.collect_plan(self.name)["jobs"], 4)
+    r = self.collect(job_time={"local%default": "00:20:00"})
+    self.assertEqual((r["attempts"], r["jobs"]), (6, 2))
+    self.assertEqual([j["time_limit"] for j in self.jobs_()], ["00:20:00", "00:10:00"])
+    self.assertEqual(r["plan"]["job_times"][0]["used"], "00:20:00")
+    self.assertEqual(self.y.study(self.name).job_time, "00:10:00")  # (the study's as it was)
+
   def test_a_warm_up_that_fails_skips_its_repeats(self):
     self.dp()
     (self.sb.root / "studies" / self.name).mkdir(parents=True, exist_ok=True)

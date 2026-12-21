@@ -983,7 +983,7 @@ run vars (each with where it is set). `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
 - **Running** (*Run…* on the page, of the repeats chosen, or of the whole study with nothing chosen; `shipyard study
-  run NAME [SEL] [--next] [--note TEXT] [-d]`): the repeats that are *to do*, *failed* or *not run*; the others are left
+  run NAME [SEL] [--next] [--job-time TIME] [--note TEXT] [-d]`): the repeats that are *to do*, *failed* or *not run*; the others are left
   out, each said with why (collected already, under way, never run). *Only the next of each* (`--next`, what a Try was): the
   first missing repeat of each data point, its warm-up first. It shows its plan first (`shipyard study plan NAME [SEL]`;
   nothing goes in):
@@ -995,7 +995,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   left out: 12 never run · 40 collected already
   ```
   each shape's jobs, steps, time and node-hours, what is left out and why, the builds still to make, the problems, and
-  the machines not verified (*Verify first* / *Run anyway*). Data points of different codes, variants, builds and step
+  the machines not verified (*Verify first* / *Run anyway*). Above the plan, the *longest job* of each machine for this
+  Run, the study's proposed (Settings → Job; empty: no limit); changed, the plan is made again: longer, more data points
+  in a job and fewer jobs. Beside it, what a data point needs alone and the time from which there are fewest jobs, a link
+  each (`--job-time TIME`: of every machine, for `study plan` and `study run`). The study keeps its own. Data points of different codes, variants, builds and step
   scripts share a job when their shape is the same; a warm-up collected and current is not run again, and one queued or
   running in another Run's job is waited for. Then it requests the builds the data points need (with the codes they
   need), and, once a build is done, freezes it into a snapshot (`<root>/snapshots/b<id>`, with an `env.sh` pointing at

@@ -29,6 +29,11 @@ def sel_args(q, state=True):
   q.add_argument("--values", action="append", metavar="NAME=V,V", help="Only data points with these values of NAME (several: repeat).")
 
 
+def job_time_arg(q):
+  q.add_argument("--job-time", metavar="TIME", help="The longest job of this Run on every machine (e.g. 4:00:00; \"\": no limit), "
+                 "instead of the study's (Settings → Job: longest job): more data points fit in a job, fewer jobs.")
+
+
 def values_of(args) -> dict | None:
   out = {}
   for x in getattr(args, "values", None) or []:
@@ -56,7 +61,7 @@ def sel_of(y: Yard, args) -> dict:
 
 def cmd_points_plan(y: Yard, args):
   with y.one_answer():
-    p, titles = y.collect_plan(args.study, only_next=getattr(args, "next", False), **sel_of(y, args)), y.config().titles()
+    p, titles = y.collect_plan(args.study, only_next=getattr(args, "next", False), job_time=getattr(args, "job_time", None), **sel_of(y, args)), y.config().titles()
   for line in plan_text(p, lambda kind, x: label(titles, kind, x)):
     print(paint(line, "failed") if line.startswith("problem:") else paint(line, "stale") if line.startswith("longer than") else line)
   return 1 if p["problems"] and not (p["repeats"] + p["warmups"]) else 0
@@ -64,7 +69,7 @@ def cmd_points_plan(y: Yard, args):
 
 def cmd_points_collect(y: Yard, args):
   """Run…: the plan, then its jobs submitted as their builds finish."""
-  r = y.collect_study(args.study, note=args.note, only_next=args.next, **sel_of(y, args))
+  r = y.collect_study(args.study, note=args.note, only_next=args.next, job_time=getattr(args, "job_time", None), **sel_of(y, args))
   titles = y.config().titles()
   for line in plan_text(r["plan"], lambda kind, x: label(titles, kind, x)):
     print(paint(line, "failed") if line.startswith("problem:") else line)
@@ -461,6 +466,7 @@ def add_points_parsers(ss):
   q.add_argument("study")
   sel_args(q)
   q.add_argument("--next", action="store_true", help="Of each data point only the next repeat (its warm-up first).")
+  job_time_arg(q)
   q.add_argument("--note", help="A note of this Run (shown with it).")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_points_collect)

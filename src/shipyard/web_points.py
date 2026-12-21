@@ -10,12 +10,12 @@ class PointsRoutes:
   def get_study_points(self, arg, name):  # (its data points by target, their repeats and why: runs/pointsview.py)
     self.send_kept(arg, f"points:{name}", lambda: self.hub.points_view(name))
 
-  def post_study_plan(self, arg, name):  # (Run…'s plan of the repeats chosen: sel; none: all to run)
-    self.send_asked(arg, "the plan", None, lambda: self.hub.points_plan(name, arg.get("sel") or None, bool(arg.get("next"))))
+  def post_study_plan(self, arg, name):  # (Run…'s plan of the repeats chosen: sel; none: all to run; job_time: {target: this Run's longest job})
+    self.send_asked(arg, "the plan", None, lambda: self.hub.points_plan(name, arg.get("sel") or None, bool(arg.get("next")), arg.get("job_time")))
 
   def post_study_collect(self, arg, name):  # (Run… submitted: its attempts and jobs written down, the builds asked for)
     self.send_asked(arg, "Run", None, lambda: self.hub.points_collect(name, arg.get("sel") or None, arg.get("note"), bool(arg.get("next")),
-                                                                          bool(arg.get("repin"))))
+                                                                          bool(arg.get("repin")), arg.get("job_time")))
 
   def post_study_attempts(self, arg, name):  # (a command of the bar on the repeats chosen: {act, sel, n, note, there, why, look})
     act = str(arg.get("act") or "")
