@@ -687,7 +687,7 @@ class CliStudyTest(unittest.TestCase):
   def test_plan(self):
     out = self.plan.stdout
     self.assertEqual(self.plan.returncode, 0)
-    self.assertTrue(out.startswith("Run 2 repeats of 2 data points on 1 machine: 0 warm-ups, 2 repeats; 2 jobs; "), out)
+    self.assertTrue(out.startswith("Run 2 repeats of 2 data points on 1 machine: 0 warm-ups, 2 repeats; 1 build first\n2 jobs: "), out)
     self.assertRegex(out, r"(?m)^local%default · --nodes=1 \(1 node\): 2 data points$")
     self.assertRegex(out, r"(?m)^build: demo@local%default:default \(never built\)$")
     self.assertIn("converted to data points", self.plan.stderr)  # (at the start: a study of before)

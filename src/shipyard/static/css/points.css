@@ -33,6 +33,17 @@ table.pgrid td.pc { cursor: cell; }
 .cmdbar.ptbar { box-sizing: border-box; min-height: 42.5px; }  /* (as tall with nothing chosen as with its buttons: the grid stays where it is under the pointer, a double click lands on the square clicked) */
 pre.ptplan { white-space: pre-wrap; font-size: 12px; max-height: 42vh; overflow: auto; background: var(--code); padding: 8px 10px; border-radius: 8px; }
 pre.ptplan .e { color: var(--err); } pre.ptplan .w { color: var(--warn); }
+/* Run…'s plan (js/points/plan.js): its figures, its jobs per machine, the text folded */
+table.pfacts { border-collapse: collapse; margin: 4px 0 10px; }
+table.pfacts th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 14px 3px 0; white-space: nowrap; vertical-align: top; }
+table.pfacts td { padding: 3px 0; }
+table.pjobs { width: 100%; }
+table.pjobs { border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
+table.pjobs th, table.pjobs td { padding: 3px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+table.pjobs :is(th, td).num { text-align: right; white-space: nowrap; }
+table.pjobs thead th { font-weight: 600; color: var(--muted); font-size: 12px; }
+table.pjobs tr.pshape th { padding-top: 10px; font-weight: 600; }
+details.ptext summary { cursor: pointer; margin-top: 4px; }
 /* a data point's tab: its repeats, each with its attempts; an attempt's view below (js/points/ptab.js, attempt.js) */
 .ptdetail { margin-top: 10px; }
 .pthead { gap: 10px; flex-wrap: wrap; }

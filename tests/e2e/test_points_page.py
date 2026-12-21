@@ -230,10 +230,19 @@ class PointsChooseTest(PageTest):
     self.sq(pg, "step=b_n=3", 2, "e5").click()
     pg.locator(".ptbar [data-ptact='collect']").click()
     dl = pg.locator("dialog")
-    expect(dl.locator("pre.ptplan")).to_contain_text("Run 2 repeats of 1 data point on 1 machine: 1 warm-up, 1 repeat; 1 job")
+    facts = dl.locator("table.pfacts")
+    expect(facts.locator("tr")).to_have_text([re.compile(r"^runs\s*2 repeats of 1 data point on 1 machine \(1 warm-up, 1 repeat\)"),
+                                             re.compile(r"^Slurm jobs\s*1 job \(1 single job\)"), re.compile(r"^steps per job\s*2 \(2 steps in all"),
+                                             re.compile(r"^longest job\s*0:10 \(its --time\)"),
+                                             re.compile(r"^node-hours\s*at most 0.17 .* about 0.17 \(none ran before: each step at its time limit\)"),
+                                             re.compile(r"^builds first")])
+    jobs = dl.locator("table.pjobs tbody tr")
+    expect(jobs.first).to_contain_text("local%e5 · 1 node · 1 data point")  # (its machine and environment, its nodes, data points)
+    expect(jobs.nth(1)).to_have_text(re.compile(r"job: warm-ups, each with its r1\s*1\s*2\s*0:10\s*0.17\s*0.17"))
+    expect(dl.locator("details.ptext pre.ptplan")).to_contain_text("Run 2 repeats of 1 data point on 1 machine: 1 warm-up, 1 repeat")  # (folded: as the CLI says it)
     expect(dl.locator("[data-pcgo]")).to_have_text("Run 2")
     dl.locator("[data-pcnext]").check()  # (only the next: its warm-up)
-    expect(dl.locator("pre.ptplan")).to_contain_text("Run 1 repeat of 1 data point")
+    expect(facts).to_contain_text("1 repeat of 1 data point")
     dl.locator("button[value='no']").click()
 
   def test_dont_count_then_count(self):

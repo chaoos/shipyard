@@ -12,6 +12,7 @@ import {ptAccept} from './accept.js';
 import {chosenOf, ptChosenSave} from './choose.js';
 import {askKeys, cmdCounts} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
+import {planHtml} from './plan.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
 const CMDS = [
@@ -66,7 +67,7 @@ async function collectAsk() {
     catch (e) { plan = null; if (dl.open) at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
     if (!dl.open) return;
     const n = plan.repeats + plan.warmups;
-    at('[data-pcplan]').innerHTML = `<pre class="ptplan">${plan.text.map(l => `<span class="${l.startsWith('problem:') ? 'e' : l.startsWith('longer than') ? 'w' : ''}">${esc(l)}</span>`).join('\n')}</pre>`;
+    at('[data-pcplan]').innerHTML = planHtml(plan);
     at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
   dl.addEventListener('change', ev => { if (ev.target.matches('[data-pcnext]')) { next = ev.target.checked; draw(); } });

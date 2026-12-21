@@ -60,6 +60,11 @@ def brief_time(seconds) -> str:
   return f"~{m // 60}h{m % 60:02d}" if m >= 60 else f"~{m}m"
 
 
+def est(x) -> float:
+  """A step's time as the plan estimates it: its data point's last measured there, else its step's limit."""
+  return x["limit"] if x.get("measured") is None else x["measured"]
+
+
 def chunked(units: list[dict], limit: float | None) -> list[list[dict]]:
   """Data points (each {first: s, task: s}: its part of the first job, of each array task) in chunks, in order: each
   chunk's first job and each of its array tasks at most limit (None: one chunk); one longer alone: a chunk of its own."""
@@ -109,9 +114,12 @@ class Packing:
     attempts: [ids]: the repeats of these attempts (a collected one: again, a Rerun); only_next: of each data point the
     first one (a warm-up first). {name, shapes: [{target, sbatch, nodes, points, chunks: [{first: {steps, time} | None,
     array: {tasks: [[steps]], time} | None, after: the job waited for (its warm-ups under way; -ID: an attempt of no job) | None, warm: whether the array waits for
-    the first job}]}], repeats, warmups, jobs, node_hours, left: {why: n}, builds: [cells to build], problems, long:
+    the first job}]}] (a job, an array: also its limit (s: its --time, each task's), hours_max (its node-hours at most: the
+    --time × nodes), hours (about: each step as measured before, else its limit)), repeats, warmups, jobs (single + the
+    arrays' tasks), single, arrays, per_job ([fewest, most] steps of a job), longest (s), steps, measured (of them),
+    node_hours (about), node_hours_max, left: {why: n}, builds: [cells to build], problems, long:
     [data points longer than job_time alone]}. A step: {target, key, slug, rep, warm, exp (s), limit (s), point,
-    replaces (a Rerun: the attempt it replaces)}."""
+    replaces (a Rerun: the attempt it replaces), measured (s: its data point's last there, at most limit; None)}."""
     s = self.study(name)
     if not s.data_points:
       raise ValueError(f"{name}: not a study of data points (Run… and Try… submit its runs; shipyard study convert {name} makes it one)")
@@ -200,14 +208,16 @@ class Packing:
 
       def step(x):
         return {"target": t, "key": key, "slug": p["slug"], "rep": x["rep"], "warm": x["warm"], "exp": exp, "limit": limit,
+                "measured": min(limit, measured[(t, key)]) if (t, key) in measured else None,
                 "point": p, "replaces": x["attempt"] if x["attempt"] is not None else None, "wait": after}
       first = [step(x) for x in run_warm] + ([step(reps[0])] if reps and after is None else [])
       rest = [step(x) for x in (reps[1:] if after is None else reps)]
       shape = (t, shape_options(rr["sbatch"]))
       groups[(*shape, (wait_job or -after) if after else None)].append({"point": p, "first": first, "rest": rest, "rr": rr})
-    out_shapes, n_jobs, hours, long = [], 0, 0.0, []
+    out_shapes, n_jobs, hours, most, long = [], 0, 0.0, 0.0, []
     for (t, sbatch, after), units in groups.items():
       jt = time_hours(s.target_settings(t)["job_time"]) * 3600 if s.target_settings(t)["job_time"] else None
+      cap = lambda x: max(1, math.ceil((min(x, jt) if jt else x) / 60)) * 60  # noqa: E731  (a job's --time: as submit gives it, hms)
       for u in units:
         u["first_s"] = sum(x["exp"] for x in u["first"])
         u["task_s"] = max([x["exp"] for x in u["rest"]] or [0])
@@ -226,41 +236,58 @@ class Packing:
         tasks = [[u["rest"][k] for u in us if k < len(u["rest"])] for k in range(n_tasks)]
         fj = {"steps": first, "time": sum(x["exp"] for x in first)} if first else None
         arr = {"tasks": tasks, "time": max(sum(x["exp"] for x in tk) for tk in tasks)} if tasks else None
+        for j, of in ((fj, [first]), (arr, tasks)):  # (its --time (each task's), node-hours: at most (the --time), about (each step as measured, else its limit))
+          if j:
+            j["limit"] = cap(j["time"])
+            j["hours_max"] = nodes * j["limit"] * len(of) / 3600
+            j["hours"] = nodes * sum(min(j["limit"], sum(est(x) for x in tk)) for tk in of) / 3600
         chunks.append({"first": fj, "array": arr, "after": after, "warm": bool(fj and any(x["warm"] for x in first))})
         n_jobs += bool(fj) + len(tasks)
-        hours += nodes * ((fj["time"] if fj else 0) + sum(sum(x["exp"] for x in tk) for tk in tasks)) / 3600
+        hours += sum(j["hours"] for j in (fj, arr) if j)
+        most += sum(j["hours_max"] for j in (fj, arr) if j)
       out_shapes.append({"target": t, "sbatch": list(sbatch), "nodes": nodes, "points": len(units), "chunks": chunks, "after": after})
     steps = [x for sh in out_shapes for ch in sh["chunks"] for x in (ch["first"]["steps"] if ch["first"] else []) + [y for tk in (ch["array"]["tasks"] if ch["array"] else []) for y in tk]]
+    per = [len(j) for sh in out_shapes for ch in sh["chunks"] for j in ([ch["first"]["steps"]] if ch["first"] else []) + (ch["array"]["tasks"] if ch["array"] else [])]
     return {"name": s.name, "shapes": out_shapes, "repeats": sum(not x["warm"] for x in steps), "warmups": sum(bool(x["warm"]) for x in steps),
             "points": len({(x["target"], x["key"]) for x in steps}), "machines": sorted({base_of(x["target"]) for x in steps}),
-            "jobs": n_jobs, "node_hours": hours, "left": dict(left), "long": long, "problems": problems,
+            "jobs": n_jobs, "single": sum(bool(ch["first"]) for sh in out_shapes for ch in sh["chunks"]),
+            "arrays": sum(bool(ch["array"]) for sh in out_shapes for ch in sh["chunks"]), "per_job": [min(per), max(per)] if per else [0, 0],
+            "longest": max([j["limit"] for sh in out_shapes for ch in sh["chunks"] for j in (ch["first"], ch["array"]) if j] or [0]),
+            "measured": sum(x["measured"] is not None for x in steps), "steps": len(steps),
+            "node_hours": hours, "node_hours_max": most, "left": dict(left), "long": long, "problems": problems,
             "builds": [{"code": c, "target": t, "variant": v, "state": st} for (c, t, v), st in builds.items() if st != "up to date"]}
 
 
 def plan_text(p: dict, title=lambda kind, x: x) -> list[str]:
-  """The plan as §3 shows it, a line each."""
+  """The plan as §3 shows it, a line each: what it runs, its jobs, their node-hours; per machine (shape) its jobs."""
+  pl = lambda n, w, ws=None: f"{n:,} {w if n == 1 else ws or w + 's'}"  # noqa: E731
   n = p["repeats"] + p["warmups"]
   if not n:
     out = [f"Run: nothing to run of {p['name']}"]
   else:
-    out = [f"Run {n:,} repeat{'s' if n != 1 else ''} of {p['points']:,} data point{'s' if p['points'] != 1 else ''} on "
-           f"{len(p['machines'])} machine{'s' if len(p['machines']) != 1 else ''}: {p['warmups']:,} warm-up{'s' if p['warmups'] != 1 else ''}, "
-           f"{p['repeats']:,} repeat{'s' if p['repeats'] != 1 else ''}; {p['jobs']} job{'s' if p['jobs'] != 1 else ''}; ~{p['node_hours']:.1f} node-hours"
-           + (f"; {len(p['builds'])} build{'s' if len(p['builds']) != 1 else ''}" if p["builds"] else "")]
+    lo, hi = p["per_job"]
+    out = [f"Run {pl(n, 'repeat')} of {pl(p['points'], 'data point')} on {pl(len(p['machines']), 'machine')}: {pl(p['warmups'], 'warm-up')}, "
+           f"{pl(p['repeats'], 'repeat')}" + (f"; {pl(len(p['builds']), 'build')} first" if p["builds"] else ""),
+           f"{pl(p['jobs'], 'job')}: {pl(p['single'], 'single job')} and {pl(p['arrays'], 'array')}" + (f" ({pl(p['jobs'] - p['single'], 'task')} in all)" if p["arrays"] else "") + "; "
+           f"{lo if lo == hi else f'{lo}–{hi}'} step{'s' if hi != 1 else ''} each; the longest --time {hms(p['longest'])}",
+           f"node-hours: at most {p['node_hours_max']:.1f} (each job's --time × its nodes), about {p['node_hours']:.1f} "
+           f"({p['measured']:,} of {pl(p['steps'], 'step')} as measured before, the others at their step's time limit)"]
   for sh in p["shapes"]:
     opts = " ".join(sh["sbatch"])
-    out.append(f"{title('targets', sh['target'])} · {opts or '(no options)'} ({sh['nodes']} node{'s' if sh['nodes'] != 1 else ''}): "
-               f"{sh['points']} data point{'s' if sh['points'] != 1 else ''}" + (f", after job j{sh['after']} (its warm-ups under way)" if (sh["after"] or 0) > 0 else f", after attempt #{-sh['after']} (a warm-up under way)" if sh["after"] else ""))
+    out.append(f"{title('targets', sh['target'])} · {opts or '(no options)'} ({pl(sh['nodes'], 'node')}): "
+               f"{pl(sh['points'], 'data point')}" + (f", after job j{sh['after']} (its warm-ups under way)" if (sh["after"] or 0) > 0 else f", after attempt #{-sh['after']} (a warm-up under way)" if sh["after"] else ""))
     for ch in sh["chunks"]:
       if ch["first"]:
         f = ch["first"]
         what = "warm-up + r1" if any(x["warm"] for x in f["steps"]) and any(not x["warm"] for x in f["steps"]) else "warm-up" if all(x["warm"] for x in f["steps"]) else "r1"
-        out.append(f"  job        {what:<14} {len(f['steps'])} steps  {brief_time(f['time'])}")
+        out.append(f"  job          {what:<14} {pl(len(f['steps']), 'step'):<9} --time {hms(f['limit'])}       "
+                   f"node-hours ≤ {f['hours_max']:.1f}, ~{f['hours']:.1f}")
       if ch["array"]:
         a = ch["array"]
-        k = len(a["tasks"])
-        out.append(f"  {'array of ' + str(k):<10} {'a repeat each':<14} {max(len(tk) for tk in a['tasks'])} steps  {brief_time(a['time'])} each"
-                   + (", after the job above" if ch["warm"] else ""))
+        k, lens = len(a["tasks"]), [len(tk) for tk in a["tasks"]]
+        steps = f"{min(lens)}–{max(lens)} steps" if min(lens) != max(lens) else pl(lens[0], "step")
+        out.append(f"  {'array of ' + str(k):<12} {'a repeat each':<14} {steps:<9} --time {hms(a['limit'])} each  "
+                   f"node-hours ≤ {a['hours_max']:.1f}, ~{a['hours']:.1f}" + (", after the job above" if ch["warm"] else ""))
   if p["left"]:
     out.append("left out: " + " · ".join(f"{n} {why}" for why, n in sorted(p["left"].items(), key=lambda x: -x[1])))
   for b in p["builds"]:

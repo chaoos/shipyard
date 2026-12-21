@@ -85,10 +85,16 @@ class PackTest(unittest.TestCase):
     self.assertEqual(ch["first"]["time"], 8 * 600)  # (no time measured: each its step's limit)
     self.assertEqual(ch["array"]["time"], 4 * 600)
     self.assertEqual([b["state"] for b in p["builds"]], ["never built"])
+    self.assertEqual((ch["first"]["limit"], ch["array"]["limit"]), (8 * 600, 4 * 600))  # (their --time: as submitted)
+    self.assertEqual((p["single"], p["arrays"], p["per_job"], p["longest"], p["steps"], p["measured"]), (1, 1, [4, 8], 4800, 12, 0))
+    self.assertAlmostEqual(p["node_hours_max"], 2.0)  # (1:20 and 0:40, a node)
+    self.assertAlmostEqual(p["node_hours"], 2.0)  # (none measured: each step its limit)
     text = plan_text(p)
-    self.assertIn("Run 12 repeats of 4 data points on 1 machine: 4 warm-ups, 8 repeats; 2 jobs", text[0])
-    self.assertIn("warm-up + r1", text[2])
-    self.assertIn("after the job above", text[3])
+    self.assertEqual(text[0], "Run 12 repeats of 4 data points on 1 machine: 4 warm-ups, 8 repeats; 1 build first")
+    self.assertEqual(text[1], "2 jobs: 1 single job and 1 array (1 task in all); 4–8 steps each; the longest --time 01:20:00")
+    self.assertIn("node-hours: at most 2.0 (each job's --time × its nodes), about 2.0 (0 of 12 steps as measured before", text[2])
+    self.assertRegex(text[4], r"^  job +warm-up \+ r1 +8 steps +--time 01:20:00 +node-hours ≤ 1\.3, ~1\.3$")
+    self.assertRegex(text[5], r"^  array of 1 +a repeat each +4 steps +--time 00:40:00 each +node-hours ≤ 0\.7, ~0\.7, after the job above$")
 
   def test_a_collected_warm_up_is_not_run_again_its_r1_alone(self):
     self.attempt("step=a_n=1", 1)
@@ -143,6 +149,9 @@ class PackTest(unittest.TestCase):
     p = self.plan(points=["step=a_n=1"])
     [ch] = p["shapes"][0]["chunks"]
     self.assertEqual(ch["first"]["steps"][0]["exp"], 150)
+    self.assertEqual((ch["first"]["steps"][0]["measured"], ch["first"]["limit"], p["measured"]), (100, 180, 1))  # (its --time: 150 s up to the minute)
+    self.assertAlmostEqual(p["node_hours_max"], 180 / 3600)  # (at most: the --time)
+    self.assertAlmostEqual(p["node_hours"], 100 / 3600)  # (about: as measured)
 
   def test_shapes_by_their_options_steps_of_one_shape_together(self):
     self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\nsbatch = ["--nodes={n}"]\n'))
@@ -232,7 +241,8 @@ class PackTest(unittest.TestCase):
     r = self.sb.cli("study", "plan", "dp", "--next")
     self.assertIn("Run 4 repeats of 4 data points", r.stdout)
     r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=1", "--state", "to do")
-    self.assertIn("Run 3 repeats of 1 data point on 1 machine: 1 warm-up, 2 repeats; 2 jobs", r.stdout)
+    self.assertIn("Run 3 repeats of 1 data point on 1 machine: 1 warm-up, 2 repeats", r.stdout)
+    self.assertIn("2 jobs: 1 single job and 1 array (1 task in all); 1–2 steps each", r.stdout)
     r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=9", check=False)  # (not one of the study: said, as the old submit did)
     self.assertNotEqual(r.returncode, 0)
     self.assertIn("dp: no data point step=a_n=9", r.stdout + r.stderr)
