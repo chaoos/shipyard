@@ -366,7 +366,7 @@ export function setTitle() {
     : view === 'builds' ? app.sel && cellWhat()
     : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat()
     : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage === 'cleanup' ? 'Clean up' + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
-  const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'run' && app.runPick !== null ? `#${app.runPick}` : app.runTab === 'point' && app.ptPick ? app.ptPick.slice(app.ptPick.lastIndexOf('/') + 1) : tabLabel(app.runTab)) : '';
+  const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'run' && app.runPick !== null ? `#${app.runPick}` : app.runTab === 'point' && app.ptPick ? 'Data point ' + app.ptPick.slice(app.ptPick.lastIndexOf('/') + 1) : tabLabel(app.runTab)) : '';
   const t = pageTitle({view, what: what || '', tab, running: titleRunning, failed: titleFailed});
   if (document.title !== t) document.title = t;
 }

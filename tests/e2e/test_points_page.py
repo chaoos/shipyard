@@ -250,7 +250,7 @@ class PointTabTest(PageTest):
   def test_a_square_opens_its_data_point_with_its_attempt(self):
     pg = self.grid()
     self.sq(pg, "step=a_n=1", 3).dblclick()
-    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")
+    expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=1")
     self.assertIn(f"#/runs/{NAME}/point/local%25default/step=a_n=1?att={self.failed}", pg.url)
     expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(1)
     expect(pg.locator(".svhead [data-rtab^='pt:'].on")).to_contain_text("local default · step=a · n=1")
@@ -276,7 +276,7 @@ class PointTabTest(PageTest):
   def test_several_tabs_kept_through_a_reload_and_closed(self):
     pg = self.grid()
     self.sq(pg, "step=a_n=1", 1).dblclick()
-    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")
+    expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=1")
     pg.locator(".svhead [data-rtab='points']").click()
     pg.wait_for_selector("table.pgrid")
     pg.locator("table.pgrid td.pc").nth(5).dblclick(position={"x": 70, "y": 6})  # (a cell: no attempt shown)
@@ -288,7 +288,7 @@ class PointTabTest(PageTest):
     expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(2)
     pg.locator(".svhead [data-rtab^='pt:'].on + [data-ptclose]").click()
     expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(1)
-    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")  # (the one on its left)
+    expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=1")  # (the one on its left)
     pg.locator("table.ptreps").click()
     pg.keyboard.press("Escape")
     pg.wait_for_selector("table.pgrid")
@@ -473,7 +473,7 @@ class JobsTabTest(PageTest):
     cs.nth(1).locator("summary").click()
     expect(cs.nth(1)).to_have_attribute("open", "")
     pg.locator(f"tr.jatts [data-jatt='{self.going}']").click()
-    expect(pg.locator("#pt-head")).to_have_text("step=a_n=3")
+    expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=3")
     expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.going}")
 
   def test_fits_a_narrow_page(self):
@@ -557,7 +557,7 @@ class PointsOverviewTest(PageTest):
     pg.keyboard.press("ArrowRight")
     expect(sq("step=b_n=1", 1, "e2")).to_be_focused()  # (past the last repeat: the next machine's)
     pg.keyboard.press("Enter")
-    expect(pg.locator("#pt-head")).to_have_text("step=b_n=1")
+    expect(pg.locator("#pt-head")).to_have_text("Data point step=b_n=1")
 
 
 RES = "dpr"
@@ -615,7 +615,7 @@ step = "b"
     expect(row).to_contain_text(f"#{self.first}")
     expect(row).to_contain_text(f"{a}0")
     row.locator(f'a[href*="att={a}"]').click()
-    expect(pg.locator("#pt-head")).to_have_text("step=a_n=1")
+    expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=1")
     expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{a}")
 
   def test_data_collects(self):

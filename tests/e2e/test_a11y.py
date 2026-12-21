@@ -393,7 +393,7 @@ class TitleTest(PageTest):
     expect(pg).to_have_title("Overview · A sweep — Shipyard")
     pg.locator('#run-view [data-rtab="points"]').click()
     pg.locator('#run-view i.q.s-collected').first.dblclick()
-    expect(pg).to_have_title("step=a_n=1 · A sweep — Shipyard")
+    expect(pg).to_have_title("Data point step=a_n=1 · A sweep — Shipyard")
     pg.locator('#run-view [data-rtab="builds"]').click()
     expect(pg).to_have_title("Builds · A sweep — Shipyard")
     pg.locator("#run-list [data-rnew]").click()

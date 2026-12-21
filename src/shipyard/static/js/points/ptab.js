@@ -87,7 +87,7 @@ export function pointTabHtml() {
   const vals = Object.entries(D.values).map(([n, v]) => `<span class="mono">${esc(n)}=${esc(valText(v))}</span>`).join(' · ');
   const rows = D.slots.map(x => `<tr class="${x.warm ? 'warm' : ''}"><td class="mono" title="${x.warm ? 'a warm-up: runs before the other repeats' : 'a repeat'}">${slotName(x, warmup)}</td><td>${pBadge(x.state)}</td>
     <td class="meta">${esc(x.why || '')}</td><td class="atts">${x.attempts.map(a => attBtn(a, S.att)).join('') || '<span class="meta">no attempt yet</span>'}</td></tr>`).join('');
-  return `<div class="ptdetail"><div class="row pthead"><b id="pt-head" tabindex="-1">${esc(D.slug)}</b><span class="meta">on ${esc(tT(D.target))}</span>${stateChips(D.counts)}</div>
+  return `<div class="ptdetail"><div class="row pthead"><b id="pt-head" tabindex="-1">Data point ${esc(D.slug)}</b><span class="meta">on ${esc(tT(D.target))}</span>${stateChips(D.counts)}</div>
     <p class="meta">${vals}${D.never ? ` · <b>never run</b>: ${esc(D.never)}` : ''}</p>${D.problem ? `<div class="banner warn">${esc(D.problem)}</div>` : ''}
     <table class="ptreps"><tr><th>repeat</th><th>state</th><th>why</th><th>attempts (the one that counts first, then the newest)</th></tr>${rows}</table>
     <div id="ptatt">${S.att ? attemptHtml(S.att, warmup) : '<p class="meta">An attempt: its history, errors, output and files.</p>'}</div></div>`;
