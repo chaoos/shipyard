@@ -159,6 +159,7 @@ export function plotFields(runs) {  // ({values: of the points, numbers: what ca
   if (runs.some(r => plotNum(r.elapsed))) nums.add('elapsed_s');
   if (runs.some(r => plotNum(r.node_hours))) nums.add('node_hours');
   if (!vals.has('nodes') && runs.some(r => plotNum(r.nnodes))) vals.add('nodes');
+  if (new Set(runs.map(r => (r.values || {}).step)).size < 2) vals.delete('step');  // (of one step: not a value to plot by)
   return {values: [...vals], numbers: [...nums]};
 }
 // of a study of data points (its runs: attempts, step a value): the one step whose runs have the number n (a value of one

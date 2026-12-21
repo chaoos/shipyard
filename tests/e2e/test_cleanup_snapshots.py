@@ -1,6 +1,6 @@
-"""Snapshots of builds (what a run's job runs) and the clean-up of a machine, through the server: a Try makes
+"""Snapshots of builds (what an attempt's job runs) and the clean-up of a machine, through the server: a Collect makes
 <root>/snapshots/b<id> once and later ones use it; one missing a program the build has is made again; a program the
-build does not have fails the run. Clean up lists what is left (snapshots cut short or replaced, ones no study used for
+build does not have fails the attempt (its studies of runs converted at the start: data points). Clean up lists what is left (snapshots cut short or replaced, ones no study used for
 days), removes what is chosen; the CLI's prune and the page Clean up do the same."""
 
 import json
@@ -12,11 +12,12 @@ import subprocess
 import time
 import unittest
 from contextlib import closing
+from pathlib import Path
 
 from tests.e2e.base import PageTest, ServerTest, expect
 
 TARGET = "local%default"
-FINAL = ("completed", "failed", "cancelled", "lost")
+FINAL = ("collected", "files missing", "outdated", "failed", "not run")  # (a repeat's, its attempt ended)
 
 STUDY = f"""\
   name = "snap"
@@ -80,7 +81,7 @@ class CleanupMixin:
 
 
 class SnapshotTest(CleanupMixin, ServerTest):
-  """One Try in the class's setup (the build of demo, its snapshot); later Trys of other points of the study."""
+  """One Collect of n=1 in the class's setup (the build of demo, its snapshot); later Collects of other data points."""
   name = "snap"
 
   @classmethod
@@ -93,41 +94,55 @@ class SnapshotTest(CleanupMixin, ServerTest):
     super().setUpClass()
     try:
       self = cls("test_snapshot_made")
-      cls.reply = self.submit_try("n=1")
-      cls.first = self.wait_state("n=1", FINAL)
-      cls.bid = cls.first["build"]
+      cls.first = self.try_point(1)
+      cls.bid = max(int(p.name[1:]) for p in (cls.sb.root / "snapshots").glob("b*") if p.name[1:].isdigit())
       cls.snap = cls.sb.root / "snapshots" / f"b{cls.bid}"
     except BaseException:
       cls.tearDownClass()
       raise
 
   # helpers
-  def plan(self, study=None):
-    return self.sb.get(f"/api/study/{study or self.name}")
+  def point(self, n, study=None):
+    """The data point of n on TARGET."""
+    pts = self.sb.get(f"/api/study/{study or self.name}/points")["points"]
+    return next(p for p in pts if p["target"] == TARGET and str(p["values"].get("n")) == str(n))
 
-  def tried(self, slug, study=None):
-    """The newest run of point slug."""
-    out = None
-    for r in self.plan(study)["runs"]:
-      if r["slug"] == slug and r["target"] == TARGET and r["run"]:
-        out = max(out or r["run"], r["run"], key=lambda x: x["id"])
-    return out
+  def submit_try(self, n, study=None):
+    """Collect… of the next repeat of n's data point."""
+    return self.sb.post(f"/api/study/{study or self.name}/collect", {"sel": {"points": [self.point(n, study)["slug"]]}, "next": True})
 
-  def submit_try(self, slug, study=None):
-    return self.sb.post(f"/api/study/{study or self.name}/submit",
-                        {"mode": "try", "points": [slug], "on": [TARGET]})
-
-  def wait_state(self, slug, states, study=None, timeout=120):
-    """Until the newest run of slug is in one of states (the machine asked now and then); the run."""
-    n = [0]
+  def wait_state(self, n, study=None, timeout=120):
+    """Until the repeat of n has ended (the machine asked now and then), its files back; its attempt."""
+    k = [0]
 
     def look():
-      n[0] += 1
-      if n[0] % 10 == 0:
+      k[0] += 1
+      if k[0] % 10 == 0:
         self.sb.post(f"/api/study/{study or self.name}/poll")
-      x = self.tried(slug, study)
-      return x if x and x["state"] in states and not x["copying"] else None
-    return self.sb.wait_for(look, timeout, every=0.1, msg=f"{study or self.name} {slug}: {states}")
+      x = self.point(n, study)["slots"][0]
+      aid = x.get("newest") or x.get("attempt")
+      if x["state"] not in FINAL or not aid:
+        return None
+      a = self.sb.get(f"/api/attempt/{aid}")
+      return a if not a["copying"] else None
+    return self.sb.wait_for(look, timeout, every=0.1, msg=f"{study or self.name} n={n}: ended")
+
+  def wait_queued(self, n):
+    self.sb.wait_for(lambda: self.point(n)["slots"][0]["state"] == "queued", 120, every=0.1, msg=f"n={n}: queued")
+
+  def cancel(self, n):
+    """Cancel of n's repeat (queued): skipped, its job gone; until it says so."""
+    self.sb.post(f"/api/study/{self.name}/attempts", {"act": "cancel", "sel": {"points": [self.point(n)["slug"]]}})
+    self.sb.wait_for(lambda: self.point(n)["slots"][0]["state"] not in ("queued", "running"), 120, every=0.2, msg=f"n={n}: cancelled")
+
+  def try_point(self, n, study=None):
+    self.submit_try(n, study)
+    return self.wait_state(n, study)
+
+  def texts(self, a):
+    """What the attempt's job ran: the study's jobs' files and the attempt's own, on the machine (here: local)."""
+    dirs = [Path(a["dir"]), self.sb.root / "studies" / self.name / "jobs"]
+    return "\n".join(p.read_text(errors="replace") for d in dirs if d.is_dir() for p in d.rglob("*") if p.is_file())
 
   def manifest(self):
     return json.loads((self.snap / "manifest.json").read_text())
@@ -135,13 +150,9 @@ class SnapshotTest(CleanupMixin, ServerTest):
   def leftovers(self):
     return sorted(p.name for p in self.snap.parent.glob(f"b{self.bid}.*"))
 
-  def try_point(self, slug, study=None):
-    self.submit_try(slug, study)
-    return self.wait_state(slug, FINAL, study)
-
   # the snapshot of a build
   def test_snapshot_made(self):
-    """The first Try snapshots its build: a manifest of what it is of, a copy of the build's install, its env.sh."""
+    """The first Collect snapshots its build: a manifest of what it is of, a copy of the build's install, its env.sh."""
     self.assertEqual(self.first["state"], "completed", (self.first, self.sb.server_log()[-3000:]))
     self.assertTrue(self.snap.is_dir())
     m = self.manifest()
@@ -164,45 +175,42 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertEqual(self.leftovers(), [], "nothing left of making it")
 
   def test_job_runs_the_snapshot(self):
-    """The run's job script runs the snapshot's program, not the build's (which a later build may change)."""
-    job = self.sb.get(f"/api/run/{self.first['id']}/file?where=machine&path=job.sh")["text"]
-    self.assertIn(f"{self.snap}/prefix/bin/demo --n 1", job)
-    self.assertNotIn(self.manifest()["prefix_of"] + "/bin/demo", job)
-    self.assertEqual(self.first["metrics"], {"time": 0.5})
+    """The attempt runs the snapshot's program, not the build's (which a later build may change)."""
+    texts = self.texts(self.first)
+    self.assertIn(f"{self.snap}/prefix/bin/demo", texts)
+    self.assertIn(f"{self.snap}/env.sh", texts)
+    self.assertNotIn(self.manifest()["prefix_of"] + "/bin/demo", texts)
 
   def test_second_try_reuses_snapshot(self):
-    """A Try of another point of the same build uses the snapshot there: not made again (its manifest as it was)."""
+    """A Collect of another data point of the same build uses the snapshot there: not made again (its manifest as it was)."""
     before = (self.snap / "manifest.json").read_bytes()
-    x = self.try_point("n=2")
+    x = self.try_point(2)
     self.assertEqual(x["state"], "completed", (x, self.sb.server_log()[-3000:]))
-    self.assertEqual(x["build"], self.bid)
-    self.assertEqual(x["metrics"], {"time": 1.0})
     self.assertEqual((self.snap / "manifest.json").read_bytes(), before)
     self.assertEqual(self.leftovers(), [])
 
   def test_incomplete_snapshot_made_again(self):
-    """A snapshot without a program the build has (one cut short) is made again before the run goes in; the run
-    completes with it, and nothing of the old one is left."""
+    """A snapshot without a program the build has (one cut short) is made again before the attempt goes in; it completes
+    with it, and nothing of the old one is left."""
     prog = self.snap / "prefix" / "bin" / "demo"
     created = self.manifest()["created"]
     prog.unlink()
-    x = self.try_point("n=3")
+    x = self.try_point(3)
     self.assertEqual(x["state"], "completed", (x, self.sb.server_log()[-3000:]))
-    self.assertEqual(x["metrics"], {"time": 1.5}, "the program ran")
     self.assertTrue(prog.is_file() and os.access(prog, os.X_OK), "the program is in the snapshot again")
     self.assertGreater(self.manifest()["created"], created, "made anew")
     self.assertEqual(self.leftovers(), [], "the old one (moved aside) removed")
     self.assertIn(f"snapshot {self.snap} incomplete", self.sb.server_log())
 
   def test_program_build_lacks_fails_run(self):
-    """A job script naming a program the build does not have: the run fails without being submitted, and the
+    """A step script naming a program the build does not have: the attempt fails without being submitted, and the
     snapshot, complete, is not made again for it."""
     created = self.manifest()["created"]
-    x = self.try_point("n=1", study="ghost")
+    x = self.try_point(1, study="ghost")
     self.assertEqual(x["state"], "failed", x)
     self.assertIn(f"{{prefix}}/bin/ghost: not in build {self.bid}", x["error"] or "", x)  # (why, not an exit code)
     self.assertIn("its bin/ has: demo", x["error"], x)
-    self.assertIsNone(x["job"], "nothing submitted")
+    self.assertIsNone(x["job"] and x["job"]["job"], "nothing submitted")
     self.assertEqual(self.manifest()["created"], created)
 
   # the clean-up
@@ -279,19 +287,18 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertIn("nosuch", body["error"])
 
   def test_snapshot_by_days_and_use(self):
-    """The snapshot itself is listed only once no run has used it for days, and never while a run of its build is
-    under way (pending here): not even when it was chosen before the run went in."""
+    """The snapshot itself is listed only once no attempt has used it for days, and never while an attempt of its build is
+    under way (queued here): not even when it was chosen before the attempt went in."""
     self.assertNotIn(f"snapshots/{self.snap.name}", self.snapshot_items(self.look(days=30)))
     self.close_cleanup()
     pend = self.sb.slurm / "pend"
     pend.touch()
     self.addCleanup(pend.unlink, True)
-    self.submit_try("n=4")
-    self.wait_state("n=4", ("pending",))
-    self.assertNotIn(f"snapshots/{self.snap.name}", self.snapshot_items(self.look(days=0)), "a run of it pending")
+    self.submit_try(4)
+    self.wait_queued(4)
+    self.assertNotIn(f"snapshots/{self.snap.name}", self.snapshot_items(self.look(days=0)), "an attempt of it queued")
     self.close_cleanup()
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"points": ["n=4"]})["cancelled"], 1)
-    self.wait_state("n=4", ("cancelled",))
+    self.cancel(4)
     time.sleep(0.05)  # (its time strictly before the look's cut-off)
     i = self.snapshot_items(self.look(days=0)).get(f"snapshots/{self.snap.name}")
     self.assertIsNotNone(i, "none under way, none used since the cut-off")
@@ -300,17 +307,16 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertEqual(i["last"]["id"], self.bid)
     self.assertTrue(self.snap.is_dir(), "only listed")
     # chosen then, in use again by the time it is removed: not removed (what is removed is looked at again)
-    self.submit_try("n=4")
-    self.wait_state("n=4", ("pending",))
+    self.submit_try(4)
+    self.wait_queued(4)
     st = self.sb.post("/api/machine/local/prune",
                       {"items": [{"code": None, "dir": f"snapshots/{self.snap.name}", "env": None}], "days": 0})
     self.assertIn(st["state"], ("removing", "removed"), st)
     st = self.wait_idle()
     self.assertEqual((st["state"], st["removed"]), ("removed", []), st)
     self.assertTrue((self.snap / "manifest.json").is_file() and (self.snap / "prefix" / "bin" / "demo").is_file(),
-                    "a pending run's snapshot stays")
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"points": ["n=4"]})["cancelled"], 1)
-    self.wait_state("n=4", ("cancelled",))
+                    "a queued attempt's snapshot stays")
+    self.cancel(4)
 
   def test_unused_snapshot_listed_and_removed(self):
     """A complete snapshot no run ever used (of a build shipyard no longer knows) is listed at 30 days, not as

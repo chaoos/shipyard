@@ -43,39 +43,6 @@ class ChosenTest(unittest.TestCase):
     self.assertEqual(self.js("m.chooseCells(sel, d, [[a, 'n=1']], true); m.chooseCells(sel, d, [[a, 'n=1']], false); return sel.size;",
                              d=d, a=A), 0)
 
-  def test_resolved_now(self):
-    """In a plan of later: a cell whose run was deleted, or whose point is no longer in the study, and a run deleted: gone; a
-    cell that shows a newer run now (also one chosen without a run): newer, chosen anew by chooseShown; a run no longer in the
-    study: still there."""
-    before = plan(run(A, "n=1", 1), run(A, "n=2", 2), run(B, "n=1", 3), todo=[(B, "n=2")])
-    after = plan(run(A, "n=1", 1), run(B, "n=1", 3), run(B, "n=1", 4), run(B, "n=2", 6),
-                 gone=[{**run(A, "n=2", 2), "gone": "no longer a point"}])
-    got = self.js("m.chooseCells(sel, b0, [[a, 'n=1'], [a, 'n=2'], [b, 'n=1'], [b, 'n=2']], true); m.chooseRun(sel, 3, true); m.chooseRun(sel, 99, true);"
-                  "const r = m.resolveChosen(sel, a0); m.chooseShown(sel, a0, r.newer);"
-                  "return [r.items.map(i => [i.k, i.r && i.r.run.id]), r.gone, r.newer, [...sel.values()].map(v => v.id)];",
-                  b0=before, a0=after, a=A, b=B)
-    self.assertEqual(got[0], [[f"c:{A} n=1", 1], [f"c:{B} n=1", 3], [f"c:{B} n=2", None], ["r:3", 3]])
-    self.assertEqual(got[1], [f"c:{A} n=2", "r:99"])
-    self.assertEqual(got[2], [f"c:{B} n=1", f"c:{B} n=2"])
-    self.assertEqual(got[3], [1, 2, 4, 6, 3, 99])
-
-  def test_what_the_commands_act_on(self):
-    """Of a chosen cell its run (not a newer one of it) and what is to run there; a run chosen by itself; nothing else."""
-    d = plan(run(A, "n=1", 1), run(A, "n=1", 2, "running"), run(B, "n=1", 3), todo=[(A, "n=1"), (B, "n=2")])
-    got = self.js("m.chooseCells(sel, d, [[a, 'n=1']], true); d.runs.push({...d.runs[0], run: {id: 8, state: 'completed', counts: true}}); m.chooseRun(sel, 3, true);"
-                  "return d.runs.filter(r => m.chosenIn(sel, r)).map(r => r.run ? r.run.id : 'to run ' + r.target);", d=d, a=A)
-    self.assertEqual(got, [2, 3, f"to run {A}"])
-
-  def test_how_many_and_what(self):
-    """A run chosen as a cell's and by itself counts once; what they are, the most pressing first: under way, ended, then
-    those that cannot run, to run, never run (as the study's counts); partially completed said so."""
-    mixed = {**run(B, "n=1", 3), "run": {"id": 3, "state": "completed", "counts": True, "steps": {"n": 4, "failed": 1}}}
-    d = plan(run(A, "n=1", 1, "failed", counts=False), run(A, "n=2", 2, "running"), mixed, todo=[(B, "n=2")], never=[(A, "n=3", "QOSMaxNodePerJobLimit")])
-    d["runs"].append({"target": A, "slug": "n=4", "values": {}, "have": {"": 0}, "problem": "no build"})
-    got = self.js("m.chooseCells(sel, d, [[a, 'n=1'], [a, 'n=2'], [b, 'n=1'], [b, 'n=2'], [a, 'n=3'], [a, 'n=4']], true); m.chooseRun(sel, 2, true);"
-                  "return m.chosenSum(m.resolveChosen(sel, d).items);", d=d, a=A, b=B)
-    self.assertEqual(got, {"n": 6, "by": [["running", 1], ["failed", 1], ["cannot run", 1], ["to run", 1], ["never run", 1], ["partially completed", 1]]})
-
   def test_a_rectangle(self):
     """From one cell to another, either way round: the points and targets between them, in the table's order."""
     pts, ts = ["n=1", "n=2", "n=4", "n=8"], [A, "daint%hopper", B]

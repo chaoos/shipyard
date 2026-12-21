@@ -24,7 +24,7 @@ export async function ptAccept(name, sel) {
       ${gs.map((g, i) => `<div class="olditem chg"><label><input type="checkbox" data-pag="${i}" ${one ? 'checked' : ''}> <b>${attsN(g.attempts.length)}</b></label> <span class="meta">${attsOf(g.attempts)}</span>
         <details ${i ? '' : 'open'}><summary class="meta">${esc([...new Set(g.items.map(x => x.why))].join('; '))}${g.attempts.length > 1 ? ` (shown: attempt #${g.of}; the others: the same change)` : ''}</summary>${outdatedItems(g.items)}</details></div>`).join('')}
       ${got.other ? `<p class="meta">${attsN(got.other)} of those chosen ${got.other === 1 ? 'is' : 'are'} not outdated: left as ${got.other === 1 ? 'it is' : 'they are'}.</p>` : ''}
-      <div class="row oldact"><b data-pasum></b><button data-pago class="primary"></button></div>`, {cls: 'ask wide'});
+      <div class="row oldact"><b data-pasum></b><button data-pago class="primary"></button></div>`, {id: 'acc-dlg', cls: 'ask wide'});
     const all = () => [...dl.querySelectorAll('[data-pag]')], picked = () => all().filter(x => x.checked).flatMap(x => gs[+x.dataset.pag].attempts.map(a => a.id));
     const upd = () => {
       const n = picked().length, go = dl.querySelector('[data-pago]');

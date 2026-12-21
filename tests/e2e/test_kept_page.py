@@ -29,7 +29,7 @@ def worked_out(pg, glob):
 
 class KeptPageTest(PageTest):
   def test_unchanged_without_body(self):
-    pg = self.open("#/runs/demo/runs", wait="#run-view table")
+    pg = self.open("#/runs/demo/points", wait="#run-view table")
     page_modules(pg)
     got = []
     pg.on("response", lambda r: "/api/stud" in r.url and got.append((r.url.partition("/api/")[2].partition("?")[0], r.status)))
@@ -37,12 +37,12 @@ class KeptPageTest(PageTest):
       got.clear()
       pg.evaluate("shipyard.loadRun('open')")
       return sorted(set(got))
-    self.sb.wait_for(lambda: again() == [("studies", 304), ("study/demo", 304)], 15, every=0.1)
+    self.sb.wait_for(lambda: again() == [("studies", 304), ("study/demo", 304), ("study/demo/points", 304)], 15, every=0.1)
     expect(pg.locator(LIST)).to_have_count(1)
 
   def test_said_meanwhile_then_drawn(self):
     """The chip beside the title, the list's counts too; what is new drawn as soon as the server says so, well before the next poll."""
-    pg = self.open("#/runs/demo/runs", wait="#run-view table")
+    pg = self.open("#/runs/demo/points", wait="#run-view table")
     expect(pg.locator(CHIP)).to_be_hidden()
     n = worked_out(pg, "**/api/study/demo?*")
     page_modules(pg)
@@ -56,13 +56,13 @@ class KeptPageTest(PageTest):
     toml.write_text(was.replace("[1, 2]", "[1, 2, 3]"))
     pg.unroute("**/api/study/demo?*")  # (after the change: one let through before it would be the last for a while)
     expect(pg.locator(CHIP)).to_be_hidden(timeout=8000)
-    expect(pg.locator("#run-view .chips.counts")).to_contain_text("3", timeout=8000)
+    expect(pg.locator("#run-view .chips.counts").first).to_contain_text("3", timeout=8000)
 
   def test_none_known_yet(self):
     """The first time: loading, the study's counts in the list '…', then what there is."""
     def setup(pg):
       pg.route("**/api/study/demo?*", lambda r: r.fulfill(status=202, json={"working": True}))
-    pg = self.open("#/runs/demo/runs", wait=LIST, setup=setup)
+    pg = self.open("#/runs/demo/points", wait=LIST, setup=setup)
     expect(pg.locator("#run-view .pulse")).to_be_visible()
     expect(pg.locator(CHIP)).to_be_visible()
     pg.unroute("**/api/study/demo?*")
@@ -75,7 +75,7 @@ class KeptPageTest(PageTest):
 
   def test_an_action_is_waited_for(self):
     """After an action of the user's the new one is asked for (now=1), not by a poll nor on opening."""
-    pg = self.open("#/runs/demo/runs", wait="#run-view table")
+    pg = self.open("#/runs/demo/points", wait="#run-view table")
     page_modules(pg)
     asked = []
     pg.on("request", lambda r: "/api/study/demo?" in r.url and asked.append(r.url.partition("?")[2]))

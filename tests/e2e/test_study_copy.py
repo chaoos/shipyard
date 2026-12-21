@@ -4,7 +4,6 @@ the original's; an id taken: said under the field, the dialog stays; changes not
 first), nothing typed lost."""
 
 import json
-import re
 
 from tests.e2e.base import PageTest, expect
 
@@ -45,53 +44,6 @@ class StudyCopyPageTest(PageTest):
     expect(dl.locator("[data-ctitle]")).to_be_enabled()
     return dl
 
-  def test_dialog_and_copy(self):
-    pg = self.open("#/runs/orig/runs", wait="#run-view [data-run=run]:enabled")
-    dl = self.dialog(pg)
-    expect(dl.locator("h4")).to_have_text("Copy study “Wilson Dirac” (orig)")
-    expect(dl.locator("[data-ctitle]")).to_have_value("Wilson Dirac (copy)")
-    new = self.sb.get("/api/study/orig/copy")["locations"][0]["id"]
-    expect(dl.locator("[data-cid]")).to_have_value(new)
-    expect(dl.locator("[data-cloc]")).to_have_text(str(self.sb.studies) + "/")
-    said = dl.locator("[data-csaid]")
-    expect(said).to_contain_text("Copies the settings of v1: study.toml and the files it names (job.sh), and its pinned commits (demo:default 3232b438f2cf).")
-    expect(said).to_contain_text("No runs, Tries, results, history or data on the machines.")
-    expect(said).to_contain_text("The plot time uses the saved selection mine: not copied, it takes the current runs.")
-    expect(dl.locator("[data-cdirty]")).to_be_empty()
-    dl.locator("[data-ctitle]").fill("Mine")
-    dl.locator("[data-ctitle]").press("Enter")  # (Enter in a field: Copy)
-    expect(dl).to_have_count(0)
-    pg.wait_for_function(f"() => location.hash.startsWith('#/runs/{new}')")
-    expect(pg.locator("#study-form")).to_be_visible()  # (its Settings)
-    expect(pg.locator("#run-view h3").first).to_contain_text("Mine")
-    self.assertEqual(self.sb.get("/api/study/" + new + "/head")["title"], "Mine")
-    pg.locator('#run-view [data-stoml="history"]').click()
-    v = pg.locator("#study-hist .vhlist tr")
-    expect(v).to_have_count(1)
-    expect(v).to_contain_text("copied (now) · copied from Wilson Dirac v1")
-    v.locator("[data-hopen]").click()  # (the original's version: its history)
-    expect(pg.locator("#vhist-dlg")).to_contain_text("Study Wilson Dirac: version 1")
-    self.assertNoPageErrors(pg)
-
-  def test_id_taken(self):
-    pg = self.open("#/runs/orig/runs", wait="#run-view [data-run=run]:enabled")
-    dl = self.dialog(pg)
-    dl.locator("[data-cid]").fill("fol")
-    dl.locator("[data-cgo]").click()
-    expect(dl.locator("[data-ciderr]")).to_have_text("id fol is taken: a study has it")
-    pg.errors[:] = [e for e in pg.errors if not re.match(r"console: Failed to load resource: .*\b400\b", e)]  # (refused, as it should be)
-    expect(dl).to_be_visible()
-    expect(dl.locator("[data-cgo]")).to_be_enabled()
-    self.assertEqual(sorted(p.name for p in self.sb.studies.iterdir() if p.name.startswith(".fol.check-")), [])  # (no scratch left)
-    dl.locator("[data-cid]").fill("x")  # (typed: said no more)
-    expect(dl.locator("[data-ciderr]")).to_be_hidden()
-
-  def test_follow_has_no_pins(self):
-    pg = self.open("#/runs/fol/runs", wait="#run-view [data-run=run]:enabled")
-    said = self.dialog(pg).locator("[data-csaid]")
-    expect(said).to_contain_text("Copies the settings of v1: study.toml and the files it names (job.sh).")
-    expect(said).not_to_contain_text("pinned")
-
   def test_unsaved_changes(self):
     """Cancel: nothing; Copy saved: the copy of the saved one, what is typed stays (the page too: a toast opens it); Save
     first: saved, then copied and opened."""
@@ -102,7 +54,7 @@ class StudyCopyPageTest(PageTest):
     expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("• not saved")
     dl = self.dialog(pg, "#study-form [data-scopy]")
     expect(dl.locator("[data-cdirty]")).to_contain_text("This study has changes not saved (Settings)")
-    expect(dl.locator("[data-cgo]")).to_have_text(["Copy saved v1", "Save first"])
+    expect(dl.locator("[data-cgo]")).to_have_text(["Copy saved v2", "Save first"])  # (v2: converted at the start)
     dl.locator('button[value="no"]').click()
     expect(dl).to_have_count(0)
     expect(title).to_have_value("Typed")

@@ -1,6 +1,6 @@
-"""A study with a job script per code and run group: a problem of one names it (its code, its run group), its link shows
-that script and selects the text, only it is marked; the machines and codes in such a message by title, as the page names
-them elsewhere (the command line: the title, with [the id])."""
+"""A study with a job script per code and run group (of before: such a study is not converted to data points, its Settings
+put it right): a problem of one names it (its code, its run group), its link shows that script and selects the text, only
+it is marked; the machines and codes in such a message by title, as the page names them elsewhere."""
 
 import re
 import unittest
@@ -53,7 +53,6 @@ class ScriptOfTest(PageTest):
     add("line", mini=MINI_JOB.replace(*BAD))
     add("edit")
     add("empty")
-    add("noenv", mini=MINI_JOB.replace("{env}\n", ""))
     add("noprog", TWO.replace("code = ", 'variant = {{ demo = "dbg", mini = "default" }}\n  code = '), mini=MINI_JOB.replace("{launcher} {prefix}/bin/demo", "echo"))
     add("group", TWO.replace("code = ", 'variant = {{ demo = ["default", "dbg"], mini = "default" }}\n  code = ').replace(', mini = "job.mini.sbatch"', "").replace(
       "  [axes]", '  run_groups = [{{ builds = ["demo:default", "mini:default"], script = "job.group1.sbatch" }}]\n  [axes]'), group1=GROUP_JOB.replace(*BAD))
@@ -102,26 +101,6 @@ class ScriptOfTest(PageTest):
         for text in scripts:
           expect(row("job script")).to_contain_text(text)
 
-  def test_from_the_runs_page(self):
-    """Of a code, of a run group, of a code on the machines of one of several: named by title, the link to it."""
-    for study, unit, said, other in (
-        ("line", "mini", "the job script of Mini app, line 2: ", "demo"),
-        ("group", "group:1", "the job script of run group 1 (demo:default + Mini app:default), line 2: ", "demo"),
-        ("jobs", "mini", "the job script for Box%default of Mini app, line 2: ", "demo")):
-      with self.subTest(study):
-        pg = self.open(f"#/runs/{study}/runs")
-        prob = pg.locator("#run-view td .bad", has_text="nosuch").first
-        expect(prob).to_contain_text(said)
-        self.assertNotIn("local", prob.get_attribute("title"))
-        prob.locator("a.errgo").click()
-        self.shown(pg, unit)
-        expect(pg.locator(SCRIPT)).to_be_focused()
-        self.assertEqual(self.selected(pg.locator(SCRIPT)), "nosuch")
-        expect(pg.locator(SCRIPT)).to_have_class(FERR)
-        expect(pg.locator("#study-form .fielderr[data-fmark]").first).to_contain_text(said)
-        expect(pg.locator("#study-form .ferr")).to_have_count(1)
-        self.other(pg, other)
-
   def test_in_the_form(self):
     """Typed into the script shown, then the other shown: the preview and the Summary name it, their links go back to it."""
     pg = self.settings("edit", "script")
@@ -140,17 +119,6 @@ class ScriptOfTest(PageTest):
         self.assertEqual(self.selected(script), "nosuch")
         self.other(pg, "mini")
 
-  def test_tasks_of_a_codes_job_script(self):
-    """Nothing gives its tasks: the preview (its run shown is the other code's) says whose; tasks per run is the study's:
-    the link to it leaves the script shown."""
-    pg = self.settings("ntasks", "preview")
-    prob = pg.locator("#sf-preview .banner.err").first
-    expect(prob).to_contain_text("the job script of Mini app ({ntasks}) needs the number of tasks")
-    prob.locator("a", has_text=re.compile("^tasks per run$")).first.click()
-    expect(pg.locator('#study-form [data-s="tasks"]')).to_be_focused()
-    self.shown(pg, "demo")
-    expect(pg.locator("#study-form .ferr")).to_have_count(1)
-
   def test_refused_by_save(self):
     """An empty script of a code: Save says whose, the link shows it."""
     pg = self.settings("empty", "script")
@@ -166,36 +134,7 @@ class ScriptOfTest(PageTest):
     self.shown(pg, "mini")
     expect(pg.locator(SCRIPT)).to_be_focused()
 
-  def test_a_script_without_an_environment(self):
-    """A problem of the whole script (the Runs page's banner): the code by title, once; the link shows it."""
-    pg = self.open("#/runs/noenv/runs")
-    err = pg.locator("#run-view .banner.err").first
-    expect(err).to_contain_text("the job script of Mini app loads no environment")
-    expect(err).not_to_contain_text("mini:")
-    err.locator("a.errgo").first.click()
-    self.shown(pg, "mini")
 
-  def test_verify_names_it(self):
-    pg = self.open("#/runs/noprog/runs")
-    pg.locator('[data-rtab="verify"]').first.click()
-    err = pg.locator("#run-view .cellerr", has_text="no program found").first
-    expect(err).to_contain_text("no program found in the job script of Mini app")
-    err.locator("a.errgo").click()
-    self.shown(pg, "mini")
-
-  def test_tasks_per_run_by_the_machines_title(self):
-    """A problem of one of several job scripts: its machine as its card has it, not by id."""
-    pg = self.open("#/runs/tasks/runs")
-    prob = pg.locator("#run-view td .bad", has_text="tasks per run").first
-    expect(prob).to_contain_text("tasks per run for Box%other ({n} / 4)")
-    prob.locator("a", has_text=re.compile("^tasks per run$")).click()
-    expect(pg.locator('#study-form [data-jcard="1"] [data-j="tasks"]')).to_be_focused()
-    expect(pg.locator('#study-form [data-jcard="1"] .fielderr[data-fmark]')).to_contain_text("tasks per run for Box%other")
-
-  def test_the_command_line(self):
-    """study plan: as it names machines and codes elsewhere, the title with [the id]."""
-    self.assertIn("problem: the job script of Mini app [mini] loads no environment", self.sb.cli("study", "plan", "noenv", check=False).stdout)
-    self.assertIn("the job script for Box%default [local%default] of Mini app [mini], line 2: ", self.sb.cli("study", "plan", "jobs", check=False).stdout)
 
 
 if __name__ == "__main__":

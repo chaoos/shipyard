@@ -2,7 +2,7 @@
 // of the run it showed when chosen (its commands act on that one, not on a newer one shown later; none: it stands for its
 // point there), or a run, 'r:ID' (of a cell's others, or no longer in the study). Kept per study in this browser tab
 // (sessionStorage), through a reload, after a command; dropped once deleted or no longer in the study; cleared by 'clear' only
-import {MIXED, NEVER, countEntries, mixedSteps, pointOf, pointRows, runStateLabel, shownOf} from './facts.js';
+import {pointOf, pointRows, shownOf} from './facts.js';
 export const cellItem = (target, slug) => `c:${target} ${slug}`;
 const runKey = id => `r:${id}`;
 const shownId = c => c && c.runs.length ? shownOf(c.runs).run.id : null;  // (the run a cell shows: the one that counts, else the newest)
@@ -38,31 +38,6 @@ export function resolveChosen(sel, d, shown = d) {
     if (id != null && id !== v.id) newer.push(k);
   }
   return {items, gone, newer};
-}
-// a cell chosen anew with the run it shows now (newer, of resolveChosen)
-export function chooseShown(sel, d, keys) {
-  const there = cellsOf(d);
-  for (const k of keys) { const v = sel.get(k), id = shownId(there.get(k)); if (v && id != null) sel.set(k, {...v, id}); }
-}
-// an entry of the plan (a run, or one to run, of d.runs or d.gone) one of the chosen is: its run chosen, or its cell with that
-// run; one to run of a cell chosen
-export function chosenIn(sel, r) {
-  if (r.run && sel.has(runKey(r.run.id))) return true;
-  const v = sel.get(cellItem(r.target, pointOf(r)));
-  return !!v && (!r.run || v.id === r.run.id);
-}
-// how many are chosen (a run chosen twice counts once) and what they are, the most pressing first: [[what, n]]
-export function chosenSum(items) {
-  const seen = new Set(), by = {};
-  let n = 0;
-  for (const {r, c} of items) {
-    const x = r && r.run;
-    if (x && seen.has(x.id)) continue;
-    if (x) seen.add(x.id);
-    const s = x ? (mixedSteps(x) ? MIXED : x.state) : c.never ? NEVER : c.todo.some(t => t.problem) ? 'problem' : 'new';
-    by[s] = (by[s] || 0) + 1; n++;
-  }
-  return {n, by: countEntries(by).map(([s, k]) => [s === 'problem' ? 'cannot run' : runStateLabel(s), k])};
 }
 // the cells of a rectangle, from cell a to b ([target, point]), of the table's points and targets in their order
 export function rectOf(points, targets, a, b) {

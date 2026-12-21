@@ -7,32 +7,10 @@ import {mT, tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, esc, fmtSize, fmtWhen, shPath} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
-import {fetching, missingN, missingNamed, missingText, repSay, runsN} from './facts.js';
+import {fetching, missingText, repSay, runsN} from './facts.js';
 import {planOld} from './parts.js';
 import {loadRun, resultsAnew} from './study.js';
-import {brList, renderRun, runById} from './view.js';
-const FETCH_TIP = 'copy the files the study copies back, and not here yet, from the machine, and take the values anew; nothing here is replaced, nothing runs again';
-// the button for the runs (rows) that miss files Fetch could copy back; '' none (text: what it is named by)
-export function fetchBtn(rows, text = 'Fetch missing files') {
-  const ids = rows.filter(r => r.run && r.run.fetchable && !fetching(r.run)).map(r => r.run.id), at = rows.filter(r => r.run && fetching(r.run)).length;
-  if (!ids.length) return at ? `<button class="small busy" disabled title="their files are being copied">Fetching (${runsN(at)})</button>` : '';
-  return `<button type="button" class="small" data-fetch="${ids.join(',')}" title="${esc(`Of ${runsN(ids.length)} with files missing: ${FETCH_TIP}`)}">${text} (${runsN(ids.length)})</button>`;
-}
-// a run's own, in its view (also of files said not to be there: looked for again)
-export const fetchBtn1 = x => !(x.missing || []).length && !fetching(x) ? ''
-  : `<button class="small${fetching(x) ? ' busy' : ''}" data-fetch="${fetching(x) ? '' : x.id}" title="${esc(fetching(x) ? 'its missing files are being copied' : `Its ${missingN(x)} missing: ${FETCH_TIP}`)}">Fetch</button>`;
-// a run's badge 'N files missing': a click, Fetch's dialog of it (also of files said not to be there: looked for again), the
-// run not opened; while they are being fetched, only said
-export function missBadge(x) {
-  const n = missingN(x), t = `${n} file${n > 1 ? 's' : ''} missing`, tip = 'What the study copies back, and this run has not here:\n' + missingNamed(x).join('\n');
-  return fetching(x) ? `<span class="badge s-stale" title="${esc(tip + '\n(being fetched)')}">${t}</span>`
-    : `<button type="button" class="badge s-stale missb" data-fetch="${x.id}" title="${esc(tip + '\n(click: whether it is on the machine, and Fetch)')}">${t}</button>`;
-}
-// what the last one did, for the run's history: fetched 16 Dec 10:02 (2 of 3; out.json: the one here stays)
-export function fetchedText(x) {
-  const f = x.fetched;
-  return f ? `fetched ${fmtWhen(f.at)}${f.copied || f.kept.length ? ` (${[f.copied ? `${f.copied} copied` : '', f.kept.length ? `another there, the one here stays: ${f.kept.join(', ')}` : ''].filter(Boolean).join('; ')})` : ''}` : '';
-}
+import {runById} from './view.js';
 function fetchSaid(runs) {  // (done: how many have all their files, what the others still miss)
   const left = runs.filter(r => (r.run.missing || []).length), all = runs.length - left.length;
   const why = [...new Set(left.flatMap(r => missingText(r.run)))];
@@ -57,7 +35,6 @@ async function fetchRuns(ids) {
   while (busy()) await wait(500);  // (then the page's own refresh has it)
   if (!here()) return;
   resultsAnew(); fetchSaid(mine());
-  if (got.runs.includes(app.runPick) && app.runBr && app.runBr.run === app.runPick && app.runBr.data) { await brList(); renderRun(); }  // (its files as they were listed: anew)
 }
 // what looking found of a file a run misses (fetch_missing: state), in words
 const LOOK_SAYS = {here: 'one of that name is here, it stays', 'directory gone': 'its directory is gone'};

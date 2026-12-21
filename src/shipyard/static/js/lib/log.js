@@ -2,7 +2,7 @@
 import {app} from '../app.js';
 import {partVer, renderDetail} from '../builds/detail.js';
 import {fmtLog} from './logline.js';
-import {esc, fmtSecs} from './util.js';
+import {esc} from './util.js';
 // the options of the log view (kept in the browser): autoscroll, timestamps, line numbers, long lines wrapped; by default
 // timestamps only
 let autoScroll = false;
@@ -73,33 +73,6 @@ export function logView(text, attrs = '', from = 0) {
   const n = from + text.replace(/\n$/, '').split('\n').length;
   return `<div class="logbox">${logOptsHtml(html.includes('class="ts"'))}<pre class="${logPreCls()}" data-logv style="--lnw:${String(n).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
 }
-// a file shipyard_capture wrote (caps: its calls, of the run's shipyard.capture): with -b each line marked out| or
-// err| (err: red; out+| err+|: the rest of a line the other stream broke), with -t each with its time (s since the run
-// started: the timestamps box); -o or -e alone, or no perl on the node: as plain as a redirect writes it
-const CAP_MODE = {o: 'stdout', e: 'stderr', b: 'stdout and stderr'};
-export function captureHead(caps) {
-  const c = caps[caps.length - 1], plain = !c.perl || (c.mode !== 'b' && !c.timestamp);
-  const flags = c => ['-' + c.mode, c.append && '-a', c.timestamp && '-t', c.unbuffered && '-u'].filter(Boolean).join(' ');
-  const call = c => `${c.exit == null ? '<span class="pulse">under way</span>' : c.exit === 0 ? 'exit 0' : `<span class="cellerr">exit ${esc(String(c.exit))}</span>`}${c.start != null ? ` · from ${c.start.toFixed(1)} s${c.end != null ? ` to ${c.end.toFixed(1)} s (${(d => d < 90 ? d.toFixed(d < 10 ? 2 : 1) + ' s' : fmtSecs(d))(c.end - c.start)})` : ''}` : ''}`;
-  const how = !c.perl ? ' · <span class="warn" title="perl (with IO::Select and Time::HiRes) was not there on the node: a plain redirect wrote it">no perl: plain, no marks, no times</span>'
-    : c.mode === 'b' ? ` · each line: ${c.timestamp ? 'its time, ' : ''}<code>out|</code> or <code>err|</code>` : c.timestamp ? ' · each line: its time' : '';
-  return `<div class="meta capmeta" title="written by shipyard_capture (the run's shipyard.capture)"><b>shipyard_capture</b> ${esc(flags(c))}: ${CAP_MODE[c.mode] || ''}${how}
-    · ${caps.length > 1 ? `${caps.length} calls (the last: ${call(c)})` : call(c)}</div>`;
-}
-export function captureView(text, caps, attrs = '', from = 0) {  // (from: as logView's)
-  const c = caps[caps.length - 1];
-  if (!c.perl || (c.mode !== 'b' && !c.timestamp)) return captureHead(caps) + logView(text, attrs, from);
-  const lines = text.replace(/\n$/, '').split('\n'), re = /^(?:(\d+\.\d+) )?(?:(out|err)(\+?)\| )?/;
-  const w = Math.max(0, ...lines.map(l => (re.exec(l)[1] || '').length));
-  const html = lines.map(l => {
-    const m = re.exec(l), rest = l.slice(m[0].length);
-    const ts = m[1] ? `<span class="ts" data-ts="${m[1].padStart(w)} "></span>` : '';
-    const mk = m[2] ? `<span class="cap${m[2] === 'err' ? ' e' : ''}">${m[2]}${m[3]}| </span>` : '';
-    return `<span class="ll">${ts}${mk}${m[2] === 'err' ? `<span class="e">${esc(rest)}</span>` : esc(rest)}</span>`;
-  }).join('\n');
-  return captureHead(caps) + `<div class="logbox">${logOptsHtml(!!w)}<pre class="${logPreCls()}" data-logv style="--lnw:${String(from + lines.length).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
-}
-export const capsOf = (L, path) => ((L && L.captures) || []).filter(c => c.file === path);
 export const logLine = (pre, at) => {
   const lc = [...pre.querySelectorAll('.lc')].find(c => +c.dataset.from <= at && at < +c.dataset.from + +c.dataset.n);
   return lc && lc.querySelectorAll('.lci > .ll')[at - lc.dataset.from];

@@ -8,10 +8,8 @@ import {app} from './app.js';
 import {formatRoute, parseRoute} from './lib/route.js';
 import {toast, toastError} from './lib/toast.js';
 import {$, agoT, api, asBtn, closeBtn, esc, ico} from './lib/util.js';
-import {openDialog} from './lib/widgets.js';
 import {state} from './live.js';
 import {go, view} from './nav.js';
-import {verifyGate} from './runs/verify.js';
 import {ptAsked} from './points/cmdbar.js';
 
 let attn = null, attnErr = null, attnAsked = false, attnAgain = false, showGone = false;
@@ -31,7 +29,7 @@ function itemHtml(x) {
     + `<span class="evs">${about}${esc(x.text)} <span class="meta">${agoT(x.at)}</span> ${fold}</span><span class="attnacts">${acts}${off}</span>${list}</li>`;
 }
 function actTip(x, act) {
-  return {open: 'Its runs (looked at then)', again: 'Each run that failed once more: a new Try (the runs there are stay)', log: 'Its log', plan: "The study's runs: the outdated ones say what changed",
+  return {open: 'Its data points (looked at then)', rerun: 'The attempts that did not run once more: a new Collect (asks first)', log: 'Its log', plan: "The study's data points: the outdated ones say what changed",
     fetch: 'What is missing and whether it is on the machine, then Fetch', verify: "The study's tab Verify", connect: `Connect ${x.title} (one that asks for a password or MFA: shipyard connect in a terminal)`,
     test: "The machine's tab Test", looked: 'All of them looked at: out of this list'}[act] || '';
 }
@@ -82,23 +80,6 @@ export function lookBuild(b) {
   lookedAt([], [b.id]);
 }
 
-// Try again: the runs that failed, each once more, a new Try (asks first; a machine not verified: asked too)
-async function tryAgain(x) {
-  const n = x.runs.length;
-  const ok = await new Promise(res => {
-    const dl = openDialog(`<form method="dialog"><h4>Try again</h4><p>${esc(x.title)}: ${esc(x.text)}</p>
-      <p>${n === 1 ? 'The run that failed once more: one run of its point on its machine' : `The ${n} runs that failed once more: each one run of its point on its machine`}, as the study is now, a new Try. The runs there are stay.</p>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="ok" class="primary">Try again</button></div></form>`);
-    dl.addEventListener('close', () => res(dl.returnValue === 'ok'));
-  });
-  if (!ok || !(await verifyGate(x.on, x.study))) return;
-  lookedAt([x.batch]);  // (dealt with here: not again as done, not looked at)
-  try {
-    const r = await api(`/api/study/${encodeURIComponent(x.study)}/submit`, {mode: 'again', runs: x.runs});
-    toast(`${r.runs} run(s) queued${r.batch ? ` (#${r.batch})` : ''}${r.builds && r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}`);
-  } catch (e) { toastError(e); }
-  askAttn(true);
-}
 export async function attnAct(x, what, b) {  // (the Overview's too: runs/events.js)
   const route = () => go(parseRoute(x.href));
   if (x.points && ['open', 'rerun', 'plan', 'fetch'].includes(what)) {  // (a study of data points: Data points, those repeats chosen; Rerun…, Fetch then)
@@ -111,7 +92,6 @@ export async function attnAct(x, what, b) {  // (the Overview's too: runs/events
   if (what === 'open') { if (x.batch != null) lookedAt([x.batch]); return route(); }
   if (what === 'log') { lookedAt([], x.builds); return route(); }
   if (what === 'plan' || what === 'verify' || what === 'test') return route();
-  if (what === 'again') return tryAgain(x);
   if (what === 'fetch') { app.runFetchAsk = {study: x.study, ids: x.runs, at: Date.now()}; return go({view: 'runs', study: x.study, tab: 'runs'}); }
   if (what === 'looked') { b.classList.add('busy'); await lookedAt([], x.builds.map(y => y.id)); return askAttn(true); }
   if (what === 'connect') {

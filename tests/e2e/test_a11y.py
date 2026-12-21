@@ -7,6 +7,7 @@ import time
 
 from tests.e2e.base import PageTest, expect, page_modules, patched
 from tests.e2e.test_builds_page import SLOW_CMAKE, git_code, kill_sleep
+from tests.pointcase import POINTS, STEP
 
 
 class OpenersTest(PageTest):
@@ -114,12 +115,18 @@ class OpenersTest(PageTest):
 # of Runs not run (its tick), the row of a ▸, a job script's name beside its caret, a plot's summary beside its ▸, the ▾ of a
 # field with a list; a machine's last test in the list (its Test tab: the item, then the tab); and a value that is only shown
 CLICK_DUP = ("td:has(a.cl), :is(td, tr).rc:has(a.rclink), td[data-ct]:has(> input[data-csel]), .recent td, .row:has(> .subtog), .pphead:has(.subtog), b.jtitle, .plsum, "
-             ".combo-btn, .phc.part:not([data-ph]), tr[tabindex] td, #cfg-list a.tmark")
+             ".combo-btn, .phc.part:not([data-ph]), tr[tabindex] td, #cfg-list a.tmark, .ptov-bar > a, .sqs > i.q")  # (the bar: its chips beside it; the squares: the arrows go through them)
 # The elements with a pointer over them (the outermost), seen, that Tab does not reach; and the links without href
 NOT_REACHED = """dup => [...document.querySelectorAll('body *')].filter(e => e.checkVisibility() && (
     e.matches('a:not([href]):not([tabindex])') || (getComputedStyle(e).cursor === 'pointer' && getComputedStyle(e.parentElement).cursor !== 'pointer'
       && e.tabIndex < 0 && !e.matches('[role=tab], a.cl, label, summary, input, select, textarea, button:disabled') && !e.matches(dup)
       && !(e.matches('a.item') && e.closest('[data-roving]'))))).map(e => e.outerHTML.slice(0, 120))"""
+
+
+def changed(d):
+  """The study in d with its step script another since (a line after the launch): its attempts outdated."""
+  t = d / "study.toml"
+  t.write_text(t.read_text().replace('--n {n}\n"""', '--n {n}\necho changed\n"""'))
 
 
 class ActivatableTest(PageTest):
@@ -135,17 +142,16 @@ class ActivatableTest(PageTest):
       [codes.more.variants.a]
       [codes.more.variants.b]
       """)
-    d = sb.add_study("old")
+    d = sb.add_study("old", POINTS.format("old", "", "n = [1, 2]", "", STEP))
     y = sb.yard()
     try:
-      cls.run_id = sb.add_run(y, "old", "n=1")
-      sb.add_study("fresh")
-      for n in ("n=1", "n=2"):
-        sb.add_run(y, "fresh", n)
+      cls.run_id = sb.add_attempt(y, "old", "step=a_n=1")
+      sb.add_study("fresh", POINTS.format("fresh", "", "n = [1, 2]", "", STEP))
+      for n in (1, 2):
+        sb.add_attempt(y, "fresh", f"step=a_n={n}")
     finally:
       y.db.close()
-    with open(d / "job.sh", "a") as f:  # (its job script another since)
-      f.write("# changed\n")
+    changed(d)
 
   def reached(self, pg, where):
     self.assertEqual(pg.evaluate(NOT_REACHED, CLICK_DUP), [], f"clicked, but not by keyboard: {where}")
@@ -166,7 +172,7 @@ class ActivatableTest(PageTest):
     self.reached(pg, "Builds")
     pg = self.open("#demo@local%25default", wait="#detail .hist a")
     self.each(pg, "#detail [data-tab]", "a cell")
-    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
+    pg = self.open("#/runs/old/points", wait="#run-view i.q.s-outdated")
     self.each(pg, "#run-view [data-rtab]", "a study")
     self.each(pg, "#study-form .stabs [data-sftab]", "its settings")
     for at in ("codes/demo", "codes/more", "machines/local"):
@@ -231,14 +237,14 @@ class ActivatableTest(PageTest):
     expect(pg.locator("#pop .badge")).to_have_text("open")
 
   def test_outdated_badge(self):
-    """The badge of an outdated run: Enter, what changed; closed, the focus on it again."""
-    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
-    b = pg.locator("#run-view span[data-outdated]").first
+    """Accept… of an outdated attempt: Enter, what changed; closed, the focus on it again."""
+    pg = self.open(f"#/run/{self.run_id}", wait='#run-view [data-attact="accept"]')
+    b = pg.locator('#run-view [data-attact="accept"]')
     b.focus()
     pg.keyboard.press("Enter")
-    expect(pg.locator("dialog#old-dlg")).to_be_visible()
+    expect(pg.locator("dialog#acc-dlg")).to_be_visible()
     pg.keyboard.press("Escape")
-    expect(pg.locator("dialog#old-dlg")).to_be_hidden()
+    expect(pg.locator("dialog#acc-dlg")).to_be_hidden()
     expect(b).to_be_focused()
 
   def test_rows_and_jumps(self):
@@ -257,15 +263,6 @@ class ActivatableTest(PageTest):
     pg.keyboard.press("Enter")
     expect(pg.locator('#study-form .stabs [data-sftab="varies"]')).to_be_focused()
     expect(pg.locator('[data-sfpanel="varies"]')).to_be_visible()
-
-  def test_where_a_value_is_used(self):
-    """Under a value's row (What varies) where it is used: a link reached by Tab, Enter lands in the job script's line."""
-    pg = self.open("#/runs/old/settings/varies", wait='#study-form [data-used="n"] a')
-    a = pg.locator('#study-form [data-used="n"] a').first
-    a.focus()
-    pg.keyboard.press("Enter")
-    expect(pg.locator('#study-form textarea[data-s="script"]')).to_be_focused()
-    expect(pg.locator('[data-sfpanel="script"]')).to_be_visible()
 
   def test_kept_as_answers_come(self):
     """What an answer draws anew (the preview, a check, the builds under way; a run ticked): the focus stays where it is in it."""
@@ -367,11 +364,10 @@ class TitleTest(PageTest):
   def prepare(cls, sb):
     git_code(sb, "7", {"CMakeLists.txt": "project(seven NONE)\n"})
     sb.set_title("codes", "7", "Seven")
-    d = sb.add_study("named")
-    (d / "study.toml").write_text('title = "A sweep"\n' + (d / "study.toml").read_text())
+    sb.add_study("named", POINTS.format("named", 'title = "A sweep"', "n = [1, 2]", "", STEP))
     y = sb.yard()
     try:
-      cls.run_id = sb.add_run(y, "named", "n=1")
+      cls.run_id = sb.add_attempt(y, "named", "step=a_n=1")
     finally:
       y.db.close()
 
@@ -391,13 +387,13 @@ class TitleTest(PageTest):
     expect(pg).to_have_title("Seven@local%default · Builds — Shipyard")
 
   def test_runs(self):
-    pg = self.open("#/runs/demo/runs")
-    expect(pg).to_have_title("Runs · demo — Shipyard")
+    pg = self.open("#/runs/demo/points")
+    expect(pg).to_have_title("Data points · demo — Shipyard")
     pg.locator('#run-list a.item[href="#/runs/named"]').click()
     expect(pg).to_have_title("Overview · A sweep — Shipyard")
-    pg.locator('#run-view [data-rtab="runs"]').click()
-    pg.locator(f'#run-view .rc[data-rid="{self.run_id}"] a.rclink').click()
-    expect(pg).to_have_title(f"#{self.run_id} · A sweep — Shipyard")
+    pg.locator('#run-view [data-rtab="points"]').click()
+    pg.locator('#run-view i.q.s-collected').first.dblclick()
+    expect(pg).to_have_title("step=a_n=1 · A sweep — Shipyard")
     pg.locator('#run-view [data-rtab="builds"]').click()
     expect(pg).to_have_title("Builds · A sweep — Shipyard")
     pg.locator("#run-list [data-rnew]").click()
@@ -498,8 +494,8 @@ class HiddenTitleTest(PageTest):
     self.minute(pg)
     expect(pg).to_have_title("▶1 " + title)
     self.build_row("failed", build)
-    run = self.sb.add_run(self.y, "demo", "n=2", state="failed", finished=time.time())
-    self.addCleanup(self.y.x, "DELETE FROM runs WHERE id=?", (run,))
+    run = self.sb.add_attempt(self.y, "demo", "step=demo_n=2", state="failed", finished=time.time())
+    self.addCleanup(self.y.x, "DELETE FROM attempts WHERE id=?", (run,))
     self.minute(pg)
     expect(pg).to_have_title("✕2 " + title)  # (the cell open too: nobody looks at it)
     self.assertEqual(asked, ["/api/counts"] * 2)
@@ -692,18 +688,17 @@ class NamesTest(PageTest):
 
   @classmethod
   def prepare(cls, sb):
-    d = sb.add_study("old")
+    d = sb.add_study("old", POINTS.format("old", "", "n = [1, 2]", "", STEP))
     rd = sb.tmp / "rd"
     rd.mkdir()
     for n in ("stdout", "made.txt"):
       (rd / n).write_text("hello\n")
     y = sb.yard()
     try:
-      cls.run_id = sb.add_run(y, "old", "n=1", run_dir=str(rd))
+      cls.run_id = sb.add_attempt(y, "old", "step=a_n=1", dir=str(rd))
     finally:
       y.db.close()
-    with open(d / "job.sh", "a") as f:  # (outdated)
-      f.write("# changed\n")
+    changed(d)  # (outdated)
 
   @classmethod
   def setUpClass(cls):
@@ -741,19 +736,6 @@ class NamesTest(PageTest):
         pg.wait_for_timeout(150)  # (what comes after it)
         self.named(pg, f"{at} {strip} {i}")
 
-  def test_file_tab_closed(self):
-    """A file of the run opened: the ✕ of its tab a button, its file said; Enter: closed, the focus on the tab shown."""
-    pg = self.open(f"#/runs/old/run/{self.run_id}", wait="#run-detail [data-logtab='@files']")
-    pg.locator("#run-detail [data-logtab='@files']").click()
-    pg.locator("#br-table tr[data-bropen='made.txt']").click()
-    x = pg.locator("#run-detail .tabs button.brx[data-brclose]")
-    expect(x).to_have_attribute("aria-label", "Close made.txt")
-    self.named(pg, "a run's file")
-    x.focus()
-    pg.keyboard.press("Enter")
-    expect(x).to_have_count(0)
-    expect(pg.locator('#run-detail [role="tab"][aria-selected="true"]')).to_be_focused()
-
   def test_clean(self):
     """Clean's dialog: Escape closes it alone, the focus on its button again."""
     pg = self.open("#demo@local%25default", wait="#detail [data-do=clean]")
@@ -769,16 +751,16 @@ class NamesTest(PageTest):
   def test_opener_drawn_anew(self):
     """What opened it drawn anew while it is open: the focus on that as it is now. One opened in another, in its place:
     on what opened the first."""
-    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
+    pg = self.open(f"#/run/{self.run_id}", wait='#run-view [data-attact="accept"]')
     page_modules(pg)
-    b = pg.locator(f'#run-view span[data-outdated="{self.run_id}"]').first
+    b = pg.locator('#run-view [data-attact="accept"]')
     for inner in (False, True):
       b.focus()
       pg.keyboard.press("Enter")
-      dl = self.dialog(pg, f"^Run {self.run_id}: why it is outdated")
+      dl = self.dialog(pg, "^Accept as current")
       if inner:
-        dl.locator("[data-oldclose]").focus()
-        pg.evaluate("void shipyard.openDialog('<h4>Another</h4><button>OK</button>', {id: 'old-dlg'})")
+        dl.locator("[data-paclose]").focus()
+        pg.evaluate("void shipyard.openDialog('<h4>Another</h4><button>OK</button>', {id: 'acc-dlg'})")
         self.dialog(pg, "^Another")
         expect(pg.locator("dialog")).to_have_count(1)
       b.evaluate("e => { e.replaceWith(e.cloneNode(true)); }")
@@ -787,23 +769,23 @@ class NamesTest(PageTest):
       expect(b).to_be_focused()
 
   def test_dialogs_named(self):
-    """The dialogs of a study, of its runs and of the tab Verify, a version's, each by its heading."""
-    pg = self.open("#/runs/old/runs", wait="#run-view span[data-outdated]")
+    """The dialogs of a study, of its data points and of the tab Verify, a version's, each by its heading."""
+    pg = self.open("#/runs/old/points", wait="#run-view i.q.s-outdated")
     def closed():
       pg.keyboard.press("Escape")
       expect(pg.locator("dialog")).to_have_count(0)
-    for sel, says in (('[data-run="delruns"]', "^Delete runs of old"), ('[data-run="run"]', "^Run old")):
+    pg.locator("#run-view [data-ptall]").check()
+    for sel, says in (('[data-ptact="delete"]', "^Delete 1 attempt"), ('[data-ptact="rerun"]', "^Rerun 1 repeat")):
       b = pg.locator(f"#run-view {sel}").first
       b.focus()
       pg.keyboard.press("Enter")
       self.dialog(pg, says)
       closed()
       expect(b).to_be_focused()
-    pg.locator('#run-view [data-run="try"]').click()
-    dl = self.dialog(pg, "^Try old")
-    for box in ("tpt", "ton"):
-      dl.locator(f"[data-{box}]").first.check()
-    dl.locator("[data-tgo]").click()
+    pg.locator('#run-view [data-ptact="collect"]').first.click()
+    dl = self.dialog(pg, "Collect of the 2 chosen")
+    expect(dl.locator("[data-pcgo]")).to_be_enabled()
+    dl.locator("[data-pcgo]").click()
     self.dialog(pg, "^Not verified")
     closed()
     pg.locator('#run-view [data-rtab="verify"]').click()
@@ -926,7 +908,7 @@ class LabelsTest(PageTest):
     pg = self.open("#/runs/demo/settings", wait="#study-form .fields")
     page_modules(pg)
     self.tied(pg, "#study-form", 8)
-    f = pg.locator("#study-form").get_by_label("name", exact=True)
+    f = pg.locator("#study-form").get_by_label("name", exact=True).and_(pg.locator("[data-s]"))  # (not a step's, on Steps)
     expect(f).to_have_attribute("data-s", "title")
     # (its id another each time the form is drawn: found again all the same, its caret too)
     f.fill("Some title")
@@ -959,19 +941,16 @@ class LabelsTest(PageTest):
       expect(f).to_be_visible()
 
   def test_boxes_of_runs(self):
-    """Each box of a point, a run or a build by what it is of."""
+    """Each box of a data point, an attempt or a build by what it is of."""
     y = self.sb.yard()
     try:
-      for n in ("n=1", "n=2"):
-        self.sb.add_run(y, "demo", n)
+      for n in (1, 2):
+        self.sb.add_attempt(y, "demo", f"step=demo_n={n}")
     finally:
       y.db.close()
-    for at, box in (("/runs", "data-ptsel"), ("/builds", "data-bsel"), ("/process", "data-ppin")):
+    for at, box in (("/points", "data-ptrow"), ("/builds", "data-bsel"), ("/process", "data-ppin")):
       pg = self.open(f"#/runs/demo{at}", wait=f"#run-view input[{box}]")
-      self.boxes(pg.locator(f"#run-view input[{box}]"), {"data-ptsel": "^choose n=", "data-bsel": "^build demo:default on ", "data-ppin": r"^run \d+: n="}[box])
-    pg = self.open("#/runs/demo/runs", wait="#run-view [data-run=run]")
-    pg.locator("#run-view [data-run=run]").click()
-    self.boxes(pg.locator("dialog input[data-rpt]"), "^point n=")
+      self.boxes(pg.locator(f"#run-view input[{box}]"), {"data-ptrow": "^choose step=demo_n=", "data-bsel": "^build demo:default on ", "data-ppin": r"^attempt \d+: "}[box])
 
   def boxes(self, loc, says):
     expect(loc.first).to_be_visible()
@@ -1090,7 +1069,7 @@ class PointHeadsTest(PageTest):
         expect(th).to_have_attribute("aria-sort", way)
       else:
         expect(th).not_to_have_attribute("aria-sort", re.compile("."))
-      expect(pts.locator("table tr:has(td) td").first).to_have_text(first)
+      expect(pts.locator("table tr:has(td) td:nth-child(2)").first).to_have_text(first)  # (after the step)
       expect(b).to_be_focused()
     self.assertEqual(pts.locator("th[aria-sort]").count(), 0)
     q = pts.get_by_label("filter the points")

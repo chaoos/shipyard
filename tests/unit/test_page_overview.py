@@ -54,23 +54,6 @@ class OverviewFactsTest(unittest.TestCase):
     self.assertIn(["machine:jureca", "disconnected, 36 runs under way there", []], pick("new Map([['jureca', 36]])"))
     self.assertEqual(self.js(f"m.attnOfStudy({json.dumps(items[4:5])}, 's', {{codes: ['quda'], targets: ['local'], going: null}})"), [])
 
-  def test_under_way(self):
-    """Each Try and Run with a run under way, the newest first, how far (a run of two points once), Slurm's first start of those
-    pending; the runs under way in none: of before; a Try that ended: not there."""
-    d = {"batches": [{"id": 9, "kind": "try"}, {"id": 7, "kind": "run"}, {"id": 5, "kind": "try"}],
-         "runs": [run("completed", 1, 7, BEV[0]), run("running", 2, 7, BEV[1]), run("pending", 3, 7, JUR[0], est_start="2026-12-19T07:06:00"),
-                  run("pending", 4, 7, JUR[1], est_start="2026-12-19T06:00:00"), run("pending", 4, 7, JUR[1], est_start="2026-12-19T06:00:00"),
-                  run("failed", 5, 7, BEV[0]), run("submitting", 6, 9), run("completed", 8, 5), run("pending", 10, None, est_start="N/A"),
-                  run("completed", 11, None), {"target": "local%default", "slug": "n=1"}],
-         "gone": [run("waiting", 12, 9)]}
-    self.assertEqual(self.js(f"m.underWayOf({json.dumps(d)})"), [
-      {"id": 9, "kind": "try", "n": 2, "ended": 0, "running": 0, "pending": 0, "waiting": 2, "est": None, "targets": ["local%default"]},
-      {"id": 7, "kind": "run", "n": 5, "ended": 2, "running": 1, "pending": 2, "waiting": 0, "est": "2026-12-19T06:00:00", "targets": [BEV[0], BEV[1], JUR[0], JUR[1]]},
-      {"id": None, "kind": None, "n": 1, "ended": 0, "running": 0, "pending": 1, "waiting": 0, "est": None, "targets": ["local%default"]}])
-    self.assertEqual(self.js(f"m.batchNow({json.dumps(d)}, 7)"), {"n": 5, "targets": [BEV[0], BEV[1], JUR[0], JUR[1]], "counts": {"completed": 1, "running": 1, "pending": 2, "failed": 1}})
-    self.assertEqual(self.js(f"[...m.goingOn({json.dumps(d)})].sort()"), [["beverin", 1], ["jureca", 2], ["local", 3]])  # (run 4, of two points: once)
-    self.assertEqual(self.js("m.underWayOf({runs: [], batches: []})"), [])
-
   def test_builds_and_verify_in_numbers(self):
     bs = [{"state": "up to date"}, {"state": "up to date", "active": [3]}, {"state": "queued"}, {"state": "failed"}, {"state": "lost"},
           {"state": "error"}, {"state": "stale", "error": "no such variant"}, {"state": "stale"}, {"state": "never built"}]

@@ -32,7 +32,7 @@ function buildLine(b) {
     + ` <span class="meta">${kindOf(b)}</span> ${badge(b.state)} ${secs(at)}${b.progress && progText(b.progress) ? ` · ${esc(progText(b.progress))}` : ''}</li>`;
 }
 // Slurm's '2026-12-18T14:05:00': the time, the day too when not today
-export function estText(t) {
+function estText(t) {
   const d = new Date(t);
   if (isNaN(d)) return t;
   const today = d.toDateString() === new Date().toDateString();
@@ -48,7 +48,8 @@ function batchLine(d, b) {
   const est = b.est_start ? ` · <span title="Slurm's estimated start of the first of those pending">starts ~${esc(estText(b.est_start))}</span>` : '';
   const mine = d.runs.filter(r => r.batch === b.id && r.state === 'running'), more = b.running - mine.length;
   const kind = BATCH_KIND[b.kind] || 'Run', n = b.kind === 'collect' ? `${b.n} attempt${b.n === 1 ? '' : 's'}` : runsN(b.n);
-  return `<li class="nowb" data-nowb="${b.id}">${studyLink(d, b.study, {tab: 'runs', batch: b.id}, `study ${b.study}: the ${b.kind === 'collect' ? 'attempts' : 'runs'} of this ${kind}`)}`
+  const to = b.kind === 'collect' ? [{tab: 'points'}, `study ${b.study}: its data points`] : [{tab: 'runs', batch: b.id}, `study ${b.study}: the runs of this ${kind}`];
+  return `<li class="nowb" data-nowb="${b.id}">${studyLink(d, b.study, ...to)}`
     + ` <span class="meta">#${b.id} ${kind} · ${esc(b.machines.map(tT).join(', '))}</span>`
     + ` · ${ended} of ${n}: ${parts.join(', ')}${est}`
     + (mine.length ? `<ul>${mine.map(r => runLine(d, r, false)).join('')}${more > 0 ? `<li class="meta">and ${more} more running</li>` : ''}</ul>` : '')

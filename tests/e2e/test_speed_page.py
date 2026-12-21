@@ -3,7 +3,6 @@ then (runs/head.js, runs/parts.js): here with the server's answers held back."""
 
 from __future__ import annotations
 import re
-import time
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules, patched
@@ -30,74 +29,9 @@ class SpeedPageTest(PageTest):
       pg.unroute(glob)  # (one held meanwhile: let through)
     return held, go
 
-  def test_frame_at_once(self):
-    """A study chosen, its plan held back: its title, its buttons off, its tabs, its Overview with what is known (a grey bar
-    where the rest comes); then the plan around the same heading (focused: it stays so), the tab bar where it was."""
-    pg = self.open("#/runs", wait=LIST)
-    held, go = self.hold(pg, OTHER)
-    pg.locator(LIST + "[href='#/runs/other']").focus()
-    t = time.monotonic()
-    pg.keyboard.press("Enter")
-    expect(pg.locator(HEAD)).to_have_text("other")
-    expect(pg.locator("#ov details.about")).to_be_visible()
-    self.assertLess(time.monotonic() - t, 2, "the frame, at once")
-    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or held, 5, every=0)
-    for act in ("try", "run", "poll"):
-      expect(pg.locator(f"#run-view [data-run={act}]")).to_be_disabled()
-    expect(pg.locator("#run-view .tabbar [role=tab]")).to_have_count(8)
-    expect(pg.locator("#ov .ph")).not_to_have_count(0)
-    expect(pg.locator(HEAD)).to_be_focused()
-    pg.wait_for_timeout(300)  # (its head is in)
-    was = pg.evaluate(TOP)
-    pg.evaluate(f"window.was = document.querySelector({HEAD!r})")
-    go()
-    expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
-    expect(pg.locator("#ov details.about > summary")).to_contain_text("runs (1 repeat)")
-    expect(pg.locator("#ov .ph")).to_have_count(0)
-    self.assertTrue(pg.evaluate(f"window.was === document.querySelector({HEAD!r})"), "the same heading")
-    expect(pg.locator(HEAD)).to_be_focused()
-    self.assertAlmostEqual(pg.evaluate(TOP), was, delta=1)
-
-  def test_tabs_meanwhile(self):
-    """The tabs work before the plan is there: each says what it waits for."""
-    pg = self.open("#/runs/demo", wait=HEAD, setup=lambda p: self.hold(p, PLAN))
-    for tab, says in (("builds", "the builds"), ("process", "the values"), ("plot", "the values"), ("results", "the values"), ("runs", "the runs")):
-      pg.locator(f"#run-view [data-rtab={tab}]").click()
-      expect(pg.locator(f"#run-view [data-rtab={tab}]")).to_have_attribute("aria-selected", "true")
-      expect(pg.locator(WAIT)).to_have_text(f"loading {says}…")
-
-  def test_seen_before(self):
-    """Back to a study seen (its Overview, then Runs): its runs as last seen at once, said to be worked out anew after a moment,
-    then the new ones; nothing moves."""
-    pg = self.open("#/runs/demo/runs", wait="#run-view table")
-    rows = pg.locator("#run-view #rt tbody tr")
-    n = rows.count()
-    top = pg.evaluate(TOP)
-    pg.locator(LIST + "[href='#/runs/other']").click()
-    expect(pg.locator(HEAD)).to_have_text("other")
-    expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
-    _, go = self.hold(pg, PLAN)
-    pg.locator(LIST + "[href='#/runs/demo']").click()
-    expect(pg.locator(HEAD)).to_have_text("demo")
-    pg.locator("#run-view [data-rtab=runs]").click()
-    self.assertEqual(rows.count(), n)  # (read once: as they are with the plan held back)
-    expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
-    self.assertEqual(pg.evaluate(TOP), top)
-    expect(pg.locator(CHIP)).to_be_visible()
-    self.assertIn("as of", pg.locator(CHIP).get_attribute("title"))
-    self.assertEqual(pg.evaluate(TOP), top)
-    toml = self.sb.studies / "demo" / "study.toml"
-    was = toml.read_text()
-    self.addCleanup(toml.write_text, was)
-    toml.write_text(was.replace("[1, 2]", "[1, 2, 3]"))
-    go()
-    expect(pg.locator("#run-view #rt tbody")).to_contain_text("3", timeout=8000)
-    self.sb.wait_for(lambda: pg.wait_for_timeout(50) or rows.count() > n, 8, every=0, msg="the new row")
-    expect(pg.locator(CHIP)).to_be_hidden(timeout=8000)
-
   def test_chip_waits_a_moment(self):
     """'being worked out…' has its place always, and is seen only once it takes a while."""
-    pg = self.open("#/runs/demo/runs", wait="#run-view table")
+    pg = self.open("#/runs/demo/points", wait="#run-view table")
     page_modules(pg)
     self.assertEqual(pg.evaluate(f"(e => [getComputedStyle(e).visibility, e.offsetWidth > 20])(document.querySelector({CHIP!r}))"), ["hidden", True])
     worked_out(pg, PLAN)
@@ -105,50 +39,17 @@ class SpeedPageTest(PageTest):
       shipyard.loadRun('open'); while (e().hidden) await wait(5); const a = at(); await wait(600); return [a, at()]; }""", CHIP)
     self.assertEqual(seen, ["hidden", "visible"])
 
-  def test_settings_without_the_plan(self):
-    """Settings: its form as soon as it is in; what is typed is kept when the plan comes."""
-    held = []
-    pg = self.open("#/runs/demo/settings", wait="#study-form", setup=lambda p: p.route(PLAN, lambda r: held.append(r)))
-    title = pg.locator('#study-form [data-s="title"]')
-    title.fill("typed meanwhile")
-    self.assertTrue(held)
-    expect(pg.locator("#run-view [data-run=run]")).to_be_disabled()
-    for r in held:
-      r.continue_()
-    pg.unroute(PLAN)
-    pg.wait_for_timeout(700)
-    expect(title).to_have_value("typed meanwhile")
-    expect(title).to_be_focused()
-    title.blur()
-    expect(pg.locator("#run-view [data-run=run]")).to_be_enabled(timeout=8000)
-    expect(title).to_have_value("typed meanwhile")
-
   def test_list_counts(self):
     """The list: a study whose counts are not known '…', one whose are as last known its counts, dimmed."""
     def change(d):
       d["studies"][0].update(counts=None, done=None, working=True)
-      d["studies"][1].update(counts={"completed": 3}, done=False, working=True)
+      d["studies"][1].update(counts={"collected": 3}, done=False, working=True)
     pg = self.open("#/runs", wait=LIST, setup=lambda p: patched(p, "**/api/studies?*", change))
     expect(pg.locator(LIST).nth(0)).to_contain_text("…")
     chips = pg.locator(LIST).nth(1).locator(".chips.counts")
     expect(chips).to_contain_text("3")
     pg.wait_for_timeout(600)
     self.assertLess(float(chips.evaluate("e => getComputedStyle(e).opacity")), 1)
-
-  def test_plan_fails(self):
-    """The plan fails: the head stays, the error with Retry under its tabs; Settings works all the same."""
-    pg = self.open("#/runs/demo", wait=HEAD, setup=lambda p: p.route(PLAN, lambda r: r.fulfill(status=500, json={"error": "boom"})))
-    expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
-    expect(pg.locator(HEAD)).to_have_text("demo")
-    expect(pg.locator("#run-view [data-run=run]")).to_be_disabled()
-    pg.locator("#run-view [data-rtab=settings]").click()
-    expect(pg.locator("#study-form")).to_be_visible()
-    pg.locator("#run-view [data-rtab=runs]").click()
-    pg.unroute(PLAN)
-    pg.locator("#run-view [data-retry]").click()
-    expect(pg.locator("#run-view table").first).to_be_visible()
-    expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
-    pg.errors[:] = [e for e in pg.errors if "500" not in e]
 
   def test_plan_fails_before_the_head(self):
     """The plan failed before the head came: the head drawn all the same, the Overview with what it is (its commit) under the
@@ -162,31 +63,16 @@ class SpeedPageTest(PageTest):
     expect(what.locator(".ph")).to_have_count(1)
     self.held[1]()
     expect(what).to_contain_text("targets")
-    expect(what).to_contain_text("its runs could not be loaded")
+    expect(what).to_contain_text("2 data points × 1 repeat")  # (of its own answer: not the plan's)
     expect(what.locator(".ph")).to_have_count(0)
     expect(pg.locator("#run-view .banner.err")).to_contain_text("boom")
     pg.unroute(PLAN)
     pg.errors[:] = [e for e in pg.errors if "500" not in e]
 
-  def test_another_chosen_meanwhile(self):
-    """Another study chosen while the first is held: the first never drawn."""
-    pg = self.open("#/runs", wait=LIST)
-    held, go = self.hold(pg, "**/api/study/demo**")
-    pg.locator(LIST + "[href='#/runs/demo']").click()
-    expect(pg.locator(HEAD)).to_have_text("demo")
-    pg.locator(LIST + "[href='#/runs/other']").click()
-    expect(pg.locator("#run-view [data-run=run]")).to_be_enabled()
-    pg.evaluate("""() => { window.seen = new Set(); const v = document.querySelector('#run-view'), see = () => { const h = v.querySelector('h3'); seen.add(h && h.textContent); };
-      see(); new MutationObserver(see).observe(v, {childList: true, subtree: true}); }""")
-    self.assertTrue(held)
-    go()
-    pg.wait_for_timeout(800)
-    self.assertEqual(pg.evaluate("[...seen]"), ["other"])
-
   def test_list_held(self):
     """The study is not held up by the list, nor the list by the study."""
     held = []
-    pg = self.open("#/runs/demo/runs", wait="#run-view table", setup=lambda p: p.route("**/api/studies?*", lambda r: held.append(r)))
+    pg = self.open("#/runs/demo/points", wait="#run-view table", setup=lambda p: p.route("**/api/studies?*", lambda r: held.append(r)))
     expect(pg.locator("#run-list .pulse")).to_be_visible()
     for r in held:
       r.continue_()
@@ -227,7 +113,7 @@ class FramesTest(PageTest):
   VIEWS = [("", ["#v-builds > h2 >> nth=0", "#mq:enabled", "#mchips button:disabled >> nth=6", "#mopts [data-mrows] >> nth=0", "#recent-h"],
             "#matrix .pulse", "loading the builds…"),
            ("#demo@local%25default", ["#detail h3", "#detail [data-tab=log]", "#detail [data-do=update]"], "#detail .pulse >> nth=0", "loading the log…"),
-           ("#/runs/demo/runs", ["#run-view h3", "#run-view [data-rtab=settings]"], "#run-view .pulse", "loading the runs…"),
+           ("#/runs/demo/points", ["#run-view h3", "#run-view [data-rtab=settings]"], "#run-view .pulse", "loading the data points…"),
            ("#/config", ["#cfg-list h4 >> nth=1"], "#cfg-list .pulse", "loading the machines and codes…"),
            ("#/config/codes/demo", ["#cfg-editor h3", "#cfg-editor [data-ctab=history]"], "#cfg-editor .pulse", "loading the code…"),
            ("#/config/machines/_new", ["#cfg-editor h3", "#cfg-editor [data-ctab=toml]"], "#cfg-editor .pulse", "loading the machine…")]

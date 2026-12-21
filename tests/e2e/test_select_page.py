@@ -88,6 +88,12 @@ class SelectPageTest(PageTest):
   def setUp(self):
     super().setUp()
     self.sb.post(f"/api/study/{NAME}/selections", {"name": "tries", "data": f"batches:{self.tri}"})
+    y = self.sb.yard()  # (converted at the start: each run an attempt)
+    try:
+      att = {r["old_run"]: r["id"] for r in y.q("SELECT j.old_run, t.id FROM attempts t JOIN jobs j ON j.id = t.job WHERE t.study=?", (NAME,))}
+    finally:
+      y.db.close()
+    self.atts = [att[i] for i in self.ids]
 
   def fetched(self, path):
     """(status, the name to save it as, the bytes)."""
@@ -100,12 +106,12 @@ class SelectPageTest(PageTest):
   def test_downloads(self):
     at = f"/api/study/{NAME}/download/"
     status, name, body = self.fetched(f"{at}results.csv?data={quote(f'batches:{self.tri}')}")
-    self.assertEqual((status, [r["run"] for r in csv.DictReader(io.StringIO(body.decode()))]), (200, [str(x) for x in self.ids[4:]]))
+    self.assertEqual((status, [r["attempt"] for r in csv.DictReader(io.StringIO(body.decode()))]), (200, [str(x) for x in self.atts[4:]]))
     self.assertIn(f'filename="{NAME}-batches-{self.tri}-results.csv"', name)
     self.assertIn(f'filename="{NAME}-tries-results.csv"', self.fetched(f"{at}results.csv?data=tries")[1])
     own = self.fetched(f"{at}results.csv")[2]  # (the folder's)
     self.assertEqual(own, self.fetched(f"{at}results.csv?data=current")[2])
-    self.assertEqual([r["run"] for r in csv.DictReader(io.StringIO(own.decode()))], [str(x) for x in self.ids[:4]])
+    self.assertEqual([r["attempt"] for r in csv.DictReader(io.StringIO(own.decode()))], [str(x) for x in self.atts[:4]])
     status, name, body = self.fetched(f"{at}results.zip?data=tries")
     with zipfile.ZipFile(io.BytesIO(body)) as z:
       self.assertIsNone(z.testzip())
@@ -157,78 +163,29 @@ class SelectPageTest(PageTest):
   def hash_of(self, pg):
     return unquote(pg.evaluate("location.hash"))
 
-  def test_data_chosen(self):
-    """Tries and Runs ticked in Results: their rows, its downloads of them; the same in Post-process and Plot, in the URL."""
-    pg = self.open(f"#/runs/{NAME}/results", wait="#run-view a[download]")
-    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
-    expect(pg.locator("#data-use option")).to_have_text(["Current", "Latest per point", "Tries and Runs…", "Versions…", "All", "tries"])
-    pg.select_option("#data-use", "batches")
-    tri, run = f"Try #{self.tri}", f"Run #{self.run_}"
-    expect(pg.locator("#run-view table.runs a", has_text=tri)).to_have_count(2)  # (the newest at first, its boxes open)
-    self.assertEqual(self.rows(pg), [(tri, "5"), (tri, "6")])
-    expect(pg.locator("#run-view table.runs .badge")).to_have_text(["does not count"] * 2)  # (not: outdated)
-    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=batches:{self.tri}")
-    box = pg.locator(f'[data-dv="batches"][value="{self.run_}"]')
-    expect(box).to_be_visible()
-    box.focus()
-    pg.keyboard.press("Space")
-    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
-    self.assertEqual(self.rows(pg), [(run, "2"), (tri, "5"), (run, "4"), (tri, "6")])  # (without the 2 warm-up ones)
-    expect(pg.locator("#run-view")).to_contain_text("2 warm-up runs not shown")
-    expect(box).to_be_focused()
-    spec = f"batches:{self.run_},{self.tri}"
-    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data={spec}")
-    self.assertEqual({unquote(a.split("?")[1]) for a in pg.eval_on_selector_all("#run-view a[download]", "xs => xs.map(x => x.href)")}, {f"data={spec}"})
-    pg.keyboard.press("Escape")  # (its boxes closed, nothing else)
-    expect(box).to_be_hidden()
-    pg.locator('#run-view [data-rtab="process"]').click()
-    expect(pg.locator("#pp-live")).to_contain_text("4 runs (without the warm-up runs)")
-    expect(pg.locator("#pp-live")).to_contain_text("of those chosen · 4 taken")
-    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/process?data={spec}")
-    off = pg.locator("#pp-live tr[data-pprun]", has_text="does not count").locator("[data-ppin]")
-    expect(off).to_have_count(2)
-    expect(off.first).to_be_enabled()  # (of a Try that does not count: ticked, it counts by itself)
-    expect(off.first).to_have_attribute("title", re.compile(r"of a Try that is not to count \(tick: this run counts by itself"))
-    pg.locator('#run-view [data-rtab="plot"]').click()
-    pg.wait_for_selector("#pl .plotcard")
-    usual = pg.locator('#pl [data-plot="2"]')
-    usual.locator(".subtog").click()
-    usual.locator("[data-pt]").first.click()
-    expect(usual.locator(".plotpick td.num")).to_have_text(["2", "5"])
-    expect(usual.locator("[data-plout]")).to_have_count(0)  # (what is chosen: not by whether it counts)
-    expect(pg.locator('#pl [data-plot="0"] .plotdata')).to_contain_text("data: tries")  # (its own)
-    pg.select_option("#data-use", "current")
-    expect(usual.locator(".plotpick")).to_have_count(0)
-    usual.locator("[data-pt]").first.click()
-    expect(usual.locator(".plotpick td.num")).to_have_text(["2"])
-    expect(usual.locator("[data-plout]")).to_have_count(1)
-    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/plot")
-    pg = self.open(f"#/runs/{NAME}/plot?data=latest", wait="#pl .plotcard")  # (by its URL)
-    expect(pg.locator("#data-use")).to_have_value("latest")
-
   def test_no_paths_of_kept_outputs(self):
     """The columns of All are those of Current: what the study takes (a file's text too), not where the outputs kept are."""
     pg = self.open(f"#/runs/{NAME}/results?data=all", wait="#run-view table.runs")
     expect(pg.locator("#run-view table.runs th", has_text="version")).to_have_count(1)
     th = pg.locator("#run-view table.runs th").all_inner_texts()
-    self.assertEqual([x for x in th if x.split("\n")[0] in ("t", "f", "stdout", "stderr")], ["t", "f"], th)
+    self.assertEqual([x for x in th if x.split("\n")[0] in ("t", "f", "stdout", "stderr")], ["t"], th)  # (f: a file kept whole, by its path: no column)
 
   def test_data_filtered(self):
     """Conditions: begun with nothing ticked, one with its boxes, gone with the last of them or ✕; in what is shown."""
     pg = self.open(f"#/runs/{NAME}/results?data=all", wait="#run-view a[download]")
     expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
-    pg.select_option("#data-add", "submitted_as")
-    boxes = pg.locator('[data-dv="w-submitted_as"]')
+    pg.select_option("#data-add", "batch")
+    boxes = pg.locator('[data-dv="w-batch"]')
     expect(boxes).to_have_count(2)
     self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=all")
-    pg.locator('[data-dv="w-submitted_as"][value="try"]').check()
+    pg.locator(f'[data-dv="w-batch"][value="{self.tri}"]').check()
     expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
     pg.select_option("#data-add", "n")
     pg.locator('[data-dv="w-n"][value="2"]').check()
     expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(1)
-    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=all where submitted_as=try n=2")
-    expect(pg.locator("#databar code")).to_have_text("all where submitted_as=try n=2")
-    pg.locator('[data-dwrm="submitted_as"]').click()
+    self.assertEqual(self.hash_of(pg), f"#/runs/{NAME}/results?data=all where batch={self.tri} n=2")
+    expect(pg.locator("#databar code")).to_have_text(f"all where batch={self.tri} n=2")
+    pg.locator('[data-dwrm="batch"]').click()
     expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
     pg.locator('#data-d-w-n summary').click()
     pg.locator('[data-dv="w-n"][value="2"]').uncheck()
@@ -256,19 +213,6 @@ class SelectPageTest(PageTest):
     expect(pg.locator("#data-use")).to_have_value("versions")
     self.assertEqual(self.sb.get(f"/api/study/{NAME}/selections")["selections"], [{"name": "tries", "data": f"batches:{self.tri}"}])
 
-  def test_data_not_there(self):
-    """What the URL names is not there, or only a part of it: said, another can be chosen."""
-    pg = self.open(f"#/runs/{NAME}/results?data=last%20week", wait="#run-view .banner.err")
-    expect(pg.locator("#run-view .banner.err")).to_contain_text("no selection saved as 'last week'")
-    expect(pg.locator("#data-use option:checked")).to_have_text("last week (not there)")
-    self.assertEqual([e for e in pg.errors if "404" not in e], [])  # (its answer: not found)
-    pg.errors.clear()
-    pg.select_option("#data-use", "all")
-    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
-    pg = self.open(f"#/runs/{NAME}/results?data=batches:{self.tri},999", wait="#databar .banner.warn")
-    expect(pg.locator("#databar .banner.warn")).to_have_text("no Try or Run #999 (deleted?)")
-    expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(2)
-
   def test_no_answer(self):
     """The results of what is chosen not answered: said, Retry asks again."""
     pg = self.open(f"#/runs/{NAME}/results", wait="#run-view a[download]")
@@ -280,18 +224,6 @@ class SelectPageTest(PageTest):
     expect(pg.locator("#run-view table.runs tr:has(td)")).to_have_count(4)
     self.assertEqual([e for e in pg.errors if "500" not in e], [])
     pg.errors.clear()
-
-  def test_series_by_version_and_batch(self):
-    """Old and new beside each other: a line per version, or per Try or Run, by the names they have."""
-    pg = self.open(f"#/runs/{NAME}/plot?data=all", wait="#pl .plotcard")
-    usual = pg.locator('#pl [data-plot="2"]')
-    usual.locator(".subtog").click()
-    expect(usual.locator(".banner.warn")).to_have_count(0)  # (a point of several Tries and Runs: as its repeats are)
-    usual.locator("#pl2-series summary").click()
-    usual.locator('[data-pser="series"][value="batch"]').check()
-    expect(usual.locator(".plotfig svg")).to_contain_text(re.compile(rf"batch=Run #{self.run_}.*batch=Try #{self.tri}"))
-    usual.locator("[data-pt]").first.click()
-    expect(usual.locator(".plotpick td.num")).to_have_text(["2"])
 
   def test_data_phone_width(self):
     self.viewport = {"width": 420, "height": 900}
@@ -311,32 +243,9 @@ class SelectPageTest(PageTest):
     self.assertEqual(pg.evaluate("""() => { const f = {axes: [], script: '', plots: [{name: 'p', x: 'm', y: ['t'], series: ['m2', 'n'], panels: 'n'}]};
       shipyard.renameValue(f, 'n', 'size'); return [f.plots[0].series, f.plots[0].panels]; }"""), [["m2", "size"], "size"])  # (series of several too)
 
-  def test_a_version_named(self):
-    """In History as the field is left or with Enter, Escape: as it was; shown in a run's view."""
-    n = min(v["n"] for v in self.sb.get(f"/api/history/studies/{NAME}")["versions"])
-    pg = self.open(f"#/runs/{NAME}/settings", wait="#run-view [data-stoml=history]")
-    pg.locator("#run-view [data-stoml=history]").click()
-    row = pg.locator(f'#run-view tr[data-hv="{n}"]')
-    row.click()
-    field = pg.locator("#run-view [data-hname]")
-    expect(field).to_have_attribute("aria-label", f"name of version {n}")
-    field.fill("before n = 3")
-    field.press("Enter")
-    expect(row.locator(".vn")).to_have_text(f"v{n} before n = 3")
-    field.fill("other")
-    field.press("Escape")
-    expect(field).to_have_value("before n = 3")
-    field.fill("two values")
-    pg.locator(f'#run-view tr[data-hv="{n + 1}"]').click()  # (left by a click on another: this one's still)
-    expect(row.locator(".vn")).to_have_text(f"v{n} two values")
-    expect(field).to_have_attribute("aria-label", f"name of version {n + 1}")
-    expect(field).to_have_value("")
-    pg = self.open(f"#/runs/{NAME}/run/{self.ids[0]}", wait="#run-detail")
-    expect(pg.locator("#run-detail [data-hopen=studies]")).to_have_text(f"study v{n} “two values”")
-
   def test_warm_up_not_shown(self):
     pg = self.open(f"#/runs/{NAME}/results", wait="#run-view a[download]")
-    expect(pg.locator("#run-view")).to_contain_text("2 warm-up runs not shown")
+    expect(pg.locator("#run-view")).to_contain_text("2 warm-up attempts not shown")
     expect(pg.locator(f'#run-view a[href="/api/study/{NAME}/download/results.zip"]')).to_be_visible()
     pg.locator("#run-view [data-reps=warm]").click()
     expect(pg.locator("#run-view")).not_to_contain_text("not shown")

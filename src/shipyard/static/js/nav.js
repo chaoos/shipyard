@@ -24,9 +24,8 @@ import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
 import {chosenLoad} from './runs/chosen.js';
 import {ptChosenLoad} from './points/choose.js';
-import {ptRoute, routePoints} from './points/ptab.js';
+import {ptRoute, ptTabKey, routePoints} from './points/ptab.js';
 import {tabLabel} from './runs/head.js';
-import {runsAs} from './runs/list.js';
 import {ovLogMarked, ovLogNewest} from './runs/overview.js';
 import {headNow} from './runs/parts.js';
 import {discardPost, postDirty} from './runs/post.js';
@@ -183,7 +182,7 @@ function currentRoute() {
     const st = app.runSel;
     return {view: 'runs', study: st, isNew: !st && app.runNew, tab: app.runTab, step: app.runTab === 'settings' ? app.runFormTab : null,
             run: st && app.runTab === 'run' ? app.runPick : null, batch: st && ['runs', 'run'].includes(app.runTab) ? app.runBatch : null, data: st && DATA_TABS.includes(app.runTab) ? app.dataOf[st] : null,
-            open: st ? app.runOpen : null, as: st && app.runTab === 'runs' && runsAs() === 'list' ? 'list' : null, ...st ? ptRoute() : {}};
+            open: st ? app.runOpen : null, ...st ? ptRoute() : {}};
   }
   if (view === 'config') {
     const s = app.cfgSel;
@@ -289,7 +288,9 @@ function applyRunId(r) {
   renderRunInnerKeep();
   const here = () => app.runIdWait === r.run;  // (not gone elsewhere meanwhile; the URL alone may have moved, e.g. Escape)
   api(`/api/run/${r.run}`).then(x => {
-    if (here()) go({view: 'runs', study: x.study, run: x.id}, {push: false});
+    if (!here()) return;
+    if (x.attempt) go({view: 'runs', study: x.study, tab: 'point', point: ptTabKey(x.target, x.slug), att: x.attempt}, {push: false});  // (an attempt, or a run converted: its data point's tab)
+    else go({view: 'runs', study: x.study, tab: 'points'}, {push: false});  // (a run of before not converted: Data points)
   }, e => {
     if (!here()) return;
     toastError(e); go({view: 'runs'}, {push: false});
@@ -300,6 +301,10 @@ function applyRunId(r) {
 function applyRoute(r, {load = true, exact = false} = {}) {
   if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'activity'}, {push: false, load}); }
   if (r.view === 'runid') return applyRunId(r);
+  if (r.view === 'runs' && r.study && /^#\/runs\/[^/?]+\/runs(?:[/?]|$)|[?&]batch=/.test(location.hash)) {  // (a link to Runs of before: the URL Data points')
+    history.replaceState({...history.state, n: app.histN}, '', formatRoute(r));
+    app.lastHash = location.hash;
+  }
   app.runIdWait = null; app.cfgFocus = null;  // (gone on since: the item's opened before takes no focus)
   if ($('#batch-note')) saveNote();  // (being typed, not left: by Back)
   let switched = false, another = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
@@ -315,7 +320,6 @@ function applyRoute(r, {load = true, exact = false} = {}) {
       routeTabs(r, {exact, switched});
       routePoints(r, {exact, switched});
       if (['runs', 'run'].includes(r.tab)) app.runBatch = r.batch;
-      if (r.tab === 'runs') app.runAs = r.as;  // (none: the last choice)
       if (DATA_TABS.includes(app.runTab)) { if (r.data) app.dataOf[r.study] = r.data; else delete app.dataOf[r.study]; }
       if (r.tab === 'settings') app.runFormTab = r.step || 'where';
     }
@@ -339,7 +343,7 @@ function applyRoute(r, {load = true, exact = false} = {}) {
   if (view === 'config' && app.cfgPage === 'cleanup') cleanOpen();  // (Clean up: as it is now, the machines not looked at yet looked at)
   if (view === 'activity') renderActivity();  // (with what is known; asked anew below)
   if (view === 'run' && app.runSel && !app.runNew) {  // (the run tabs open, written; a run closed since: Runs)
-    const tabs = {tab: app.runTab, run: app.runTab === 'run' ? app.runPick : null, open: app.runOpen, as: app.runTab === 'runs' && runsAs() === 'list' ? 'list' : null, ...ptRoute()};
+    const tabs = {tab: app.runTab, run: app.runTab === 'run' ? app.runPick : null, open: app.runOpen, ...ptRoute()};
     if (formatRoute({...r, ...tabs}) !== formatRoute(r)) go(tabs, {push: false, merge: true, apply: false});
   }
   if (state) renderNav(); else setTitle();

@@ -4,8 +4,8 @@
 //   {view: 'builds', cell: {code, machine, variant} | null, alts: [[c, m, v] …], build: ID | null, tab, q, st, m, c}
 //   {view: 'runs', study | null, isNew, tab, step, run: ID | null, batch: ID | null, data: TEXT | null, open: [ID …] | null, as: 'list' | null,
 //    point: 'TARGET/SLUG' | null, att: ID | null, popen: ['TARGET/SLUG' …] | null}
-//     (tab: overview, the study's own page, first; run: the run tab shown, tab 'run'; open: the run tabs open, in their order;
-//     as: Runs as a list, none: as the page last showed them; point: a data point's tab shown, tab 'point', att: the attempt
+//     (tab: overview, the study's own page, first; run, batch, as: null (the runs of before: their links read as /run/ID,
+//     Data points); open: the run tabs open, in their order; point: a data point's tab shown, tab 'point', att: the attempt
 //     shown in it; popen: the data points' tabs open, in their order)
 //   {view: 'runid', run: ID}  (a run by its id alone)
 //   {view: 'config', kind | null, name | null, isNew, tab, step}
@@ -14,20 +14,19 @@
 // The hash: a path, then ?query. Activity: /activity, also '' and '/' (the start page); ?study= machine= code= (of one; the
 // first given) who= (you, shipyard, outside). Builds: /builds (no cell; '' with a query of its own, a link of before), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
 // m= c= (the detail's tab, with a cell or build only; the filter typed, the state chip, the machines and codes picked).
-// Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]] (none: its Overview; TAB: runs, builds, verify, process, plot, results,
-// settings; STEP: of settings), /runs/STUDY/run/ID (a run's own tab); ?open=ID,ID (the run tabs open, in their order: on every
-// tab; not written when it is the run shown alone); /runs/STUDY/point/TARGET/SLUG (a data point's tab; ?att=ID: the attempt
-// shown in it); ?popen=TARGET/SLUG,… (the data points' tabs open, as open); ?as=list (Runs as a list); ?batch= (the runs of one Try or Run only: tab runs, with a run or not;
-// /runs/STUDY?batch=, a link of before the Overview: Runs, that batch); ?data= (the runs
+// Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]] (none: its Overview; TAB: points, jobs, builds, verify, process, plot,
+// results, settings; STEP: of settings; runs, a link of before: points), /runs/STUDY/run/ID (a run's tab of before: /run/ID);
+// /runs/STUDY/point/TARGET/SLUG (a data point's tab; ?att=ID: the attempt
+// shown in it); ?popen=TARGET/SLUG,… (the data points' tabs open, as open); ?batch= (a link of before: Data points); ?data= (the runs
 // process, plot and results take: a selection, lib/selection.js, or the name of a saved one; none: the current ones);
 // ?trial, ?kept=K of an old link: nothing now. /run/ID: a run; /run/NAME: an old link, a study.
 // Config: /config[/KIND[/NAME|_new[/toml|test|history|STEP]]] (test: a machine's only), /config/cleanup?machine=M (Clean up, M
 // only; none: all). What is as it is anyway (tab log, runs, form; the first step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
 const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
 const ST_KEYS = ['new', 'stale', 'failed', 'running', 'never', 'remote'];
-const RUN_TABS = ['overview', 'runs', 'points', 'jobs', 'builds', 'verify', 'process', 'plot', 'results', 'settings'];
+const RUN_TABS = ['overview', 'points', 'jobs', 'builds', 'verify', 'process', 'plot', 'results', 'settings'];
 export const DATA_TABS = ['process', 'plot', 'results'];  // (those with the Data selector: runs/data.js)
-const FORM_STEPS = ['where', 'varies', 'repeats', 'build', 'files', 'script', 'preview', 'outputs', 'summary'];
+const FORM_STEPS = ['where', 'varies', 'repeats', 'build', 'files', 'steps', 'job', 'script', 'preview', 'outputs', 'summary'];
 const OLD_STEPS = {patch: 'build'};  // (a tab of before: where it is now)
 const CFG_TABS = ['form', 'toml', 'test', 'history'];  // (test: a machine's only)
 const CFG_STEP_KEYS = {machines: ['machine', 'builds', 'envs', 'run', 'runenvs', 'summary'],
@@ -102,13 +101,10 @@ export function parseRoute(hash) {
       const point = `${s[3]}/${s[4]}`, all = popen && (popen.includes(point) ? popen : [...popen, point]);  // (the one shown: open too)
       return runs(s[1], {tab: 'point', point, att: /^\d+$/.test(o.att || '') ? +o.att : null, open, popen: all && all.length > 1 ? all : null});
     }
-    if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) {
-      const run = +s[3], all = open && (open.includes(run) ? open : [...open, run]);  // (the run shown: open too)
-      return runs(s[1], {tab: 'run', run, batch, open: all && all.length > 1 ? all : null, popen});  // (it alone: as its path says)
-    }
-    const tab = RUN_TABS.includes(s[2]) ? s[2] : batch !== null && !s[2] ? 'runs' : 'overview';  // (a batch of before: Runs)
+    if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) return {view: 'runid', run: +s[3]};  // (a run's tab of before: its attempt, by its id)
+    const tab = s[2] === 'runs' || (batch !== null && !s[2]) ? 'points' : RUN_TABS.includes(s[2]) ? s[2] : 'overview';  // (Runs, a batch of before: Data points)
     const st = OLD_STEPS[s[3]] || s[3], step = tab === 'settings' && FORM_STEPS.includes(st) && st !== FORM_STEPS[0] ? st : null;
-    return runs(s[1], {tab, step, batch: tab === 'runs' ? batch : null, data: (DATA_TABS.includes(tab) && (o.data || '').trim()) || null, open, as: tab === 'runs' && o.as === 'list' ? 'list' : null, popen});
+    return runs(s[1], {tab, step, data: (DATA_TABS.includes(tab) && (o.data || '').trim()) || null, open, popen});
   }
   if (s[0] === 'config') {
     if (!s[1]) return config(null, null, false, 'form', null);
@@ -133,12 +129,13 @@ export function formatRoute(r) {
     return '#' + path + qs([['tab', r.tab === 'log' || path === '/builds' ? '' : r.tab], ['q', r.q], ['st', r.st === 'all' ? '' : r.st], ['m', r.m], ['c', r.c]]);
   }
   if (r.view === 'runs') {
-    const pt = r.run == null && r.point && PT_KEY.test(r.point) ? r.point.split('/') : null;
-    const tab = r.run != null ? 'run' : pt ? 'point' : r.tab && r.tab !== 'run' && r.tab !== 'point' ? r.tab : r.batch != null ? 'runs' : 'overview';  // (a batch's runs: on Runs)
-    const sub = r.run != null ? `/run/${r.run}` : pt ? `/point/${encPt(pt[0])}/${encPt(pt[1])}` : tab !== 'overview' ? `/${tab}${tab === 'settings' && r.step && r.step !== FORM_STEPS[0] ? '/' + r.step : ''}` : '';
-    const open = (r.open || []).length && !(r.run != null && r.open.length === 1 && r.open[0] === r.run) ? r.open.join(',') : '';  // (the run shown alone: its path says it)
+    if (r.run != null && r.study) return `#/run/${r.run}`;  // (a run of before: by its id, its attempt)
+    const pt = r.point && PT_KEY.test(r.point) ? r.point.split('/') : null;
+    const tab = pt ? 'point' : r.tab === 'runs' || (!r.tab && r.batch != null) ? 'points' : r.tab && r.tab !== 'run' && r.tab !== 'point' ? r.tab : 'overview';  // (Runs, a batch of before: Data points)
+    const sub = pt ? `/point/${encPt(pt[0])}/${encPt(pt[1])}` : tab !== 'overview' ? `/${tab}${tab === 'settings' && r.step && r.step !== FORM_STEPS[0] ? '/' + r.step : ''}` : '';
+    const open = (r.open || []).length ? r.open.join(',') : '';
     const popen = (r.popen || []).length && !(pt && r.popen.length === 1 && r.popen[0] === r.point) ? r.popen.map(encPt).join(',') : '';
-    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}${qs([...tab === 'runs' ? [['as', r.as === 'list' ? 'list' : '']] : [], ...tab === 'runs' || tab === 'run' ? [['batch', r.batch]] : DATA_TABS.includes(tab) ? [['data', r.data === 'current' ? '' : r.data]] : [], ...pt ? [['att', r.att]] : [], ['open', open], ['popen', popen, true]])}` : '');
+    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}${qs([...DATA_TABS.includes(tab) ? [['data', r.data === 'current' ? '' : r.data]] : [], ...pt ? [['att', r.att]] : [], ['open', open], ['popen', popen, true]])}` : '');
   }
   if (r.view === 'runid') return `#/run/${r.run}`;
   if (r.view === 'config' && r.kind === 'cleanup') return '#/config/cleanup' + qs([['machine', r.machine]]);

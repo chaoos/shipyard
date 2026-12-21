@@ -4,7 +4,6 @@ the same in every point apart from those that vary; the table's header, the mach
 names; sorted by its full name (not by the badge's word)."""
 
 import json
-import re
 import unittest
 
 from tests import support  # noqa: F401  (src on the path)
@@ -43,27 +42,6 @@ class MatrixFitTest(unittest.TestCase):
     self.assertEqual(self.bands(ALL, 330), [BEV[:3], BEV[3:], DAINT, JURECA])
     self.assertEqual(self.bands(ALL, 100), [[t] for t in ALL])  # (one column at least)
     self.assertEqual(self.bands([], 800), [[]])
-
-  def test_the_header(self):
-    """The machine over its environments (colspan), each by its shortest name telling it apart, its full name and the machine's
-    state in its title and badge; the values that vary a column each; those the same in every point: the line above, not a
-    column (of one point: its row has them)."""
-    runs = [{"target": t, "slug": f"nodes={n}_size=64", "values": {"nodes": n, "size": 64}, "have": {"": 0}, "run": None, "todo": [{}]}
-            for n in (1, 2) for t in ALL]
-    d = {"name": "s", "runs": runs, "axes": {"nodes": [1, 2], "size": [64]}, "repeats": 1, "batches": [], "gone": [],
-         "machines": {JURECA[0]: {"state": "failed", "text": "sbatch refused"}}}
-    html = run_js("runs/matrix.js", f"(async () => {{ const d = {json.dumps(d)}; return [m.runsTable(d), m.matrixLine(d)]; }})()")
-    table, line = html
-    self.assertEqual(re.findall(r'<th class="mh" colspan="(\d+)"[^>]*>([^<]*)</th>', table), [("4", "beverin"), ("2", "daint-alps"), ("2", "jureca")])
-    self.assertEqual(re.findall(r'<span class="el"><input[^>]*>([^<]*)</span>', table), ["gpu/mi300", "gpu/mi200", "cpu/mi300", "cpu/mi200", "hopper", "grace", "a100", "epyc7742"])
-    self.assertIn(f'data-t="{JURECA[0]}" data-sortas="{JURECA[0]}" title="{JURECA[0]}\nsbatch refused">', table)
-    self.assertEqual(re.findall(r'<th class="vcol"[^>]*>([^<]*)</th>', table), ["nodes"])
-    self.assertIn('<table class="runs fit" role="grid" aria-multiselectable="true"', table)
-    self.assertRegex(line, r'<span class="mono">size</span> 64 in every point')
-    one = {**d, "runs": [r for r in runs if r["values"]["nodes"] == 1]}  # (one point, e.g. of a Try shown: its values in its row)
-    table, line = run_js("runs/matrix.js", f"(async () => {{ const d = {json.dumps(one)}; return [m.runsTable(d), m.matrixLine(d)]; }})()")
-    self.assertEqual(re.findall(r'<th class="vcol"[^>]*>([^<]*)</th>', table), ["nodes", "size"])
-    self.assertNotIn("in every point", line)
 
 
 if __name__ == "__main__":

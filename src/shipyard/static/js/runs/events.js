@@ -15,26 +15,19 @@ import {tabBack} from '../lib/keys.js';
 import {mT, tT} from '../lib/names.js';
 import {findByKey, focusKey, isTextEntry, pressing, unpressed} from '../lib/paint.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api, esc} from '../lib/util.js';
+import {$, api} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
 import {go, ovSeenNow, plainClick, syncRoute, view} from '../nav.js';
 import {leavePost, loadPlotData, rerenderPlot} from '../plot/tab.js';
-import {batchShown} from './batches.js';
-import {chooseShown, resolveChosen} from './chosen.js';
-import {BAR_ACTS, bulkRun, cellsPre} from './cmdbar.js';
 import {loadDataTab} from './data.js';
-import {deleteRuns} from './delete.js';
-import {askBuildCommits, askRun, askTry, movedPins} from './dialogs.js';
-import {buildsOf, countOff, ofBatch, repSay, toRun} from './facts.js';
-import {askNever} from './never.js';
-import {showRunsAs} from './list.js';
+import {askBuildCommits, movedPins} from './dialogs.js';
 import {matrixChoose} from './matrix.js';
 import {loadOvAttn, loadOvLog, ovAttnItem} from './overview.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
-import {leaveTab, showRun} from './runtabs.js';
-import {bOn, bselKey, chosenKept, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, resultsAnew, runBuildSel, runBusy, runIn, runMeta, runSettled, runToml, studyTitle} from './study.js';
-import {FILES_TAB, brKey, brList, brListHtml, brLoadFile, brOf, brState, formHere, isStd, loadRunLog, logFileQ, renderRun, renderRunInnerKeep, runById, shownKey, stdKey} from './view.js';
-import {loadVerify, verifyGate} from './verify.js';
+import {leaveTab} from './runtabs.js';
+import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runMeta, runSettled, runToml, studyTitle} from './study.js';
+import {formHere, renderRun, renderRunInnerKeep} from './view.js';
+import {loadVerify} from './verify.js';
 import {loadPoints} from '../points/grid.js';
 import {showPoint} from '../points/ptab.js';
 import {loadJobs} from '../points/jobs.js';
@@ -74,7 +67,6 @@ export async function showRunTab(tab) {
   if (app.runTab === 'settings' && tab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) { tabBack('rtab'); return false; }
   if (app.runTab === 'settings' && tab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
   if (['process', 'plot'].includes(app.runTab) && !['process', 'plot'].includes(tab) && !leavePost()) { tabBack('rtab'); return false; }
-  if (tab.startsWith('run:')) { await showRun(+tab.slice(4)); return true; }
   if (tab.startsWith('pt:')) { await showPoint(tab.slice(3)); return true; }
   leaveTab(); app.runTab = tab; app.runMore = false; syncRoute();
   if (tab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
@@ -94,21 +86,8 @@ export async function showRunTab(tab) {
   if (tab === 'process' || tab === 'results') await loadDataTab();  // (the runs chosen meanwhile, in another tab)
   return true;
 }
-// (what Try or Run submitted, said; seen among all the runs: one batch's shown no more)
-function queued(r) {
-  toast(`${r.runs} run(s) queued${r.builds.length ? `, ${r.builds.length} build job(s)` : ''}${r.skipped ? `, ${r.skipped} skipped (problems)` : ''}${r.never ? `, ${r.never} never run (left out)` : ''}`);
-  if (app.runBatch != null) { app.runBatch = null; syncRoute(); }
-}
 export function wireRunView() {
   $('#run-view').addEventListener('input', ev => {
-    if ((ev.target.id === 'br-q' || ev.target.id === 'br-deep') && app.runBr) {  // (the names shown: at once in the directory; below too: asked, after a pause)
-      if (ev.target.id === 'br-q') app.runBr.q = ev.target.value; else app.runBr.deep = ev.target.checked;
-      const show = () => { const l = $('#br-list'); if (l) l.innerHTML = brListHtml(); };
-      show();
-      clearTimeout(app.runBr.timer);
-      if (app.runBr.deep && app.runBr.q.trim() || ev.target.id === 'br-deep' || (app.runBr.data && app.runBr.data.q)) { const B = app.runBr; B.timer = setTimeout(async () => { await brList(); if (app.runBr === B) show(); }, 400); }
-      return;
-    }
     if (ev.target.id === 'sf-trytext') { runTry.text = ev.target.value; return; }
     if (ev.target.id === 'sf-tryfile') { runTry.file = ev.target.value; return; }
     if (ev.target.closest('.notform')) return;
@@ -398,122 +377,22 @@ export function wireRunView() {
       finally { app.runDeleting = null; }
       return;
     }
-    if (t.closest('[data-runhist]')) { app.runHist = !app.runHist; if (app.runHistOf && app.runHistOf.err) app.runHistOf = null; return renderRun(); }  // (a run's history, open or closed: for all runs; one that failed asked again)
-    const rc = t.closest('[data-rid]'), ln = t.closest('a[href]:not(.rclink)');
-    if (rc && ln && rc.contains(ln)) return;  // (a link in a run's cell, to its build: it goes there, the run not opened)
-    const ol = t.closest('[data-older]'), lf = t.closest('[data-lfold]'), ra = t.closest('[data-runsas]');
-    if (lf) { const p = lf.dataset.lfold; if (!app.runFolded.delete(p)) app.runFolded.add(p); return renderRun(); }  // (a point's rows in the list, shown or folded)
-    if (ra) return showRunsAs(ra.dataset.runsas);
-    if (ol) { const k = ol.dataset.older; if (!app.runOlder.delete(k)) app.runOlder.add(k); return renderRun(); }  // (the older runs of a point, shown or hidden)
-    if (rc && t.closest('a.rclink')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (another tab or window: the link's own)
-    if (rc) {  // (its tab; by its badge 'N steps failed': its errors shown, open)
-      const id = +rc.dataset.rid;
-      return showRun(id, {from: {tab: app.runTab === 'run' ? null : app.runTab, run: app.runTab === 'run' ? app.runPick : null, sel: `#run-view ${app.runTab === 'run' ? '#run-detail ' : ''}.rc[data-rid="${id}"]`}, errs: t.closest('.stepsb') ? true : null});
-    }
-    const bw = t.closest('[data-brwhere]');
-    if (bw) { const B = brState(); B.where = bw.dataset.brwhere; B.dir = ''; renderRun(); await brList(); return renderRun(); }
-    const bd = t.closest('[data-brdir]');
-    if (bd) {
-      const B = brState(), had = document.activeElement === bd;
-      B.dir = bd.dataset.brdir; if (B.deep && B.q.trim()) B.q = '';
-      renderRun(); await brList(); renderRun();
-      if (had && document.activeElement === document.body) ($('#br-table tr[tabindex]') || $('#run-view .brpath a:last-of-type'))?.focus({preventScroll: true});  // (opened by keyboard: on in it)
-      return;
-    }
-    if (t.closest('[data-brref]')) { renderRun(); await brList(); return renderRun(); }
-    const bo = t.closest('[data-bropen]');
-    if (bo) {
-      const B = brState(), k = brKey(B.where, bo.dataset.bropen), had = document.activeElement === bo;  // (had, by keyboard: the focus on its tab)
-      if (isStd(bo.dataset.bropen) && stdKey(app.runLog, bo.dataset.bropen) === k) { app.runLogTab = bo.dataset.bropen; renderRun(); tabBack('logtab', had); await brLoadFile(k); return renderRun(); }  // (its own tab)
-      if (!B.tabs.includes(k)) B.tabs.push(k); app.runLogTab = k; renderRun(); tabBack('logtab', had); await brLoadFile(k); return renderRun();
-    }
-    const bc = t.closest('[data-brclose]');
-    if (bc) { const B = brState(), k = bc.dataset.brclose, had = document.activeElement === bc; B.tabs = B.tabs.filter(x => x !== k); delete B.files[k]; if (app.runLogTab === k) app.runLogTab = null; renderRun(); tabBack('logtab', had); if (!app.runLogTab) { await loadRunLog(); renderRun(); } return; }
-    const bf = t.closest('[data-brfrom]'), bm = t.closest('[data-brmore]');
-    const fk = (bf || bm) && shownKey();
-    if (fk && app.runBr && app.runBr.files[fk]) { const f = app.runBr.files[fk]; await brLoadFile(fk, bf ? {start: bf.dataset.brfrom === 'start', bytes: 20000, at: null, hit: null} : {bytes: Math.min(f.bytes * 4, 4000000), hitThere: false}); return renderRun(); }
-    const lt = t.closest('[data-logtab]');
-    if (lt) {
-      ev.preventDefault(); app.runLogTab = lt.dataset.logtab; renderRun();
-      if (app.runLogTab === FILES_TAB && !brState().data) { await brList(); renderRun(); }
-      else if (brOf(app.runLogTab) && !brState().files[app.runLogTab]) { await brLoadFile(app.runLogTab); renderRun(); }  // (job.sh: loaded once opened)
-      else if (logFileQ(app.runLogTab) && app.runLog && app.runLog.file !== app.runLogTab) { await loadRunLog(); renderRun(); }
-      return;
-    }
     const b = t.closest('[data-run]');
     if (!b) return;
-    if (b.dataset.run === 'clearsel') { ev.preventDefault(); app.runChosen.clear(); app.runPtLast = app.runCellLast = null; chosenKept(); return renderRun(); }  // (not Escape: only this)
-    if (b.dataset.run === 'choosenewer' && app.runData && !app.runData.failed) {
-      ev.preventDefault(); const d = app.runData;
-      chooseShown(app.runChosen, ofBatch(d, batchShown(d)), resolveChosen(app.runChosen, d, ofBatch(d, batchShown(d))).newer); chosenKept(); return renderRun();
-    }
     if (b.dataset.run === 'clearbuilds') { ev.preventDefault(); runBuildSel.clear(); return renderRun(); }
     if (b.dataset.run === 'clearon') { ev.preventDefault(); app.runOn = ''; renderRun(); const s = $('#run-view [data-onfilter]'); if (s) s.focus({preventScroll: true}); return; }
     if (!app.runData || app.runData.failed || app.runData.name !== app.runSel) return;  // (drawn for a study no longer the one chosen)
     const act = b.dataset.run, on = app.runOn ? [app.runOn] : null;
-    if (BAR_ACTS.includes(act)) return bulkRun(act);  // (the bar's commands: of the chosen, else the study's)
-    const one = ['again1', 'reset1', 'cancel1', 'count1'].includes(act) && (runById(app.runData, app.runPick) || null);
-    const name1 = one ? `${tT(one.target)} · ${one.slug} · ${repSay(one)}` : '';
-    if (act === 'run') {  // (Run…: what goes in, the shared data; of the chosen: exactly their cells)
-      const d = app.runData, pre = cellsPre(d, 'run'), news = pre ? pre.cells : d.runs.filter(toRun);
-      const c = await askRun(d, news.length ? 'fill' : 'more', buildsOf(d, r => !r.problem).filter(needsBuild).length, pre);
-      if (!c || !(await verifyGate(c.on))) return;
-      runBusy.add(act); renderRun();
-      try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: c.mode, repin: c.repin, batch: c.batch, ...(c.cells ? {cells: c.cells} : {points: c.points, on: c.on})});
-        queued(r);
-      } catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
-    if (act === 'again1' && !one) return;  // (not asked: nothing is overwritten)
-    if (act === 'cancel1') {
-      if (!one || !confirm(`Cancel the run ${name1}?`)) return;
-      runBusy.add(act); renderRun();
-      try { toast(`${(await api(`/api/study/${encodeURIComponent(app.runSel)}/cancel`, {ids: [one.run.id]})).cancelled} run cancelled`); }
-      catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
-    if (act === 'count1') {  // (it is to count, or not any more)
-      if (!one || runBusy.has(act)) return;
-      runBusy.add(act);  // (its button not disabled: the focus stays on it)
-      try { await api(`/api/study/${encodeURIComponent(app.runSel)}/dont_count`, {runs: [[one.run.id, null]], off: !countOff(one)}); resultsAnew(); }
-      catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
-    if (act === 'reset1') return one && deleteRuns(act, [one], {what: `the run ${esc(name1)}`}, runBusy);
-    if (act === 'never1' || act === 'nevercell') {  // (Never run…: a rule of its point, shown first)
-      const r1 = act === 'never1' && runById(app.runData, app.runPick);
-      if (act === 'never1' && !r1) return;
-      if (await askNever(app.runData, r1 ? {run: r1.run.id} : {target: b.dataset.t, point: b.dataset.p})) await loadRun(true);
-      return;
-    }
-    if (act === 'try') {
-      const x = await askTry(app.runData, cellsPre(app.runData, 'try'));
-      if (!x || !(await verifyGate(x.on))) return;
-      runBusy.add(act); renderRun();
-      try {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'try', values: x.values, ...(x.cells ? {cells: x.cells} : {points: x.points, on: x.on})});
-        queued(r);
-      } catch (e) { toastError(e); }
-      finally { runBusy.delete(act); await loadRun(true); }
-      return;
-    }
-    if (act === 'again1' && !(await verifyGate([one.target]))) return;
+    if (!['build', 'poll'].includes(act)) return;
     const repin = act === 'build' && app.runData && movedPins(app.runData).length ? await askBuildCommits(app.runData) : [];
     if (!repin) return;
     runBusy.add(act); renderRun();
     try {
       if (act === 'build') {
         const ticked = app.runData ? app.runData.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)).map(b => [b.target, b.variant, b.code]) : [];
-        const of = ticked.length ? ticked : app.runChosen.size ? buildsOf(app.runData, r => !r.problem && runIn(r)).filter(needsBuild).map(b => [b.target, b.variant, b.code]) : null;  // (those the chosen need)
+        const of = ticked.length ? ticked : null;
         const r = of && !of.length ? {builds: []} : await api(`/api/study/${encodeURIComponent(app.runSel)}/build`, of ? {repin, builds: of} : {repin, points: [], on});  // (none: not all)
         toast(r.builds.length ? `${r.builds.length} build${r.builds.length > 1 ? 's' : ''} started (of ${r.total})` : 'Nothing to build');
-      } else if (act === 'again1') {
-        const r = await api(`/api/study/${encodeURIComponent(app.runSel)}/submit`, {mode: 'again', runs: [one.run.id]});
-        queued(r);
       } else if (act === 'poll') await api(`/api/study/${encodeURIComponent(app.runSel)}/poll`, {});
     } catch (e) { toastError(e); }
     finally { runBusy.delete(act); await loadRun(true); }

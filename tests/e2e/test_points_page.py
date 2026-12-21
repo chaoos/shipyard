@@ -122,11 +122,13 @@ class PointsGridTest(PageTest):
     sideways = pg.evaluate("[...document.querySelectorAll('#pg .mband')].some(b => b.scrollWidth > b.clientWidth + 1)")
     self.assertFalse(sideways)
 
-  def test_a_study_of_runs_keeps_runs(self):
-    pg = self.open("#/runs/demo/runs", wait="#rt")
+  def test_a_study_of_runs_converted_at_the_start(self):
+    """demo, a study of runs: converted when the server started; its Runs of before: its Data points."""
+    pg = self.open("#/runs/demo/runs", wait="table.pgrid")
     tabs = pg.locator(".svhead .tabbar").inner_text()
-    self.assertIn("Runs", tabs)
-    self.assertNotIn("Data points", tabs)
+    self.assertIn("Data points", tabs)
+    self.assertNotIn("Runs", tabs)
+    expect(pg).to_have_url(re.compile(r"#/runs/demo/points$"))
     p = next(x for x in self.sb.get(f"/api/study/{NAME}/points")["points"] if x["slug"] == "step=a_n=1" and x["target"] == "local%default")
     self.assertEqual([x["state"] for x in p["slots"]], ["collected", "collected", "failed"])
 

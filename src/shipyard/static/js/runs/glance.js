@@ -47,33 +47,6 @@ export function goingOn(d) {
   for (const m of ids.values()) out.set(m, (out.get(m) || 0) + 1);
   return out;
 }
-// Each Try and Run of the study with a run under way, the newest first, and the runs under way in none (of before: id null):
-// [{id, kind, n (its runs), ended, running, pending, waiting, est (Slurm's earliest start of those pending), targets}]
-export function underWayOf(d) {
-  const out = [];
-  for (const [id, all] of runsByBatch(d)) {
-    const xs = id == null ? all.filter(x => stillGoing(x.state)) : all, n = (...ss) => xs.filter(x => ss.includes(x.state)).length;
-    if (!xs.some(x => stillGoing(x.state))) continue;
-    const b = id == null ? null : (d.batches || []).find(y => y.id === id);
-    const est = xs.filter(x => x.state === 'pending' && x.est_start && !['N/A', 'Unknown'].includes(x.est_start)).map(x => String(x.est_start)).sort()[0] || null;
-    out.push({id, kind: b ? b.kind : null, n: xs.length, ended: xs.filter(x => !stillGoing(x.state)).length, running: n('running'), pending: n('pending'),
-      waiting: n('waiting', 'submitting'), est, targets: [...new Set(xs.map(x => x.target))]});
-  }
-  return out.sort((a, b) => (b.id ?? -1) - (a.id ?? -1));
-}
-// the study's runs (each once: a run of several points is in the plan once per point) by their Try or Run (none: null)
-function runsByBatch(d) {
-  const runs = new Map(), by = new Map();
-  for (const r of [...d.runs, ...(d.gone || [])]) if (r.run && !runs.has(r.run.id)) runs.set(r.run.id, {...r.run, target: r.target});
-  for (const x of runs.values()) { const k = x.batch ?? null; if (!by.has(k)) by.set(k, []); by.get(k).push(x); }
-  return by;
-}
-// a Try or Run of the study as it is now: {n (its runs), targets, counts: {state: how many}}
-export function batchNow(d, id) {
-  const xs = runsByBatch(d).get(id) || [], counts = {};
-  for (const x of xs) counts[x.state] = (counts[x.state] || 0) + 1;
-  return {n: xs.length, targets: [...new Set(xs.map(x => x.target))], counts};
-}
 // the study's builds in numbers: {n, building, failed, error, stale (not up to date, to build), ok (up to date)}
 export function buildsSaid(builds) {
   const out = {n: builds.length, building: 0, failed: 0, error: 0, stale: 0, ok: 0};

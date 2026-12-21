@@ -10,20 +10,20 @@ import {resetKnown} from '../form/phcheck.js';
 import {schedulePreview} from '../form/preview.js';
 import {formChanges, formDirty, normForm, readStudyForm} from '../form/read.js';
 import {vhistHtml, vhistLoad, vhistOf} from '../history.js';
-import {buildT, msgT, setTitles, tT} from '../lib/names.js';
+import {msgT, setTitles} from '../lib/names.js';
 import {isFailed} from '../lib/load.js';
 import {belowHead} from '../lib/reveal.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, MEANWHILE, agoT, api, apiKept, asBtn, badge, conflictHtml, esc, fmtWhen, ico, same, tagOf} from '../lib/util.js';
+import {$, MEANWHILE, agoT, api, apiKept, asBtn, badge, conflictHtml, esc, ico, same, tagOf} from '../lib/util.js';
 import {connLost, outage, refreshSoon} from '../live.js';
-import {dirtyHere, go, setTitle, syncRoute, view} from '../nav.js';
+import {dirtyHere, setTitle, syncRoute, view} from '../nav.js';
 import {loadDataTab, loadResults} from './data.js';
-import {chosenIn, chosenSave, resolveChosen} from './chosen.js';
+import {chosenSave, resolveChosen} from './chosen.js';
 import {RUN_FAILED} from './facts.js';
 import {fetchAsked} from './fetch.js';
 import {loadOvAttn, loadOvLog, ovAttnTag, ovLogTag} from './overview.js';
 import {headNow, keepPlan, keepPlansOf, part, workingOf, workingTip} from './parts.js';
-import {brRefresh, loadRunLog, renderRun, renderRunAround, renderRunInnerKeep, renderRunList, runBadge} from './view.js';
+import {renderRun, renderRunAround, renderRunInnerKeep, renderRunList} from './view.js';
 import {loadVerify} from './verify.js';
 import {isPoints} from '../points/facts.js';
 import {loadPoints, ptTag} from '../points/grid.js';
@@ -57,11 +57,6 @@ export let runMeta = {locations: [], codes: {}, machines: {}};
 export const runBuildSel = new Set();  // (the builds Build is limited to, ticked in the tab Builds: target and instance; none: what the runs need)
 export const bselKey = b => (b.code || '') + ' ' + b.target + ' ' + b.variant;  // (not \0: an attribute cannot hold it)
 export const needsBuild = b => !['up to date', 'running', 'starting', 'queued', 'error'].includes(b.state);
-export const runGroupsText = d => {  // (the study's run groups, and whether other builds run alone)
-  const all = Object.entries(d.targets_of || {}).flatMap(([c, o]) => Object.keys(o).map(v => `${c}:${v}`)), n = d.run_groups.flat().length;
-  return (d.run_groups.length > 1 ? 'run groups: ' : 'run group: ') + d.run_groups.map(g => g.map(b => esc(buildT(b))).join(' + ')).join('; ') + (n < all.length ? ', the others a run of each' : '');
-};
-export const runIn = r => (!app.runChosen.size || chosenIn(app.runChosen, r)) && (!app.runOn || r.target === app.runOn);  // (a run the actions are for: of the chosen, else any)
 export const chosenKept = () => chosenSave(app.runSel, app.runChosen);  // (kept for this browser tab: runs/chosen.js)
 export const bOn = b => !app.runOn || b.target === app.runOn;  // (a build shown in the tab Builds, and that Build may act on)
 // (which runs count changed: what Post-process and Plot have of them, asked for anew)
@@ -70,7 +65,6 @@ export function resultsAnew() {
   if (app.runPlot) { app.runPlot.out = null; app.runPlot.cache = []; }
 }
 export const runBusy = new Set();  // (the actions under way: build, missing (Run), failed, cancel, poll)
-export const UNDER_WAY = ['waiting', 'submitting', 'pending', 'running'];
 export const RUN_ENDED = ['completed', ...RUN_FAILED];  // (ended: the values it has are data, a run that failed too)
 export const JOB_WIDE = ['elapsed_s', 'node_hours'];  // (a run's own: of completed runs only)
 export function instancesHtml(list) {
@@ -131,13 +125,9 @@ export async function loadRun(now) {
   if (app.runTab === 'verify' || app.runTab === 'overview') parts.push(part('verify', loadVerify(false, fresh.now && app.runTab === 'verify'), () => drawStudy(turn)));  // (built since, the job script changed: outdated; the Overview's line)
   if (app.runTab === 'overview') parts.push(part('attn', loadOvAttn(fresh.now), () => drawStudy(turn)), part('since', loadOvLog(want, fresh.now), () => drawStudy(turn)));  // (Needs attention, its log: when they changed)
   if (app.runTab === 'results') parts.push(part('results', loadResults(fresh.now), () => drawStudy(turn)));  // (of the runs chosen: Data)
-  if (['points', 'point', 'jobs'].includes(app.runTab) || isPoints(app.runData) || isPoints(app.runHead) || isPoints(headNow(runList))) turn.points = true, parts.push(part('points', loadPoints(fresh.now), () => drawStudy(turn)));  // (a study of data points: its own answer)
-  if (app.runTab === 'jobs') parts.push(part('jobs', loadJobs(fresh.now), () => drawStudy(turn)));  // (its jobs by Collect)
-  if (app.runTab === 'point') parts.push(part('point', loadPoint(fresh.now), () => drawStudy(turn)));  // (a data point's tab: its repeats, its attempt shown)
-  if (app.runPick && app.runTab === 'run' && outBusy !== app.runPick) {  // (the run tab shown: its output; not waited for: its machine may not answer)
-    const pick = outBusy = app.runPick, files = async () => { if (app.runPick === pick && app.runTab === 'run' && app.runBr && app.runBr.run === pick) await brRefresh(); };
-    part('log', loadRunLog(plan).then(files), () => drawStudy(turn)).finally(() => { if (outBusy === pick) outBusy = null; });
-  }
+  // (a study of data points: its own answers; not known yet to be one: once its plan says so, pointsToo; one left unconverted
+  // has none)
+  if (isPoints(app.runData) || isPoints(app.runHead) || isPoints(headNow(runList))) turn.points = true, parts.push(...ptParts(turn));
   const all = Promise.all(parts);
   runAsked.add(all);
   try { await all; } finally { runAsked.delete(all); }
@@ -189,12 +179,18 @@ function planIn(turn, r, e) {
 function pointsToo(turn, h) {
   if (!isPoints(h) || turn.points || (app.ptData && app.ptData.name === turn.want)) return;
   turn.points = true;
-  part('points', loadPoints(turn.now === true), () => drawStudy(turn));
+  ptParts(turn);
   if (app.runTab === 'results') part('results', loadResults(turn.now === true, true), () => drawStudy(turn));  // (its Current too: the server's)
 }
-// (a study of data points shown on Runs, a link of before: on Data points; one of runs on Data points: on Runs)
+// (a study of data points' own answers: its points, its jobs (on Jobs), the data point shown (on its tab))
+function ptParts(turn) {
+  const now = turn.now === true;
+  return [part('points', loadPoints(now), () => drawStudy(turn)), ...(app.runTab === 'jobs' ? [part('jobs', loadJobs(now), () => drawStudy(turn))] : []),
+    ...(app.runTab === 'point' ? [part('point', loadPoint(now), () => drawStudy(turn))] : [])];
+}
+// (Runs or a run's tab, a link of before: on Data points; a study not converted (its study.toml did not convert at the start): on Settings)
 function pointsTab(h) {
-  const to = isPoints(h) ? app.runTab === 'runs' && 'points' : ['points', 'point', 'jobs'].includes(app.runTab) && h && !h.error && 'runs';
+  const to = isPoints(h) ? ['runs', 'run'].includes(app.runTab) && 'points' : h && !h.error && app.runTab !== 'settings' && 'settings';
   if (to) { app.runTab = to; syncRoute({push: false}); }
 }
 // (of the chosen, the runs deleted and the points no longer in the study: dropped, said once; of a plan worked out, not the

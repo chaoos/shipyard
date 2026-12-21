@@ -28,16 +28,17 @@ def fetch(url, data=None):
 
 class ApiErrorsTest(ServerTest):
 
-  def test_unknown_build_and_run(self):
+  def test_unknown_build_run_and_attempt(self):
     self.assertEqual(fetch(self.url + "/api/build/999999"), (404, {"error": "No build 999999"}))
     for part in ("log", "log.txt", "config_log", "diagnostics"):
       with self.subTest(part=part):
         self.assertEqual(fetch(f"{self.url}/api/build/999999/{part}"), (404, {"error": "No build 999999"}))
     self.assertEqual(fetch(self.url + "/api/build/999999/cancel", {}), (404, {"error": "No build 999999"}))
     self.assertEqual(fetch(self.url + "/api/run/999999"), (404, {"error": "No run 999999"}))
-    for part in ("log", "ls", "outdated", "file?path=x"):
+    self.assertEqual(fetch(self.url + "/api/attempt/999999"), (404, {"error": "No attempt 999999"}))
+    for part in ("ls", "file?path=x"):
       with self.subTest(part=part):
-        self.assertEqual(fetch(f"{self.url}/api/run/999999/{part}"), (404, {"error": "No run 999999"}))
+        self.assertEqual(fetch(f"{self.url}/api/attempt/999999/{part}"), (404, {"error": "No attempt 999999"}))
 
   def test_unknown_address(self):
     status, body = fetch(self.url + "/api/nosuch")

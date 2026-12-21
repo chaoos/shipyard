@@ -34,14 +34,9 @@ import {refresh, startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons, wireTheme} from './nav.js';
 import {wireNotify} from './notify.js';
 import {wirePlot} from './plot/tab.js';
-import {wireAccept} from './runs/accept.js';
-import {wireAssume} from './runs/assume.js';
-import {wireBatches} from './runs/batches.js';
-import {wireCmdBar} from './runs/cmdbar.js';
 import {wireStudyCopy} from './runs/copy.js';
 import {wireStudyConvert} from './runs/convert.js';
 import {loadDataTab, wireData} from './runs/data.js';
-import {wireErrors} from './runs/errors.js';
 import {wireFormFocus, wireRunView} from './runs/events.js';
 import {wireFetch} from './runs/fetch.js';
 import {wireRunsFit} from './runs/matrix.js';
@@ -51,9 +46,8 @@ import {wireJobs} from './points/jobs.js';
 import {wirePointsOverview} from './points/overview.js';
 import {wirePointGrid} from './points/grid.js';
 import {wirePost} from './runs/post.js';
-import {wireRunTabs} from './runs/runtabs.js';
 import {loadRun, wireStudy} from './runs/study.js';
-import {loadRunLog, renderRun, wireRunList} from './runs/view.js';
+import {wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
 wireHeader();  // (--hdr: the header's height, kept)
 wireOutdatedBadges();
@@ -78,7 +72,6 @@ shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#c
 wireFormKeys();  // (Mod+s: the study form's Save, the TOML's, Post-process's, Plot's)
 // Escape: the topmost panel closed (not in a code editor: Escape then Tab leaves it), the focus back where it came from
 shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => closeCmd());
-wireRunTabs();  // (Escape: the menu of run tabs closed, else the run tab shown)
 wireRunsFit();  // (the matrix's bands as the pane is wide)
 wirePointGrid();  // (the grid of data points: its bands, its filter, choosing)
 wirePointBar();  // (its command bar, Collect…)
@@ -119,23 +112,17 @@ wireHad();
 wireRunList();
 wireVerify();
 wireRunView();
-wireErrors();
-wireBatches();
-wireCmdBar();  // (Runs' bar: its ⋯, what a command leaves out said in its dialog)
 wireStudyCopy();  // (Copy…: the study's header, its Settings)
 wireStudyConvert();  // (Convert…: the header of a study of runs)
 wireData();
 wireDrops();  // (dropdowns of boxes: the Data selector's, a plot's series)
-wireAssume();
 wireFetch();
-wireAccept();
 wireRetry();  // ([data-retry]: a view's load again, as registered here)
 onRetry('studies', () => loadRun(true));
 onRetry('verify', () => loadVerify());
 onRetry('results', () => loadDataTab());
 onRetry('config', () => loadConfig());
 onRetry('refresh', () => refresh());  // (the connection's banner: Retry now)
-onRetry('runlog', () => loadRunLog(null, true).then(renderRun));  // (a machine that did not answer: asked now all the same)
 onRetry('buildlog', () => pollLog(true));
 
 startNav();  // fromHash(); app.lastHash = location.hash; popstate, hashchange; links to routes

@@ -30,7 +30,7 @@ export function wireRetry() {
 // What waits for a machine (lib/util.js api: asked in the background): whom it asks, for how long (the data-since timer)
 export const askingHtml = (on, since) => `<p class="meta pulse asking" role="status">asking ${on ? esc(mT(on)) : 'the machines'}… <span data-since="${since}">${fmtSecs(Date.now() / 1000 - since)}</span></p>`;
 // An error of what asked a machine: one that did not answer says when, and when it is asked again (left alone till then)
-export function noAnswerText(e) {
+function noAnswerText(e) {
   const d = (e && e.data) || {}, hm = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}), m = d.on ? mT(d.on) : '';
   if (!d.again_at) return e.message;
   return `${/^no answer within /.test(d.error) ? d.error.replace('no answer', `no answer from ${m}`) : `${m}: ${d.error}`} (${hm(d.at)}): asked again at ${hm(d.again_at)}`;

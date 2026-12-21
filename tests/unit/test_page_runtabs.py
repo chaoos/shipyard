@@ -35,25 +35,6 @@ class RunTabsFactsTest(unittest.TestCase):
     self.assertEqual(self.after([4], {"open": [4, 9], "run": 9}, exact="true", closed="new Set([9])"), [4])  # (Back never reopens)
     self.assertEqual(self.after([], {"open": [5, 5, 6], "run": None}, exact="true"), [5, 6])
 
-  def test_fit(self):
-    """All that fit; else the first that fit with 'N more' beside them; the one shown always there, in place of the last."""
-    fit = lambda ws, room, more, active=-1: self.js(f"m.fitTabs({json.dumps(ws)}, {room}, {more}, {active})")
-    self.assertEqual(fit([100, 100, 100], 300, 60), [0, 1, 2])
-    self.assertEqual(fit([100, 100, 100, 100], 300, 60), [0, 1])
-    self.assertEqual(fit([100, 100, 100, 100], 300, 60, 3), [0, 3])
-    self.assertEqual(fit([100, 100, 100, 100], 300, 60, 1), [0, 1])
-    self.assertEqual(fit([400, 100], 300, 60, 0), [0])  # (too wide alone: there all the same)
-    self.assertEqual(fit([100, 100], 50, 60), [])
-
-  def test_label(self):
-    """'#435 a100 · nodes 1': its id, its environment's short name, the values of its point that vary in the study."""
-    self.assertEqual(self.js("m.runTabLabel(435, 'a100', [['nodes', '1']])"), "#435 a100 · nodes 1")
-    self.assertEqual(self.js("m.runTabLabel(442, 'gpu/mi300', [['nodes', '8'], ['kind', 'weak']])"), "#442 gpu/mi300 · nodes 8 · kind weak")
-    self.assertEqual(self.js("m.runTabLabel(7, '', [])"), "#7")
-    axes = {"nodes": [1, 2, 4], "size": ["64x64", "64x64"], "kind": ["strong", "weak"], "w": [0, 1]}
-    self.assertEqual(self.js(f"m.varyingNames({json.dumps(axes)}, ['kind', 'w'])"), ["nodes"])
-    self.assertEqual(self.js("m.varyingNames(undefined)"), [])
-
 
 if __name__ == "__main__":
   unittest.main()

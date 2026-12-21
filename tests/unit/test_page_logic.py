@@ -274,13 +274,13 @@ class RouteTest(unittest.TestCase):
   def test_round_trips(self):
     """Each hash as written is the one its route writes, and its route read again is the same route."""
     for h in ("#atl:bad@scratchm%25default", "#/build/12?tab=env", "#/builds?q=quda&st=failed", "#/runs/demo/settings/script",
-              "#/runs/demo/run/7", "#/config/codes/demo/where", "#/config/machines/_new",
+              "#/run/7", "#/config/codes/demo/where", "#/config/machines/_new",
               "#/runs/+new", "#/activity", "#/activity?study=2&who=shipyard", "#/activity?machine=beverin", "#/activity?code=demo&who=you",
               "#/builds", "#demo@local%25default?tab=why&q=demo%20x&m=local,3&c=demo", "#/runs", "#/runs/demo/plot",
-              "#/runs/demo/verify", "#/runs/demo/runs", "#/runs/demo/runs?batch=12", "#/runs/demo/run/7?batch=12", "#/runs/demo",
+              "#/runs/demo/verify", "#/runs/demo/points", "#/runs/demo/jobs", "#/runs/demo",
               "#/runs/demo/results?data=batches:12,14", "#/runs/demo/plot?data=latest%20where%20state%3Dcompleted%20n%3D%221%202%22",
               "#/runs/demo/process?data=before%20the%20fix",
-              "#/runs/demo/run/7?open=5,7", "#/runs/demo/run/7?batch=12&open=7,5", "#/runs/demo?open=5,7", "#/runs/demo/runs?batch=3&open=5",
+              "#/runs/demo?open=5,7", "#/runs/demo/points?open=5",
               "#/runs/demo/settings/script?open=9", "#/runs/demo/plot?data=all&open=9",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history", "#/config/machines/local/test",
               "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local",
@@ -303,14 +303,13 @@ class RouteTest(unittest.TestCase):
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")
-    self.assertEqual([(r["tab"], r["run"], r["batch"]) for r in map(self.parse, ("#/runs/demo?batch=12", "#/runs/demo/run/7?batch=12"))],
-                     [("runs", None, 12), ("run", 7, 12)])
-    # (a study opens on its Overview; its runs: /runs; a batch's link of before, /runs/S?batch=: Runs, that batch)
-    self.assertEqual([(r["tab"], r["batch"]) for r in map(self.parse, ("#/runs/demo", "#/runs/demo/overview", "#/runs/demo/runs", "#/runs/demo/runs?batch=3", "#/runs/demo/verify?batch=3"))],
-                     [("overview", None), ("overview", None), ("runs", None), ("runs", 3), ("verify", None)])
+    # (a study opens on its Overview; links of before: its Runs, a batch's (/runs/S?batch=): Data points; a run's tab: the run by its id)
+    self.assertEqual([(r["tab"], r["batch"]) for r in map(self.parse, ("#/runs/demo", "#/runs/demo/overview", "#/runs/demo/runs", "#/runs/demo/runs?batch=3", "#/runs/demo?batch=3", "#/runs/demo/verify?batch=3"))],
+                     [("overview", None), ("overview", None), ("points", None), ("points", None), ("points", None), ("verify", None)])
+    self.assertEqual(self.parse("#/runs/demo/run/7?batch=12"), {"view": "runid", "run": 7})
     self.assertEqual([run_js("lib/route.js", f"m.formatRoute({r})") for r in ("{view: 'runs', study: 'demo', batch: 4}", "{view: 'runs', study: 'demo', tab: 'overview', batch: 4}",
                                                                               "{view: 'runs', study: 'demo', run: 5}", "{view: 'runs', study: 'demo', tab: 'runs'}")],
-                     ["#/runs/demo/runs?batch=4", "#/runs/demo", "#/runs/demo/run/5", "#/runs/demo/runs"])
+                     ["#/runs/demo/points", "#/runs/demo", "#/run/5", "#/runs/demo/points"])
     self.assertEqual([self.parse(h)["data"] for h in ("#/runs/demo/results?data=versions:3-5", "#/runs/demo/plot?data=", "#/runs/demo?data=all", "#/runs/demo/verify?data=all")],
                      ["versions:3-5", None, None, None])  # (of the tabs with the Data selector)
     self.assertEqual(self.parse("#/config/machines/_new"), {"view": "config", "kind": "machines", "name": None, "isNew": True, "tab": "form",
@@ -327,16 +326,15 @@ class RouteTest(unittest.TestCase):
     self.assertEqual(r["alts"], [["q", "daint%gnu:12", ""], ["q", "daint%gnu", "12"]])
     self.assertEqual(r["cell"], {"code": "q", "machine": "daint%gnu:12", "variant": "default"})
 
-  def test_run_tabs(self):
-    """A run's own tab (#/runs/S/run/ID); the run tabs open (?open=, in their order) on every tab of the study; written back so."""
-    self.assertEqual([(r["tab"], r["run"], r["open"]) for r in map(self.parse, ("#/runs/demo/run/7", "#/runs/demo/run/7?open=5,7", "#/runs/demo/run/7?open=7,5",
-                                                                              "#/runs/demo?open=5,7", "#/runs/demo/verify?open=7", "#/runs/demo/runs?open=x"))],
-                     [("run", 7, None), ("run", 7, [5, 7]), ("run", 7, [7, 5]), ("overview", None, [5, 7]), ("verify", None, [7]), ("runs", None, None)])
+  def test_open_tabs(self):
+    """The tabs open (?open=, in their order) on every tab of the study; written back so; a run's tab of before: the run by its id."""
+    self.assertEqual([(r["tab"], r["open"]) for r in map(self.parse, ("#/runs/demo?open=5,7", "#/runs/demo/verify?open=7", "#/runs/demo/runs?open=x"))],
+                     [("overview", [5, 7]), ("verify", [7]), ("points", None)])
+    self.assertEqual([self.parse(h) for h in ("#/runs/demo/run/7", "#/runs/demo/run/7?open=5,7")], [{"view": "runid", "run": 7}] * 2)
     fmt = lambda r: run_js("lib/route.js", f"m.formatRoute({r})")
-    self.assertEqual([fmt(r) for r in ("{view: 'runs', study: 'demo', tab: 'run', run: 7, open: [7]}", "{view: 'runs', study: 'demo', tab: 'run', run: 7, open: [3, 7]}",
-                                      "{view: 'runs', study: 'demo', tab: 'overview', open: [3, 7]}", "{view: 'runs', study: 'demo', tab: 'runs', open: []}",
-                                      "{view: 'runs', study: 'demo', tab: 'settings', step: 'script', open: [3]}")],
-                     ["#/runs/demo/run/7", "#/runs/demo/run/7?open=3,7", "#/runs/demo?open=3,7", "#/runs/demo/runs", "#/runs/demo/settings/script?open=3"])
+    self.assertEqual([fmt(r) for r in ("{view: 'runs', study: 'demo', tab: 'run', run: 7, open: [7]}", "{view: 'runs', study: 'demo', tab: 'overview', open: [3, 7]}",
+                                      "{view: 'runs', study: 'demo', tab: 'runs', open: []}", "{view: 'runs', study: 'demo', tab: 'settings', step: 'script', open: [3]}")],
+                     ["#/run/7", "#/runs/demo?open=3,7", "#/runs/demo/points", "#/runs/demo/settings/script?open=3"])
 
   def test_point_tabs(self):
     """A data point's tab (#/runs/S/point/TARGET/SLUG, ?att= the attempt shown); those open (?popen=TARGET/SLUG,…) on every tab,
@@ -359,11 +357,11 @@ class RouteTest(unittest.TestCase):
                     ("#/runs/demo/plot/x", "#/runs/demo/plot"), ("#/runs/demo/plot?data=current", "#/runs/demo/plot"), ("#/runs/demo/verify?data=all", "#/runs/demo/verify"), ("#/config/machines/local/where", "#/config/machines/local"),
                     ("#/run", "#/runs"), ("#%2Fruns%2Fdemo", "#/runs/demo"), ("#demo@local%default", "#demo@local%25default"),
                     # (links of before one pool of runs: the study)
-                    ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/runs/demo/run/7"),
+                    ("#/runs/demo?trial", "#/runs/demo"), ("#/runs/demo?kept=2", "#/runs/demo"), ("#/runs/demo/run/7?trial", "#/run/7"),
                     ("#/runs/demo/plot?batch=12", "#/runs/demo/plot"),
-                    # (the run tabs open: the run shown alone not written; each once; not ids left out; the run shown open too)
-                    ("#/runs/demo/run/7?open=7", "#/runs/demo/run/7"), ("#/runs/demo?open=5,x,5,6", "#/runs/demo?open=5,6"), ("#/runs/demo?open=", "#/runs/demo"),
-                    ("#/runs/demo/run/7?open=5", "#/runs/demo/run/7?open=5,7"), ("#/runs/demo?batch=x", "#/runs/demo"), ("#/runs/demo?batch=12", "#/runs/demo/runs?batch=12"),
+                    # (the tabs open: each once; not ids left out; a run's tab of before: the run by its id; a batch's link: Data points)
+                    ("#/runs/demo/run/7?open=7", "#/run/7"), ("#/runs/demo?open=5,x,5,6", "#/runs/demo?open=5,6"), ("#/runs/demo?open=", "#/runs/demo"),
+                    ("#/runs/demo/run/7?open=5", "#/run/7"), ("#/runs/demo?batch=x", "#/runs/demo"), ("#/runs/demo?batch=12", "#/runs/demo/points"),
                     ("#/runs/demo?data=all", "#/runs/demo"), ("#/run/demo", "#/runs/demo"),
                     ("#/runs/demo/settings/patch", "#/runs/demo/settings/build"),  # (the tab Patch of before: in Build)
                     ("#/config/codes/demo/test", "#/config/codes/demo"),  # (a machine's tab: a code has none)
@@ -450,19 +448,6 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(label(counts=False, counting=1), "#12 · Try · P=2 · Beverin mi300 · 1 run ✓ · does not count (1 of its runs counts)")
     self.assertTrue(label(counts=False, counting=2).endswith("does not count (2 of its runs count)"))
 
-  def test_files_missing(self):
-    """The files a run misses, counted (330: the csv of 62 of its 93 points: 62, it said 1), where, the first ten and how many more."""
-    x = {"missing": [{"what": "csv", "why": "not written", "points": [62, 93], "n": 62, "names": [f"code=grid_L={i}_P=1/bench_out/*.csv" for i in range(4, 24, 2)]},
-                     {"what": "log", "why": "not there"}]}
-    got = run_js("runs/facts.js", f"(x => [m.missingN(x), m.missingNamed(x), m.missingN({{}})])({json.dumps(x)})")
-    self.assertEqual(got, [63, ["csv: not written (62 of its 93 points)\n" + "".join(f"  code=grid_L={i}_P=1/bench_out/*.csv\n" for i in range(4, 24, 2)) + "  and 52 more",
-                                "log: not there"], 0])
-
-  def test_count_off(self):
-    """Not to count, by itself or as its Try or Run: its button says Count (it then counts by itself)."""
-    got = run_js("runs/facts.js", "[{off: false}, {off: true}, {off: false, aside: 'of a Try that is not to count'}].map(x => m.countOff({run: x}))")
-    self.assertEqual(got, [False, True, True])
-
   def test_step_of_a_run_running(self):
     """At which job step a run running is, as the CLI says it (runs/steps.py step_at_text); its title the step's program."""
     cases = [({"of": 93, "about": False, "n": 12}, "running"), ({"of": 20, "about": True, "n": 12}, "running"), ({"of": 1, "about": True, "n": 7}, "running"),
@@ -473,12 +458,6 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(got[:4], ["step 12 of 93", "step 12 of about 20", "step 7", "step 13"])
     self.assertEqual(run_js("runs/facts.js", "m.stepTip({steps: {of: 20, about: true, n: 12, what: 'demo in a → o.txt'}})"),
                      "step 12: demo in a → o.txt (as Slurm says)\nsrun lines in a loop or if: how many run is not known before")
-
-  def test_machine_badge(self):
-    for k, want in (("ok", ("s-done", "✓ ok")), ("outdated", ("s-outdated", "outdated")), ("failed", ("s-failed", "failed")), ("no values", ("s-failed", "no values")),
-                    ("under way", ("s-running", "under way")), ("none", ("s-new hollow", "not run"))):
-      with self.subTest(k=k):
-        self.assertEqual(run_js("runs/chips.js", f"m.machineBadge({{state: {k!r}, text: 'a<b'}})"), f'<span class="badge {want[0]}" title="a&lt;b">{want[1]}</span>')
 
   def test_files_missing_chip(self):
     """After the completed ones, as a warning, in words."""
@@ -505,66 +484,9 @@ class RunFactsTest(unittest.TestCase):
       {slug: 'n=1_Q=1', point: 'n=1_Q=1', target: 'b', run: null}, {slug: 'n=1_Q=1', point: 'n=1_Q=1', target: 'b', run: null}, {slug: 'n=2', target: 'a', run: null}]))""")
     self.assertEqual(got, [["n=1_Q=1", {"a": [[4, 9], 0], "b": [[], 2]}], ["n=2", {"a": [[], 1]}]])
 
-  def test_the_run_a_cell_shows(self):
-    """Of a point's runs (the newest first): the newest that counts and is no warm-up, else the newest that counts (one under
-    way does), else the newest; each other with why it is not shown."""
-    runs = """[{run: {id: 322, state: 'completed', counts: false, off: true, outdated: ['the job script changed']}},
-      {run: {id: 300, state: 'failed', counts: false}}, {run: {id: 253, state: 'completed', counts: true}, rep: 1},
-      {run: {id: 250, state: 'completed', counts: true}, rep: null, warm: true}, {run: {id: 240, state: 'completed', counts: false, aside: 'of a Try that is not to count'}},
-      {run: {id: 230, state: 'completed', counts: true}, rep: 2}, {run: {id: 220, state: 'completed', counts: false}}]"""
-    got = run_js("runs/facts.js", f"(rs => {{ const x = m.shownOf(rs); return [x.run.id, rs.map(r => m.whyNotShown(r, x))]; }})({runs})")
-    self.assertEqual(got, [253, ["outdated", "failed", "", "a warm-up run", "does not count", "counts too (r2)", "older"]])
-    got = run_js("runs/facts.js", """[
-      [{run: {id: 3, state: 'failed', counts: false}}, {run: {id: 2, state: 'completed', counts: false, outdated: ['x']}}],
-      [{run: {id: 3, state: 'running', counts: true}}, {run: {id: 2, state: 'completed', counts: true}, rep: 1}],
-      [{run: {id: 3, state: 'pending', counts: true}, warm: true}, {run: {id: 2, state: 'completed', counts: true}, warm: true}],
-      [{run: {id: 3, state: 'completed', counts: false, off: true}}, {run: {id: 2, state: 'completed', counts: false, off: true}}],
-      [{run: {id: 3, state: 'completed', counts: false}}, {run: {id: 2, state: 'completed', counts: true}}]].map(rs => m.shownOf(rs).run.id)""")
-    self.assertEqual(got, [3, 3, 3, 3, 2])  # (none counts: the newest; under way counts; warm-ups only: the newest of them)
-    self.assertEqual(run_js("runs/facts.js", "(rs => m.whyNotShown(rs[0], rs[1]))([{run: {id: 3, state: 'completed', counts: false}}, {run: {id: 2, state: 'completed', counts: true}}])"), "newer")
-
-  def test_submission_failed(self):
-    """A run sbatch refused (the shapes of 480: jureca's QOSMaxNodePerJobLimit, its directory made; 127: beverin's, none) is a
-    failed run like any other: its cell shows it as it shows one that failed (the newest, none counting; behind one that
-    counts, said failed), beside another its state's word; it never ran, nothing on the machine to ask for, its view says why
-    (not its cell); in the counts with the failed (the server's: 'failed')."""
-    qos = "submit: jureca: sbatch: error: QOSMaxNodePerJobLimit\nsbatch: error: Batch job submission failed: Job violates accounting/QOS policy"
-    procs = "submit: beverin: sbatch: error: Batch job submission failed: More processors requested than permitted"
-    runs = f"""[{{run: {{id: 480, state: 'submission failed', counts: false, job: null, run_dir: '/x/480', error: {json.dumps(qos)}}}}},
-      {{run: {{id: 300, state: 'failed', counts: false, job: '7_0', run_dir: '/x/300'}}}}, {{run: {{id: 127, state: 'submission failed', counts: false, error: {json.dumps(procs)}}}}}]"""
-    got = run_js("runs/facts.js", f"""(rs => {{ const x = m.shownOf(rs), only = m.shownOf([rs[2]]);
-      return [x.run.id, rs.map(r => m.whyNotShown(r, x)), only.run.id, rs.map(r => [m.neverRan(r.run), m.saysWhy(r.run), m.refused(r.run), m.RUN_FAILED.includes(r.run.state)]),
-        rs.map(r => m.refusedWhy(r.run))]; }})({runs})""")
-    self.assertEqual(got, [480, ["", "failed", "submission failed"], 127,
-                           [[True, False, True, True], [False, False, False, True], [True, False, True, True]],
-                           ["QOSMaxNodePerJobLimit", "", "Batch job submission failed: More processors requested than permitted"]])
-    got = run_js("runs/facts.js", """(rs => m.whyNotShown(rs[0], rs[1]))([{run: {id: 480, state: 'submission failed', counts: false}},
-      {run: {id: 400, state: 'completed', counts: true}, rep: 1}])""")
-    self.assertEqual(got, "submission failed")  # (newer, behind one that counts: as one that failed)
-
-  def test_how_many_count(self):
-    """Of those the study wants but its warm-up; of a run of several points: the fewest of theirs."""
-    got = run_js("runs/facts.js", """[m.countsOf({have: {'': 2}, warmed: {'': 1}}, {repeats: 4, warmup: 1}), m.countsOf({have: {x: 3, y: 1}, warmed: {x: 0, y: 0}}, {repeats: 2, warmup: 0}),
-      m.studyRuns({repeats: 3, runs: [{slug: 'a', target: 'm', run: {}}, {slug: 'a', target: 'm', run: null}, {slug: 'a', target: 'k'}]})]""")
-    self.assertEqual(got, [{"n": 2, "of": 3, "warm": 1, "each": []}, {"n": 1, "of": 2, "warm": 0, "each": [["x", 3], ["y", 1]]}, 6])
-
-  def test_node_hours(self):
-    """By machine: the estimate of what Run would submit, and what the runs there are used (those no longer in the study
-    too); none of a machine whose runs used none."""
-    got = run_js("runs/facts.js", """[m.nodeHours({node_hours: {a: 1}, runs: [{target: 'a%x', run: {node_hours: 0.25}}, {target: 'a%y', run: {node_hours: 0.5}}, {target: 'a%x', run: {node_hours: null}},
-      {target: 'a%x', run: null, node_hours: 1}], gone: [{target: 'b%x', run: {node_hours: 2}, node_hours: 2}, {target: 'c%x', run: {node_hours: 0}}]}), m.nodeHours({node_hours: {}, runs: []})]""")
-    self.assertEqual(got, [{"toRun": {"a": 1}, "used": {"a": 0.75, "b": 2}}, {"toRun": {}, "used": {}}])
-
   def test_node_hours_text(self):
     self.assertEqual(run_js("lib/util.js", "[0.001, 0.0049, 0.005, 0, 0.5, 12, null].map(h => m.fmtH(h))"), ["<0.01", "<0.01", "0.01", "0", "0.50", "12.0", ""])
     self.assertEqual(run_js("lib/util.js", "[0.001, 0.5, 0, null].map(h => m.fmtH(h, '~'))"), ["<0.01", "~0.50", "~0", ""])
-
-  def test_not_counted(self):
-    """Marked: a run that would count but for a tick; not one that failed, is outdated or of no point of the study."""
-    got = run_js("runs/facts.js", """[{run: {counts: false, state: 'completed'}}, {run: {counts: false, state: 'failed'}}, {run: {counts: true, state: 'completed'}},
-      {run: {counts: false, state: 'completed', outdated: ['x']}}, {gone: 'g', run: {counts: false, state: 'completed'}}].map(m.notCounted)""")
-    self.assertEqual(got, [True, False, False, False, False])
-    self.assertEqual(run_js("runs/facts.js", "[m.repSay({rep: 2, run: {id: 7}}), m.repSay({rep: null, run: {id: 7}})]"), ["r2", "#7"])
 
   def test_study_match(self):
     """The studies' filter: each word in the name, title, codes or machines (any case); none typed: all."""
@@ -576,109 +498,6 @@ class RunFactsTest(unittest.TestCase):
       m.studyMatch({st}, 'kokkos'), m.studyMatch({{name: 'x', code: 'demo'}}, 'dem'), m.studyMatch({{name: 'x', title: 'x'}}, 'y')]""")
     self.assertEqual(got, [True, False, True, False])
 
-  def test_never_ran(self):
-    """A failed run without a job or a directory never ran (its build failed); one that ran, or did not fail: did."""
-    got = run_js("runs/facts.js", """[m.neverRan({state: 'failed', run_dir: null, job: null}), m.neverRan({state: 'failed', run_dir: '/x', job: '5'}),
-      m.neverRan({state: 'completed', run_dir: null, job: null}), m.neverRan(null)]""")
-    self.assertEqual(got, [True, False, False, False])
-
-  def test_the_matrix_says_no_error(self):
-    """A failed run's cell says its state (and the badge of its failed steps), not why: the shapes of 435 (aborted, 8 of 14
-    steps failed as it was counted then), 334 (terminated), a refused sbatch (127: no job) and a run whose build failed say
-    nothing beside it; a cancelled one, one out of time neither. Completed ones (433, 330), one running or pending: as before."""
-    runs = {
-      "435": {"state": "failed", "job": "16020484_0", "run_dir": "/x/435", "exit_code": "134:0",
-              "error": "aborted (exit 134): [KMem] Allocation failed for view with label 'GlobalCoordsField' (in solver.log)",
-              "steps": {"of": 12, "about": False, "n": 14, "failed": 8, "from": "slurm+captures", "first": ["step 4 (bash): exit 134"]}},
-      "334": {"state": "failed", "job": "16017618_0", "run_dir": "/x/334", "exit_code": "143:0", "problems": ["time: no match"],
-              "error": "terminated (exit 143): Benchmark_wilson: Cartesian_red_black.h:214: ...", "steps": {"of": 93, "n": 103, "failed": 24, "from": "slurm+captures"}},
-      "127": {"state": "failed", "job": None, "run_dir": None, "steps": {"n": 0, "failed": 0, "from": "none"},
-              "error": "submit: m: sbatch: error: Batch job submission failed: More processors requested than permitted"},
-      "build": {"state": "failed", "job": None, "run_dir": None, "error": "build 242 of demo@x failed"},
-      "cancelled": {"state": "cancelled", "job": "7", "run_dir": "/x/7", "error": "cancelled by you"},
-      "timeout": {"state": "timeout", "job": "8", "run_dir": "/x/8", "exit_code": "0:15"},
-      "433": {"state": "completed", "exit_code": "0:0", "steps": {"of": 12, "n": 28, "failed": 2, "from": "slurm"}},
-      "330": {"state": "completed", "exit_code": "0:0", "steps": {"n": 93, "failed": 0, "from": "captures"}},
-      "running": {"state": "running"}, "pending": {"state": "pending", "reason": "Priority"}}
-    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(runs)}).map(([k, x]) => [k, [m.saysWhy(x), m.stepsText(x)]]))")
-    self.assertEqual(got, {"435": [False, "8 of 14 steps failed"], "334": [False, "24 of 103 steps failed"], "127": [False, ""], "build": [False, ""],
-                           "cancelled": [False, ""], "timeout": [False, ""], "433": [True, "2 of 28 steps failed"], "330": [True, ""],
-                           "running": [True, ""], "pending": [True, ""]})
-    self.assertFalse(run_js("runs/facts.js", "m.saysWhy(null)"))
-
-  def test_the_line_of_the_red_block(self):
-    """A run's red block closed says one line: how it failed, its failed steps, how many error messages. The shapes of 435
-    (its steps as Slurm numbers them: 6 of 12), 334, 433 (completed, two steps failed: its exit, partially completed), 330 (steps of its
-    captures), one error, a set -e that ended early, more than the reader keeps."""
-    errs = lambda n: [{"text": f"e{i}"} for i in range(n)]  # noqa: E731
-    cases = {
-      "435": [{"state": "failed", "exit_code": "134:0", "steps": {"of": 12, "n": 12, "failed": 6, "from": "slurm+captures"}},
-              {"how": "aborted (exit 134)", "errors": errs(42), "more": 0, "not_launched": 0}],
-      "334": [{"state": "failed", "exit_code": "143:0", "steps": {"of": 93, "n": 103, "failed": 24, "from": "slurm+captures"}},
-              {"how": "terminated (exit 143)", "errors": errs(10), "more": 0, "not_launched": 0}],
-      "433": [{"state": "completed", "exit_code": "0:0", "steps": {"of": 12, "n": 28, "failed": 2, "from": "slurm"}},
-              {"how": "exit 0", "errors": errs(2), "more": 0, "not_launched": 0}],
-      "330": [{"state": "completed", "exit_code": "0:0", "steps": {"n": 93, "failed": 15, "from": "captures"}},
-              {"how": "exit 0", "errors": errs(2), "more": 0, "not_launched": 0}],
-      "one": [{"state": "timeout", "exit_code": "0:15", "steps": {"n": 1, "failed": 1, "from": "slurm"}}, {"how": "", "errors": errs(1)}],
-      "set -e": [{"state": "failed", "exit_code": "1:0", "steps": {"of": 93, "n": 12, "failed": 1, "from": "slurm"}},
-                 {"how": "exit 1", "errors": errs(3), "not_launched": 81}],
-      "many": [{"state": "failed", "exit_code": "1:0"}, {"how": "exit 1", "errors": errs(100), "more": 7}]}
-    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(cases)}).map(([k, [x, d]]) => [k, m.errorsLine(x, d)]))")
-    self.assertEqual(got, {"435": "failed: aborted (exit 134) · 6 of 12 steps failed · 42 error messages",
-                           "334": "failed: terminated (exit 143) · 24 of 103 steps failed · 10 error messages",
-                           "433": "completed (exit 0) · 2 of 28 steps failed · 2 error messages",
-                           "330": "completed (exit 0) · 15 of 93 steps failed · 2 error messages",
-                           "one": "timeout · 1 error message",
-                           "set -e": "failed: exit 1 · 1 of 12 steps failed · 81 of its launches did not run · 3 error messages",
-                           "many": "failed: exit 1 · 100+ error messages"})
-
-  def test_steps_as_slurm_numbers_them(self):
-    """The badge of failed steps and its title: the batch step apart ('+ batch'), which by Slurm's ids. The shapes of 435
-    as worked out again (6 of 12, and the batch), 334 (19 of 93: more than the ids kept), 330 (captures only: no batch)."""
-    runs = {
-      "435": {"state": "failed", "steps": {"n": 12, "failed": 6, "from": "slurm+captures", "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}},
-      "334": {"state": "failed", "steps": {"n": 93, "failed": 19, "from": "slurm+captures", "batch": "exit 143", "ids": ["63", "65"]}},
-      "330": {"state": "completed", "steps": {"n": 93, "failed": 15, "from": "captures", "ids": ["64", "66"]}},
-      "old": {"state": "completed", "steps": {"n": 3, "failed": 1, "from": "slurm"}},
-      "one": {"state": "failed", "steps": {"n": 1, "failed": 1, "from": "slurm", "batch": "exit 1", "ids": ["0"]}}}
-    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(runs)}).map(([k, x]) => [k, [m.stepsText(x), m.stepsWhich(x)]]))")
-    self.assertEqual(got, {"435": ["6 of 12 steps failed + batch", "6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11"],
-                           "334": ["19 of 93 steps failed + batch", "19 of 93 steps failed + batch: 63, 65 …"],
-                           "330": ["15 of 93 steps failed", "15 of 93 steps failed: 64, 66 …"],
-                           "old": ["1 of 3 steps failed", "1 of 3 steps failed"], "one": ["", ""]})
-
-  def test_partially_completed(self):
-    """Some of a run's steps failed, not all: 'partially completed' (mixedSteps), its title its true state, with its exit, and
-    its steps. The shapes of 435 (failed, 6 of 12 and the batch), 334, 433 (completed, 2 of 28), 330; not: all failed, none,
-    one step, cancelled, running."""
-    runs = {
-      "435": {"state": "failed", "exit_code": "134:0", "steps": {"n": 12, "failed": 6, "from": "slurm+captures", "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}},
-      "334": {"state": "failed", "exit_code": "143:0", "steps": {"n": 93, "failed": 19, "from": "slurm+captures", "batch": "exit 143"}},
-      "433": {"state": "completed", "exit_code": "0:0", "steps": {"n": 28, "failed": 2, "from": "slurm+captures", "ids": ["3", "25"]}},
-      "330": {"state": "completed", "exit_code": "0:0", "steps": {"n": 107, "failed": 15, "from": "slurm+captures"}},
-      "timeout": {"state": "timeout", "steps": {"n": 5, "failed": 1, "from": "slurm"}},
-      "all": {"state": "failed", "steps": {"n": 3, "failed": 3, "from": "slurm"}},
-      "one": {"state": "failed", "steps": {"n": 1, "failed": 1, "from": "slurm", "batch": "exit 1"}},
-      "none": {"state": "completed", "steps": {"n": 12, "failed": 0, "from": "slurm"}},
-      "cut": {"state": "cancelled", "steps": {"n": 28, "failed": 2, "from": "slurm"}},
-      "running": {"state": "running", "steps": {"n": 4, "of": 12, "about": False}},
-      "old": {"state": "completed"}}
-    got = run_js("runs/facts.js", f"Object.fromEntries(Object.entries({json.dumps(runs)}).map(([k, x]) => [k, m.mixedSteps(x)]))")
-    self.assertEqual(got, {"435": True, "334": True, "433": True, "330": True, "timeout": True, "all": False, "one": False, "none": False,
-                           "cut": False, "running": False, "old": False})
-    self.assertFalse(run_js("runs/facts.js", "m.mixedSteps(null)"))
-    self.assertEqual(run_js("runs/facts.js", "m.MIXED"), "partially completed")
-    self.assertEqual(run_js("runs/facts.js", f"['435', '433', 'timeout'].map(k => m.mixedTip({json.dumps(runs)}[k]))"),
-                     ["its state: failed (exit 134); 6 of 12 steps failed + batch: 3, 4, 5, 9, 10, 11; 6 did not",
-                      "its state: completed (exit 0); 2 of 28 steps failed: 3, 25; 26 did not", "its state: timeout; 1 of 5 steps failed; 4 did not"])
-
-  def test_build_links(self):
-    """'build N' in an escaped text: a link to that build in Builds; other words as they were."""
-    got = run_js("runs/facts.js", "m.buildLinks('build 242 of demo@x failed')")
-    self.assertIn('href="#/build/242"', got)
-    self.assertTrue(got.endswith('</a> of demo@x failed'), got)
-    self.assertEqual(run_js("runs/facts.js", "m.buildLinks('rebuild 3, builds 4')"), 'rebuild 3, builds 4')
 
 
 class CountChipsTest(unittest.TestCase):
@@ -1096,9 +915,9 @@ class EventLineTest(unittest.TestCase):
       {"kind": "study", "subject": "a b", "refs": {}},
       {"kind": "machine", "subject": "local", "refs": {"batch": 3}, "of": {"study": ["7"]}})
     self.assertEqual(got, [
-      ["#/runs/2/runs?batch=82", "#82"], ["#/runs/2", ""], ["#/build/521", "build 521"], ["#/run/12", "run 12"], ["#/runs/2", ""],
+      ["#/runs/2/points", "#82"], ["#/runs/2", ""], ["#/build/521", "build 521"], ["#/run/12", "run 12"], ["#/runs/2", ""],
       ["#/runs/2/builds", "2 builds"], ["#/config/codes/demo/history", "v3"], ["#/runs/2/settings", "its version"],
-      ["#/config/machines/local", ""], ["", ""], ["#/runs/a%20b", ""], ["#/runs/7/runs?batch=3", "#3"]])
+      ["#/config/machines/local", ""], ["", ""], ["#/runs/a%20b", ""], ["#/runs/7/points", "#3"]])
 
   def test_mark_and_about(self):
     got = run_js("lib/eventline.js", """[['run', 'action'], ['batch_done', 'outcome'], ['odd', 'action'], ['odd', 'outcome'], ['odd', 'change']]
@@ -1206,7 +1025,6 @@ class ErrSpotTest(unittest.TestCase):
     self.assertEqual(spots, [["cmake_args", None, "arg", None, "L", "Build: CMake arguments"], ["make_args", None, "arg", '[data-bcode="kronos"]', "L", "Build: make arguments (kronos)"],
                              ["markers", "@N@", "text", None, "L", "Build: marker @N@ in a.h.in"], ["scripts", "t.py", "args", None, "L", "Build: script t.py"],
                              ['[data-bcode="k"] [data-b="ref"]', None, None, None, "L", "Build: the branch (k)"], [None, None, None, None, "L", "Build: script on the source"]])
-
 
   def test_err_spot_of_several_job_scripts(self):
     """Which one (job): its machines, or its number; its line; its tasks per run. One job script: none named."""
@@ -1454,7 +1272,6 @@ class DraftTest(unittest.TestCase):
     self.assertEqual(len(applied), 1)
 
 
-
 class PartsTest(unittest.TestCase):
   """The parts of a study, each drawn when it is in (runs/parts.js)."""
   def setUp(self):
@@ -1675,7 +1492,6 @@ class BuildTabTest(unittest.TestCase):
     self.assertEqual(self.text(pts, [["size"]], bs("d", "d")), "size (2) → 2 builds on 1 machine")
     self.assertEqual(self.text(None, [["size"]], None), "size (…) → … builds")  # (the preview and the builds not in yet)
     self.assertEqual(self.text(pts, [["size"]], []), "size (2) → no builds")
-
 
 
 class PairedTest(unittest.TestCase):

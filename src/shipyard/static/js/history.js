@@ -11,20 +11,19 @@ import {toast, toastError} from './lib/toast.js';
 import {$, ROW_TAB, agoT, agoTip, api, asBtn, badge, closeBtn, cls, esc, fmtMem, fmtWhen, ico, pulse, q} from './lib/util.js';
 import {openDialog} from './lib/widgets.js';
 import {canLeave, go, syncRoute, view} from './nav.js';
-import {openOutdated} from './runs/accept.js';
+import {ptAccept} from './points/accept.js';
 import {loadRun, runToml} from './runs/study.js';
 import {renderRun, renderRunInnerKeep} from './runs/view.js';
-// the outdated badge of a run: click, what changed (openOutdated; before the run's own click: its output)
+// the outdated badge of an attempt (Results, Post-process): click, what changed, to accept it (points/accept.js)
 export function wireOutdatedBadges() {
   document.addEventListener('click', ev => {
     const b = ev.target.closest('[data-outdated]');
-    if (b) { ev.stopPropagation(); ev.preventDefault(); openOutdated(b.dataset.outdated); return; }
+    if (b) { ev.stopPropagation(); ev.preventDefault(); ptAccept(app.runSel, {attempts: [+b.dataset.outdated]}).catch(toastError); return; }
     const sb = ev.target.closest('[data-stale]');
     if (sb) { ev.stopPropagation(); ev.preventDefault(); openStale(...JSON.parse(sb.dataset.stale)); return; }
     if (ev.target.closest('#old-dlg [data-oldclose]')) $('#old-dlg').close();
   }, true);
 }
-// the outdated badge of a run: click, what changed (openOutdated)
 // a build's state; stale: click, why (what changed: openStale)
 export const buildBadge = (state, code, machine, variant, reasons) => state === 'stale' && code && machine
   ? `<span class="badge ${cls('stale')} staleb"${asBtn()} data-stale="${esc(JSON.stringify([code, machine, variant || 'default']))}" title="${esc('Stale: ' + ((reasons || []).map(reasonText).join(', ') || 'changed since it was built'))} (click: what changed)">stale</span>` : badge(state);

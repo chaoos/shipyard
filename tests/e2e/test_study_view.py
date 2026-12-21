@@ -1,6 +1,5 @@
 """A study's page: it opens on its Overview (the description, how each machine went, its node-hours, what it is folded),
-the first of its fixed tabs; the slim head on every tab (its counts links to Runs; Try… and Run…, held in place on Runs,
-whose bar has them with Cancel and Delete…); Build in the tab Builds; the head and tabs in sight as the page scrolls."""
+the first of its fixed tabs; the slim head on every tab (its counts link to Data points); Build in the tab Builds; the head and tabs in sight as the page scrolls."""
 
 import re
 import unittest
@@ -24,7 +23,8 @@ ON = re.compile(r"\bon\b")
 
 
 class StudyViewTest(PageTest):
-  """sv: 8 points of 2 repeats, a run of n=1 completed and one of n=2 failed, in a Run."""
+  """sv: 8 points of 2 repeats, a run of n=1 completed and one of n=2 failed, in a Run (converted at the start: attempts of a
+  Collect)."""
   viewport = {"width": 1280, "height": 700}
 
   @classmethod
@@ -53,14 +53,14 @@ class StudyViewTest(PageTest):
     expect(pg.locator('#run-view [data-rtab="overview"]')).to_have_attribute("aria-selected", "true")
     self.assertEqual(pg.evaluate("location.hash"), f"#/runs/{NAME}")
     expect(pg).to_have_title("Overview · Scaling view — Shipyard")
-    expect(pg.locator("#run-view .svhead [role=tab]")).to_have_text(["Overview", "Runs", "Builds (1)", "Verify 1", "Post-process", "Plot", "Results", "Settings"])  # (Verify's state: the Overview's line asked for it)
+    expect(pg.locator("#run-view .svhead [role=tab]")).to_have_text(["Overview", "Data points", "Jobs", "Builds (1)", "Verify 1", "Post-process", "Plot", "Results", "Settings"])  # (Verify's state: the Overview's line asked for it)
     ov = pg.locator("#ov")
     expect(ov.locator(".sdesc i")).to_have_text("scales")
     expect(ov.locator(".sdesc li")).to_have_text(["strong", "weak"])
-    expect(ov.locator("table.bym td").first).to_have_text("local")  # (By machine: the machine, its environment by its short name)
-    expect(ov.locator("table.bym a[data-ovon]")).to_have_text("default")
+    expect(ov.locator("table.bym td").first).to_have_text("local")  # (By machine: the machine, its repeats)
+    expect(ov.locator("table.bym .chips.counts a")).to_have_text(["1 collected", "1 not run", "14 to do"])
     about = ov.locator("details.about")
-    expect(about.locator("summary")).to_contain_text("demo · 1 target · 16 runs (2 repeats) in 1 job array")
+    expect(about.locator("summary")).to_contain_text("demo · 1 target · 8 data points × 2 repeats · 1 step: demo")
     expect(about.locator(".meta", has_text="commit:")).to_be_hidden()
     about.locator("summary").click()
     expect(about.locator(".meta", has_text="commit:")).to_be_visible()
@@ -72,66 +72,17 @@ class StudyViewTest(PageTest):
     expect(about.locator(".meta", has_text="commit:")).to_be_visible()
 
   def test_counts_link_to_runs(self):
-    """The head's counts, on every tab: each a link to Runs."""
+    """The head's counts, on every tab: each a link to Data points."""
     pg = self.open(f"#/runs/{NAME}/settings", wait="#study-form")
     chips = pg.locator("#run-view .svhead .chips.counts a.badge")
-    expect(chips).to_have_text(["1 completed", "1 failed", "15 to run"])
+    expect(chips).to_have_text(["1 collected", "1 not run", "14 to do"])
     for c in chips.all():
-      expect(c).to_have_attribute("href", f"#/runs/{NAME}/runs")
-    expect(chips.nth(1)).to_have_attribute("title", re.compile(r"\(a click: Runs\)$"))
+      expect(c).to_have_attribute("href", f"#/runs/{NAME}/points")
+    expect(chips.nth(1)).to_have_attribute("title", re.compile(r"\(a click: Data points\)$"))
     chips.nth(1).click()
-    expect(pg.locator('#run-view [data-rtab="runs"]')).to_have_class(ON)
-    expect(pg.locator("#run-view td.rc").first).to_be_visible()
-    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/{NAME}/runs")
-
-  def test_runs_has_the_buttons(self):
-    """Try… and Run… in the head on every tab but Runs, where they are held in their place (nothing moves) and its bar has
-    them, with the other commands, always in the same places (⋯ the rest); the bar says what they act on."""
-    pg = self.open(f"#/runs/{NAME}", wait='#run-view .svhead [data-run="run"]:enabled')
-    head = pg.locator("#run-view .svhead")
-    expect(head.locator('[data-run="try"]')).to_be_enabled()
-    expect(head.locator('[data-run="run"]')).to_have_text("Run 15…")
-    expect(pg.locator('#run-view [data-run="cancel"], #run-view [data-run="delruns"]')).to_have_count(0)
-    copy = self.box(head.locator("[data-scopy]"))
-    self.tab(pg, "runs")
-    expect(head.locator('[data-run="try"], [data-run="run"]')).to_have_count(0)
-    expect(head.locator("button.held")).to_have_text(["Try…", "Run 15…"])
-    self.assertEqual([b.evaluate("e => getComputedStyle(e).visibility") for b in head.locator("button.held").all()], ["hidden", "hidden"])
-    self.assertEqual(self.box(head.locator("[data-scopy]")), copy)
-    bar = pg.locator("#run-view .cmdbar")
-    expect(bar).to_contain_text("Nothing chosen: tick cells or runs")
-    expect(bar.locator(".cmds > button")).to_have_text(["Run…15", "Try…", "Run again", "Cancel", "Count", "Don't count", "Accept…", "Fetch…", "Never run…", "Delete…"])
-    expect(bar.locator('[data-run="cancel"]')).to_be_disabled()  # (none under way)
-    expect(bar.locator('[data-run="delruns"]')).to_be_enabled()
-    pg.locator('#run-view input[data-ptsel="n=1"]').click()
-    expect(bar.locator(".said")).to_have_text("1 chosen: 1 completed · clear")
-    expect(bar.locator('[data-run="run"]')).to_have_text("Run…1")
-    expect(bar.locator('[data-run="delruns"]')).to_have_attribute("title", re.compile(r"^Delete runs \(1 chosen\)"))
-    bar.locator('[data-run="delruns"]').click()
-    dl = pg.locator("dialog.ask")
-    expect(dl).to_be_visible()
-    dl.locator('button[value="no"]').click()
-    self.tab(pg, "overview")
-    expect(head.locator('[data-run="run"]')).to_have_text("Run 1…")  # (of the chosen, as its title says)
-    self.assertEqual(self.box(head.locator("[data-scopy]")), copy)
-
-  def test_build_in_builds(self):
-    """Build: in the bar of the tab Builds (what the runs need, else the builds ticked); in ⋯ of Runs' (what they need); in no other tab."""
-    pg = self.open(f"#/runs/{NAME}/builds", wait='#run-view .cmdbar [data-run="build"]')
-    bar = pg.locator("#run-view .cmdbar")
-    expect(bar).to_contain_text("Build builds what the runs need: tick some for those only")
-    expect(bar.locator('[data-run="build"]')).to_have_text("Build 1")
-    pg.locator("#run-view input[data-bsel]").click()
-    expect(bar).to_contain_text("1 build chosen: Build builds it · clear")
-    expect(bar.locator('[data-run="build"]')).to_have_attribute("title", re.compile(r"^Build the 1 chosen"))
-    bar.get_by_role("link", name="clear").click()
-    expect(pg.locator("#run-view input[data-bsel]")).not_to_be_checked()
-    expect(pg.locator("#run-view .wrap")).to_have_count(0)  # (no box of its own: the page scrolls)
-    for k in ("overview", "runs", "verify", "settings"):
-      with self.subTest(tab=k):
-        self.tab(pg, k)
-        expect(pg.locator('#run-view [data-run="build"]')).to_have_count(1 if k == "runs" else 0)
-        expect(pg.locator('#run-view .cmenu [data-run="build"]')).to_have_count(1 if k == "runs" else 0)
+    expect(pg.locator('#run-view [data-rtab="points"]')).to_have_class(ON)
+    expect(pg.locator("#run-view td.pc").first).to_be_visible()
+    self.assertEqual(pg.evaluate("location.hash"), f"#/runs/{NAME}/points")
 
   def test_head_stays_in_sight(self):
     """Scrolled down a long tab: the head and its tabs stay below the page's header (--svh their height), the form's own

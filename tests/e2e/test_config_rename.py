@@ -34,11 +34,15 @@ class EnvRenameTest(ConfigHelpers, PageTest):
       title = "Named study"
       code = "namedcode"
       targets = ["named%default"]  # there
-      script = "job.sh"
 
       [axes]
       n = [1]
-      """)
+
+      [[step]]
+      name = "a"
+      time = "00:05:00"
+      script = "{launcher} {prefix}/bin/demo --n {n}"
+      """)  # (a study of data points: one of runs is converted at the start, its comments then in study.toml.before-points)
 
   def test_rename_environment_rewrites_codes_and_studies(self):
     code, study = self.cfg("codes/namedcode.toml"), self.sb.studies / "namedstudy" / "study.toml"

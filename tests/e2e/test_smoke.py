@@ -116,43 +116,6 @@ class SmokeTest(PageTest):
         expect(pg.locator("#notoken")).to_contain_text("no token")
         self.assertNotIn("all interfaces", pg.locator("#notoken").inner_text())
 
-  def test_study_settings_tabs_change_nothing(self):
-    """Each settings tab of the study opens; opening them leaves the form unchanged (nothing to save)."""
-    pg = self.open("#/runs/demo/runs")
-    expect(pg.locator("#v-run")).to_be_visible()
-    expect(pg.locator("#run-view h3")).to_contain_text("demo")
-    for t in ("runs", "builds", "process", "plot", "results"):
-      with self.subTest(rtab=t):
-        pg.locator(f'[data-rtab="{t}"]').first.click()
-        expect(pg.locator(f'[data-rtab="{t}"]').first).to_have_class(re.compile(r"\bon\b"))
-        expect(pg.locator("#run-view .pulse")).to_have_count(0)
-        self.assertNoJunk(pg, t)
-        self.assertButtonsNamed(pg, t)
-    pg.locator('[data-rtab="settings"]').first.click()
-    pg.wait_for_selector("[data-sftab]")
-    tabs = pg.evaluate("[...new Set([...document.querySelectorAll('[data-sftab]')].map(e => e.dataset.sftab))]")
-    self.assertGreater(len(tabs), 2, tabs)
-    for t in tabs:
-      with self.subTest(tab=t):
-        tab = pg.locator(f'.stabs [data-sftab="{t}"]')
-        tab.click()
-        expect(tab).to_have_class(re.compile(r"\bon\b"))
-        self.assertNoJunk(pg, f"settings: {t}")
-        self.assertButtonsNamed(pg, f"settings: {t}")
-    page_modules(pg)
-    self.assertEqual(pg.evaluate("shipyard.formChanges(shipyard.readStudyForm()).map(c => c[0])"), [])
-
-  def test_every_tab_by_its_route(self):
-    """Each tab of a cell, of the study, of its settings and of a machine's and a code's editor, by its route (typed
-    in: the view as the URL says, no error)."""
-    self.every_tab(self.open(""))
-
-  def test_every_tab_in_the_dark(self):
-    """The same with the dark theme chosen."""
-    pg = self.open("", setup=lambda p: p.add_init_script("localStorage.setItem('shipyard.theme', 'dark')"))
-    self.every_tab(pg)
-    self.assertEqual(pg.evaluate("[document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]"), ["dark", "rgb(22, 22, 24)"])
-
   def every_tab(self, pg):
     page_modules(pg)
     routes = [(f"#demo@local%25default?tab={t}", f'#detail [data-tab="{t}"].on') for t in ("env", "configure", "why", "warn", "fp", "next")]

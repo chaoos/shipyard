@@ -1,13 +1,12 @@
 """The page's history: Back and Forward over its views, and leaving changes not saved (asked; refused, the entries
 stay as they were). Its routes: what is open and how it is looked at in the URL (a cell, its tab, an older build, the
-filter; a study's tab, a run; the configuration's), opening a thing a new entry, looking at it differently not; a route
+filter; a study's tab; the configuration's), opening a thing a new entry, looking at it differently not; a route
 that is not one said so."""
 
 import re
 import unittest
 
 from tests.e2e.base import PageTest, expect, page_modules
-from tests.e2e.test_submission_states import TARGET, Runs
 
 EDITOR = "#cfg-editor .editor"
 ROOT = f'{EDITOR} [data-cpanel="machine"] [data-f="root"]'
@@ -125,8 +124,8 @@ CELL = 'td.cell[data-code="demo"][data-machine="local%default"][data-variant="de
 ON = re.compile(r"\bon\b")
 
 
-class RoutesTest(Runs, PageTest):
-  """Two builds of demo (d1, then d2) and demo's runs, completed."""
+class RoutesTest(PageTest):
+  """Two builds of demo (d1, then d2)."""
 
   @classmethod
   def setUpClass(cls):
@@ -134,18 +133,22 @@ class RoutesTest(Runs, PageTest):
     try:
       cls.d1 = cls.build_demo()
       cls.d2 = cls.build_demo()
-      cls.sb.post("/api/study/demo/submit", {"mode": "fill", "on": [TARGET]})
-      cls.sb.wait_for(lambda: (rs := cls.sb.get("/api/study/demo")["runs"]) and all(r["run"] and r["run"]["state"] == "completed" for r in rs),
-                      300, every=0.5, msg="demo: its runs completed")
     except BaseException:
       cls.tearDownClass()
       raise
 
+  @classmethod
+  def build_demo(cls):
+    sb = cls.sb
+    ids = sb.post("/api/build", {"builds": [{"code": "demo", "machine": "local%default"}]})["ids"]
+    for i in ids:
+      b = sb.wait_for(lambda i=i: (b := sb.get(f"/api/build/{i}"))["state"] not in ("queued", "starting", "running") and b, 300, msg=f"build {i}")
+      if b["state"] != "done":
+        raise AssertionError(f"build {i}: {b['state']}\n{sb.server_log()[-3000:]}")
+    return ids[-1]
+
   def hash(self, pg):
     return pg.evaluate("location.hash")
-
-  def tab(self, pg, rid):  # (a run's tab in the strip)
-    return pg.locator(f'#run-view .svhead [role=tab][data-rtab="run:{rid}"]')
 
   def test_cell_and_its_tab(self):
     """A cell opened: a new entry, its route; a tab: the same entry, in the URL (a reload shows it); Back: before the
@@ -201,127 +204,11 @@ class RoutesTest(Runs, PageTest):
     expect(fresh.locator("#mq")).to_have_value("quda")
     expect(fresh.locator(CELL)).to_have_count(0)
 
-  def test_study_tab_and_run(self):
-    """A study's tab: in the URL, a reload shows it (none: its Overview); a run opened: its tab, its route, a new entry, a
-    reload shows it; closed: Runs' route, the same entry; Back: the entry before, the run not opened again."""
-    pg = self.open("#/runs/demo", wait="#run-view [data-rtab]")
-    expect(pg.locator('[data-rtab="overview"]')).to_have_class(ON)
-    pg.locator('[data-rtab="plot"]').first.click()
-    self.assertEqual(where(pg)[:2], ["#/runs/demo/plot", 0])
-    pg.reload()
-    expect(pg.locator('[data-rtab="plot"]').first).to_have_class(ON)
-    pg.locator('[data-rtab="overview"]').click()
-    self.assertEqual(self.hash(pg), "#/runs/demo")
-    pg.locator('[data-rtab="runs"]').first.click()
-    self.assertEqual(self.hash(pg), "#/runs/demo/runs")
-    rc = pg.locator("#run-view td.rc[data-rid]").first
-    rid = rc.get_attribute("data-rid")
-    rc.click()
-    expect(self.tab(pg, rid)).to_have_attribute("aria-selected", "true")
-    expect(pg.locator("#run-detail #run-head")).to_be_visible()
-    self.assertEqual(where(pg)[:2], [f"#/runs/demo/run/{rid}", 1])
-    pg.reload()
-    expect(self.tab(pg, rid)).to_have_attribute("aria-selected", "true")
-    expect(pg.locator("#run-detail #run-head")).to_be_visible()
-    pg.locator(f'#run-view .svhead [role=tablist] [data-rtclose="{rid}"]').click()
-    expect(self.tab(pg, rid)).to_have_count(0)
-    self.assertEqual(where(pg)[:2], ["#/runs/demo/runs", 1])
-    pg.go_back()
-    self.assertEqual(where(pg)[:2], ["#/runs/demo/runs", 0])
-    expect(self.tab(pg, rid)).to_have_count(0)
-    expect(pg.locator("#run-detail")).to_have_count(0)
-
-  def test_back_and_tabs_at_once(self):
-    """Back from a run, Forward to it, a tab's link: shown before the study's answer is in (seconds for a large one)."""
-    pg = self.open("#/runs/demo/runs", wait="#run-view td.rc[data-rid]")
-    rc, held = pg.locator("#run-view td.rc[data-rid]").first, []
-    tab = self.tab(pg, rc.get_attribute("data-rid"))
-    rc.click()
-    expect(tab).to_be_visible()
-    pg.route("**/api/study/demo?*", lambda r: held.append(r))
-    pg.go_back()
-    expect(tab).to_have_count(0)
-    pg.go_forward()
-    expect(tab).to_have_attribute("aria-selected", "true")
-    pg.evaluate("location.hash = '#/runs/demo/results'")
-    expect(pg.locator('[data-rtab="results"]').first).to_have_class(ON)
-    self.assertTrue(held)
-    for r in held:
-      r.continue_()
-    pg.unroute("**/api/study/demo?*")
-    expect(pg.locator('[data-rtab="results"]').first).to_have_class(ON)
-
-  def test_escape_closes_the_run(self):
-    """Escape closes the run's tab shown (its ✕ named): Runs' route."""
-    rid = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
-    pg = self.open(f"#/runs/demo/run/{rid}", wait="#run-detail #run-head")
-    expect(pg.locator(f'#run-view .svhead [role=tablist] [data-rtclose="{rid}"]')).to_have_attribute("aria-label", f"Close run {rid}")
-    pg.keyboard.press("Escape")
-    expect(self.tab(pg, rid)).to_have_count(0)
-    expect(pg.locator("#run-detail")).to_have_count(0)
-    self.assertEqual(self.hash(pg), "#/runs/demo/runs")
-
-  def test_escape_on_another_tab_keeps_the_run(self):
-    """Escape on a study's other tab (its settings): the run's tab is not shown, so not closed."""
-    rid = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
-    pg = self.open(f"#/runs/demo/run/{rid}", wait="#run-detail #run-head")
-    pg.locator('[data-rtab="settings"]').first.click()
-    pg.locator("#study-form input[type=text]:visible").first.press("Escape")
-    self.assertEqual(self.hash(pg), f"#/runs/demo/settings?open={rid}")
-    pg.locator('[data-rtab="runs"]').first.click()
-    self.assertEqual(self.hash(pg), f"#/runs/demo/runs?open={rid}")
-    self.tab(pg, rid).click()
-    expect(pg.locator("#run-detail #run-head")).to_be_visible()
-    self.assertEqual(self.hash(pg), f"#/runs/demo/run/{rid}")
-
-  def test_run_by_id(self):
-    """#/run/ID: its study's route in its place, the run's tab shown, marked among its point's runs; a run not there:
-    said, the studies."""
-    first = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"]
-    self.try_("demo", "n=1")
-    rid = self.wait_final("demo", "n=1")["id"]
-    self.assertGreater(rid, first)
-    for i, want in ((rid, f"#/runs/demo/run/{rid}"), (first, f"#/runs/demo/run/{first}")):
-      with self.subTest(run=i):
-        pg = self.open(f"#/run/{i}")
-        pg.wait_for_function(f"() => location.hash === '{want}'")
-        expect(self.tab(pg, i)).to_have_attribute("aria-selected", "true")
-        expect(pg.locator(f'#run-detail .ptruns tr.rc.sel[data-rid="{i}"]')).to_have_count(1)
-        self.assertEqual(where(pg)[:2], [want, 0])  # (in place of #/run/ID: no entry of its own)
-    # (Escape while it loads: the run's tab shown before closed; the run then shown all the same, in its tab)
-    pg.evaluate("""() => { const f = window.fetch;
-      window.fetch = (u, o) => /\\/api\\/run\\/\\d+$/.test(u) ? new Promise(r => setTimeout(r, 1500)).then(() => f(u, o)) : f(u, o); }""")
-    pg.evaluate(f"location.hash = '#/run/{rid}'")
-    expect(pg.locator("#run-view")).to_contain_text(f"loading run {rid}")
-    pg.keyboard.press("Escape")
-    pg.wait_for_function(f"() => location.hash === '#/runs/demo/run/{rid}'")
-    expect(self.tab(pg, rid)).to_have_attribute("aria-selected", "true")
-    expect(self.tab(pg, first)).to_have_count(0)
-    pg = self.open("#/run/999999")
-    expect(pg.locator(".toast[role=alert]")).to_contain_text("No run 999999")
-    pg.wait_for_function("() => location.hash === '#/runs'")
-    expect(pg.locator("#run-list a.item").first).to_be_visible()
-    pg.errors[:] = [e for e in pg.errors if not re.search(r"status of 404\b", e)]
-
-  def test_run_before_its_plan(self):
-    """A run's URL, its study's plan held back: its head, 'loading run N…' once; then the run opened, its output."""
-    rid, held = self.sb.get("/api/study/demo")["runs"][0]["run"]["id"], []
-    pg = self.open(f"#/runs/demo/run/{rid}", wait="#run-view .tabbar", setup=lambda p: p.route("**/api/study/demo?*", lambda r: held.append(r)))
-    expect(pg.locator("#run-view .pulse")).to_have_text(f"loading run {rid}…")
-    expect(pg.locator("#run-view h3")).to_have_text("demo")
-    for r in held:
-      r.continue_()
-    pg.unroute("**/api/study/demo?*")
-    expect(pg.locator("#run-detail #run-head")).to_be_visible()
-    expect(self.tab(pg, rid)).to_have_attribute("aria-selected", "true")
-    expect(pg.locator("#run-view .pulse")).to_have_count(0)
-    self.assertEqual(self.hash(pg), f"#/runs/demo/run/{rid}")
-
   def test_settings_step_and_config_routes(self):
     """A study's settings step and a machine's or code's step or tab (a machine's Test too): in the URL, and opened by
     it; a machine not there: said, the lists shown."""
-    pg = self.open("#/runs/demo/settings/script", wait='#study-form .stabs [data-sftab="script"].on')
-    expect(pg.locator('[data-sfpanel="script"]')).to_be_visible()
+    pg = self.open("#/runs/demo/settings/steps", wait='#study-form .stabs [data-sftab="steps"].on')
+    expect(pg.locator('[data-sfpanel="steps"]')).to_be_visible()
     pg.locator('#study-form .stabs [data-sftab="outputs"]').click()
     self.assertEqual(self.hash(pg), "#/runs/demo/settings/outputs")
     pg = self.open("#/config/codes/demo/where", wait='#cfg-editor .csteps [data-cstep="where"].on')
@@ -360,8 +247,8 @@ class RoutesTest(Runs, PageTest):
     self.assertEqual(where(pg)[:2], ["#/runs/demo", 1])
     expect(pg.locator('[data-rtab="overview"]')).to_have_class(ON)  # (a study opens on its Overview)
     self.assertEqual(pg.title(), "Overview · demo — Shipyard")
-    pg.locator('[data-rtab="runs"]').click()
-    self.assertEqual(pg.title(), "Runs · demo — Shipyard")
+    pg.locator('[data-rtab="points"]').click()
+    self.assertEqual(pg.title(), "Data points · demo — Shipyard")
     pg.locator("#nav-config").click()
     self.assertEqual(where(pg)[:2], ["#/config", 2])
     self.assertEqual(pg.title(), "Configuration — Shipyard")

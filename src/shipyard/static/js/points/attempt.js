@@ -129,14 +129,16 @@ export async function attClick(ev, reload) {
   if (act) { await attAct(id, act, reload); return true; }
   return false;
 }
+const looking = new Set();  // (attempts whose Fetch… or Accept… is asked: once at a time)
 async function attAct(id, btn, reload) {
   const A = attOf(id), act = btn.dataset.attact;
-  btn.disabled = true;
-  if (act === 'fetch' || act === 'accept') {  // (what it misses, what changed: looked at first)
-    try { await (act === 'fetch' ? ptFetch : ptAccept)(A.data.study, {attempts: [id]}); } catch (e) { toastError(e); }
-    btn.disabled = false;
+  if (act === 'fetch' || act === 'accept') {  // (what it misses, what changed: looked at first; not disabled meanwhile: the focus back on it once its dialog closes)
+    if (looking.has(id)) return;
+    looking.add(id);
+    try { await (act === 'fetch' ? ptFetch : ptAccept)(A.data.study, {attempts: [id]}); } catch (e) { toastError(e); } finally { looking.delete(id); }
     return reload();
   }
+  btn.disabled = true;
   try {
     const r = await api(`/api/study/${encodeURIComponent(A.data.study)}/attempts`, {act, sel: {attempts: [id]}});
     toast(r.done ? `${btn.textContent}: #${id}` : `${btn.textContent}: nothing to do of #${id}`);

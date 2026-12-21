@@ -125,8 +125,7 @@ class PageModulesTest(unittest.TestCase):
 
   def test_danger_buttons(self):
     """Every button that deletes, or opens the dialog that does, is of class danger (the red one)."""
-    marks = ('data-cfg="delete"', 'data-clean="remove"', "data-sdelete", "data-ddel", "data-stdel", "data-shdel",
-             "data-dforget", 'data-run="reset1"', 'data-run="delruns"')
+    marks = ('data-cfg="delete"', 'data-clean="remove"', "data-sdelete", "data-shdel", "data-dforget")  # (Data points' Delete…: points/cmdbar.js, danger by its act)
     seen = set()
     for p in sorted(JS.rglob("*.js")):
       for tag in re.findall(r"<button\b.*?</button>", p.read_text(encoding="utf-8"), re.S):

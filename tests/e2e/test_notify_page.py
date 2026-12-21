@@ -69,42 +69,6 @@ class NotifyTest(PageTest):
     self.addCleanup(self.y.x, "DELETE FROM events WHERE id=?", (eid,))
     return eid
 
-  def test_once_not_yours_grouped_click(self):
-    pg = self.page()
-    expect(pg.locator("#act-notify input[data-notify]")).to_be_checked()
-    self.state(pg)
-    self.assertEqual(pg.evaluate(NOTES), [])  # (what was there: no news)
-    self.shipyard("run", "Run… → #3: 1 run", {"batch": 3}, who="you")  # (yours: never)
-    a = self.shipyard()
-    self.state(pg)
-    self.assertEqual(pg.evaluate(NOTES), [["study demo", "#2 done: 2 ✓, 1 failed (exit 15)", f"shipyard-event-{a}"]])
-    self.state(pg)
-    self.assertEqual(len(pg.evaluate(NOTES)), 1)  # (once)
-    # a click: this tab, the Try or Run's runs
-    pg.evaluate("window.notes[0].onclick()")
-    expect(pg).to_have_url(re.compile(rf"#/runs/demo/runs\?batch={self.batch}$"))
-    # more than three at once: one, to Activity
-    for i in range(4):
-      self.shipyard("build_done", f"build {i} on local done", {"builds": [100 + i]}, kind="code")
-    self.shipyard("build_failed", "build 104 on local failed", {"builds": [104]}, kind="code")
-    self.state(pg)
-    notes = pg.evaluate(NOTES)
-    self.assertEqual(len(notes), 2)
-    self.assertEqual(notes[1][:2], ["shipyard", "4 builds done, 1 failed"])
-    pg.evaluate("window.notes[1].onclick()")
-    expect(pg.locator("#v-activity")).to_be_visible()
-    # off: none
-    pg.locator("#act-notify input[data-notify]").uncheck()
-    self.assertEqual(pg.evaluate("localStorage.getItem('shipyard.notify')"), "0")
-    self.shipyard("build_failed", "build 105 on local failed", {"builds": [105]}, kind="code")
-    self.state(pg)
-    self.assertEqual(len(pg.evaluate(NOTES)), 2)
-    # on again: what came meanwhile is no news
-    pg.locator("#act-notify input[data-notify]").check()
-    self.state(pg)
-    self.assertEqual(len(pg.evaluate(NOTES)), 2)
-    self.assertNoPageErrors(pg)
-
   def test_another_tab_not_again(self):
     ctx = self.browser.new_context(viewport=self.viewport)
     self.addCleanup(ctx.close)
