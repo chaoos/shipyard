@@ -20,6 +20,7 @@ import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, setTitle, unreadHtml, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
 import {plotTabHtml} from '../plot/tab.js';
+import {attAfter} from '../points/attempt.js';
 import {isPoints, pBadge, stateChips} from '../points/facts.js';
 import {pointsTabHtml} from '../points/grid.js';
 import {pointTabHtml, ptTabKey} from '../points/ptab.js';
@@ -121,7 +122,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   formOf = formKey(); formSt = studyKey(); formCfg = cfgKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   svhWatch(document.documentElement, v.querySelector('.svhead'));  // (the study's head and tabs: --svh)
-  logsTo(v, logs); logFollow(v);
+  logsTo(v, logs); logFollow(v); attAfter(v);  // (an attempt's file opened at an error's line: the line marked, in sight once)
   if ($('#study-form') && !app.runPrev && !runPrevBusy) schedulePreview(50);
   if ($('#study-raw')) tomlCheckPaint();
   if ($('#study-form') || $('#study-raw')) formCheck.kick();  // (checked as drawn: the same form not sent again)

@@ -37,7 +37,7 @@ class PointsRoutes:
   def get_attempt_file(self, arg, aid):
     where = arg.get("where") or "local"
     self.send_attempt(arg, aid, "the file", where, lambda: self.hub.attempt_file(int(aid), where, arg.get("path") or "", arg.get("from") == "start",
-                                                                            int(arg.get("bytes", 20000))))
+                                                                            int(arg.get("bytes", 20000)), int(arg["at"]) if arg.get("at", "").isdigit() else None))
 
   def get_study_jobs(self, arg, name):  # (the tab Jobs: its jobs by Run, their attempts: runs/jobsview.py)
     self.send_kept(arg, f"jobs:{name}", lambda: self.hub.points_jobs(name))

@@ -266,6 +266,11 @@ class PointTabTest(PageTest):
         (d / "stderr").write_text("boom: it broke\nerror: the solver diverged\n")
         (d / "out.txt").write_text("result 42\n")
         y.x("INSERT INTO attempt_events (attempt, at, seen, what, text) VALUES (?, 2, 2, 'failed', 'exit 3')", (cls.failed,))
+        cls.long = sb.add_attempt(y, NAME, "step=b_n=3", 1, "failed", batch=cls.batch, exit_code="1:0")  # (a long stderr, its error in the middle)
+        d = y.attempt_local(y.study(NAME), y.one("SELECT * FROM attempts WHERE id=?", (cls.long,)))
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "stdout").write_text("")
+        (d / "stderr").write_text("".join(f"step {i} fine\n" if i != 2000 else "error: deep trouble\n" for i in range(1, 5001)))
       finally:
         y.db.close()
 
@@ -287,6 +292,31 @@ class PointTabTest(PageTest):
     pg.locator("#pt-q").dblclick()
     expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(0)
     self.assertIn(f"#/runs/{NAME}/points", pg.url)
+
+  def test_a_long_file_its_start_its_end_more_and_around_an_error(self):
+    pg = self.grid()
+    self.sq(pg, "step=b_n=3", 1).dblclick()
+    v = pg.locator(".attview")
+    v.locator("[data-attpane='stderr']").click()
+    head, pre = v.locator(".attfile"), v.locator("pre[data-keep]")
+    expect(head).to_contain_text("its end shown")
+    expect(pre).to_contain_text("step 5000 fine")
+    expect(pre).not_to_contain_text("step 1 fine\n")
+    v.locator("[data-attfrom='start']").click()
+    expect(head).to_contain_text("its start shown")
+    expect(pre).to_contain_text("step 1 fine")
+    expect(pre).not_to_contain_text("step 5000 fine")
+    v.locator("[data-attmore]").click()  # (4 times as much: here all of it, 72 kB)
+    expect(pre).to_contain_text("step 5000 fine")
+    expect(pre).to_contain_text("step 1 fine")
+    expect(head).not_to_contain_text("shown")
+    expect(v.locator("[data-attfrom], [data-attmore]")).to_have_count(0)
+    err = v.locator(".atterrs [data-attopen='stderr']")
+    expect(err).to_have_text("stderr:2000")
+    err.click()  # (an error's line: the file around it, the line marked)
+    expect(head).to_contain_text("around line 2000 shown")
+    expect(pre.locator(".ll.hit")).to_have_text(re.compile("error: deep trouble"))
+    expect(v.locator("[data-attfrom]")).to_have_text(["the start", "the end"])
 
   def test_a_square_opens_its_data_point_with_its_attempt(self):
     pg = self.grid()

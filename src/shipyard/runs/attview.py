@@ -110,15 +110,16 @@ class AttemptView:
     out["entries"].sort(key=lambda e: (not e["dir"], e["name"].lower()))
     return out
 
-  def attempt_file(self, aid, where, rel, start=False, nbytes=20000) -> dict:
-    """A slice of one of an attempt's files (run_file's answer)."""
+  def attempt_file(self, aid, where, rel, start=False, nbytes=20000, at=None) -> dict:
+    """A slice of one of an attempt's files (run_file's answer): its end, its start, or (at: a byte of it, an error's) the
+    lines around it."""
     a = self.attempt_row(aid)
     rel = self.browse_rel(rel)
     if not rel:
       raise ValueError("which file?")
     root, m = self.attempt_root(a, where)
     times = json.loads(a["times"] or "{}") if where == "local" else None
-    return self.file_at(root, m, where, rel, start, max(1000, min(int(nbytes), 4_000_000)), None, times)
+    return self.file_at(root, m, where, rel, start, max(1000, min(int(nbytes), 4_000_000)), at, times)
 
 
 def attempt_brief(a, e) -> dict:

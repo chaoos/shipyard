@@ -4,7 +4,7 @@
 // (runs/attview.py); Count, Don't count, Accept, Fetch, Cancel of it alone
 import {app} from '../app.js';
 import {askingHtml} from '../lib/load.js';
-import {logView} from '../lib/log.js';
+import {logLine, logTo, logView} from '../lib/log.js';
 import {tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, apiKept, asBtn, badge, esc, fmtH, fmtSecs, fmtSize, fmtWhen, pathCopy, q, shPath, tagOf} from '../lib/util.js';
@@ -37,11 +37,50 @@ async function loadPane(id) {
   const A = attOf(id);
   if (A.pane === 'files') return loadLs(id);
   if (A.pane === 'history') return;
-  const path = A.pane === 'file' ? A.open : A.pane, k = `${A.where}:${path}`;
-  if (!path || A.files[k]) return;
-  A.files[k] = {busy: true};
-  try { A.files[k] = await api(`/api/attempt/${id}/file?${q({where: A.where, path})}`); }
-  catch (e) { A.files[k] = {err: e.message}; }
+  const path = A.pane === 'file' ? A.open : A.pane;
+  if (path && !A.files[`${A.where}:${path}`]) await loadFile(id, path);
+}
+// a file's slice (o: what of it now; else as it was): its end (bytes of it), its start, or around a byte (at); what was
+// shown stays meanwhile
+async function loadFile(id, path, o = {}) {
+  const A = attOf(id), k = `${A.where}:${path}`, f = A.files[k] || (A.files[k] = {bytes: 20000, start: false, at: null});
+  Object.assign(f, o, {busy: true, err: null});
+  try {
+    const x = await api(`/api/attempt/${id}/file?${q({where: A.where, path, bytes: f.bytes, ...f.at != null ? {at: f.at} : f.start ? {from: 'start'} : {}})}`);
+    Object.assign(f, {text: undefined, binary: false, kind: '', from_line: null, at_line: null}, x);
+  } catch (e) { f.err = e.message; }
+  f.busy = false;
+}
+// an error's line (its file, at: its byte, its text): its file opened around it, the line marked and in sight (changed
+// since: the line found again by its text, in what was loaded)
+async function openAt(id, file, at, text) {
+  const A = attOf(id);
+  if (['stdout', 'stderr'].includes(file)) A.pane = file; else { A.open = file; A.pane = 'file'; }
+  renderRun();
+  await loadFile(id, file, {at, bytes: 60000, start: false, hit: null, hitThere: false});
+  const f = A.files[`${A.where}:${file}`];
+  if (f.text !== undefined && f.from_line != null && f.at_line != null) {
+    const ls = f.text.split('\n'), want = (text || '').trim();
+    let i = f.at_line - f.from_line;
+    if (want && !(ls[i] || '').includes(want)) { const j = ls.findIndex(l => l.includes(want)); if (j >= 0) i = j; }
+    f.hit = f.from_line + i;
+  }
+  renderRun();
+}
+// (after the page is drawn) the line gone to: marked, in sight once
+export function attAfter(v) {
+  for (const pre of v.querySelectorAll('.attview pre[data-keep^="att:"]')) {
+    const [, id, ...rest] = pre.dataset.keep.split(':'), A = app.ptAtts.get(+id), f = A && A.files[`${A.where}:${rest.join(':')}`];
+    if (!f || f.hit == null) continue;
+    const el = logLine(pre, f.hit);
+    if (!el) continue;
+    for (const e of pre.querySelectorAll('.ll.hit')) if (e !== el) e.classList.remove('hit');
+    el.classList.add('hit');
+    if (f.hitThere) continue;
+    f.hitThere = true;
+    pre.scrollIntoView({block: 'nearest'});
+    logTo(pre, {at: f.hit, off: 60});
+  }
 }
 async function loadLs(id, again = false) {
   const A = attOf(id);
@@ -70,7 +109,7 @@ export function attemptHtml(id, warmup) {
   const e = a.errors || {}, why = [a.exit, e.error, e.reason && e.reason !== e.error ? e.reason : '', ...(a.current === 'outdated' ? a.why : [])].filter(Boolean);
   const errs = why.length || (e.problems || []).length ? `<div class="atterrs">${why.map(x => `<div>${esc(x)}</div>`).join('')}${(e.problems || []).map(x => `<div class="meta">${esc(typeof x === 'string' ? x : JSON.stringify(x))}</div>`).join('')}</div>` : '';
   const found = (e.found && e.found.errors) || [], more = Math.max(0, found.length - 8) + ((e.found && e.found.more) || 0), foundHtml = found.length ? `<div class="atterrs">${found.slice(0, 8).map(x => `<div>${esc(x.text.split('\n')[0])}
-    <a${asBtn()} class="meta" data-attopen="${esc(x.file)}" title="open it">${esc(shPath(x.file))}${x.line ? `:${x.line}` : ''}</a>${x.n > 1 ? ` <span class="meta">(${x.n} times${x.files > 1 ? `, in ${x.files} files` : ''})</span>` : ''}</div>`).join('')}${more ? `<div class="meta">and ${more} more (shipyard study errors)</div>` : ''}</div>` : '';
+    <a${asBtn()} class="meta" data-attopen="${esc(x.file)}"${x.at != null ? ` data-attat="${x.at}" data-atttext="${esc(x.text.split('\n')[0])}"` : ''} title="open it${x.line ? ' at this line' : ''}">${esc(shPath(x.file))}${x.line ? `:${x.line}` : ''}</a>${x.n > 1 ? ` <span class="meta">(${x.n} times${x.files > 1 ? `, in ${x.files} files` : ''})</span>` : ''}</div>`).join('')}${more ? `<div class="meta">and ${more} more (shipyard study errors)</div>` : ''}</div>` : '';
   const missing = a.missing.length ? `<p class="meta">Files missing: ${a.missing.map(m => `<code>${esc(m.what)}</code> (${esc(m.why)})`).join(', ')} (Fetch copies them back)</p>` : '';
   return `<div class="attview" data-att="${a.id}">${head}<p class="meta attfacts">${facts.join(' · ')}</p>${a.dir ? `<p class="meta">${pathCopy(a.dir, 'its directory on the machine')}</p>` : ''}${errs}${foundHtml}${missing}${panesHtml(id)}</div>`;
 }
@@ -96,13 +135,17 @@ function panesHtml(id) {
   return strip + attFileHtml(id, A.files[`${A.where}:${path}`], path);
 }
 const attHistHtml = hs => hs.length ? `<table class="atthist">${hs.map(h => `<tr><td class="meta nobr">${esc(fmtWhen(h.at))}</td><td class="mono">${esc(h.what)}</td><td>${esc(h.text || '')}</td></tr>`).join('')}</table>` : '<p class="meta">Nothing yet.</p>';
+// a file's pane: its end (a long one: the start, the end, more: 4 times as much), or around an error's line
 function attFileHtml(id, f, path) {
-  if (!f || f.busy) return f && f.wait ? askingHtml(f.wait.on, f.wait.since) : '<p class="meta pulse">loading…</p>';
-  if (f.err) return `<div class="banner err">${esc(f.err)}</div>`;
-  const shown = f.text === undefined ? 0 : new Blob([f.text]).size;
-  const head = `<div class="row meta" style="margin-bottom:4px"><code>${esc(shPath(path))}</code> · ${fmtSize(f.size || 0)}${f.mtime ? ` · modified ${esc(fmtWhen(f.mtime))}` : ''}${f.cut ? ` · its end shown (${fmtSize(shown)})` : ''}</div>`;
+  if (!f || f.busy && f.text === undefined && !f.binary) return f && f.wait ? askingHtml(f.wait.on, f.wait.since) : '<p class="meta pulse">loading…</p>';
+  if (f.err && f.text === undefined) return `<div class="banner err">${esc(f.err)}</div>`;
+  const shown = f.text === undefined ? 0 : new Blob([f.text]).size, around = f.at != null && f.from_line != null && f.cut;
+  const btn = (attr, label, title) => `<button class="small" ${attr} title="${esc(title)}"${f.busy ? ' disabled' : ''}>${label}</button>`;
+  const head = `${f.err ? `<div class="banner err">${esc(f.err)}</div>` : ''}<div class="row meta attfile" style="margin-bottom:4px"><code>${esc(shPath(path))}</code> · ${fmtSize(f.size || 0)}${f.mtime ? ` · modified ${esc(fmtWhen(f.mtime))}` : ''}
+    ${around ? ` · <span class="brat">around line ${(f.hit ?? f.at_line) + 1} shown</span> (${fmtSize(shown)})` : f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
+    ${around ? btn('data-attfrom="start"', 'the start', 'Its start') + btn('data-attfrom="end"', 'the end', 'Its end') : f.cut ? btn(`data-attfrom="${f.start ? 'end' : 'start'}"`, f.start ? 'the end' : 'the start', f.start ? 'Its end' : 'Its start') : ''}${f.cut && (f.bytes || 0) < 4000000 ? btn('data-attmore', 'more', '4 times as much') : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.</p>`;
-  return head + (f.text ? logView(f.text, `style="max-height:50vh" data-keep="att:${id}:${esc(path)}"`) : '<p class="meta">(empty)</p>');
+  return head + (f.text ? logView(f.text, `style="max-height:50vh" data-keep="att:${id}:${esc(path)}"`, f.from_line || 0) : '<p class="meta">(empty)</p>');
 }
 function lsHtml(id) {
   const A = attOf(id), d = A.ls;
@@ -124,7 +167,16 @@ export async function attClick(ev, reload) {
   if (p) { A.pane = p.dataset.attpane; await go(); return true; }
   if (w) { A.where = w.dataset.attwhere; A.dir = ''; A.ls = null; await go(); return true; }
   if (d) { A.dir = d.dataset.attdir; await go(); return true; }
+  if (o && o.dataset.attat) { await openAt(id, o.dataset.attopen, +o.dataset.attat, o.dataset.atttext); return true; }
   if (o) { A.open = o.dataset.attopen; A.pane = 'file'; delete A.files[`${A.where}:${A.open}`]; await go(); return true; }
+  const fr = t.closest('[data-attfrom]'), more = t.closest('[data-attmore]');
+  if ((fr || more) && ['stdout', 'stderr', 'file'].includes(A.pane)) {  // (its start, its end, more of what is shown)
+    const path = A.pane === 'file' ? A.open : A.pane, f = A.files[`${A.where}:${path}`] || {bytes: 20000};
+    renderRun();
+    await loadFile(id, path, fr ? {start: fr.dataset.attfrom === 'start', at: null, hit: null, bytes: 20000} : {bytes: Math.min(4000000, (f.bytes || 20000) * 4)});
+    renderRun();
+    return true;
+  }
   if (t.closest('[data-attref]')) { A.files = {}; if (A.pane === 'files') await loadLs(id, true); await loadAttempt(id, true); renderRun(); return true; }
   if (act) { await attAct(id, act, reload); return true; }
   return false;
