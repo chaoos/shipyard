@@ -23,6 +23,7 @@ JOB_DONE = ("completed", "failed", "timeout", "oom", "node_fail", "preempted", "
 # an attempt that ended by itself (its step's record written): copied back at once, its job still under way (the others: once
 # it ended)
 ATT_OWN_END = ("completed", "failed", "timeout", "oom")
+LEFT_NONE = ("cancelled", "not run", "submission failed")  # (a job whose attempts are all so has nothing left to run)
 
 
 def job_ended_why(st: str | None) -> str:
@@ -60,6 +61,8 @@ def follow_job(j, atts, seen: dict, now: float, launcher: str) -> tuple[dict, di
       st = SLURM_STATES.get(sa["state"], "failed")
       ju = {"state": st, "exit_code": sa["exit"], "started": sa["start"], "finished": sa["end"] or now, "elapsed": sa["elapsed"],
             "nodelist": sa["nodes"], "nnodes": sa["nnodes"], "node_hours": (sa["nnodes"] or 0) * (sa["elapsed"] or 0) / 3600, "reason": None}
+    elif atts and all(a["state"] in LEFT_NONE for a in atts):  # (cancelled before it started: Slurm keeps no record of it)
+      ju = {"state": "cancelled", "finished": now, "reason": "nothing left to run: its attempts cancelled"}
     elif now - (j["submitted"] or now) > LOST_AFTER:
       ju = {"state": "lost", "error": "in neither squeue nor sacct", "finished": now}
   else:
@@ -220,7 +223,7 @@ class JobFollowing:
       elif line.startswith("R "):
         uid, st, canc = (line[2:].split("|") + ["", ""])[:3]
         runners[int(uid)] = {"state": st.strip(), "cancel": bool(canc.strip())}
-    now, ended, early = time.time(), [], []
+    now, ended, early, idle = time.time(), [], [], []
     for j in js:
       seen["runner"] = runners.get(j["id"])
       ju, aus = follow_job(dict(j), [dict(a) for a in by_job[j["id"]]], seen, now, "shell" if j["id"] in shell else "slurm")
@@ -237,6 +240,9 @@ class JobFollowing:
             self.db.execute("UPDATE attempts SET copying=? WHERE job=? AND dir IS NOT NULL AND copying IS NULL AND copied_at IS NULL", (now, j["id"]))
           self.db.execute(f"UPDATE jobs SET {', '.join(f'{k}=?' for k in ju)} WHERE id=?", (*ju.values(), j["id"]))
         self.db.commit()
+      if (j["id"] not in shell and ju.get("state", j["state"]) == "queued" and by_job[j["id"]]
+          and all((aus.get(a["id"]) or {}).get("state", a["state"]) in LEFT_NONE for a in by_job[j["id"]])):
+        idle.append(j)  # (pending with nothing left to run: cancelled while it was submitted, or its attempts since)
       if ju.get("state") in JOB_DONE:
         ended.append(j["id"])
         if j["id"] in shell and ju["state"] != "completed":  # (an array waiting for it: on, its steps check their warm-ups)
@@ -244,6 +250,8 @@ class JobFollowing:
             m.sh(f"touch {q(j['dir'])}/{DONE_FILE}\n", timeout=60)
           except Exception as e:
             log.warning(f"job j{j['id']}: {e}")
+    if idle:
+      ended += self.cancel_idle(m, idle)
     if ended:
       self.changed()
       self.nothing_to_run(m, ended)
@@ -251,6 +259,21 @@ class JobFollowing:
     if early:
       self.changed()
       self.copy_attempts_apart(name, early)
+
+  def cancel_idle(self, m, idle) -> list[int]:
+    """Jobs pending in Slurm with nothing left to run (their attempts all cancelled or not run): cancelled (scancel), as
+    cancelled here. Their ids."""
+    try:
+      m.sh(f"scancel {' '.join(shlex.quote(j['job']) for j in idle)}\n", timeout=60)
+    except Exception as e:
+      log.warning(f"cancelling jobs with nothing left to run: {e}")
+      return []
+    now = time.time()
+    with self.lock:
+      for j in idle:
+        self.db.execute("UPDATE jobs SET state='cancelled', reason='nothing left to run: its attempts cancelled', finished=? WHERE id=? AND state='queued'", (now, j["id"]))
+      self.db.commit()
+    return [j["id"] for j in idle]
 
   def nothing_to_run(self, m, ended) -> None:
     """The warm-up jobs that ended: the repeat tasks waiting for them with nothing left to run are cancelled (their attempts

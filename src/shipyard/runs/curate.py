@@ -226,6 +226,10 @@ class Curating:
         self.machine(mname).sh("\n".join(lines) + "\ntrue\n", timeout=60)
       except Exception as e:
         log.warning(f"study {s.name}: cancelling on {mname}: {e}")
+        continue
+      queued = [j["id"] for j in mine if j["state"] == "queued" and not j["job"].startswith("shell")]
+      if queued:  # (pending: scancel'd, gone; Slurm keeps no record of a task that never started)
+        self.x(f"UPDATE jobs SET state='cancelled', reason='cancelled by you', finished=? WHERE state='queued' AND id IN ({','.join('?' * len(queued))})", (now, *queued))
     self._job_poll_at = {**getattr(self, "_job_poll_at", {}), **{m: 0 for m in by_m}}
     self.changed()
     ids = [a["id"] for a in rows]

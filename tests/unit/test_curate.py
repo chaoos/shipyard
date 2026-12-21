@@ -149,6 +149,8 @@ class CurateTest(CurateCase):
                        [("cancel asked", "of 2 attempts")])  # (its history: N2's warm-up and r1)
       r = self.y.cancel_attempts(self.name, {"points": [N1], "states": ["queued"], "attempts": [a["id"] for a in self.attempts() if a["job"] == arr["id"] and a["slug"] == N1]})
       self.assertEqual((r["cancelled"], r["jobs"]), (1, 1))  # (the array's last task: none left)
+      last = next(j for j in self.jobs_() if j["array"] == arr["id"] and j["id"] != first["id"] and j["state"] == "cancelled")
+      self.assertEqual(last["reason"], "cancelled by you")  # (pending, scancel'd: cancelled at once)
     finally:
       (self.slurm / "gate").unlink()
     self.done()

@@ -46,12 +46,13 @@ function collectHtml(c, open, offline) {
   return `<details class="jcollect"${open ? ' open' : ''}>${head}${open ? `<table class="jobs"><tr><th>job</th><th>where</th>${shapes ? '<th>shape</th>' : ''}<th>state</th><th>times</th><th class="num" title="node-hours">node-h</th><th>attempts</th><th></th></tr>${c.jobs.map(j => jobRowHtml(j, offline, shapes)).join('')}</table>` : ''}</details>`;
 }
 // a job's progress once it started: its steps (attempts) that ended of all, a bar of them by how they ended (completed,
-// failed, not run) and the one running; none before it started
+// failed, not run) and the one running; none before it started (nor of one that never did)
 const STEP_ENDS = [['completed', 'jp-ok', 'completed'], ['failed', 'jp-err', 'failed'], ['not run', 'jp-none', 'not run or cancelled']];
 const stepEnd = st => st === 'completed' ? 'completed' : ['not run', 'cancelled'].includes(st) ? 'not run' : ['waiting', 'submitting', 'queued', 'running'].includes(st) ? null : 'failed';
 function jobProgressHtml(j) {
   const n = j.attempts.length;
-  if (!n || !(j.started || ['running', 'completed', 'failed', 'timeout', 'oom', 'node_fail', 'preempted', 'lost', 'cancelled'].includes(j.state))) return '';
+  const ran = j.started || j.state === 'running' || j.attempts.some(a => !['waiting', 'submitting', 'queued', 'cancelled', 'not run', 'submission failed'].includes(a.state));
+  if (!n || !ran) return '';  // (one cancelled before it started: none)
   const by = {completed: 0, failed: 0, 'not run': 0};
   for (const a of j.attempts) { const e = stepEnd(a.state); if (e) by[e]++; }
   const ended = by.completed + by.failed + by['not run'], run = j.attempts.findIndex(a => a.state === 'running');

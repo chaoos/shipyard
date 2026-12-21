@@ -639,7 +639,6 @@ class JobsTabTest(PageTest):
     expect(row).to_contain_text("--nodes=1 --time=00:05:00")
     expect(row).to_contain_text("2 attempts")
     expect(row).not_to_contain_text("None")  # (Slurm's reason of a job waiting: of one queued only)
-    expect(pg.locator(f"tr[data-job='{self.job2}']")).to_contain_text("Priority")
     expect(row.locator(".chips .badge")).not_to_have_count(0)  # (its attempts by state, as following has them: running, queued)
     expect(row.locator(".jprog")).to_have_attribute("aria-valuenow", "0")  # (its steps: none ended yet)
     expect(row.locator(".jprog + .meta")).to_have_text("0 of 2 steps ended")
@@ -668,8 +667,11 @@ class JobsTabTest(PageTest):
 
   def test_cancel_a_jobs_attempts(self):
     pg = self.jobs()
+    expect(pg.locator(f"tr[data-job='{self.job2}']")).to_contain_text("Priority")  # (Slurm's reason of a job waiting)
     pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]").click()
     expect(pg.locator(f"tr[data-job='{self.job2}']")).to_contain_text("2 cancelled")
+    expect(pg.locator(f"tr[data-job='{self.job2}'] td").nth(3)).to_contain_text("cancelled by you")  # (pending, scancel'd: the job cancelled too)
+    expect(pg.locator(f"tr[data-job='{self.job2}'] td .badge").first).to_have_text("cancelled")
     expect(pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]")).to_have_count(0)
     h = pg.locator(f"tr[data-job='{self.job2}'] [data-jhist]")  # (its history: made, cancel asked)
     expect(h).to_have_text(re.compile(r"history \(\d+\)"))

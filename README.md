@@ -1140,7 +1140,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   its progress (a bar of its steps: completed, failed, not run, the one running; *12 of 80 steps ended · step 13
   running*), its attempts (a line each), node-hours, its *history* (made, submitted, queued and why, running, how it ended, cancel asked), the job's
   own stdout, stderr and `job.sh`, *Cancel* (`shipyard study jobs NAME [--run K]`). A job `sacct` says ended has ended,
-  also while `squeue` still has it *completing* (its nodes not cleaned up yet).
+  also while `squeue` still has it *completing* (its nodes not cleaned up yet). A job pending with nothing left to run
+  (its attempts all cancelled, also while it was being submitted) is cancelled (`scancel`) and shown so; one cancelled
+  before it started is *cancelled*, though Slurm keeps no record of it.
   In a terminal: `shipyard study status NAME` (repeats by state, by machine; `--run K`, `--all`) and `study points
   NAME [SEL]` (a line per repeat). SEL, in every command that takes one: `--attempt ID`, `--point P`, `--on M`,
   `--run K`, `--state S`, `--values NAME=V,V` (each may repeat).

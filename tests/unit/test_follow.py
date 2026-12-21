@@ -88,6 +88,12 @@ class FollowJobTest(unittest.TestCase):
     self.assertEqual(ju["state"], "lost")
     self.assertEqual(au[1]["reason"], "not run: its job was lost")
 
+  def test_cancelled_before_it_started_in_neither(self):  # (a task of an array scancel'd pending: Slurm keeps no record)
+    ju, _ = follow_job(job(state="queued", started=None), [att(1, 0, "cancelled"), att(2, 1, "not run")], seen(), NOW, "slurm")
+    self.assertEqual((ju["state"], ju["reason"]), ("cancelled", "nothing left to run: its attempts cancelled"))
+    ju, _ = follow_job(job(state="queued", started=None), [att(1, 0, "cancelled"), att(2, 1)], seen(), NOW, "slurm")
+    self.assertEqual(ju, {})  # (one left to run, just submitted: as it was)
+
   def test_the_shell_launcher(self):
     files = {1: {"step": "0 1 2", "started": 1.0, "cancel": False}, 2: {"step": "", "started": 3.0, "cancel": False}}
     ju, au = follow_job(job(job="shell5", state="queued"), [att(1, 0), att(2, 1)], seen(files=files, runner={"state": "running", "cancel": False}), NOW, "shell")
@@ -169,6 +175,27 @@ class FollowCollectTest(CollectCase):
     self.assertEqual({a["reason"] for a in self.attempts() if a["job"] == arr["id"]}, {f"not run: the warm-up #{a['id']} failed" for a in self.attempts() if a["warm"]})
     self.assertTrue((self.slurm / f"done_{arr['job']}").exists())  # (scancel)
     (self.slurm / "gate").unlink()
+
+  def test_pending_with_nothing_left_to_run_cancelled(self):
+    self.dp()
+    (self.slurm / "gate").touch()
+    try:
+      self.collect()
+      self.go(2)
+      first, arr = self.jobs_()
+      for a in self.attempts():  # (cancelled while it was being submitted: no Slurm job to cancel then)
+        if a["job"] == arr["id"]:
+          self.y.x("UPDATE attempts SET state='cancelled', reason='cancelled by you' WHERE id=?", (a["id"],))
+      for th in list(self.y._apart.values()):  # (a poll of before on its thread: done first)
+        th.join(60)
+      self.y.poll_machine_jobs("local")
+      arr = self.y.one("SELECT * FROM jobs WHERE id=?", (arr["id"],))
+      self.assertEqual((arr["state"], arr["reason"]), ("cancelled", "nothing left to run: its attempts cancelled"))
+      self.assertTrue((self.slurm / f"done_{arr['job']}").exists())  # (scancel)
+      self.assertEqual(self.y.one("SELECT state FROM jobs WHERE id=?", (first["id"],))["state"], "queued")  # (its own: on)
+      self.assertEqual(next(e for e in self.y.points_jobs(self.name)["collects"][0]["jobs"] if e["id"] == arr["id"])["history"][-1]["what"], "cancelled")
+    finally:
+      (self.slurm / "gate").unlink()
 
   def test_shell_launcher_followed(self):
     self.shell_machine()
