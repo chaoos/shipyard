@@ -239,7 +239,11 @@ POINT_TABLES = [
   # an attempt's history, as run_events is a run's (POINT_TRIGGERS)
   """CREATE TABLE IF NOT EXISTS attempt_events (
   id INTEGER PRIMARY KEY, attempt INTEGER NOT NULL, at REAL NOT NULL, seen REAL NOT NULL, what TEXT NOT NULL, text TEXT)""",
-  "CREATE INDEX IF NOT EXISTS attempt_events_attempt ON attempt_events (attempt)"]
+  "CREATE INDEX IF NOT EXISTS attempt_events_attempt ON attempt_events (attempt)",
+  # a job's history (JOB_TRIGGERS; cancel asked: runs/curate.py)
+  """CREATE TABLE IF NOT EXISTS job_events (
+  id INTEGER PRIMARY KEY, job INTEGER NOT NULL, at REAL NOT NULL, seen REAL NOT NULL, what TEXT NOT NULL, text TEXT)""",
+  "CREATE INDEX IF NOT EXISTS job_events_job ON job_events (job)"]
 SCHEMA += "".join(f"{x}\n;\n" for x in POINT_TABLES)
 # what a batch holds, as the log and Needs attention read it (events.py, attention.py): its runs, and a Run's attempts as runs (their
 # batch, submit and queue times their job's; queued: pending while their job is, else running: behind steps of their job); slot: an
@@ -402,3 +406,21 @@ POINT_TRIGGERS = [
   """CREATE TRIGGER IF NOT EXISTS run_id_shared AFTER INSERT ON runs BEGIN
   UPDATE sqlite_sequence SET seq = max(seq, NEW.id) WHERE name = 'attempts'; END"""]
 TRIGGERS += POINT_TRIGGERS
+
+# A job's history: made, submitted (the scheduler's id), its states (queued with Slurm's reason, again as it changes; running;
+# how it ended, when Slurm says), as an attempt's
+_JEV = "INSERT INTO job_events (job, at, seen, what, text)"
+_JDONE = "NEW.state IN ('completed', 'failed', 'timeout', 'oom', 'node_fail', 'preempted', 'lost', 'cancelled')"
+TRIGGERS += [
+  f"""CREATE TRIGGER IF NOT EXISTS job_made AFTER INSERT ON jobs BEGIN
+  {_JEV} VALUES (NEW.id, coalesce(NEW.queued, {_NOW}), {_NOW}, 'made', NULL); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS job_submitted AFTER UPDATE OF job ON jobs WHEN NEW.job IS NOT OLD.job AND coalesce(NEW.job, '') != '' BEGIN
+  {_JEV} VALUES (NEW.id, coalesce(NEW.submitted, {_NOW}), {_NOW}, 'submitted', NEW.job); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS job_state AFTER UPDATE OF state ON jobs WHEN NEW.state IS NOT OLD.state AND NEW.state IS NOT NULL BEGIN
+  {_JEV} SELECT NEW.id, NEW.started, {_NOW}, 'running', NULL WHERE {_JDONE} AND OLD.state IS NOT 'running' AND NEW.started IS NOT NULL;
+  {_JEV} VALUES (NEW.id, CASE WHEN NEW.state = 'running' THEN coalesce(NEW.started, {_NOW}) WHEN {_JDONE} THEN coalesce(NEW.finished, {_NOW}) ELSE {_NOW} END,
+    {_NOW}, NEW.state, CASE WHEN {_JDONE} THEN {_AFAIL} ELSE coalesce(NEW.error, NEW.reason) END); END""",
+  f"""CREATE TRIGGER IF NOT EXISTS job_reason AFTER UPDATE OF reason ON jobs
+  WHEN NEW.state IS OLD.state AND NEW.state IN ('queued', 'running') AND NEW.reason IS NOT OLD.reason AND NEW.reason IS NOT NULL BEGIN
+  {_JEV} VALUES (NEW.id, {_NOW}, {_NOW}, NEW.state, NEW.reason); END""",
+  "CREATE TRIGGER IF NOT EXISTS job_gone AFTER DELETE ON jobs BEGIN DELETE FROM job_events WHERE job = OLD.id; END"]

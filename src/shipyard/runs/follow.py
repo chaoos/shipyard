@@ -47,10 +47,13 @@ def follow_job(j, atts, seen: dict, now: float, launcher: str) -> tuple[dict, di
   sq, sa = seen["sq"].get(jid), seen["sa"].get(jid)
   ju = {}
   if launcher == "slurm":
+    if sq and sq["state"] == "COMPLETING" and sa and sa["state"] in SLURM_STATES:  # (ended in sacct, its nodes not cleaned up yet: ended)
+      sq = None
     if sq and sq["state"] in PENDING:
       ju = {"state": "queued", "reason": sq["reason"], "est_start": sq["start"] if sq["start"] not in ("N/A", "") else None}
     elif sq:
-      ju = {"state": "running", "reason": None, "nodelist": sq["nodes"], "started": j["started"] or now}
+      ju = {"state": "running", "reason": "completing: Slurm ends it on its nodes" if sq["state"] == "COMPLETING" else None,
+            "nodelist": sq["nodes"], "started": j["started"] or now}
     elif sa and sa["state"] in (*PENDING, "RUNNING", "COMPLETING"):
       ju = {"state": "queued" if sa["state"] in PENDING else "running"}
     elif sa:

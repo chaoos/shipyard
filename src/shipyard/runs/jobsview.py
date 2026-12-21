@@ -19,7 +19,8 @@ class JobsView:
   def points_jobs(self, name) -> dict:
     """{name, collects: [{id, note, created, counts (its attempts count), jobs: [{id, job (the scheduler's), target, kind, shape:
     [options], state, reason, est_start, time_limit, submitted, started, finished, exit, nodes, nodelist, elapsed, node_hours,
-    error, array, task, after, files (where its own are: True on the machine), attempts: [{id, slug, rep, warm, state, exit}]}],
+    error, array, task, after, files (where its own are: True on the machine), attempts: [{id, slug, rep, warm, state, exit}],
+    history: job_history}],
     states: {state: n} of its jobs}] (the newest first), offline: {machine: {state, since}}, under_way: n}."""
     s = self.points_study(name)
     batches = self.q("SELECT * FROM batches WHERE study=? AND kind='collect' ORDER BY id DESC", (s.name,))
@@ -27,9 +28,12 @@ class JobsView:
     atts: dict = {}
     for a in self.q("SELECT id, job, slug, rep, warm, state, exit_code FROM attempts WHERE study=? ORDER BY seq, id", (s.name,)):
       atts.setdefault(a["job"], []).append({"id": a["id"], "slug": a["slug"], "rep": a["rep"], "warm": bool(a["warm"]), "state": a["state"], "exit": a["exit_code"]})
+    evs: dict = {}
+    for e in self.q("SELECT e.job, e.at, e.what, e.text FROM job_events e JOIN jobs j ON j.id = e.job WHERE j.study=? ORDER BY e.id", (s.name,)):
+      evs.setdefault(e["job"], []).append({"at": e["at"], "what": e["what"], "text": e["text"]})
     by: dict = {}
     for j in jobs:
-      by.setdefault(j["batch"], []).append(job_shown(j, atts.get(j["id"], [])))
+      by.setdefault(j["batch"], []).append(job_shown(j, atts.get(j["id"], []), evs.get(j["id"], [])))
     going = {base_of(j["target"]) for j in jobs if j["state"] in UNDER_WAY}
     out = []
     for b in batches:
@@ -63,7 +67,19 @@ class JobsView:
     return self.file_at(j["dir"], self.machine(base_of(j["target"])), "machine", rel, False, max(1000, min(int(nbytes), 4_000_000)))
 
 
-def job_shown(j, attempts: list) -> dict:
+def job_history(j, events: list) -> list[dict]:
+  """A job's history: [{at, what, text}], its events (job_events) as they came and of what they lack (a job of before them)
+  what its row says, in time among them: made, submitted, running, how it ended."""
+  have, out = {e["what"] for e in events}, list(events)
+  for at, what, text in ((j["queued"], "made", None), (j["submitted"], "submitted", j["job"] or None), (j["started"], "running", None),
+                         (j["finished"], j["state"], j["error"] or (f"exit {j['exit_code']}" if j["exit_code"] not in (None, "", "0", "0:0") else None))):
+    if at and what not in have:
+      i = next((k for k, e in enumerate(out) if (e["at"] or 0) > at), len(out))
+      out.insert(i, {"at": at, "what": what, "text": text})
+  return out
+
+
+def job_shown(j, attempts: list, events: list = ()) -> dict:
   """A job as the tab lists it."""
   try:
     shape = json.loads(j["shape"] or "[]")
@@ -72,7 +88,8 @@ def job_shown(j, attempts: list) -> dict:
   return {"id": j["id"], "job": j["job"] or None, "target": j["target"], "kind": j["kind"], "shape": shape, "state": j["state"], "reason": j["reason"],
           "est_start": j["est_start"], "time_limit": j["time_limit"], "submitted": j["submitted"], "started": j["started"], "finished": j["finished"],
           "exit": j["exit_code"], "nodes": j["nnodes"], "nodelist": j["nodelist"], "elapsed": j["elapsed"], "node_hours": j["node_hours"], "error": j["error"],
-          "array": j["array"], "task": j["task"], "after": j["after"], "dir": j["dir"], "attempts": attempts}
+          "array": j["array"], "task": j["task"], "after": j["after"], "dir": j["dir"], "attempts": attempts,
+          "history": job_history(j, list(events))}
 
 
 def states_of(jobs: list) -> dict:

@@ -192,6 +192,13 @@ class Curating:
         by_m[base_of(a["target"])].append(a)
       self.db.commit()
     jobs = {a["job"] for a in rows if a["job"]}
+    n_of = defaultdict(int)
+    for a in rows:
+      if a["job"]:
+        n_of[a["job"]] += 1
+    if n_of:  # (its history: what was asked; its state follows as Slurm says)
+      self.x(f"INSERT INTO job_events (job, at, seen, what, text) VALUES {', '.join(['(?, ?, ?, ?, ?)'] * len(n_of))}",
+             [v for jid, n in sorted(n_of.items()) for v in (jid, now, now, "cancel asked", f"of {n} attempt{'s' if n > 1 else ''}")])
     whole = []
     for jid in jobs:
       j = self.one("SELECT * FROM jobs WHERE id=?", (jid,))

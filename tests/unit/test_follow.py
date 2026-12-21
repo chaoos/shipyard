@@ -6,6 +6,7 @@ fake Slurm, a Run followed to its end."""
 import unittest
 
 from shipyard.runs.follow import follow_job, nothing_left
+from shipyard.runs.jobsview import job_history
 from tests.unit.test_collect_submit import CollectCase
 
 NOW = 1000.0
@@ -66,6 +67,22 @@ class FollowJobTest(unittest.TestCase):
     self.assertEqual((au[1]["state"], au[1]["exit_code"], au[1]["elapsed"]), ("completed", "0", 1.0))
     self.assertEqual(au[2]["state"], "cancelled")
 
+  def test_completing_in_squeue_ended_in_sacct(self):
+    sq = {"77": {"state": "COMPLETING", "reason": "None", "start": "", "nodes": "n1"}}
+    sa = {"77": {"state": "COMPLETED", "exit": "0:0", "start": NOW - 5, "end": NOW - 1, "elapsed": 4, "nodes": "n1", "nnodes": 2}}
+    ju, _ = follow_job(job(), [att(1, 0, "cancelled")], seen(sq=sq, sa=sa), NOW, "slurm")
+    self.assertEqual((ju["state"], ju["finished"]), ("completed", NOW - 1))  # (its nodes not cleaned up yet: ended all the same)
+    sa["77"]["state"] = "COMPLETING"
+    ju, _ = follow_job(job(), [att(1, 0, "running")], seen(sq=sq, sa=sa), NOW, "slurm")
+    self.assertEqual(ju, {"reason": "completing: Slurm ends it on its nodes", "nodelist": "n1"})
+
+  def test_a_jobs_history_of_before_its_events_from_its_row(self):
+    j = {"queued": 1.0, "submitted": 2.0, "job": "77", "started": 3.0, "finished": 9.0, "state": "timeout", "error": None, "exit_code": "0:15"}
+    self.assertEqual([(e["what"], e["text"]) for e in job_history(j, [])],
+                     [("made", None), ("submitted", "77"), ("running", None), ("timeout", "exit 0:15")])
+    self.assertEqual([e["what"] for e in job_history(j, [{"at": 5.0, "what": "cancel asked", "text": "of 2 attempts"}, {"at": 9.0, "what": "timeout", "text": "x"}])],
+                     ["made", "submitted", "running", "cancel asked", "timeout"])
+
   def test_lost_in_neither(self):
     ju, au = follow_job(job(submitted=NOW - 3600), [att(1, 0)], seen(), NOW, "slurm")
     self.assertEqual(ju["state"], "lost")
@@ -113,6 +130,10 @@ class FollowCollectTest(CollectCase):
     self.assertIsNotNone(a["copied_at"])
     st = self.y.repeat_states(self.y.study(self.name))
     self.assertEqual(st["counts"], {"collected": 6})
+    for j in (x for c in self.y.points_jobs(self.name)["collects"] for x in c["jobs"]):  # (its history: as the triggers saw it)
+      whats = [e["what"] for e in j["history"]]
+      self.assertEqual((whats[0], whats[-2:]), ("made", ["running", "completed"]), whats)
+      self.assertEqual(next(e["text"] for e in j["history"] if e["what"] == "submitted"), j["job"])
 
   def test_warm_up_failed_its_repeats_not_run_a_step_timeout(self):
     self.dp()

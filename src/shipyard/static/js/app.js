@@ -76,6 +76,7 @@ export const app = {
   jobsData: null,  // (the tab Jobs: {name, data} or {name, failed}; points/jobs.js)
   jobsOpen: new Map(),  // (its Runs folded or unfolded by the user: id -> open)
   jobAtts: new Set(),  // (the jobs whose attempts are listed)
+  jobHist: new Set(),  // (the jobs whose history is shown)
   jobFile: null,  // (a job's own file shown: {id, which, data, err, busy})
   ptFocus: null,  // (the square the keyboard is on, its key: points/grid.js)
   ptAsk: null,  // (what Needs attention asked of Data points: {study, attempts, collect, states, act}; points/cmdbar.js ptAsked)

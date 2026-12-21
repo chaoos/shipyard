@@ -1,7 +1,7 @@
 // The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Run, the newest first (the
 // newest and those with jobs under way unfolded), each job a row: the scheduler's id, where, its kind, shape (sbatch options),
 // state (of a machine not connected: what was last known, said so, since when), times, node-hours, its attempts by state (a
-// line each when unfolded: a click opens its data point's tab); its own job.sh, stdout, stderr (on the machine); Cancel
+// line each when unfolded: a click opens its data point's tab); its history; its own job.sh, stdout, stderr (on the machine); Cancel
 import {app} from '../app.js';
 import {askingHtml, failedHtml, loadingHtml} from '../lib/load.js';
 import {logView} from '../lib/log.js';
@@ -55,12 +55,14 @@ function jobRowHtml(j, offline, shapes = true) {
   for (const a of j.attempts) by[a.state] = (by[a.state] || 0) + 1;
   const shown = app.jobAtts.has(j.id), going = j.attempts.filter(a => JOB_UNDER_WAY.includes(a.state));
   const atts = `<span class="chips">${Object.entries(by).map(([s, n]) => `<span class="badge ${cls(s)}">${n} ${esc(s)}</span>`).join('')}</span> <a href="#" data-jatts="${j.id}" aria-expanded="${shown}">${shown ? 'fold' : `${j.attempts.length} attempt${j.attempts.length === 1 ? '' : 's'}`}</a>`;
+  const hist = app.jobHist.has(j.id), histA = `<a href="#" data-jhist="${j.id}" aria-expanded="${hist}" title="what happened to it: made, submitted, queued (and why), running, how it ended, cancel asked">${hist ? 'fold' : `history (${j.history.length})`}</a>`;
   const files = app.jobFile && app.jobFile.id === j.id;
   const acts = `<button class="small${files ? ' on' : ''}" data-jfile="${j.id}" title="The job's own batch script (job.sh, as shipyard wrote it) and what it printed (stdout, stderr), in its directory on the machine: each attempt's own output is in its data point's tab"${j.dir ? '' : ' disabled'}>Script and log</button>${going.length ? `<button class="small" data-jcancel="${j.id}" title="Cancel its ${going.length} attempt${going.length === 1 ? '' : 's'} under way: waiting or queued, skipped; running, its step cancelled">Cancel</button>` : ''}`;
   const row = `<tr data-job="${j.id}"><td class="mono" title="job ${j.id} here${j.array ? `, task ${j.task} of the array of job ${j.array}` : ''}${j.after ? `; after job ${j.after}` : ''}">${j.job ? esc(j.job) : `<span class="meta">#${j.id}</span>`}</td><td>${esc(tT(j.target))}${j.nodes ? ` <span class="meta">${j.nodes} node${j.nodes === 1 ? '' : 's'}${j.nodelist ? `: ${esc(j.nodelist)}` : ''}</span>` : ''}<div class="meta" title="${esc(KIND_TIP[j.kind] || '')}">${esc(KIND_SAID[j.kind] || j.kind || '')}</div></td>
-    ${shapes ? `<td class="mono jshape">${j.shape.map(o => `<span class="nobr">${esc(o)}</span>`).join(' ')}</td>` : ''}<td>${state}</td><td class="meta">${esc(times)}</td><td class="num">${j.node_hours ? fmtH(j.node_hours) : ''}</td><td>${atts}</td><td class="jacts">${acts}</td></tr>`;
+    ${shapes ? `<td class="mono jshape">${j.shape.map(o => `<span class="nobr">${esc(o)}</span>`).join(' ')}</td>` : ''}<td>${state}</td><td class="meta">${esc(times)}${times ? ' · ' : ''}${histA}</td><td class="num">${j.node_hours ? fmtH(j.node_hours) : ''}</td><td>${atts}</td><td class="jacts">${acts}</td></tr>`;
   const list = shown ? `<tr class="jatts"><td></td><td colspan="${shapes ? 7 : 6}">${j.attempts.map(a => `<div><a href="#" data-jatt="${a.id}" data-jslug="${esc(a.slug)}" data-jtarget="${esc(j.target)}" title="its data point's tab, this attempt shown">#${a.id}</a> <span class="mono">${esc(a.slug)}</span> ${a.warm ? 'warm-up' : 'repeat'} ${a.rep} ${badge(a.state)}${a.exit && a.exit !== '0:0' ? ` <span class="meta">exit ${esc(a.exit)}</span>` : ''}</div>`).join('')}</td></tr>` : '';
-  return row + list + (files ? `<tr class="jfiles"><td></td><td colspan="${shapes ? 7 : 6}">${jobFileHtml()}</td></tr>` : '');
+  const histRow = hist ? `<tr class="jhist"><td></td><td colspan="${shapes ? 7 : 6}">${j.history.length ? `<table class="atthist">${j.history.map(h => `<tr><td class="meta nobr">${esc(fmtWhen(h.at))}</td><td class="mono">${esc(h.what)}</td><td>${esc(h.text || '')}</td></tr>`).join('')}</table>` : '<p class="meta">Nothing yet.</p>'}</td></tr>` : '';
+  return row + histRow + list + (files ? `<tr class="jfiles"><td></td><td colspan="${shapes ? 7 : 6}">${jobFileHtml()}</td></tr>` : '');
 }
 function jobFileHtml() {
   const F = app.jobFile, tab = w => `<button type="button" role="tab" class="${F.which === w ? 'on' : ''}" aria-selected="${F.which === w}" data-jwhich="${w}">${w}</button>`;
@@ -90,6 +92,8 @@ export function wireJobs() {
       if (c) { app.jobsOpen.set(c.id, !collectOpen(c, i)); renderRun(); }
       return;
     }
+    const h = t.closest('[data-jhist]');
+    if (h) { ev.preventDefault(); const id = +h.dataset.jhist; app.jobHist.has(id) ? app.jobHist.delete(id) : app.jobHist.add(id); renderRun(); return; }
     const a = t.closest('[data-jatts]'), f = t.closest('[data-jfile]'), w = t.closest('[data-jwhich]'), x = t.closest('[data-jcancel]'), at = t.closest('[data-jatt]');
     if (a) { ev.preventDefault(); const id = +a.dataset.jatts; app.jobAtts.has(id) ? app.jobAtts.delete(id) : app.jobAtts.add(id); renderRun(); return; }
     if (f) { const id = +f.dataset.jfile; if (app.jobFile && app.jobFile.id === id) { app.jobFile = null; renderRun(); } else { app.jobFile = {id, which: 'stdout'}; await loadJobFile(); } return; }

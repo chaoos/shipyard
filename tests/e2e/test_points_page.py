@@ -602,6 +602,14 @@ class JobsTabTest(PageTest):
     pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]").click()
     expect(pg.locator(f"tr[data-job='{self.job2}']")).to_contain_text("2 cancelled")
     expect(pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]")).to_have_count(0)
+    h = pg.locator(f"tr[data-job='{self.job2}'] [data-jhist]")  # (its history: made, cancel asked)
+    expect(h).to_have_text(re.compile(r"history \(\d+\)"))
+    h.click()
+    hist = pg.locator("tr.jhist")
+    expect(hist.locator("tr").first).to_contain_text("made")
+    expect(hist).to_contain_text("cancel asked")
+    expect(hist).to_contain_text("of 2 attempts")
+    expect(h).to_have_text("fold")
 
 
 class PointsOverviewTest(PageTest):
