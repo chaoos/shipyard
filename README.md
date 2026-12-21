@@ -1058,7 +1058,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   | outdated | collected, but what it ran changed since: the step script, setup, an input file, the run environment, the sbatch options, its build | striped |
   | failed | its newest attempt failed: exit ≠ 0, out of memory, its step's time ran out, cancelled not by you, submission failed | red |
   | not run | its attempt never started: its warm-up failed, the job's time ran out before it, a node failed, the job cancelled by you | grey-red, with why |
-  | queued / running | its job pending (the reason, the expected start) / its step running (*step 12 of 93* of the job) | blue |
+  | queued | its job pending (the reason, the expected start) | blue |
+  | running | its step running (*step 12 of 93* of the job) | purple |
   | to do | no attempt, or none that counts | empty |
   | never run | a `[[never]]` rule catches its data point (an attempt there stays shown) | grey |
 

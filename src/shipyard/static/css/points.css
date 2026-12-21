@@ -1,5 +1,5 @@
 /* A study of data points (js/points/): its repeats' states as badges (the counts) and as the grid's squares, a repeat each:
-   collected green, files missing green with a mark, outdated striped, failed red, not run grey-red, running and queued blue,
+   collected green, files missing green with a mark, outdated striped, failed red, not run grey-red, running purple, queued blue (as their badges),
    to do empty, never run grey (docs/plan/40-data-points.md §1) */
 .s-collected { background: var(--ok-bg); color: var(--ok); }
 .s-files-missing { background: var(--ok-bg); color: var(--ok); box-shadow: inset 0 0 0 1px var(--warn); }
@@ -17,7 +17,7 @@ table.pgrid th.eh .badge { display: block; width: fit-content; white-space: norm
 .sqs .q.s-outdated { background: repeating-linear-gradient(135deg, var(--ok) 0 2px, var(--warn-bg) 2px 4px); box-shadow: inset 0 0 0 1px var(--warn); }
 .sqs .q.s-failed { background: var(--err); }
 .sqs .q.s-not-run { background: color-mix(in srgb, var(--err) 30%, var(--none-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--err) 45%, transparent); }
-.sqs .q.s-running { background: var(--info); }
+.sqs .q.s-running { background: var(--run); }
 .sqs .q.s-queued { background: color-mix(in srgb, var(--info) 35%, var(--panel)); box-shadow: inset 0 0 0 1px var(--info); }
 .sqs .q.s-to-do { background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
 .sqs .q.s-never-run { background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }
@@ -88,7 +88,7 @@ table.jobs td:first-child { font-size: 12px; }
 .ptov-bar > a.s-outdated { background: repeating-linear-gradient(135deg, var(--ok) 0 3px, var(--warn-bg) 3px 6px); }
 .ptov-bar > a.s-failed { background: var(--err); }
 .ptov-bar > a.s-not-run { background: color-mix(in srgb, var(--err) 35%, var(--none-bg)); }
-.ptov-bar > a.s-running { background: var(--info); }
+.ptov-bar > a.s-running { background: var(--run); }
 .ptov-bar > a.s-queued { background: color-mix(in srgb, var(--info) 40%, var(--panel)); }
 .ptov-bar > a.s-to-do { background: transparent; }
 .ptov-bar > a.s-never-run { background: var(--line); }
