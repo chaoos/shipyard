@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from ..capture import capture_problem
-from ..params import value_text
 from .keys import JOB_KEYS, ANY_PH
 from .exprs import check_calc
 from .envs import build_id, codes_env_problem
@@ -310,53 +309,6 @@ class StudyViews:
     own, its paired values)."""
     return {**self.lead_values(), **self.lead_axes(), **self.axes, **self.zip}
 
-  def check_try_values(self, raw) -> dict | None:
-    """The values a Try is of ({name: [values]}; a value as it is, or as written), checked: {name: [its values,
-    in order]} of the names not all of whose values are tried; None: all. Paired values ("kind,w": [[strong, 0]], names of
-    one [zip]): {(kind, w): [(strong, 0)]}, the rows tried of theirs."""
-    if not raw:
-      return None
-    if not isinstance(raw, dict):
-      raise ValueError("Try: the values tried, {name: [values]}")
-    axes, out = self.all_values(), {}
-    same = lambda a, b: a == b or value_text(a) == str(b) if isinstance(b, str) else a == b  # noqa: E731
-    for n, vs in raw.items():
-      if "," in n:
-        given = [x.strip() for x in n.split(",")]
-        group = next((g for g in self.zip_groups.values() if set(given) <= set(g)), None)
-        if len(set(given)) < 2 or len(set(given)) < len(given) or not group:
-          raise ValueError(f"Try: {', '.join(given)} are not paired values ([zip]: {'; '.join(', '.join(g) for g in self.zip_groups.values()) or 'none'})")
-        names = tuple(x for x in group if x in given)  # (in the file's order)
-        at, rows = [given.index(x) for x in names], []
-        for i in range(len(group[names[0]])):  # (its rows, each once)
-          if (r := tuple(group[x][i] for x in names)) not in rows:
-            rows.append(r)
-        said = lambda r: ", ".join(value_text(x) for x in r)  # noqa: E731
-        vs = vs if isinstance(vs, list) else [vs]
-        if not all(isinstance(v, list) and len(v) == len(names) for v in vs):
-          raise ValueError(f"Try: {n}: a row of {len(names)} values each")
-        vs = [tuple(v[i] for i in at) for v in vs]
-        bad = [v for v in vs if not any(all(same(a, b) for a, b in zip(r, v)) for r in rows)]
-        if bad:
-          raise ValueError(f"Try: {', '.join(names)} = {said(bad[0])} do not go together ({'; '.join(said(r) for r in rows)})")
-        keep = [r for r in rows if any(all(same(a, b) for a, b in zip(r, v)) for v in vs)]
-        if not keep:
-          raise ValueError(f"Try: {', '.join(names)}: none of their values (at least one)")
-        if len(keep) < len(rows):
-          out[names] = keep
-        continue
-      if n not in axes:
-        raise ValueError(f"Try: {n} is not a value the points go through ({', '.join(axes) or 'none'})")
-      vs = vs if isinstance(vs, list) else [vs]
-      bad = [v for v in vs if not any(same(a, v) for a in axes[n])]
-      if bad:
-        raise ValueError(f"Try: {n} = {value_text(bad[0])} is not one of its values ({', '.join(value_text(a) for a in axes[n])})")
-      keep = [a for a in axes[n] if any(same(a, v) for v in vs)]
-      if not keep:
-        raise ValueError(f"Try: {n}: none of its values (at least one)")
-      if len(keep) < len(axes[n]):
-        out[n] = keep
-    return out or None
 
   def value_names(self) -> list[str]:
     """Every value a point has by name: the code and variant (of several), the scaling's (with what it works out)

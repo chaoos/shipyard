@@ -5,7 +5,6 @@ steps: 12 of its job script, 16 its program starts itself), 330 (captures only: 
 again of what is kept (run_steps, the captures in the run's folder), no machine asked; one whose captures are not here
 now left as it is. A run some of whose steps failed, not all: 'partially completed', half red, half green (the CLI's too)."""
 
-import argparse
 import json
 import unittest
 from unittest import mock
@@ -14,7 +13,6 @@ from tests.unit.test_submitting import SubmitCase
 
 import io
 
-from shipyard.cli.study import cmd_study_history
 from shipyard.cli.text import print_runs, run_text
 from shipyard.runs.steps import launches, mixed_steps, steps_counts, steps_of, steps_text
 
@@ -292,9 +290,6 @@ class KeptAgainTest(SubmitCase):
     self.assertEqual(self.steps(gone)["n"], 14)  # (as it was)
     self.assertNotIn("v", self.steps(gone))
     self.assertEqual(len(self.y.run_steps(gone)), 15)
-    errs = self.y.run_failures(a)  # (its red block: the failed steps by Slurm's numbers, the batch apart)
-    self.assertEqual([(x["job_step"], x["counts"]) for x in errs["steps"]], [("3", True), ("4", True), ("5", True), ("9", True), ("10", True), ("11", True), ("batch", False)])
-    self.assertEqual(errs["not_launched"], 0)
 
 
 if __name__ == "__main__":
@@ -303,12 +298,12 @@ if __name__ == "__main__":
 
 class PartiallyCompletedTest(SubmitCase):
   """A run some of whose steps failed, not all: only its word and look change; what it counts as stays its state as Slurm
-  says it (counts, to run, results.csv's state); shipyard study history says 'partially completed (completed)' at its end."""
+  says it (counts, to run, results.csv's state)."""
 
-  def test_it_counts_as_its_state_and_its_history_says_it(self):
+  def test_it_counts_as_its_state(self):
     self.study("repeats = 1", axes="n = [1, 2, 3]")
-    a = self.sb.add_run(self.y, self.name, "n=1", "completed", exit_code="0:0", steps=json.dumps({"of": 12, "n": 28, "failed": 2, "from": "slurm+captures", "v": 3, "ids": ["3", "25"]}))
-    b = self.sb.add_run(self.y, self.name, "n=2", "failed", exit_code="134:0", error="aborted (exit 134): [KMem] Allocation failed",
+    self.sb.add_run(self.y, self.name, "n=1", "completed", exit_code="0:0", steps=json.dumps({"of": 12, "n": 28, "failed": 2, "from": "slurm+captures", "v": 3, "ids": ["3", "25"]}))
+    self.sb.add_run(self.y, self.name, "n=2", "failed", exit_code="134:0", error="aborted (exit 134): [KMem] Allocation failed",
                         steps=json.dumps({"of": 12, "n": 12, "failed": 6, "from": "slurm+captures", "v": 3, "batch": "exit 134", "ids": ["3", "4", "5", "9", "10", "11"]}))
     plan = self.y.study_plan(self.name)
     self.assertEqual(plan["counts"], {"completed": 1, "failed": 1, "new": 2})  # (n=2: a failed run, to run as ever)
@@ -318,9 +313,3 @@ class PartiallyCompletedTest(SubmitCase):
     csv = (self.y.study(self.name).results_dir / "results.csv").read_text()
     self.assertIn(",completed,", csv)
     self.assertNotIn("partially", csv)
-    for rid, end in ((a, "partially completed (completed)"), (b, "partially completed (failed)")):
-      out = io.StringIO()
-      with mock.patch("sys.stdout", out):
-        cmd_study_history(self.y, argparse.Namespace(study=self.name, point=str(rid), target=None, rep=None))
-      self.assertTrue(out.getvalue().rstrip().endswith(f"  {end}"), out.getvalue())
-      self.assertEqual(out.getvalue().count("partially completed"), 1)

@@ -4,7 +4,6 @@ runs there stay), the results of them, and a database of before opened (runs/mig
 
 import contextlib
 import json
-import re
 import sqlite3
 import unittest
 from unittest import mock
@@ -12,7 +11,6 @@ from unittest import mock
 from tests.support import Sandbox
 from tests.unit.test_migrate import BEFORE, NEWER
 
-from shipyard.names import sh_path
 from shipyard.runs import migrate
 from shipyard.yard import Yard
 
@@ -281,24 +279,6 @@ class StatesTest(Case):
     self.local(a, **{"out.txt": "1"})
     self.assertEqual(self.states()[a]["current"], "yes")
 
-  def test_the_whole_size_by_both_names(self):
-    """{global_size} of a scaling is {size} too: a run of before has size only, and is current, its output file with
-    {global_size} in its path found; a run submitted now has no global_size either (a shipyard of before reads it alike)."""
-    self.study(axes="", tail='[scaling]\nkind = "strong"\nover = "nodes"\ncounts = [1, 2]\nsize = [12]\n\n[[output]]\nname = "o"\npath = "out_{global_size}.txt"',
-               script="#!/bin/bash\n#SBATCH --nodes={nodes}\n#SBATCH --time=00:05:00\n{env}\n{launcher} {prefix}/bin/demo --size {size} --local {local_size}\n")
-    before = {"nodes": 1, "nodes_grid": "1", "size": 12, "local_size": 12}
-    a = self.run_(slug="nodes=1_size=12", point=json.dumps(before))
-    self.local(a, **{"stdout": "x", "out_12.txt": "1"})
-    e = self.states()[a]
-    self.assertEqual((e["current"], e["missing"], e["point"]["values"]["global_size"]), ("yes", [], 12))
-    self.assertEqual(json.loads(self.y.one("SELECT point FROM runs WHERE id=?", (a,))["point"]), before)
-    try:
-      self.y.submit_study(self.name, only=["nodes=2_size=12"])
-    finally:
-      self.y.x("DELETE FROM builds")  # (the one it queued: not the others')
-    row = self.y.one("SELECT point FROM runs WHERE study=? AND slug=?", (self.name, "nodes=2_size=12"))
-    self.assertEqual(json.loads(row["point"]), {"nodes": 2, "nodes_grid": "2", "size": 12, "local_size": 6})
-
 
 class NewRunsTest(Case):
   def test_fill(self):
@@ -339,26 +319,6 @@ class NewRunsTest(Case):
     self.study('one_run = ["kind"]', axes="n = [1]", tail=z, script=ONE_RUN.replace("for n", "for kind").replace("--n {n}", "--n {n} {kind} {w}"))
     self.assertEqual([x[:2] for x in self.new("try", values={("kind", "w"): [("weak", 1), ("strong", 0)]})], [("n=1", ["n=1_kind=strong_w=0", "n=1_kind=weak_w=1"])])
     self.assertEqual([x[:2] for x in self.new("try", values={"kind": ["weak"], "w": [0, 1]})], [("n=1", ["n=1_kind=weak_w=1"])])
-
-
-class SubmitTest(Case):
-  def test_each_submission_a_batch(self):
-    """Try, Run and a run again each make a batch of new runs; those there stay as they are."""
-    self.study("repeats = 2")
-    got = [self.y.submit_study(self.name, "try", only=["n=1"], on=[T]), self.y.submit_study(self.name, only=["n=1"])]
-    self.assertEqual([(x["runs"], x["skipped"]) for x in got], [(1, 0), (1, 0)])  # (the Try's run counts: one more)
-    rows = self.y.q("SELECT * FROM runs WHERE study=? ORDER BY id", (self.name,))
-    self.assertEqual([(r["batch"], r["rep"], r["state"], r["attempt"]) for r in rows], [(got[0]["batch"], 1, "waiting", 1), (got[1]["batch"], 2, "waiting", 1)])
-    self.assertEqual([b["kind"] for b in self.y.q("SELECT kind FROM batches WHERE study=? ORDER BY id", (self.name,))], ["try", "run"])
-    self.assertEqual(self.y.submit_study(self.name, only=["n=1"]), {"runs": 0, "batch": None, "skipped": 0, "never": 0, "builds": [], "problems": []})
-    self.y.x("UPDATE runs SET state='failed', error='e' WHERE id=?", (rows[0]["id"],))
-    r = self.y.submit_study(self.name, runs_=[rows[0]["id"]])
-    self.assertEqual(r["runs"], 1)
-    now = self.y.q("SELECT * FROM runs WHERE study=? ORDER BY id", (self.name,))
-    self.assertEqual((len(now), now[0]["state"], now[0]["error"], now[2]["state"], now[2]["batch"]), (3, "failed", "e", "waiting", r["batch"]))
-    self.assertEqual(self.y.one("SELECT kind FROM batches WHERE id=?", (r["batch"],))["kind"], "try")  # (as the one it is again)
-    with self.assertRaisesRegex(ValueError, "no run 99999"):
-      self.y.submit_study(self.name, runs_=[99999])
 
 
 class ResultsTest(Case):
@@ -555,31 +515,6 @@ class OpeningTest(unittest.TestCase):
     self.assertRegex(r.stderr, r"^shipyard: .*before-one-pool\.part")
     self.assertNotIn("Traceback", r.stderr)
     self.assertTrue((self.sb.studies / "demo/runs/local@default/n=1/r1/stdout").is_file())
-
-  def test_where_its_files_are_now(self):
-    """A path of before (a note has it): of a run, a file in it, all below one; a trial kept since was at the trial's place."""
-    self.before("demo", "demo#trial", "demo#kept:4", "other").close()
-    y, d = self.yard(), self.sb.studies / "demo"
-    self.sb.add_study("other")
-    to = lambda p: [(x["run"], x["path"].removeprefix(f"{d}/runs/local@default/n=1/"), x["there"], x["before"]) for x in y.moved_to(d / p)]  # noqa: E731
-    at = "runs/local@default/n=1/r1"
-    self.assertEqual(to(at), [(1, "1", True, False)])
-    self.assertEqual(to(f"trial/{at}/stdout"), [(2, "2/stdout", True, False), (3, "3/stdout", True, True)])
-    self.assertEqual(to(f"trial/kept/4/{at}/nope"), [(3, "3/nope", False, False)])
-    self.assertEqual(to(f"results/files/{at.removeprefix('runs/')}/stdout"), [(1, "1/stdout", True, False)])  # (kept in the results: the run's own)
-    self.assertEqual([x[0] for x in to("trial/kept")], [3])
-    self.assertEqual([x[0] for x in to(".")], [3, 2, 1])
-    self.assertEqual((to("runs/local@default/n=1/1"), to("trial/runs/local@default/n=1/r11"), to("study.toml")), ([], [], []))
-    with self.assertRaisesRegex(ValueError, "not in the directory of a study"):
-      y.moved_to("/nowhere/trial/runs")
-    out = self.sb.cli("study", "moved", str(d / "trial" / at)).stdout.splitlines()
-    self.assertRegex(out[0], rf"^{re.escape(sh_path(str(d)))}/runs/local\\@default/n\\=1/2  \(run #2, 1 Jan ")  # (as Tab in a shell types it)
-    self.assertTrue(out[1].startswith("There before it") and "n\\=1/3  (run #3, " in out[2], out)
-    self.assertEqual(self.sb.cli("study", "moved", sh_path(str(d / "trial" / at))).stdout.splitlines(), out)  # (pasted inside quotes: its backslashes left)
-    y.x("DELETE FROM runs WHERE id=2")
-    self.assertIn("(run #2, deleted since)", self.sb.cli("study", "moved", str(d / "trial" / at)).stdout)
-    r = self.sb.cli("study", "moved", str(d / "runs/nope"), check=False)
-    self.assertEqual((r.returncode, r.stdout), (1, f"{sh_path(str(d))}/runs/nope: no run had its files there\n"))
 
   def test_a_study_listed_later(self):
     """Its rows at once, its files once it is listed."""

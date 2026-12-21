@@ -200,12 +200,8 @@ class SubmitCollectTest(CollectCase):
     self.assertEqual({x["state"] for x in at.values()}, {"completed"})
     self.assertLessEqual(max(at[(s, r)]["finished"] for s in ("step=a_n=1", "step=a_n=2") for r in (1, 2)), min(at[(s, 3)]["started"] for s in ("step=a_n=1", "step=a_n=2")))
 
-  def test_old_commands_and_runs_studies(self):
-    self.dp()
-    with self.assertRaises(ValueError) as e:
-      self.y.submit_study(self.name)
-    self.assertIn("collect", str(e.exception))
-    other = self.sb.add_study("runs_" + self.name, 'name = "runs_x"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n[axes]\nn = [1]\n')
+  def test_a_study_of_runs_is_not_collected(self):
+    self.sb.add_study("runs_x", 'name = "runs_x"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n[axes]\nn = [1]\n')
     with self.assertRaises(ValueError) as e:
       self.y.collect_study("runs_x")
     self.assertIn("a study of runs", str(e.exception))

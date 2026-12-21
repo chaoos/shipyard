@@ -7,8 +7,6 @@ import tomllib
 from typing import TYPE_CHECKING
 
 from ..forms import toml_value
-from ..studies import never_when, never_when_of
-from .helpers import refused, refused_why
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -43,48 +41,7 @@ class Never:
         some[k] = hit
     return full, some
 
-  def never_draft(self, name, run=None, target=None, point=None) -> dict:
-    """The rule that catches a point only (of a run: its machine and point now; else target and point, a slug of the
-    plan): {machine, when (each value its runs go through == its value), why (of one sbatch refused: what it said)}."""
-    s = self.study(name)
-    why = ""
-    if run is not None:
-      row = self.one("SELECT * FROM runs WHERE id=? AND study=?", (int(run), s.name))
-      if not row:
-        raise ValueError(f"{s.name}: no run {run}")
-      e = self.run_states(s, [row], self.runs_of(s)[0])[row["id"]]
-      if e["run"] is None:
-        raise ValueError(f"run {row['id']}: its point is no longer the study's ({e['gone']})")
-      target, point, why = row["target"], e["run"]["point"]["slug"], refused_why(row["error"]) if refused(row["error"]) else ""
-    r = next((x for x in self.runs_of(s)[0] if x["target"] == target and x["point"]["slug"] == point), None)
-    if r is None:
-      raise ValueError(f"{s.name}: no point {point} on {target}")
-    p = r["point"]
-    return {"machine": target, "when": never_when(p["values"], p.get("axes") or {}), "why": why}
 
-  def never_drafts(self, name, cells, runs=()) -> list[dict]:
-    """The rules that catch these points only (cells: [[target, slug of the plan]]), one per machine in the plan's order:
-    {machine, when (never_when_of its points), why (of a run of these sbatch refused, runs: [ids], what it said)}."""
-    s = self.study(name)
-    try:
-      want = {(str(t), str(p)) for t, p in cells}
-    except (TypeError, ValueError):
-      raise ValueError("cells: [[target, point]]") from None
-    by, seen = {}, set()
-    for r in self.runs_of(s)[0]:
-      k = (r["target"], r["point"]["slug"])
-      if k in want and k not in seen:
-        seen.add(k)
-        by.setdefault(r["target"], []).append((r["point"]["values"], r["point"].get("axes") or {}))
-    if not want or want - seen:
-      t, p = min(want - seen) if want else ("", "")
-      raise ValueError(f"{s.name}: no point {p} on {t}" if want else f"{s.name}: choose the points on their machines")
-    why = {}
-    ids = [int(x) for x in runs or ()]
-    for row in self.q(f"SELECT target, error FROM runs WHERE study=? AND id IN ({','.join('?' * len(ids))}) ORDER BY id", (s.name, *ids)) if ids else []:
-      if row["target"] in by and refused(row["error"]):
-        why.setdefault(row["target"], refused_why(row["error"]))
-    return [{"machine": t, "when": never_when_of(ps), "why": why.get(t, "")} for t, ps in by.items()]
 
   def add_never(self, name, rule: dict, dry=False, base=None, force=False) -> dict:
     """A rule of points never run added to the study's study.toml as it is (its comments stay), a version of its own; dry:

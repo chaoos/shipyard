@@ -6,17 +6,13 @@ not read whole); the reason in one line (the first error of the first failed ste
 (browse.py: here, and on the machine by head | wc -l), the run's errors through the Yard, Ask Slurm, the CLI."""
 
 import io
-import json
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from tests.unit.test_steps import HEAD, JOB3
 from tests.pointcase import PointCase
-from tests.unit.test_submitting import SubmitCase
 
 from shipyard.runs.browse import Browsing
 from shipyard.studies import failure_reason, run_errors
@@ -251,41 +247,6 @@ class SliceTest(unittest.TestCase):
     text = b"a\n" + b"y" * 10000 + b"\nb\n"
     x = Browsing.slice_at(io.BytesIO(text), len(text), 9000, 3000)
     self.assertEqual((x["from_line"], x["at_line"]), (1, 1))
-
-
-class RunErrorsTest(SubmitCase):
-  """Through the Yard: a run's errors of its files here, Ask Slurm (an attempt's: AttemptErrorsTest)."""
-
-  def test_launches_that_did_not_run(self):
-    """Of its job script's launches, those that did not run (set -e): said by its captures where each launch has one (else
-    one not captured may have run)."""
-    self.study("repeats = 1", axes="n = [1, 2]", script=JOB3)
-    for slug, script, want in (("n=1", "shipyard_capture -f o.txt -- srun ./x\nshipyard_capture -f p.txt -- srun ./y\nshipyard_capture -f q.txt -- srun ./z\n", 2),
-                               ("n=2", "shipyard_capture -f o.txt -- srun ./x\nsrun ./y\nsrun ./z\n", 0)):
-      a = self.sb.add_run(self.y, self.name, slug, "failed", started=1000)
-      self.y.x("UPDATE runs SET exit_code='2:0', steps=? WHERE id=?", (json.dumps({"of": 3, "about": False}), a))
-      d = self.y.local_run_dir(self.y.study(self.name), self.row(a))
-      d.mkdir(parents=True, exist_ok=True)
-      (d / "job.sh").write_text(HEAD + script)
-      (d / "shipyard.capture").write_text(cap(1, "o.txt", 0.5, 3.0, 2))
-      (d / "o.txt").write_text("2.0 err| error: bad\n")
-      self.y.write_steps(a)
-      self.assertEqual(self.y.run_failures(a)["not_launched"], want, slug)
-
-  def test_ask_slurm(self):
-    """A Slurm job whose steps were not asked: Ask Slurm asks sacct of it, its steps then as at its end."""
-    self.study("repeats = 1", axes="n = [1]", script=JOB3)
-    [a] = self.submit()
-    with mock.patch.object(self.y, "ask_steps", return_value=None):  # (Slurm not reached when it ended)
-      self.go()
-      self.end()
-      self.sb.wait_for(lambda: self.row(a)["steps"] and "from" in json.loads(self.row(a)["steps"]), 30, every=0.1)
-    self.assertNotIn("slurm", json.loads(self.row(a)["steps"])["from"])
-    self.y.x("UPDATE runs SET steps=json_remove(steps, '$.late') WHERE id=?", (a,))
-    self.assertTrue(self.y.run_failures(a)["ask_slurm"])
-    out = self.y.ask_run_steps(a)
-    self.assertEqual((out["found"], out["steps"]["failed"], out["steps"]["from"]), (3, 1, "slurm+captures"))
-    self.assertFalse(self.y.run_failures(a)["ask_slurm"])
 
 
 class AttemptErrorsTest(PointCase):

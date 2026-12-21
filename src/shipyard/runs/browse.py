@@ -11,14 +11,12 @@ import time
 from pathlib import Path
 
 from ..hub import NotFound
-from ..names import base_of, sh_path
+from ..names import sh_path
 from ..common import MARK, read_end
 from ..capture import MANIFEST as CAPTURES, parse_captures
-from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern,
-                       FINAL, Study, point_dir_of, RUN_SCRIPT, run_dir_name, split_key, exit_how, run_errors)
+from ..studies import (point_rows, glob_re, path_matches, log_files, log_order, RESERVED_FILES, file_pattern, FINAL, Study, point_dir_of, RUN_SCRIPT)
 from ..studies.values import point_values
 from .helpers import RUN_FILES_SHOWN
-from .steps import last_round, launches
 
 
 class Browsing:
@@ -29,7 +27,12 @@ class Browsing:
 
   def run_info(self, run_id) -> dict:
     """A run by its id alone (#/run/ID): {id, study, target, slug, rep (its place among those of its point that count;
-    None: it does not), state}. The id a further copy of it had before (a trial kept aside): the run's."""
+    None: it does not), state}. The id a further copy of it had before (a trial kept aside): the run's. An attempt's id,
+    or a run's converted to attempts (its first): that attempt's {id, study, target, slug, state, attempt: its id}."""
+    a = self.q("SELECT id, study, target, slug, state FROM attempts WHERE id=?", (run_id,)) or \
+      self.q("SELECT t.id, t.study, t.target, t.slug, t.state FROM attempts t JOIN jobs j ON j.id = t.job WHERE j.old_run=? ORDER BY t.seq, t.id LIMIT 1", (run_id,))
+    if a:
+      return {**a[0], "attempt": a[0]["id"]}
     get = "SELECT id, study, target, slug, state FROM runs WHERE id="
     r = (self.q(get + "?", (run_id,)) or [None])[0] or self.one(get + "(SELECT run FROM moves WHERE old_run=?)", (run_id,), f"No run {run_id}")
     s = self.studies().get(r["study"])
@@ -37,39 +40,6 @@ class Browsing:
       raise NotFound(f"No run {run_id}: its study {r['study']} is gone")
     return {**r, "rep": self.run_states(s)[r["id"]]["rep"] if isinstance(s, Study) else None}
 
-  def moved_to(self, path) -> list[dict]:
-    """Where the files of a path of before are now (a note has it). Before a study's runs were one pool they were in runs/T/P/rN,
-    trial/runs/T/P/rN, trial/kept/K/runs/T/P/rN (T: the machine, P: the point). Of a run, of a file in it, or of all runs below
-    path: [{run, study, path, stays: its files are where they were (not moved), state (None: deleted since), at: when it was submitted,
-    there, before: it was there until the trial was kept, when its point was tried again}], the newest first."""
-    p, name, rel = Path(os.path.abspath(Path(path).expanduser())), None, None
-    for n, s in self.studies().items():
-      d = s.dir if isinstance(s, Study) else Path(s["path"]).parent
-      for a, b in ((p, d), (Path(os.path.realpath(p)), Path(os.path.realpath(d)))):
-        if a.is_relative_to(b):
-          name, top, rel = n, d, a.relative_to(b).as_posix()
-    if name is None:
-      raise ValueError(f"{sh_path(str(p))}: not in the directory of a study")
-    if not rel.startswith("trial/") and (m := re.search(r"(?:^|/)files/([^/]+/[^/]+/r[0-9]+(?:/.*)?)$", rel)):
-      rel = f"runs/{m[1]}"  # (kept in the results folder: the run's own file)
-    out = {}
-    for m in self.q("SELECT moves.*, runs.target, runs.slug, runs.state, COALESCE(runs.submitted, runs.queued) AS at FROM moves LEFT JOIN runs ON runs.id = moves.run ORDER BY moves.id"):
-      src = m["src"] or ""
-      was = re.sub(r"^trial/kept/[0-9]+/", "trial/", src) if rel.startswith("trial/runs/") else src
-      if split_key(m["old_study"])[0] != name or not src:
-        continue
-      if rel == was or rel.startswith(was + "/"):
-        below = rel[len(was) + 1:]
-      elif rel == "." or was.startswith(rel + "/"):
-        below = ""
-      else:
-        continue
-      d = top / (src if m["done"] != 1 else f"runs/{run_dir_name(m['target'])}/{m['slug']}/{m['run']}" if m["state"] else m["dest"])
-      x = {"run": m["run"], "study": name, "path": str(d / below if below else d), "stays": m["done"] != 1, "state": m["state"], "at": m["at"],
-           "there": (d / below).exists(), "before": was != src}
-      if m["run"] not in out or (out[m["run"]]["before"], out[m["run"]]["stays"]) > (x["before"], x["stays"]):  # (of its copies: the one moved)
-        out[m["run"]] = x
-    return sorted(out.values(), key=lambda x: (x["before"], -(x["at"] or 0)))
 
   def run_log(self, run_id, nbytes=20000, file=None) -> dict:
     """run_files_log, and the files of the run's shared directory ({shared_dir}, on the machine: shared with other
@@ -116,24 +86,6 @@ class Browsing:
       out.update(file=self.SHARED_TAB + shared, text=data.decode("utf-8", "replace"), cut=size > nbytes)
     return out
 
-  def asks_machine(self, run_id, where=None, file=None) -> str | None:
-    """The machine a run's log (where None; file: of it), its files (where: as run_ls) are asked of, when they are; None: what
-    is here (a run that ended, copied back), or no such run (then its error, at once)."""
-    rows = self.q("SELECT target, state, copying, run_dir, dir_gone, study, slug, rep, id FROM runs WHERE id=?", (run_id,))
-    if not rows:
-      return None
-    r, on = rows[0], base_of(rows[0]["target"])
-    if where in ("machine", "shared") or file and file.startswith(self.SHARED_TAB):
-      return on
-    if r["state"] not in FINAL or r["copying"]:
-      return on if r["run_dir"] and not r["dir_gone"] and where != "local" else None
-    if where == "local":
-      return None
-    try:
-      here = self.local_run_dir(self.study(r["study"]), r).is_dir()
-    except (ValueError, NotFound):
-      here = False
-    return None if here or not r["run_dir"] or r["dir_gone"] else on
 
   BROWSE_MAX = 2000  # (the entries of a directory a run's file browser lists; more: cut, said)
 
@@ -403,43 +355,7 @@ class Browsing:
     return {"size": size, "cut": b > 0 or b + len(data) < size, "text": data.decode("utf-8", "replace"), "from": b, "from_line": n,
             "at_line": n + data[:max(0, at - b)].count(b"\n")}
 
-  def run_failures(self, run_id) -> dict:
-    """What went wrong in a run, of its files here (studies/errors.py run_errors): {id, how, steps (its failed ones, each
-    with its errors), errors, more; there: its files are not here, on the machine (Fetch); ask_slurm: a Slurm job whose
-    steps Slurm was not asked for (POST /api/run/ID/steps); not_launched: launches of its job script that did not run}."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
-    st = json.loads(r["steps"] or "null") or {}
-    out = {"id": run_id, "how": exit_how(r["exit_code"]), "steps": [], "errors": [], "more": 0,
-           "ask_slurm": r["state"] in FINAL and "slurm" not in str(st.get("from", "")) and bool(self.slurm_runs([run_id])),
-           "not_launched": max(0, (st.get("of") or 0) - (st.get("n") or 0)) if st.get("of") and not st.get("about") and st.get("from", "none") != "none" else 0}
-    try:
-      local = self.local_run_dir(self.study(r["study"]), r)
-    except (ValueError, NotFound):
-      local = None
-    if local is None or not local.is_dir():
-      return {**out, "there": bool(r["run_dir"] and not r["dir_gone"])}
-    try:
-      caps = last_round(parse_captures((local / CAPTURES).read_text(errors="replace")))
-    except OSError:
-      caps = []
-    if out["not_launched"] and "slurm" not in st.get("from", ""):  # (its captures alone say it where each launch has one)
-      try:
-        ls = launches((local / RUN_SCRIPT).read_text(errors="replace"))[0]
-      except (OSError, ValueError):
-        ls = []
-      if not ls or not all(x["file"] for x in ls):
-        out["not_launched"] = 0
-    rows = self.run_steps(run_id)  # (with those not counted: .batch, a capture in no step of Slurm's)
-    return {**out, **run_errors(local, r["exit_code"], rows, caps)}
 
-  def run_file_path(self, run_id, rel) -> Path:
-    """A file of a run copied back (to download)."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (run_id,), f"No run {run_id}")
-    rel = self.browse_rel(rel)
-    f = self.local_run_dir(self.study(r["study"]), r) / rel
-    if not rel or not f.is_file():
-      raise NotFound(f"no file {sh_path(rel)} copied back")
-    return f
 
   def run_files_log(self, run_id, nbytes=20000, file=None) -> dict:
     """The end of a run's stdout and stderr, the other text files it wrote (files: name, size), its shipyard_capture

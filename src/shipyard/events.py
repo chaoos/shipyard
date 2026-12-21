@@ -287,18 +287,6 @@ class Events:
     except Exception:
       return None
 
-  def version_now(self, name) -> str | None:
-    """A study's version as it is now, as an action names it: 'v14 added Q', 'v14' (None: not known)."""
-    try:
-      vid = self.history_current_id("studies", name)  # (as it is now: one changed outside shipyard kept first)
-      v = vid and self.one("SELECT id, n FROM versions WHERE id=?", (vid,))
-      if not v:
-        return None
-      named = self.q("SELECT name FROM version_names WHERE study=? AND version=?", (name, v["id"]))
-      return f"v{v['n']}" + (f" {named[0]['name']}" if named else "")
-    except Exception as e:
-      log.warning(f"events: {e}")
-      return None
 
   def version_event(self, kind, name, vid, n, origin, note, last: dict | None, files: dict) -> int | None:
     """The event of a version just written (history_record; last: the version before it): never raises into the save."""

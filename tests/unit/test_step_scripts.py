@@ -199,24 +199,6 @@ class MachineTest(Loose):
     self.bad(self.TWO + step() + '[[machine]]\nmachines = ["local%other"]\n[machine.profile]\ntool = "magic"\n', "[[machine]] of local%other: profile: tool =")
 
 
-class OldEngineTest(unittest.TestCase):
-  """Until Collect (B), a study of data points is shown with today's plan and refused by Try and Run."""
-
-  def test_try_and_run_refuse_a_study_of_data_points(self):
-    sb = Sandbox()
-    try:
-      sb.add_study("dp", 'name = "dp"\n' + HEAD + step())
-      with sb.patched_env():
-        y = sb.yard()
-        self.assertEqual(y.study_plan("dp")["name"], "dp")
-        with self.assertRaisesRegex(ValueError, "a study of data points: Collect… collects it"):
-          y.submit_study("dp")
-        with self.assertRaisesRegex(ValueError, "a study of data points"):
-          y.submit_study("dp", mode="try", only=["step=a_n=1"], on=["local%default"])
-    finally:
-      sb.close()
-
-
 if __name__ == "__main__":
   unittest.main()
 

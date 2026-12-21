@@ -85,7 +85,7 @@ class ChangesTest(KeptCase):
   def asks(self) -> dict:
     h, out = Asked(self.y), {}
     for key, ask in {"plan": lambda: h.get_study({}, self.name), "studies": lambda: h.get_studies({}), "results": lambda: h.get_study_results({"data": "all"}, self.name),
-                     "captured": lambda: h.get_study_captured({}, self.name), "batches": lambda: h.get_study_batches({}, self.name),
+                     "captured": lambda: h.get_study_captured({}, self.name),
                      "verify": lambda: h.get_study_verify({}, self.name)}.items():
       try:
         ask()
@@ -112,12 +112,12 @@ class ChangesTest(KeptCase):
     other = lambda sql: subprocess.run([sys.executable, "-c", "import sqlite3, sys\nwith sqlite3.connect(sys.argv[1]) as db: db.execute(sys.argv[2])",  # noqa: E731
                                         str(y.dir / "shipyard.sqlite"), sql], check=True, timeout=60)
     run = lambda i, what: y.x(f"UPDATE runs SET {what} WHERE id=?", (i,))  # noqa: E731
-    job, stale = d / "job.sh", {"plan", "studies", "batches"}
+    job, stale = d / "job.sh", {"plan", "studies"}
     changes = [  # (what, how, the answers that say so; None: the same ones or not)
       ("a run ended", lambda: run(self.warm, "state='failed'"), {"plan"}),
       ("its values", lambda: run(self.ids[0], "metrics='{\"time\": 7}'"), {"plan"}),
       ("a run not to count", lambda: y.dont_count(self.name, [[self.ids[2], None]]), {"plan", "studies"}),
-      ("a batch's note", lambda: y.set_batch(self.name, self.b, note="why"), {"plan", "batches"}),
+      ("a batch's note", lambda: y.set_batch(self.name, self.b, note="why"), {"plan"}),
       ("a batch that does not count", lambda: y.set_batch(self.name, self.b, counts=False), stale),
       ("and again", lambda: y.set_batch(self.name, self.b, counts=True), stale),
       ("a build ended", lambda: y.x("INSERT INTO builds (code, machine, variant, state, env_sh, fingerprint, finished, sha) SELECT code, machine, variant, 'done', '', 'host\ta\nX\tb\n', 2, sha "
@@ -146,16 +146,16 @@ class ChangesTest(KeptCase):
       ("a machine's file", lambda: edit(sb.cfg_dir / "machines/local.toml", 'launch = "srun"', 'launch = "srun --exact"'), None),
       ("study.toml", lambda: edit(toml, "n = [1, 2, 3]", "n = [1, 2, 3]\nm = [1]"), stale),
       ("assumed", lambda: y.assume(self.name, {"m": "1"}), stale),
-      ("study.toml wrong", lambda: edit(toml, 'script = "job.sh"', 'script = "no.sh"'), {"plan", "studies", "results", "captured", "batches", "verify"}),
-      ("its job script there after all", lambda: (d / "no.sh").write_text(JOB), {"plan", "studies", "results", "captured", "batches", "verify"}),
+      ("study.toml wrong", lambda: edit(toml, 'script = "job.sh"', 'script = "no.sh"'), {"plan", "studies", "results", "captured", "verify"}),
+      ("its job script there after all", lambda: (d / "no.sh").write_text(JOB), {"plan", "studies", "results", "captured", "verify"}),
       ("a commit", lambda: ((sb.code / "a.txt").write_text("a"), git("add", "a.txt", cwd=sb.code), git("commit", "-q", "-m", "more", cwd=sb.code)), {"plan"}),
       ("a tracked file edited", lambda: (sb.code / "main.cpp").write_text("int main() {}\n"), {"plan"}),
       ("a branch checked out", lambda: (git("checkout", "-q", "--", ".", cwd=sb.code), git("checkout", "-q", "-b", "feature", cwd=sb.code)), {"studies", "plan"}),
       ("a CMake target", lambda: edit(sb.code / "CMakeLists.txt", "install(", "add_executable(second main.cpp)\ninstall("), {"studies"}),
       ("another study", lambda: sb.add_study("another"), {"studies"}),
-      ("the configuration wrong", lambda: edit(sb.cfg_dir / "machines/local.toml", "jobs = 2", "jobs = 2 2"), {"plan", "studies", "results", "captured", "batches", "verify"}),
-      ("and right", lambda: edit(sb.cfg_dir / "machines/local.toml", "jobs = 2 2", "jobs = 3"), {"plan", "studies", "results", "captured", "batches", "verify"}),
-      ("deleted", lambda: (y.x("UPDATE runs SET state='failed' WHERE state NOT IN ('completed', 'failed')"), y.delete_study(self.name)), {"plan", "studies", "results", "captured", "batches", "verify"})]
+      ("the configuration wrong", lambda: edit(sb.cfg_dir / "machines/local.toml", "jobs = 2", "jobs = 2 2"), {"plan", "studies", "results", "captured", "verify"}),
+      ("and right", lambda: edit(sb.cfg_dir / "machines/local.toml", "jobs = 2 2", "jobs = 3"), {"plan", "studies", "results", "captured", "verify"}),
+      ("deleted", lambda: (y.x("UPDATE runs SET state='failed' WHERE state NOT IN ('completed', 'failed')"), y.delete_study(self.name)), {"plan", "studies", "results", "captured", "verify"})]
     was = self.asks()
     for what, change, says in changes:
       self.asks()  # (a write of its own while it was made: once more)
@@ -431,8 +431,8 @@ class RoutesTest(unittest.TestCase):
       (sb.studies / "demo" / "study.toml").write_text((sb.studies / "demo" / "study.toml").read_text().replace("[1, 2]", "[1, 2, 3]"))
       self.assertEqual([len(get("/api/study/demo", h["ETag"])[2]["runs"]) for _ in range(2)], [3, 3])  # (a page of before: the new one)
       self.assertEqual(get("/api/studies")[2]["studies"][0]["counts"], {"to do": 3})  # (demo converted when it started: its repeats)
-      self.assertEqual([get(f"/api/study/{n}?kept=1")[0] for n in ("demo/results", "demo/captured", "demo/batches", "demo/verify", "demo/head", "no", "no/results", "no/head")],
-                       [200, 200, 200, 200, 200, 404, 404, 404])
+      self.assertEqual([get(f"/api/study/{n}?kept=1")[0] for n in ("demo/results", "demo/captured", "demo/verify", "demo/head", "no", "no/results", "no/head")],
+                       [200, 200, 200, 200, 404, 404, 404])
 
 
 if __name__ == "__main__":

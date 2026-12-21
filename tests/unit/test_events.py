@@ -236,7 +236,6 @@ class FiltersTest(Base):
     with self.assertRaises(ValueError):
       y.events_of(group="nothing")
 
-
   def test_gone(self):
     """What an event's refs name and is deleted since: gone (the page links to the study instead)."""
     y = self.y
@@ -352,36 +351,6 @@ class ActionsTest(Case):
   def last(self):
     return self.y.events_of(since=self.since, group="action", limit=1)["events"][0]
 
-  def test_run_try_again_cancel(self):
-    self.study()
-    r = self.y.submit_study(self.name)
-    v = self.y.history_last("studies", self.name)["n"]
-    self.assertEqual(self.acts(), [("run", "study", self.name, f"Run… → #{r['batch']}: 2 runs on local (with v{v})")])  # (its builds asked for: no event of their own)
-    e = self.last()
-    ids = [x["id"] for x in self.y.q("SELECT id FROM runs WHERE batch=? ORDER BY id", (r["batch"],))]
-    self.assertEqual((e["refs"], e["detail"], e["of"]), ({"batch": r["batch"], "runs": ids, "builds": r["builds"]}, None,
-                                                          {"code": ["demo"], "machine": ["local"], "study": [self.name]}))
-    self.y.name_version(self.name, v, "first")
-    self.assertEqual(self.acts()[-1][3], f"v{v} named first")
-    t = self.y.submit_study(self.name, "try", only=["n=2"], on=[T])
-    self.assertEqual(self.acts()[-1], ("try", "study", self.name, f"Try… → #{t['batch']}: 1 run on local (with v{v} first)"))
-    with self.assertRaises(ValueError):  # (refused: none)
-      self.y.submit_study(self.name, "try")
-    self.assertEqual(self.y.cancel_study(self.name, on=[T]), 3)
-    self.assertEqual(self.acts()[-1][3], f"cancelled 3 runs (#{r['batch']}, #{t['batch']})")
-    self.assertEqual(self.y.cancel_study(self.name), 0)  # (nothing to cancel: none)
-    a = self.y.submit_study(self.name, runs_=[ids[0]])
-    self.assertEqual(self.acts()[-1][:2] + self.acts()[-1][3:], ("again", "study", f"Run again → #{a['batch']}: run {ids[0]} (with v{v} first)"))
-    self.assertEqual([w for w, *_ in self.acts()], ["run", "name_version", "try", "cancel", "again"])
-
-  def test_builds_could_not_be_asked_for(self):
-    self.study()
-    with mock.patch.object(type(self.y), "request", side_effect=RuntimeError("no way")), self.assertRaises(RuntimeError):
-      self.y.submit_study(self.name)
-    b = self.y.one("SELECT MAX(id) AS b FROM batches WHERE study=?", (self.name,))["b"]
-    self.assertIsNotNone(b)  # (the batch is there: said)
-    self.assertRegex(self.acts()[-1][3], rf"^Run… → #{b}: 2 runs on local \(with v\d+\); its builds could not be asked for: no way$")
-
   def test_build_and_update(self):
     self.study()
     r = self.y.build_runs(self.name)
@@ -397,47 +366,6 @@ class ActionsTest(Case):
     self.y.request_stage([("demo", T, "default")], "clean", install=True)
     self.assertEqual(self.acts()[-1][3], "Clean with the install prefix: demo on local")
     self.assertEqual(len(self.acts()), 4)
-
-  def test_delete_count_accept_assume(self):
-    from tests.unit.test_accept import ONE
-    self.study()
-    b = self.batch()
-    a, c = self.run_(batch=b), self.run_("n=2", batch=b)
-    self.local(a, **{"out.txt": "x" * 4096})
-    self.assertEqual(self.y.dont_count(self.name, [[a, None]]), 1)
-    self.assertEqual(self.y.dont_count(self.name, [[a, None]]), 0)  # (nothing changed: none)
-    self.y.dont_count(self.name, [[a, None]], off=False)
-    self.y.set_batch(self.name, b, counts=False)
-    self.y.set_batch(self.name, b, counts=False)
-    self.y.set_batch(self.name, b, note="a note")  # (a note: not in the log)
-    self.study(script=ONE)
-    self.assertEqual(self.y.accept(self.name, [a, c])["runs"], [a, c])
-    self.y.accept(self.name, [a], undo=True)
-    self.assertEqual(self.acts(), [("dont_count", "study", self.name, f"run {a} does not count"), ("count", "study", self.name, f"run {a} counts again"),
-                                   ("dont_count", "study", self.name, f"#{b} does not count (2 runs)"),
-                                   ("accept", "study", self.name, "accepted as current: 2 runs"),
-                                   ("unaccept", "study", self.name, f"no longer accepted as current: run {a}")])
-    self.assertEqual(self.last()["refs"], {"runs": [a]})
-    self.y.save_study_raw(self.name, self.y.study_form(self.name)["raw"].replace("[axes]", "[axes]\nq = [1, 2]"))
-    self.y.assume(self.name, {"q": "1"}, [a, c])
-    self.assertEqual(self.acts()[-1][3], "2 runs taken to have had q = 1")
-    out = self.y.delete_batch(self.name, b)
-    self.assertEqual(out["deleted"], 2)
-    self.assertEqual(self.acts()[-1], ("delete", "study", self.name, f"deleted #{b}: 2 runs, 4 kB here"))
-    e = self.last()
-    self.assertEqual((e["refs"], e["detail"]["kb"]), ({"runs": [a, c], "batch": b}, 4))
-    self.assertEqual(e["of"], {"code": ["demo"], "machine": ["local"], "study": [self.name]})
-    self.assertEqual(e["gone"], {"batch": True, "runs": [a, c]})  # (its links: to the study)
-    self.assertEqual([x["gone"] for x in self.y.events_of(since=self.since, group="action")["events"]][-1], {"runs": [a]})
-
-  def test_delete_a_run_its_directory_there(self):
-    self.study()
-    d = self.sb.root / "studies" / self.name / "runs" / "x" / "1"
-    d.mkdir(parents=True)
-    a = self.run_(run_dir=str(d))
-    self.y.reset_run(a)
-    self.assertFalse(d.exists())
-    self.assertEqual(self.acts(), [("delete", "study", self.name, f"deleted run {a}: its directory on local")])
 
   def test_fetch_verify_shared(self):
     self.study()
@@ -522,43 +450,6 @@ class ActionsTest(Case):
     finally:
       (self.sb.cfg_dir / "machines" / "other.toml").unlink()
       self.y._config = None
-
-  def test_a_broken_log_never_stops_an_action(self):
-    self.study()
-    self.y.x("ALTER TABLE events RENAME TO events_x")
-    try:
-      with self.assertLogs("shipyard", "WARNING") as logs:
-        r = self.y.submit_study(self.name)
-      self.assertEqual(r["runs"], 2)
-      self.assertTrue(any("events" in line for line in logs.output), logs.output)
-    finally:
-      self.y.x("ALTER TABLE events_x RENAME TO events")
-    self.y.cancel_study(self.name)
-
-
-  def test_titles_not_known_never_stop_an_action(self):
-    """The configuration does not read just as the event is written (changed outside shipyard meanwhile): the action is
-    done all the same, said by the ids."""
-    self.study()
-    from shipyard.config import Config
-    title, request, broken = Config.title, type(self.y).request, []
-
-    def title_now(cfg, kind, id):
-      if broken:
-        raise ValueError("does not read")
-      return title(cfg, kind, id)
-
-    def request_then(*a, **kw):  # (the study read, its batch there: from now on it does not read)
-      out = request(*a, **kw)
-      broken.append(1)
-      return out
-    with mock.patch.object(Config, "title", title_now), mock.patch.object(type(self.y), "request", request_then):
-      r = self.y.submit_study(self.name)
-      self.assertEqual(r["runs"], 2)
-      ids = self.y.request([("demo", T, "default")], deps=False)
-    self.assertEqual(len(ids), 1)
-    v = self.y.history_last("studies", self.name)["n"]
-    self.assertEqual([a[3] for a in self.acts()], [f"Run… → #{r['batch']}: 2 runs on local (with v{v})", "Update: demo on local (1 build)"])
 
 
 class PointActionsTest(PointCase):

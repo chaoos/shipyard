@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from ..names import base_of
 from ..studies.values import time_hours
 from .helpers import cells_of, on_target
-from .repeats import TO_COLLECT, UNDER_WAY
+from .repeats import TO_COLLECT
 
 if TYPE_CHECKING:
   from ..studies import Study

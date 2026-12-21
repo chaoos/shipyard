@@ -65,33 +65,6 @@ class SubmittedTest(SubmitCase):
   def counts(self):
     return self.y.counts(self.y.plan_rows(s := self.y.study(self.name), self.y.runs_of(s)[0], self.rows(), self.states())[0])
 
-  def test_refused(self):
-    """sbatch refuses (as jureca: two lines): submission failed, sbatch's words kept whole; the counts say it failed (and
-    the point to run, as of one whose run failed); how the machine went: failed, sbatch's words. Its history ends with it.
-    Once sbatch takes it: in, completed."""
-    self.study("repeats = 1", axes="n = [1]", script=JOB)
-    (self.slurm / "refuse").write_text("QOSMaxNodePerJobLimit\nBatch job submission failed: Job violates accounting/QOS policy\n")
-    [a] = self.submit()
-    self.go()
-    r = self.row(a)
-    self.assertEqual(r["state"], SUBMIT_FAILED, r["error"])
-    self.assertIn("sbatch: error: QOSMaxNodePerJobLimit\nsbatch: error: Batch job submission failed: Job violates accounting/QOS policy", r["error"])
-    self.assertTrue(r["error"].startswith("submit: "), r["error"])
-    self.assertIsNone(r["job"])
-    self.assertEqual(self.counts(), {"failed": 1, "new": 1})
-    self.assertEqual([x[0] for x in self.new()], ["n=1"])
-    m = self.y.study_plan(self.name)["machines"][T]
-    self.assertEqual(m["state"], "failed")
-    self.assertTrue(m["text"].startswith("n=1: submit: "), m["text"])
-    self.assertEqual(self.y.study_plan(self.name)["counts"], {"failed": 1, "new": 1})
-    self.assertEqual(self.whats(a)[-1], SUBMIT_FAILED)
-    (self.slurm / "refuse").unlink()
-    [b] = self.submit()
-    self.go()
-    self.end([b])
-    self.assertEqual(self.state(a, b), [SUBMIT_FAILED, "completed"])
-    self.assertEqual(self.counts(), {"completed": 1})
-
   def test_after_a_run_that_failed(self):
     """A run that failed, then one sbatch refused: the point says failed once (its newest), and to run."""
     self.study("repeats = 1", axes="n = [1]", script=JOB)
@@ -151,30 +124,6 @@ class KeptTest(SubmitCase):
 
   def events(self, rid):
     return self.y.q("SELECT what, at, text FROM run_events WHERE run=? ORDER BY id", (rid,))
-
-  def test_worked_out_again(self):
-    """Those refused: submission failed, their history too (its failed now submission failed, no line of now); the others
-    as they were; once (opened again: nothing changes)."""
-    a, b, c, d, e, f = self.kept()
-    had = {i: self.events(i) for i in (a, b, c, d, e, f)}
-    self.y.refused_init()
-    self.assertEqual(self.state(a, b, c, d, e, f), [SUBMIT_FAILED, SUBMIT_FAILED, SUBMIT_FAILED, "failed", "failed", "completed"])
-    self.assertEqual(self.row(b)["run_dir"], "/scratch/studies/x/runs/n=2/r1")  # (nothing else of it changed)
-    self.assertEqual(self.row(a)["error"], PROCS)
-    self.assertEqual(self.events(a), [])
-    for i in (b, c):
-      self.assertEqual([x["what"] for x in self.events(i)], ["asked", "waiting", "submitting", SUBMIT_FAILED])
-      self.assertEqual(self.events(i)[:3] + [dict(self.events(i)[3], what="failed")], had[i])
-    for i in (d, e, f):
-      self.assertEqual(self.events(i), had[i])
-    h = self.y.run_history(a)  # (of before: its times kept)
-    self.assertEqual(h[-1]["what"], SUBMIT_FAILED)
-    self.assertEqual(h[-1]["say"], f"submission failed: {PROCS}")
-    self.assertEqual(self.y.run_history(c)[-1]["say"], f"submission failed: {PROCS}")
-    rows, evs = self.rows(), {i: self.events(i) for i in (a, b, c)}
-    self.y.refused_init()
-    self.assertEqual(self.rows(), rows)
-    self.assertEqual({i: self.events(i) for i in (a, b, c)}, evs)
 
   def test_their_points_failed(self):
     """The points of those refused: failed, as 212's and 195's (and to run, as theirs)."""

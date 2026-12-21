@@ -155,25 +155,6 @@ class SavesTest(BesideCase):
     with y.lock:
       self.assertEqual(self.shown(lambda: y.config().variants("demo")), ["default", "b"])
 
-  def test_half_a_submit(self):
-    """The scheduler at the moment a Submit's runs are there and their builds not asked for yet: it waits, or they would
-    fail with the build of before, or go in with it."""
-    y, name, request, looks = self.y, self.name, self.y.request, []
-    s = y.study(name)
-    inst = y.runs_of(s)[0][0]["instance"]
-    y.x("INSERT INTO builds (code, machine, variant, state, finished, error) VALUES ('demo', ?, ?, 'failed', 1, 'of before')", (T, inst))
-
-    def requested(todo):
-      self.assertEqual(self.shown(lambda: len(y.q("SELECT id FROM runs WHERE study=?", (name,)))), 2)
-      looks.append(self.thread(y.advance_studies, shows=False)[0])
-      looks[0].join(0.3)
-      self.assertTrue(looks[0].is_alive())
-      return request(todo)
-    with mock.patch.object(y, "request", requested):
-      self.assertEqual(y.submit_study(name)["runs"], 2)
-    looks[0].join(20)
-    self.assertEqual([r["state"] for r in y.q("SELECT state FROM runs WHERE study=?", (name,))], ["waiting"] * 2)
-
 
 class PageTest(BesideCase):
   """Over HTTP, while the lock is held: each answer comes."""
@@ -203,11 +184,11 @@ class PageTest(BesideCase):
     demo = to_form("codes", y.config().codes["demo"])
     sform = y.study_form(name)["form"]
     asks = [(p, None) for p in (
-      "state?light=1", "state", "matrix", "counts", "activity", "studies", "config", f"study/{name}", f"study/{name}/results", f"study/{name}/captured", f"study/{name}/batches",
+      "state?light=1", "state", "matrix", "counts", "activity", "studies", "config", f"study/{name}", f"study/{name}/results", f"study/{name}/captured",
       f"study/{name}/verify", f"study/{name}/form", f"study/{name}/selections", f"run/{rid}", "machine/local/cleanup", f"cell?code=demo&machine={T.replace('%', '%25')}",
       "history/codes/demo", "history/machines/local", f"history/studies/{name}", "project-names?code=demo", f"instances?code=demo&machine={T.replace('%', '%25')}")]
     asks += [("studies/preview", {"name": name, "form": sform}), ("studies/check", {"name": name, "form": sform}), ("studies/builds", {"name": name, "form": sform}),
-             ("config-draft/codes", {"orig": "demo", "form": demo}), ("config/explain", {"name": "demo", "form": demo}), (f"study/{name}/outdated", {"runs": [rid]})]
+             ("config-draft/codes", {"orig": "demo", "form": demo}), ("config/explain", {"name": "demo", "form": demo})]
     y.set_setting(ANEW + name, "1")  # (its files of before could not be moved, nor those of one not listed: tried once)
     self.addCleanup(y.x, "DELETE FROM settings WHERE key=?", (ANEW + name,))
     self.enterContext(mock.patch.multiple(y, pool_left={name, "gone"}, _pool_tried={name}, create=True))

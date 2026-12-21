@@ -38,8 +38,8 @@ def word(name) -> str:
   return shlex.quote(str(name))
 
 
-def study_href(name, tab="runs", batch=None) -> str:  # (the page's route: its runs, or the tab given)
-  return f"#/runs/{quote(str(name), safe='')}" + (f"/{tab}" if tab else "") + (f"?batch={batch}" if batch is not None else "")
+def study_href(name, tab="points") -> str:  # (the page's route: its Data points, or the tab given)
+  return f"#/runs/{quote(str(name), safe='')}" + (f"/{tab}" if tab else "")
 
 
 class Attention:
@@ -153,7 +153,11 @@ class Attention:
       at = max((r["finished"] or 0 for r in rows), default=0) or b["ended"]
       kind = {"try": "Try", "collect": "Collect"}.get(b["kind"], "Run")
       name = b["study"]
-      base = {"title": self.title_now("study", name), "at": at, "study": name, "href": study_href(name, "points") if b["kind"] == "collect" else study_href(name, batch=bid)}
+      try:  # (a Try or Run of before, its study converted: its attempts on Data points, as a Collect's)
+        pts = b["kind"] == "collect" or bool(self.study(name).data_points)
+      except Exception:
+        pts = False
+      base = {"title": self.title_now("study", name), "at": at, "study": name, "href": study_href(name, "points" if pts else "settings")}
       if bad:
         failed = [r for r in bad if r["state"] != "not run"]  # (not run: a Collect's, its warm-up failed or its job ended first)
         why = [w for r in failed if (w := failed_why(r["state"], r["exit_code"], r["error"]))]  # (sbatch refused it: submission failed)
@@ -162,8 +166,8 @@ class Attention:
         said += [f"{len(bad) - len(failed)} not run" if failed else f"{len(bad)} of {runs_said(len(rows), b['kind'])} not run"] if len(bad) > len(failed) else []
         items.append({**base, "item": f"batch:{bid}", "sig": ",".join(str(r["id"]) for r in bad), "kind": "failed", "red": True,
                       "text": f"{kind} #{bid}: " + ", ".join(said), "of": self.attn_of(("study", name), *rows_about(bad, self.code_of_study(name))),
-                      "acts": [{"act": "open", "label": "Open"}, {"act": "rerun", "label": "Rerun…"} if b["kind"] == "collect" else {"act": "again", "label": "Try again"}],
-                      **({"points": True} if b["kind"] == "collect" else {}),
+                      "acts": [{"act": "open", "label": "Open"}, *([{"act": "rerun", "label": "Rerun…"}] if pts else [])],
+                      **({"points": True} if pts else {}),
                       "runs": [r["id"] for r in bad],
                       "on": sorted({r["target"] for r in bad}),
                       "batch": bid, "cmd": f"shipyard study status {word(name)} --batch {bid}"})
@@ -171,7 +175,7 @@ class Attention:
         n = states.count("completed")
         items.append({**base, "item": f"batch:{bid}", "sig": "done", "kind": "done", "red": False,
                       "text": f"{kind} #{bid} done: " + ", ".join([f"{n} ✓"] + [f"{states.count(s)} {s}" for s in dict.fromkeys(states) if s != "completed"]),
-                      "of": self.attn_of(("study", name)), "acts": [{"act": "open", "label": "Open"}], "batch": bid, **({"points": True} if b["kind"] == "collect" else {}),
+                      "of": self.attn_of(("study", name)), "acts": [{"act": "open", "label": "Open"}], "batch": bid, **({"points": True} if pts else {}),
                       "cmd": f"shipyard study status {word(name)} --batch {bid}"})
 
   def attn_builds(self, began, items):
@@ -257,8 +261,8 @@ class Attention:
                     "text": f"#{r['batch']}: {runs_said(r['n'], r['bkind'])} pending for {took_said(time.time() - r['since'])}"
                             + (f" (Slurm's estimated start: {est.replace('T', ' ')})" if est else ""),
                     "at": r["since"], "of": self.attn_of(("study", r["study"])),
-                    "href": study_href(r["study"], "points") if r["bkind"] == "collect" else study_href(r["study"], batch=r["batch"]),
-                    "acts": [{"act": "open", "label": "Open"}], "study": r["study"], "batch": r["batch"], **({"points": True} if r["bkind"] == "collect" else {}),
+                    "href": study_href(r["study"]),
+                    "acts": [{"act": "open", "label": "Open"}], "study": r["study"], "batch": r["batch"], "points": True,
                     "cmd": f"shipyard study status {word(r['study'])} --batch {r['batch']}"})
 
   def attn_tests(self, items):

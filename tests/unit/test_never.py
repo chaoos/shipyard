@@ -121,22 +121,6 @@ class RuleTest(NeverCase):
 
 
 class LeftOutTest(NeverCase):
-  def test_run_and_try(self):
-    """Run leaves the points caught out (both kinds of a run: the whole run), says how many; Try too; the others go in."""
-    self.kronos(tail=QOS_RULE)
-    new, left = self.fill()
-    self.assertEqual(self.slots([r for r in new]), sorted({(t, p) for t in (CPU, A100) for p in (P1, P32, P64, "nodes=1x1x1x2_size=64x64x64x128")} - {(A100, P32), (A100, P64)}))
-    self.assertEqual(left, [(A100, P32), (A100, P64)])
-    new, left = self.fill("try", only=[P32, P1], on=[A100, CPU])
-    self.assertEqual(self.slots(new), [(CPU, P1), (CPU, P32), (A100, P1)])
-    self.assertEqual(left, [(A100, P32)])
-    new, left = self.fill("again", batch={"runs": 2, "warmup": 0})
-    self.assertNotIn((A100, P32), self.slots(new))
-    r = self.y.submit_study(self.name, "try", only=[P32], on=[A100])
-    self.assertEqual((r["runs"], r["never"], r["batch"]), (0, 1, None))
-    r = self.y.submit_study(self.name, "fill", on=[A100])
-    self.assertEqual((r["runs"], r["never"]), (2, 2))
-    self.assertEqual(sorted(x["slug"] for x in self.rows()), sorted([P1, "nodes=1x1x1x2_size=64x64x64x128"]))
 
   def test_some_points_of_a_run(self):
     """A rule that catches one of a run's points (kind = weak): the run goes in with the others only; the plan says which."""
@@ -222,45 +206,6 @@ class CliTest(unittest.TestCase):
     """shipyard study: never run after those to run, before those no longer in the study, as the page has them."""
     from shipyard.cli.text import counts_text
     self.assertEqual(counts_text({"gone": 1, "never run": 2, "new": 3, "completed": 4}), "4 completed, 3 to run, 2 never run, 1 no longer in the study")
-
-
-class MadeFromARunTest(NeverCase):
-  def test_from_a_refused_run(self):
-    """Never run… of 480 (sbatch refused 32 nodes on jureca's a100): its machine, its point's values (nodes, size: those its
-    runs go through; not kind, in one run), sbatch's why; it catches that point (its run of both kinds) only; saved: appended
-    to study.toml as it is (its comment stays), a version of its own (never run); widened before (nodes >= 32): 32 and 64."""
-    self.kronos()
-    a = self.run_(P32, state=SUBMIT_FAILED, error=QOS, target=A100, job=None)
-    rule = self.y.never_draft(self.name, run=a)
-    self.assertEqual(rule, {"machine": A100, "when": 'nodes == 32 and size == "64x64x64x128"', "why": "QOSMaxNodePerJobLimit"})
-    dry = self.y.add_never(self.name, rule, dry=True)
-    self.assertEqual((dry["catches"], dry["points"], dry["some"], dry["of"]), (1, [f"{A100} {P32}"], 0, 8))
-    self.assertEqual(self.y.never_draft(self.name, target=CPU, point=P1), {"machine": CPU, "when": 'nodes == 1 and size == "64x64x64x128"', "why": ""})
-    self.assertEqual(self.y.add_never(self.name, {**rule, "when": "nodez > 1"}, dry=True)["error"][:6], "when =")
-    f = self.y.study_entry(self.name)[0]
-    was, rows = f.read_text(), self.rows()
-    wide = {**rule, "when": "nodes >= 32"}
-    self.assertEqual(self.y.add_never(self.name, wide, dry=True)["catches"], 2)
-    out = self.y.add_never(self.name, wide)
-    self.assertEqual(out["catches"], 2)
-    self.assertEqual(out["base"], self.y.study_base(self.name))
-    self.assertEqual(f.read_text(), was + QOS_RULE)
-    self.assertTrue(f.read_text().startswith("# kronos: strong and weak in one job\n"))
-    self.assertEqual(self.y.history_last("studies", self.name)["origin"], "never run")
-    self.assertEqual(self.rows(), rows)
-    self.assertEqual(self.counts(), {"new": 6, "never run": 2})
-    with self.assertRaisesRegex(ValueError, "a machine or a condition"):
-      self.y.add_never(self.name, {"why": "x"})
-    self.assertEqual(f.read_text(), was + QOS_RULE)
-
-  def test_of_a_point_alone(self):
-    """Of a study of its own values: each of them, a number as it is, a text in quotes; the rule reads (it catches that point)."""
-    self.study("repeats = 1", axes='n = [1, 2]\nmode = ["a b", "c"]', script="#!/bin/bash\n#SBATCH --nodes=1\n{env}\necho {n} {mode}\n")
-    s = self.y.study(self.name)
-    slug = next(r["point"]["slug"] for r in self.y.runs_of(s)[0] if r["point"]["values"] == {"n": 2, "mode": "a b"})
-    rule = self.y.never_draft(self.name, target="local%default", point=slug)
-    self.assertEqual(rule["when"], 'n == 2 and mode == "a b"')
-    self.assertEqual(self.y.add_never(self.name, rule, dry=True)["points"], [f"local%default {slug}"])
 
 
 class FormTest(unittest.TestCase):

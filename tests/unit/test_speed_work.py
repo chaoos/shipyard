@@ -125,7 +125,7 @@ class PlanTest(SpeedCase):
   def test_the_same(self):
     """Every answer of the study, within and without."""
     def answers():
-      return [self.y.study_plan(self.name), self.y.study_list(), self.y.study_batches(self.name), self.y.verify_state(self.name),
+      return [self.y.study_plan(self.name), self.y.study_list(), self.y.verify_state(self.name),
               self.y.captured_files(self.name), self.y.selection_results(self.name, "all"), self.y.matrix(), self.y.config_view()]
     self.y.__dict__.pop("_summary", None)
     without = json.dumps(answers(), sort_keys=True, default=str)

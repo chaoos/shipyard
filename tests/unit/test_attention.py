@@ -55,8 +55,8 @@ class BatchesTest(AttentionCase):
     x = self.mine()[f"batch:{b}"]
     self.assertEqual((x["kind"], x["red"], x["sig"], x["runs"], x["text"]), ("failed", True, str(bad), [bad], f"Run #{b}: 1 of 2 runs failed (exit 15)"))
     self.assertEqual(x["of"], {"study": [self.name], "machine": ["local"], "code": ["demo"]})
-    self.assertEqual([a["act"] for a in x["acts"]], ["open", "again"])
-    self.assertEqual(x["href"], f"#/runs/{self.name}/runs?batch={b}")
+    self.assertEqual([a["act"] for a in x["acts"]], ["open"])
+    self.assertEqual(x["href"], f"#/runs/{self.name}/settings")
     # looked at: a failure stays
     self.y.looked_at([b])
     self.assertEqual(self.mine()[f"batch:{b}"]["kind"], "failed")

@@ -5,7 +5,6 @@ import contextlib
 import functools
 import json
 import logging
-import mimetypes
 import re
 import zipfile
 
@@ -242,23 +241,6 @@ class StudyRoutes:
     y = self.hub
     self.send_json({"selections": y.delete_selection(name, arg["delete"]) if arg.get("delete") else y.save_selection(name, arg.get("name"), arg.get("data"))})
 
-  def post_study_submit(self, arg, name):
-    self.send_json(self.hub.submit_study(name, arg.get("mode", "fill"), repin_arg(arg.get("repin")), arg.get("points") or None,
-                                         arg.get("runs") or None, arg.get("on") or None, arg.get("batch") or None,
-                                         arg.get("values") or None, arg.get("cells")))  # (cells: those chosen; [] none)
-
-  def post_study_never(self, arg, name):  # (a rule of points never run: made from a run or a point ({run} or {target, point}), or {rule} checked (dry) or added;
-    y = self.hub                            # of many: drafted from {cells, runs}, a rule per machine, {rules, cells} checked or added in one version)
-    if isinstance(arg.get("rules"), list):
-      return self.send_json(y.add_nevers(name, arg["rules"], bool(arg.get("dry")), arg.get("base") or None, bool(arg.get("force")), arg.get("cells")))
-    if isinstance(arg.get("cells"), list):
-      rules = y.never_drafts(name, arg["cells"], arg.get("runs") or [])
-      return self.send_json({"rules": rules, **y.add_nevers(name, rules, dry=True, cells=arg["cells"])})
-    if isinstance(arg.get("rule"), dict):
-      return self.send_json(y.add_never(name, arg["rule"], bool(arg.get("dry")), arg.get("base") or None, bool(arg.get("force"))))
-    rule = y.never_draft(name, arg.get("run"), arg.get("target"), arg.get("point"))
-    self.send_json({"rule": rule, **y.add_never(name, rule, dry=True)})
-
   def get_study_verify(self, arg, name):  # (tab Verify: what is verified where; asks the machines nothing)
     on = [x for x in str(arg.get("on") or "").split(",") if x]
     self.send_kept(arg, f"verify:{name}:{','.join(on)}", lambda: self.hub.verify_state(name, on or None))
@@ -299,16 +281,6 @@ class StudyRoutes:
   def post_study_post_save(self, arg, name):
     self.send_json(self.hub.save_post(name, arg.get("post") or {}))
 
-  def post_study_cancel(self, arg, name):
-    ids = [int(x) for x in arg.get("ids") or []] or None
-    self.send_asked(arg, "Cancel", self.machine_of("runs", ids[0]) if ids and len(ids) == 1 else None,
-                    lambda: {"cancelled": self.hub.cancel_study(name, arg.get("points") or None, arg.get("on") or None, ids)})
-
-  def post_study_runs(self, arg, name):  # (delete: [ids], those first; there false: not their directories on the machines; runs: [ids] listed, none: all; data: a selection)
-    d = arg.get("delete")
-    self.send_asked(arg, "Delete" if d else "the runs' directories", None, lambda: self.hub.runs_kept(
-      name, [int(x) for x in d] if isinstance(d, list) else None, there=bool(arg.get("there", True)), data=arg.get("data"), ids=arg.get("runs")))
-
   def post_study_dont_count(self, arg, name):  # (runs: [[id, a point of it or null]]; off: not to count any more)
     self.send_json({"changed": self.hub.dont_count(name, arg.get("runs") or [], bool(arg.get("off", True)))})
 
@@ -320,65 +292,12 @@ class StudyRoutes:
     m = str(arg.get("machine") or "")
     self.send_asked(arg, "what is there", base_of(m), lambda: self.hub.fetch_missing(name, base_of(m), arg.get("runs") or []))
 
-  def post_study_assume(self, arg, name):  # (what runs had of a value added since: {NAME: value, null: not known}; runs: ids, null: all that lack it)
-    self.send_json(self.hub.assume(name, arg.get("values") or {}, arg.get("runs")))
-
-  @shows
-  def post_study_outdated(self, arg, name):  # (what changed since runs ran, those of the same change together; accepted: of those accepted)
-    self.send_asked(arg, "what changed", None, lambda: self.hub.changes_of(name, arg.get("runs"), arg.get("batch"), bool(arg.get("accepted"))))
-
-  def post_study_accept(self, arg, name):  # (Accept as current; changes: {run: the change as shown}; undo: not any more)
-    self.send_asked(arg, "Accept", None, lambda: self.hub.accept(name, arg.get("runs"), arg.get("batch"), bool(arg.get("undo")), arg.get("changes")))
-
-  def get_study_batches(self, arg, name):  # (its Tries and Runs, each with what it was of and how its runs are)
-    self.send_kept(arg, f"batches:{name}", lambda: {"batches": self.hub.study_batches(name)})
-
   def post_study_batches(self, arg, name):  # (one's note, or whether it counts)
     self.send_json(self.hub.set_batch(name, int(arg.get("id") or 0), arg.get("note"), arg.get("counts")))
 
   def post_study_poll(self, arg, name):
     self.send_asked(arg, "⟳", None, lambda: nothing(self.hub.poll_runs(name)))
 
-  def post_run_reset(self, arg, rid):
-    self.send_asked(arg, "Delete", self.machine_of("runs", rid), lambda: self.hub.reset_run(int(rid)))
-
   def get_run(self, arg, rid):
     self.send_json(self.hub.run_info(int(rid)))
 
-  def get_run_history(self, arg, rid):  # (each state it went through, what was done with it: runs/history.py)
-    self.send_json({"id": int(rid), "events": self.hub.run_history(int(rid))})
-
-  def get_run_steps(self, arg, rid):  # (its job steps, a row each: runs/steps.py)
-    self.send_json({"id": int(rid), "steps": self.hub.run_steps(int(rid))})
-
-  def post_run_steps(self, arg, rid):  # (Slurm asked of them now: "Ask Slurm" of its errors)
-    self.send_asked(arg, "Slurm", self.machine_of("runs", rid), lambda: self.hub.ask_run_steps(int(rid)))
-
-  def get_run_errors(self, arg, rid):  # (what went wrong, of its files here: studies/errors.py)
-    self.send_json(self.hub.run_failures(int(rid)))
-
-  def send_run(self, arg, rid, what, where, fn, file=None):
-    """What of a run is asked of its machine (asked in the background), or is here (answered now)."""
-    on = self.hub.asks_machine(int(rid), where, file)
-    self.send_asked(arg, what, on, fn) if on else self.send_json(fn())
-
-  def get_run_log(self, arg, rid):
-    file = arg.get("file") or None
-    self.send_run(arg, rid, "the run's output", None, lambda: self.hub.run_log(int(rid), int(arg.get("bytes", 20000)), file), file)
-
-  def get_run_outdated(self, arg, rid):  # (its files as written then, on the machine: not of one left alone, outdated.py)
-    self.send_asked(arg, "what changed", None, lambda: self.hub.outdated_detail(int(rid)))
-
-  def get_run_ls(self, arg, rid):
-    where = arg.get("where") or None
-    self.send_run(arg, rid, "the run's files", where, lambda: self.hub.run_ls(int(rid), where, arg.get("dir") or "", arg.get("q") or "", arg.get("deep") in ("1", "true")))
-
-  def get_run_file(self, arg, rid):
-    where = arg.get("where") or "local"
-    at = int(arg["at"]) if (arg.get("at") or "").isdigit() else None  # (around that byte: an error's line)
-    self.send_run(arg, rid, "the file", where, lambda: self.hub.run_file(int(rid), where, arg.get("path") or "", arg.get("from") == "start", int(arg.get("bytes", 20000)), at))
-
-  def get_run_download(self, arg, rid):
-    """A file of a run copied back, to save."""
-    f = self.hub.run_file_path(int(rid), arg.get("path") or "")
-    self.send_path(f, mimetypes.guess_type(f.name)[0] or "application/octet-stream", attachment=True)

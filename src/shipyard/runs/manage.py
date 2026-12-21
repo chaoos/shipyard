@@ -6,19 +6,13 @@ import shlex
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from ..common import ACTIVE, log
-from ..hub import NotFound
 from ..names import base_of, sh_path
 from ..params import recipe_id, split_instance
 from ..studies import ENV_FILE, split_multi, uenv_start
-from ..events import batches_said, runs_said, size_said
-from .helpers import UNDER_WAY, dir_kb, on_target
-from .states import fetchable, run_order
-
-if TYPE_CHECKING:
-  from ..studies import Study
+from ..events import batches_said, runs_said
+from .helpers import UNDER_WAY, on_target
 
 
 class Managing:
@@ -65,110 +59,8 @@ class Managing:
       out.append(e)
     return {"machines": out}
 
-  def runs_kept(self, name, delete=None, there=True, data=None, ids=None) -> dict:
-    """The study's runs that are not under way, with what each takes: {runs: [{id, target, slug, rep (its place; None: it
-    does not count), state, warm, outdated: why it is not as it would run now, accepted: (run_states), npoints, kb: its files copied back,
-    remote_kb: its directory on the machine, fetchable: it misses files that Fetch could copy back}], machines: [{machine, error}]}. delete: [run ids]: those deleted first, each as reset_run (its
-    directory on the machine, its files copied back, its row in the results and its state; the shared directory
-    stays), one command per machine, the results written anew once; deleted: how many. A machine not reached keeps
-    their directories (said); there false: they all do, and no machine is asked. A Try or Run none of whose runs is left
-    goes with the last of them. data: which of the runs this selection (runs/select.py) takes: chosen [ids]
-    (of a run of several points: only where it takes all of them: they go together).
-    ids: only these runs listed."""
-    s = self.study(name)
-    q = shlex.quote
-    errors = {}
 
-    def rows_of():
-      rs = self.q(f"SELECT * FROM runs WHERE study=? AND state NOT IN ({','.join('?' * len(UNDER_WAY))})", (s.name, *UNDER_WAY))
-      return sorted(rs, key=lambda r: (r["target"], r["slug"], run_order(r)))
-    n = 0
-    if delete:
-      gone = {int(x) for x in delete}
-      rows = [r for r in rows_of() if r["id"] in gone]
-      if len(rows) < len(gone):
-        raise ValueError(f"{len(gone) - len(rows)} of the runs: not runs of {name}, or under way (cancel them first)")
-      self.settled(rows)
-      about, removed = self.runs_about(gone, s.code), defaultdict(int)  # (removed: the directories on each machine)
-      for t in dict.fromkeys(r["target"] for r in rows if there):
-        dirs = [d for r in rows if r["target"] == t and (d := self.own_dir(r, gone))]
-        if not dirs:
-          continue
-        try:
-          m = self.machine(t)
-          top = f"{self.root(m)}/studies/{s.name}/"
-          bad = [d for d in dirs if not d.startswith(top) or "/../" in d]
-          if bad:
-            raise ValueError(f"{sh_path(bad[0])}: not in the study's directory there")
-          for i in range(0, len(dirs), 200):  # (and each one's point directory, if empty now)
-            part = " ".join(q(d) for d in dirs[i:i + 200])
-            m.sh(f"{{ rm -rf -- {part}; for d in {part}; do rmdir -- \"$(dirname -- \"$d\")\" 2>/dev/null; done; true; }}\n", timeout=600)  # (in braces: as study_shared)
-            removed[base_of(t)] += len(dirs[i:i + 200])
-        except Exception as e:  # (not reached: their directories stay there, said; deleted here anyway)
-          errors[base_of(t)] = f"their directories there stay: {e}"
-      kb = 0
-      for r in rows:
-        kb += dir_kb(self.local_run_dir(s, r))
-        self.remove_local(self.local_run_dir(s, r))
-      with self.lock:
-        self.x(f"DELETE FROM runs WHERE id IN ({','.join('?' * len(rows))}) AND state NOT IN ({','.join('?' * len(UNDER_WAY))})",
-               (*[r["id"] for r in rows], *UNDER_WAY))
-        self.x("DELETE FROM accepted WHERE run NOT IN (SELECT id FROM runs)")
-        self.batches_gone(s, [r["batch"] for r in rows])
-      n = len(rows)
-      try:
-        self.write_results(s)
-      except Exception as e:
-        log.warning(f"study {s.name}: results not rewritten: {e}")
-      log.info(f"study {name}: {n} run(s) deleted" + ("" if there else ", their directories on the machines kept") + (f" ({'; '.join(f'{k}: {v}' for k, v in errors.items())})" if errors else ""))
-      self.changed()
-      self.deleted_said(s, rows, kb, removed, errors, there, about)
-    rows, states = [r for r in rows_of() if ids is None or r["id"] in ids], self.run_states(s)
-    sizes = {}
-    for t in dict.fromkeys(r["target"] for r in rows if there):
-      dirs = [r["run_dir"] for r in rows if r["target"] == t and r["run_dir"] and not r["dir_gone"]]
-      try:
-        m = self.machine(t)
-        for i in range(0, len(dirs), 200):
-          text = m.sh(f"du -sk -- {' '.join(q(d) for d in dirs[i:i + 200])} 2>/dev/null; true", timeout=300).decode("utf-8", "replace")
-          for line in text.splitlines():
-            kb, _, d = line.partition("\t")
-            if kb.strip().isdigit():
-              sizes[(t, d)] = int(kb)
-      except Exception as e:
-        errors.setdefault(base_of(t), str(e))
-    out = [{"id": r["id"], "target": r["target"], "slug": r["slug"], "rep": states[r["id"]]["rep"], "state": r["state"], "warm": states[r["id"]]["warm"],
-            "outdated": states[r["id"]]["why"], "accepted": states[r["id"]]["accepted"], "fetchable": fetchable(states[r["id"]]["missing"]), "npoints": len(json.loads(r["points"])) if r["points"] else None,
-            "kb": dir_kb(self.local_run_dir(s, r)), "remote_kb": None if r["dir_gone"] else sizes.get((r["target"], r["run_dir"]))} for r in rows]
-    try:
-      whole = {r["id"]: len(json.loads(r["points"])) for r in rows_of() if r["points"]} if data else {}
-      chosen = {"chosen": sorted(i for i, ps in self.chosen_runs(s, self.selection(s, data)["sel"]).items() if len(ps) >= whole.get(i, 1))} if data else {}
-    except (ValueError, NotFound):  # (it does not read, or is saved no more: none of them)
-      chosen = {"chosen": []}
-    return {"runs": out, "deleted": n, "machines": [{"machine": k, "error": v} for k, v in errors.items()], **chosen}
 
-  def deleted_said(self, s: Study, rows, kb, removed: dict, errors: dict, there=True, about=()):
-    """The event of runs deleted: 'deleted #12: 6 runs, 1.2 GB here, 4 directories on beverin' (a Try or Run that went with
-    them by its number; a machine not reached: 'those on jureca stay')."""
-    title = lambda m: self.title_of("machines", m)  # noqa: E731
-    bids = {r["batch"] for r in rows if r["batch"] is not None}
-    whole = sorted(b for b in bids if not self.q("SELECT 1 FROM batches WHERE id=?", (b,)))  # (gone with them)
-    one = len(rows) == 1
-    head = (f"deleted {batches_said(whole)}: {runs_said(len(rows))}" if whole and len(whole) == len(bids) else
-            f"deleted run {rows[0]['id']}" if one else f"deleted {runs_said(len(rows))}" + (f" ({batches_said(bids)})" if bids else ""))
-    parts = [f"{size_said(kb)} here"] if kb else []
-    parts += [("its directory" if one and k == 1 else f"{k} director{'ies' if k > 1 else 'y'}") + f" on {title(m)}" for m, k in removed.items() if k]
-    parts += [("it stays" if one else "those") + f" on {title(m)}" + ("" if one else " stay") for m in errors]
-    if not there:
-      parts.append("their directories on the machines kept")
-    self.event("delete", "study", s.name, head + (": " if one and parts else ", " if parts else "") + ", ".join(parts),
-               {"runs": [r["id"] for r in rows], **({"batch": whole[0]} if len(whole) == 1 else {})},
-               {"kb": kb, "runs": len(rows), "batches": whole, "machines": dict(removed), **({"stay": errors} if errors else {})}, of=about)
-
-  def batches_gone(self, s: Study, bids) -> None:
-    """Of these Tries and Runs, whose runs were deleted: those that have none left, gone."""
-    for b in {b for b in bids if b is not None}:
-      self.x("DELETE FROM batches WHERE id=? AND study=? AND NOT EXISTS (SELECT 1 FROM runs WHERE batch=?)", (b, s.name, b))
 
   def settled(self, rows) -> None:
     """Raises ValueError: of these runs one was cancelled while it went in, and its job is still looked for (not on a
@@ -178,14 +70,6 @@ class Managing:
       if r["array"] in out and base_of(r["target"]) in self.config().machines:
         raise ValueError(f"run {r['id']} was cancelled while it went in, and {base_of(r['target'])} is still asked for its job: delete it in a moment")
 
-  def own_dir(self, r, ids=()) -> str | None:
-    """A run's directory on the machine, to delete it: none if it is another run's now (dir_gone), or another's too (not
-    one of ids, deleted with it)."""
-    d = r["run_dir"]
-    if not d or r["dir_gone"] or any(x["id"] not in ids and x["id"] != r["id"] for x in self.q(
-        "SELECT id FROM runs WHERE target=? AND run_dir=? AND dir_gone IS NULL", (r["target"], d))):
-      return None
-    return d
 
   # actions
   def cancel_study(self, name, slugs=None, on=None, ids=None) -> int:
@@ -255,38 +139,6 @@ class Managing:
     return {"uenv": uenv_start(rj.get("sbatch")), "shared_dir": rj.get("shared_dir"),
             "lines": [f"source {sh_path(r['run_dir'] + '/' + ENV_FILE)}"]}
 
-  def reset_run(self, run_id) -> dict:
-    """A run back to new, as if never submitted: its directory on the machine, its files copied back, its row in the
-    results (and the files kept there) and its state gone. Not while it is under way; the shared directory
-    ({shared_dir}, of other runs too) stays. {run, study, error: its directory on the machine not removed}."""
-    r = self.one("SELECT * FROM runs WHERE id=?", (int(run_id),), f"No run {run_id}")
-    if r["state"] in UNDER_WAY:
-      raise ValueError(f"run {run_id} is {r['state']}: cancel it first")
-    self.settled([r])
-    s = self.study(r["study"])
-    error, about, removed = None, self.runs_about([r["id"]], s.code), {}
-    if self.own_dir(r):  # (not one that is another run's now)
-      try:
-        m = self.machine(r["target"])
-        if not r["run_dir"].startswith(f"{self.root(m)}/studies/{s.name}/"):
-          raise ValueError(f"{sh_path(r['run_dir'])}: not in the study's directory there")
-        d = shlex.quote(r["run_dir"])  # (and its point's directory, if that is empty now)
-        m.sh(f"{{ rm -rf -- {d} && rmdir -- \"$(dirname -- {d})\" 2>/dev/null; true; }}\n", timeout=300)
-        removed[base_of(r["target"])] = 1
-      except Exception as e:  # (not reached: it stays there, said; reset anyway)
-        error = f"its directory on {base_of(r['target'])} stays ({sh_path(r['run_dir'])}): {e}"
-    kb = dir_kb(self.local_run_dir(s, r))
-    self.remove_local(self.local_run_dir(s, r))
-    self.x("DELETE FROM runs WHERE id=? AND state NOT IN (" + ",".join("?" * len(UNDER_WAY)) + ")", (r["id"], *UNDER_WAY))
-    self.x("DELETE FROM accepted WHERE run NOT IN (SELECT id FROM runs)")
-    self.batches_gone(s, [r["batch"]])
-    try:
-      self.write_results(s)
-    except Exception as e:
-      log.warning(f"study {s.name}: results not rewritten: {e}")
-    log.info(f"study {r['study']}: run {r['id']} ({r['target']} {r['slug']} r{r['rep']}) reset" + (f"; {error}" if error else ""))
-    self.deleted_said(s, [r], kb, removed, {base_of(r["target"]): error} if error else {}, about=about)
-    return {"run": r["id"], "study": s.name, "error": error}
 
   def instances(self, code, machine, variant) -> list[dict]:
     """The studies' builds of a variant on a target (for its cell): commit, last build, studies, last use."""

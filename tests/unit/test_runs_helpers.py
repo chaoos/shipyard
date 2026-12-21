@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 
 from shipyard.runs.pack import step_study
+from tests.pointcase import PointCase
 from tests.support import Sandbox
 
 # a program the build does not have, and one it has
@@ -781,6 +782,17 @@ class RunInfoTest(unittest.TestCase):
     with self.assertRaisesRegex(NotFound, rf"No run {gone}: its study gone is gone"):
       self.y.run_info(gone)
 
+
+class AttemptInfoTest(PointCase):
+  """run_info of an attempt's id, or of a run's converted to attempts (its job's old_run: its first): the attempt."""
+
+  def test_an_attempt_or_a_run_converted(self):
+    self.study()
+    a = self.att("step=a_n=2", state="failed")
+    want = {"id": a, "study": self.name, "target": "local%default", "slug": "step=a_n=2", "state": "failed", "attempt": a}
+    self.assertEqual(self.y.run_info(a), want)
+    self.y.x("UPDATE jobs SET old_run=8765 WHERE id=(SELECT job FROM attempts WHERE id=?)", (a,))
+    self.assertEqual(self.y.run_info(8765), want)
 
 class StudyCheckTest(unittest.TestCase):
   """study_check: the study form (or its study.toml as typed) checked as Save would, nothing written: the errors of the
