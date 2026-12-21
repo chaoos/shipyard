@@ -177,6 +177,8 @@ class StepsFormTest(PageTest):
     pg.locator("#sf-preview [data-jfill]").check()
     expect(sh).to_contain_text("--job-name=syN --time=00:05:00")
     expect(sh).to_contain_text("bin/demo --n 1")
+    ph = sh.locator('[data-xph="n"]').first  # (a value inline, as the text around it: a long one wraps as it does, not as a box)
+    self.assertEqual(ph.evaluate("e => getComputedStyle(e).display"), "inline")
     pre = pg.locator("#sf-preview pre.log")
     tabs.nth(1).click()
     expect(pre).to_contain_text("#SBATCH --nodes=1")

@@ -4,10 +4,10 @@
 .xcmd { margin: 10px 0; }
 .xcmd > .row { margin-bottom: 4px; }
 pre.xtok { white-space: pre-wrap; word-break: break-all; line-height: 1.7; }
-pre.xtok .tk { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border-radius: 3px; padding: 1px 2px; cursor: help; }
+pre.xtok .tk { color: var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); border-radius: 3px; padding: 1px 2px; cursor: help; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 pre.xtok .tk.fixed { background: none; }
 pre.xtok .tk .tk.ph { outline: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
-pre.xtok .tk.ph { cursor: pointer; }
+pre.xtok .tk.ph { cursor: pointer; display: inline; max-width: none; height: auto; vertical-align: baseline; }  /* (not .ph of a page loading, study.css: a long value wraps as the text does) */
 pre.xtok .tk.ph:hover { outline: 1px solid var(--c); }
 pre.jobscript { line-height: 1.75; }
 pre.jobscript .jc { color: var(--muted); }
