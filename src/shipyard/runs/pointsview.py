@@ -109,9 +109,10 @@ class PointsView:
     """Collect… of the repeats chosen (collect_study)."""
     return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, **self.collect_sel(name, sel))
 
-  def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="") -> dict:
+  def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="", look=False) -> dict:
     """A command of the command bar on the repeats chosen: rerun, more (n), count, dont_count, accept, unaccept, fetch, cancel,
-    delete (there: on the machines too), never (why). {act, done: how many it did, …what it says}."""
+    delete (there: on the machines too), never (why). {act, done: how many it did, …what it says}. Fetch with look: nothing
+    fetched, rows: [{id, target, slug, rep, run_dir, missing, fetching}] of the attempts it would (Fetch's dialog looks first)."""
     if act not in ACTS:
       raise ValueError(f"no such command: {act} (one of {', '.join(ACTS)})")
     if not sel:
@@ -147,7 +148,11 @@ class PointsView:
     else:  # (fetch: the attempts with files missing)
       ids = [a for _, x in slots for a in x["attempts"] if rs["attempts"][a].get("missing")]
     if not ids:
-      return {"act": act, "done": 0}
+      return {"act": act, "done": 0, **({"rows": []} if act == "fetch" and look else {})}
+    if act == "fetch" and look:
+      rows = self.q(f"SELECT id, target, slug, rep, dir, fetching FROM attempts WHERE id IN ({','.join('?' * len(ids))}) ORDER BY target, slug, rep, id", tuple(ids))
+      return {"act": act, "done": 0, "rows": [{"id": a["id"], "target": a["target"], "slug": a["slug"], "rep": a["rep"], "run_dir": a["dir"],
+                                               "missing": rs["attempts"][a["id"]]["missing"], "fetching": a["fetching"]} for a in rows]}
     if act == "fetch":  # (their missing files, as Fetch copies them: runs/fetch.py)
       return {"act": act, "done": len(self.fetch_runs(name, ids)["runs"])}
     return {"act": act, "done": self.count_attempts(name, ids, off=act == "dont_count")}

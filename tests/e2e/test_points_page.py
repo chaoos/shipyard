@@ -303,6 +303,63 @@ class PointTabTest(PageTest):
     expect(pg.locator("table.ptreps tr").nth(2)).to_contain_text("collected")
 
 
+class PointsFetchTest(PageTest):
+  """Fetch of data points' attempts (points/cmdbar.js ptFetch, runs/fetch.js's dialog): what each misses, looked at on the
+  machine first, then fetched; from the bar (of the repeats chosen) and from an attempt's view."""
+  viewport = {"width": 1500, "height": 1000}
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("df", 'name = "df"\ncode = "demo"\ntargets = ["local%default"]\n[axes]\nn = [1, 2]\n[[step]]\nname = "a"\ntime = "00:05:00"\n'
+                       'script = "{launcher} {prefix}/bin/demo --n {n}"\n[[output]]\nname = "o"\npath = "out.json"\n')
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        cls.ids = []
+        for n in (1, 2):
+          d = sb.root / "studies" / "df" / "runs" / "local" / f"n={n}"
+          d.mkdir(parents=True)
+          (d / "out.json").write_text('{"t": 1}\n' if n == 1 else "{}")
+          cls.ids.append(sb.add_attempt(y, "df", f"step=a_n={n}", 1, dir=str(d), copied="{}", asked="[]"))
+      finally:
+        y.db.close()
+
+  def grid(self):
+    pg = self.open("#/runs/df/points", wait="table.pgrid")
+    page_modules(pg)
+    return pg
+
+  def sq(self, pg, slug):
+    i = pg.evaluate(f"shipyard.app.ptData.data.points.findIndex(p => p.slug === {slug!r})")
+    return pg.locator(f"table.pgrid .q[data-sq='{i}:1']")
+
+  def test_from_the_bar_and_an_attempts_view(self):
+    pg = self.grid()
+    expect(self.sq(pg, "step=a_n=1")).to_have_class(re.compile(r"s-files-missing"))
+    self.sq(pg, "step=a_n=1").click()
+    b = pg.locator(".ptbar [data-ptact='fetch']")
+    expect(b).to_have_text("Fetch 1…")
+    b.click()
+    dl = pg.locator("dialog.ask")
+    expect(dl.locator("h4")).to_have_text("Fetch missing files")
+    expect(dl.locator('[data-fwhat="o"]')).to_contain_text("o: not asked for then → there, copied: out.json")
+    expect(dl.locator("[data-fgo]")).to_have_text("Fetch 1 file (9 B) of 1 attempt")
+    dl.locator("button[value='no']").click()  # (closed: nothing fetched)
+    expect(dl).to_have_count(0)
+    expect(self.sq(pg, "step=a_n=1")).to_have_class(re.compile(r"s-files-missing"))
+    b.click()
+    dl.locator("[data-fgo]").click()
+    expect(dl).to_have_count(0)
+    expect(pg.locator("#toasts .tmsg").last).to_have_text("Fetch: 1 attempt")
+    expect(self.sq(pg, "step=a_n=1")).to_have_class(re.compile(r"s-collected"))
+    self.sq(pg, "step=a_n=2").dblclick()
+    v = pg.locator(".attview")
+    v.locator("[data-attact='fetch']").click()
+    expect(dl.locator("[data-fgo]")).to_have_text("Fetch 1 file (2 B) of 1 attempt")
+    dl.locator("[data-fgo]").click()
+    expect(pg.locator(".attview [data-attact='fetch']")).to_have_count(0)
+
+
 class JobsTabTest(PageTest):
   """The tab Jobs (static/js/points/jobs.js): the study's jobs by Collect, the newest unfolded, each with its state and its
   attempts by state; the attempts listed, one opening its data point's tab; a job's own files; of a machine not connected

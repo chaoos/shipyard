@@ -17,10 +17,10 @@ class PointsRoutes:
     self.send_asked(arg, "Collect", None, lambda: self.hub.points_collect(name, arg.get("sel") or None, arg.get("note"), bool(arg.get("next")),
                                                                           bool(arg.get("repin"))))
 
-  def post_study_attempts(self, arg, name):  # (a command of the bar on the repeats chosen: {act, sel, n, note, there, why})
+  def post_study_attempts(self, arg, name):  # (a command of the bar on the repeats chosen: {act, sel, n, note, there, why, look})
     act = str(arg.get("act") or "")
     self.send_asked(arg, act.replace("_", " ").capitalize() or "the command", None, lambda: self.hub.points_act(
-      name, act, arg.get("sel") or {}, int(arg.get("n") or 1), arg.get("note"), bool(arg.get("there")), str(arg.get("why") or "")))
+      name, act, arg.get("sel") or {}, int(arg.get("n") or 1), arg.get("note"), bool(arg.get("there")), str(arg.get("why") or ""), bool(arg.get("look"))))
 
   def get_study_point(self, arg, name):  # (a data point's tab: its repeats and their attempts: runs/attview.py)
     target, slug = arg.get("target") or "", arg.get("slug") or ""

@@ -63,12 +63,13 @@ async function fetchRuns(ids) {
 const LOOK_SAYS = {here: 'one of that name is here, it stays', 'directory gone': 'its directory is gone'};
 const FOLD = 12;  // (runs of a machine: more, by output)
 // Fetch's dialog of runs (ids): what each misses as known here at once, then of each machine (asked side by side) whether it
-// is there, what is there and what Fetch would copy. Resolves to the ids to Fetch (the dialog's button), null (closed)
-function fetchDialog(ids) {
+// is there, what is there and what Fetch would copy. Resolves to the ids to Fetch (the dialog's button), null (closed).
+// Of attempts (Data points: given, [{target, slug, rep, run: {id, run_dir, missing}}] of the study name): those
+export function fetchDialog(ids, given = null, name = app.runSel) {
   return new Promise(res => {
-    const d = app.runData, name = app.runSel, rows = ids.map(id => runById(d, id)).filter(Boolean), by = new Map(), open = new Map();
+    const d = app.runData, rows = given || ids.map(id => runById(d, id)).filter(Boolean), by = new Map(), open = new Map();
     for (const r of rows) { const m = r.target.split('%')[0]; if (!by.has(m)) by.set(m, {rows: [], got: null, wait: null, error: null}); by.get(m).rows.push(r); }
-    const one = rows.length === 1;
+    const one = rows.length === 1, manyN = k => given ? `${k} attempt${k === 1 ? '' : 's'}` : runsN(k);
     const fileLine = (r, f) => `<li><code title="${esc(shPath(f.there))}">${esc(shPath(f.there === `${r.run.run_dir}/${f.path}` ? f.path : f.there))}</code> <span class="meta">${fmtSize(f.size)} · ${esc(fmtWhen(f.mtime))}</span>${f.there === `${r.run.run_dir}/${f.path}` ? '' : ` <span class="meta">as ${esc(shPath(f.path))}</span>`}</li>`;
     const saysHtml = (r, e) => e.state == null ? '' : e.state === 'there' ? ` → <b class="ok">there</b>, copied: <ul class="flist">${e.files.map(f => fileLine(r, f)).join('')}</ul>`
       : ` → <b class="warn">${esc(LOOK_SAYS[e.state] || e.state)}</b>${e.said ? ` <span class="meta">(${esc(e.said)})</span>` : ''}${e.kept.length ? `: <span class="mono">${esc(e.kept.map(shPath).join(', '))}</span>` : ''}`;
@@ -78,7 +79,7 @@ function fetchDialog(ids) {
       : nOf(x) ? `${nOf(x)} file${nOf(x) > 1 ? 's' : ''} (${fmtSize(sizeOf(x))}) to copy` : 'nothing to copy';
     const listHtml = (r, x) => !x.list || !x.list.length ? '' : `<details data-fkey="l${x.id}"${open.get(`l${x.id}`) ? ' open' : ''}><summary>what is in its directory there (${x.list.length}${x.more ? '+' : ''})</summary>
       <table class="runs flisting">${x.list.map(f => `<tr><td class="mono">${esc(shPath(f.path))}${f.dir ? '/' : ''}</td><td class="num">${f.dir ? '' : fmtSize(f.size)}</td><td class="meta">${esc(fmtWhen(f.mtime))}</td></tr>`).join('')}</table>
-      ${x.more ? `<p class="meta">the first ${x.list.length}; all of them: its <a href="#/runs/${encodeURIComponent(name)}/run/${x.id}" data-fgoto>Files</a></p>` : ''}</details>`;
+      ${x.more ? `<p class="meta">the first ${x.list.length}; all of them: its ${given ? 'Files' : `<a href="#/runs/${encodeURIComponent(name)}/run/${x.id}" data-fgoto>Files</a>`}</p>` : ''}</details>`;
     const lookOf = (g, r) => g.got && g.got.runs ? g.got.runs.find(x => x.id === r.run.id) : undefined;
     const runHtml = (g, r, what) => {
       const x = lookOf(g, r), k = `r${r.run.id}${what ? ':' + what : ''}`, mine = e => !what || e.what === what;
@@ -90,15 +91,15 @@ function fetchDialog(ids) {
     const foldHtml = (g, m) => {  // (many runs: by output, the runs inside)
       const whats = [...new Set(g.rows.flatMap(r => ((lookOf(g, r) || r.run).missing || []).map(e => e.what)))];
       return whats.map(w => { const rs = g.rows.filter(r => ((lookOf(g, r) || r.run).missing || []).some(e => e.what === w)), there = rs.filter(r => (lookOf(g, r) || {missing: []}).missing.some(e => e.what === w && e.files.length)).length, k = `o${m}:${w}`;
-        return `<details data-fkey="${esc(k)}"${open.get(k) ? ' open' : ''}><summary><b>${esc(w)}</b>: ${runsN(rs.length)}${g.got && g.got.runs ? `, there: ${there}` : ''}</summary>${rs.map(r => runHtml(g, r, w)).join('')}</details>`; }).join('');
+        return `<details data-fkey="${esc(k)}"${open.get(k) ? ' open' : ''}><summary><b>${esc(w)}</b>: ${manyN(rs.length)}${g.got && g.got.runs ? `, there: ${there}` : ''}</summary>${rs.map(r => runHtml(g, r, w)).join('')}</details>`; }).join('');
     };
-    const machineHtml = ([m, g]) => `<section class="fmachine" data-fm="${esc(m)}"><h5>${esc(mT(m))} <span class="meta">${runsN(g.rows.length)}</span></h5>
+    const machineHtml = ([m, g]) => `<section class="fmachine" data-fm="${esc(m)}"><h5>${esc(mT(m))} <span class="meta">${manyN(g.rows.length)}</span></h5>
       ${g.error ? `<div class="banner err" role="alert">${esc(g.error)} <button type="button" class="small" data-flook="${esc(m)}">Look again</button></div>`
         : g.got && g.got.offline ? `<div class="banner warn">${esc(mT(m))} is not connected (${esc(g.got.offline)}): not looked at, not fetched. <button type="button" class="small" data-fconnect="${esc(m)}">Connect</button></div>`
         : !g.got ? (g.wait ? askingHtml(g.wait.on, g.wait.since) : '<p class="meta pulse" role="status">looking…</p>') : ''}
       ${g.rows.length > FOLD ? foldHtml(g, m) : g.rows.map(r => runHtml(g, r)).join('')}</section>`;
     const todo = () => [...by.values()].filter(g => g.got && g.got.runs).flatMap(g => g.got.runs.filter(x => !x.fetching));
-    const dl = openDialog(`<form method="dialog"><h4>Fetch missing files${one ? '' : ` of ${runsN(rows.length)}`}</h4>
+    const dl = openDialog(`<form method="dialog"><h4>Fetch missing files${one ? '' : ` of ${manyN(rows.length)}`}</h4>
       <p class="meta">What ${one ? 'it misses' : 'each misses'} here, and on ${by.size > 1 ? 'the machines' : esc(mT([...by.keys()][0] || ''))} whether it is there and what Fetch would copy. Nothing here is replaced, nothing runs again.</p>
       <div data-flist style="max-height:56vh;overflow:auto"></div>
       <div class="row" style="justify-content:flex-end;margin-top:12px"><span class="meta" data-fsum style="margin-right:auto"></span><button value="no">Cancel</button><button value="ok" class="primary" data-fgo disabled>Fetch</button></div></form>`, {cls: 'ask wide'});
@@ -111,7 +112,7 @@ function fetchDialog(ids) {
       const f = k && list.querySelector(`[data-fkey="${CSS.escape(k)}"] > summary`); if (f) f.focus();
       const xs = todo(), files = xs.reduce((a, x) => a + nOf(x), 0), bytes = xs.reduce((a, x) => a + sizeOf(x), 0), runs = xs.filter(nOf).length;
       const busy = [...by].filter(([, g]) => !g.got && !g.error).map(([m]) => mT(m)), go = at('[data-fgo]');
-      go.disabled = !files; go.textContent = files ? `Fetch ${files} file${files > 1 ? 's' : ''} (${fmtSize(bytes)}) of ${runsN(runs)}` : 'Fetch';
+      go.disabled = !files; go.textContent = files ? `Fetch ${files} file${files > 1 ? 's' : ''} (${fmtSize(bytes)}) of ${manyN(runs)}` : 'Fetch';
       at('[data-fsum]').textContent = busy.length ? `still looking on ${busy.join(', ')}…` : files ? '' : 'Nothing to copy';
     };
     const look = m => {

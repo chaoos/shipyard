@@ -461,6 +461,20 @@ class LookTest(FetchCase):
     self.fetch(a)
     self.assertEqual(self.why(a), {"w": "may be another attempt's (#{} writes it too, and ran then)".format(e)})  # (Fetch took what was said)
 
+  def test_the_bars_fetch_looks_first(self):
+    """Data points' Fetch (points_act, look): the attempts it would fetch of the repeats chosen, each with what it misses;
+    nothing fetched, nothing changed."""
+    self.study()
+    a, b = self.ran(files={"out.json": "1"}), self.ran("n=2", 2)
+    self.study(tail=OUT.format("out.json"))
+    self.local(b, **{"out.json": "1"})
+    before = self.kept()
+    got = self.y.points_act(self.name, "fetch", {"slots": [["local%default", "step=a_n=1", 1], ["local%default", "step=a_n=2", 1]]}, look=True)
+    self.assertEqual(self.kept(), before)
+    self.assertEqual([(r["id"], r["slug"], r["rep"], r["run_dir"], [m["what"] for m in r["missing"]]) for r in got["rows"]],
+                     [(a, "step=a_n=1", 1, self.row(a)["dir"], ["o"])])
+    self.assertEqual(self.y.points_act(self.name, "fetch", {"attempts": [b]}, look=True)["rows"], [])
+
   def test_not_asked(self):
     """A machine disconnected, one not known: said at once; an attempt another Fetch is at: not looked at; one missing nothing."""
     self.study()

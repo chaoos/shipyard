@@ -5,6 +5,7 @@ import {app} from '../app.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, esc, ico} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
+import {fetchDialog} from '../runs/fetch.js';
 import {verifyGate} from '../runs/verify.js';
 import {renderRun} from '../runs/view.js';
 import {chosenOf, ptChosenSave} from './choose.js';
@@ -19,7 +20,7 @@ const CMDS = [
   ['count', 'Count {n}', 'Let their newest completed attempt count (one not to count by you or by its Collect)'],
   ['dont_count', 'Don\'t count {n}', 'The attempts that count of the repeats chosen: not to count (the repeat is to do again)'],
   ['accept', 'Accept {n}…', 'Accept as current: what changed since these outdated attempts ran does not matter to them'],
-  ['fetch', 'Fetch {n}', 'Copy back again the files these repeats\' attempts miss'],
+  ['fetch', 'Fetch {n}…', 'Copy back again the files these repeats\' attempts miss (what each misses looked at on the machine first)'],
   ['cancel', 'Cancel {n}', 'Cancel their attempts under way: queued ones skipped, a running step cancelled (a job left with none: cancelled)'],
   ['delete', 'Delete {n}…', 'Delete the attempts of the repeats chosen that ended: their files here (and on the machine, if ticked), their rows and history'],
   ['never', 'Never run {n}…', 'A rule of the study that leaves the data points chosen out (a rule per machine)']];
@@ -94,6 +95,18 @@ async function askFirst(act, x) {
   if (act === 'never') return q(`Never run ${n}`, '<p class="meta">A rule of the study (Settings → What runs where: Never run), a rule per machine, that catches them: Collect… leaves them out. Their attempts stay.</p><label style="display:block">Why <input type="text" data-pf="why" placeholder="e.g. too large for this machine" style="width:100%"></label>', 'Add the rule');
   return {};
 }
+// Fetch of attempts (sel: the chosen, or {attempts: [id]}): what they miss, looked at on the machines first (runs' dialog), then
+// those fetched; resolves to how many (null: none, or closed)
+export async function ptFetch(name, sel) {
+  const r = await api(`/api/study/${encodeURIComponent(name)}/attempts`, {act: 'fetch', sel, look: true});
+  if (!r.rows.length) { toast('No files missing that Fetch could copy back'); return null; }
+  const rows = r.rows.map(a => ({target: a.target, slug: a.slug, rep: a.rep, run: {id: a.id, run_dir: a.run_dir, missing: a.missing, fetching: a.fetching}}));
+  const ids = await fetchDialog(rows.map(x => x.run.id), rows, name);
+  if (!ids) return null;
+  const got = await api(`/api/study/${encodeURIComponent(name)}/attempts`, {act: 'fetch', sel: {attempts: ids}});
+  toast(`Fetch: ${got.done} attempt${got.done === 1 ? '' : 's'}`);
+  return got.done;
+}
 // a command of the bar on the chosen
 async function ptAct(act, b) {
   const P = pointsNow(), name = app.runSel;
@@ -102,6 +115,13 @@ async function ptAct(act, b) {
   const chosen = chosenOf(P), x = cmdCounts(P, chosen)[act];
   if (act === 'collect') return collectAsk();
   if (!x || !x.n) return;
+  if (act === 'fetch') {
+    ptBusy.add(act); if (b) b.classList.add('busy');
+    let done = null;
+    try { done = await ptFetch(name, ptSelOf(chosen)); } catch (e) { toastError(e, 'Fetch: '); } finally { ptBusy.delete(act); }
+    if (done != null) await loadPoints(true);
+    return renderRun();
+  }
   const more = await askFirst(act, x);
   if (!more) return;
   ptBusy.add(act); if (b) b.classList.add('busy');
