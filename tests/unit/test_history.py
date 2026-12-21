@@ -639,6 +639,13 @@ class HistoryTest(unittest.TestCase):
     key = self.y.history_deleted(("studies",))[0]["key"]
     self.assertEqual([v.get("ran") for v in self.y.history("studies", key)["versions"]], [None, None, None])  # (its runs went with it)
     self.assertEqual([v.get("ran") for v in self.y.history("studies", "demo")["versions"]], [{"batches": 0, "runs": 1}])
+    j = self.y.x("INSERT INTO jobs (study, target, batch) VALUES ('demo', 'local%default', 9)")[0]
+    for rep in (1, 2):  # (attempts: their batch is their job's)
+      self.y.x("INSERT INTO attempts (study, target, pkey, slug, rep, state, job, settings) VALUES ('demo', 'local%default', 'n=1', 'n=1', ?, 'completed', ?, ?)",
+               (rep, j, again))
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", "demo")["versions"]], [{"batches": 1, "runs": 1, "attempts": 2}])
+    self.y.x("DELETE FROM runs WHERE study='demo'")
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", "demo")["versions"]], [{"batches": 1, "attempts": 2}])
 
   def test_study_removed_outside_only_when_its_file_is_gone(self):
     self.y.studies()

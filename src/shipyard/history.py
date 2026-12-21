@@ -425,7 +425,7 @@ class History:
   # the page
   def history(self, kind, name) -> dict:
     """{versions: [{id, n, name (a study's, given one), at, origin, how, note, as_name, files [names], changes [lines: from the one before],
-    ran (a study's: {batches, runs} of its runs made of it)}], newest first}. What is there now is kept first if the history does
+    ran (a study's: {batches, runs, attempts (those it has)} of its runs and attempts made of it)}], newest first}. What is there now is kept first if the history does
     not have it yet."""
     if kind not in KINDS:
       raise NotFound(f"No such kind: {kind} (machines, codes, studies)")
@@ -436,9 +436,11 @@ class History:
     if not rows:
       raise NotFound(f"No {kind[:-1]} {name}")
     out, prev, prev_name, named = [], {}, None, self.version_names(name) if kind == "studies" else {}
-    ran = {r["v"]: {"batches": r["b"], "runs": r["n"]} for r in self.q(  # (by the version's id: not another study's of that name)
-      "SELECT settings AS v, COUNT(*) AS n, COUNT(DISTINCT batch) AS b FROM runs WHERE study=? GROUP BY settings",
-      (name.split("~")[0],))} if kind == "studies" else {}
+    ran = {r["v"]: {"batches": r["b"], **{k: r[k] for k in ("runs", "attempts") if r[k]}} for r in self.q(  # (by the version's id: not another study's of that name)
+      """SELECT v, SUM(a = 0) AS runs, SUM(a) AS attempts, COUNT(DISTINCT b) AS b FROM (
+           SELECT settings AS v, batch AS b, 0 AS a FROM runs WHERE study=?
+           UNION ALL SELECT t.settings, j.batch, 1 FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?)
+         GROUP BY v""", (name.split("~")[0],) * 2)} if kind == "studies" else {}
     for v in rows:
       files = self.history_files(v)
       first = not out or out[-1]["origin"] == "deleted"

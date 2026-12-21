@@ -153,7 +153,8 @@ export function vhistHtml(kind, name) {
         : `<button data-hrestore="${v.n}" ${v.origin === 'deleted' ? 'disabled title="The removal: restore the one before it"' : `title="${gone ? `Load it into a new ${h.kind.slice(0, -1)}'s editor, not saved: creating it makes it again` : 'Load it into the editor, not saved: Save makes it the current one'}"`}>Restore…</button>`}</span></div>
     ${body}</div>`;
 }
-const ranText = r => [r.batches ? `${r.batches} batch${r.batches > 1 ? 'es' : ''}` : '', `${r.runs} run${r.runs > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+const ranText = r => [r.batches ? `${r.batches} batch${r.batches > 1 ? 'es' : ''}` : '', r.runs ? `${r.runs} run${r.runs > 1 ? 's' : ''}` : '',
+  r.attempts ? `${r.attempts} attempt${r.attempts > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
 const WHO = {you: 'by you', shipyard: 'by shipyard', outside: 'noticed (outside shipyard)'};
 // an event's link: where it goes (lib/eventline.js); a version of this one: that row chosen; of another thing: 'open'
 function evGo(h, e, about) {
