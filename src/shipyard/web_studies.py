@@ -152,6 +152,9 @@ class StudyRoutes:
   def get_study_convert(self, arg, name):  # (Convert…: what it would be as a study of data points, nothing written: study convert --show)
     self.send_json(self.hub.convert_to_points(name))
 
+  def get_study_converted(self, arg, name):  # (How it was converted…: a study converted to data points, from its backups)
+    self.send_json(self.hub.conversion_notes(name) or {"notes": None})
+
   def post_study_convert(self, arg, name):  # (Convert: backups, its runs as jobs and attempts, study.toml: study convert)
     self.send_json(self.hub.convert_to_points(name, write=True))
 

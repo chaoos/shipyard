@@ -230,15 +230,19 @@ def names_of(launches: list[dict]) -> list[str]:
   return out
 
 
-def read_script(d: Path, rel: str, codes: list[str], problems: list[str]) -> dict | None:
+def read_script(d: Path, rel: str, codes: list[str], problems: list[str], backups: bool = False) -> dict | None:
+  """A job script taken apart (backups: its copy of before the conversion, SCRIPT.before-points, if there is one)."""
+  f = d / rel
+  if backups and (d / f"{rel}.before-points").is_file():
+    f = d / f"{rel}.before-points"
   try:
-    return parse_script((d / rel).read_text(), codes)
+    return parse_script(f.read_text(), codes)
   except OSError as e:
     problems.append(f"{rel}: {e.strerror}")
     return None
 
 
-def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
+def convert_study(d: Path, data: dict, measured: dict | None = None, backups: bool = False) -> dict:
   """The study (its study.toml as read: data) as a study of data points: {data: the new study.toml's, steps: [{name, code,
   program, writes}], launches: {None or a [[job]]'s index: [{step, code, program, tune: the warm-up of the next} per launch of
   its script, in order]} (the runs of before: which step each of their launches was), notes, problems}. measured: {step name: the longest it took,
@@ -249,7 +253,7 @@ def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
   if isinstance(data.get("script"), dict) or any(isinstance(g, dict) and g.get("script") for g in data.get("run_groups") or []):
     problems.append("a job script per code or run group: not converted (one job script for all first: script = \"file\")")
     return {"data": None, "steps": [], "launches": {}, "notes": notes, "problems": problems}
-  main = read_script(d, data.get("script") or "job.sbatch", codes, problems)
+  main = read_script(d, data.get("script") or "job.sbatch", codes, problems, backups)
   if main is None:
     return {"data": None, "steps": [], "launches": {}, "notes": notes, "problems": problems}
   notes += [f"{data.get('script') or 'job.sbatch'}: {x}" for x in main["notes"]]
@@ -282,7 +286,7 @@ def convert_study(d: Path, data: dict, measured: dict | None = None) -> dict:
   launches = {None: launch_names(main["launches"], tuning, names)}
   machines = []
   for j, job in enumerate(data.get("job") or []):
-    m, ln = convert_job(d, job, codes, main, kept, names, steps, notes, problems)
+    m, ln = convert_job(d, job, codes, main, kept, names, steps, notes, problems, backups)
     launches[j] = ln
     if m:
       machines.append(m)
@@ -312,11 +316,11 @@ def launch_names(launches: list[dict], tuning: list[int], names: list[str | None
 
 
 def convert_job(d: Path, job: dict, codes: list[str], main: dict, kept: list[dict], names: list[str], steps: list[dict],
-                notes: list[str], problems: list[str]) -> tuple[dict | None, list]:
+                notes: list[str], problems: list[str], backups: bool = False) -> tuple[dict | None, list]:
   """A [[job]]: its [[machine]] (what differs from the study's; None: nothing) and its [[step.machines]] (in steps)."""
   ms = list(job.get("machines") or [])
   w = f"[[job]] of {', '.join(ms)}"
-  sc = read_script(d, job["script"], codes, problems) if job.get("script") else None
+  sc = read_script(d, job["script"], codes, problems, backups) if job.get("script") else None
   m = {"machines": ms}
   ln = []
   if sc:

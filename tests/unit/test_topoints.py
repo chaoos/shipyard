@@ -9,7 +9,7 @@ import tomllib
 import unittest
 
 from tests.support import Sandbox
-from shipyard.runs.topoints import matched, step_state, without_step
+from shipyard.runs.topoints import matched, own_problems, step_state, without_step
 from shipyard.studies import SUBMIT_FAILED, Study
 from shipyard.studies.tosteps import convert_study
 from shipyard.studies.form import study_toml
@@ -83,6 +83,20 @@ class PureTest(unittest.TestCase):
                          ("TIMEOUT", "0:15", ("timeout", None)), ("CANCELLED", "0:9", ("cancelled", None)), (None, None, ("failed", "it did not end"))]:
       with self.subTest(st=st):
         self.assertEqual(step_state({"state": st, "exit": ex}), said)
+
+  def test_cancelled_after_it_started_failed(self):
+    """A step Slurm calls cancelled that had started ran (an abort is cancelled to Slurm): failed, by its signal; cancelled
+    is a repeat that never started."""
+    for ex, said in [("0:6", "it crashed: signal 6 (SIGABRT)"), ("0:11", "it crashed: signal 11 (SIGSEGV)"),
+                     ("0:15", "cancelled while it ran: signal 15 (SIGTERM)"), ("0:0", "cancelled while it ran")]:
+      with self.subTest(ex=ex):
+        self.assertEqual(step_state({"state": "CANCELLED by 1000", "exit": ex, "started": 5.0}), ("failed", said))
+
+  def test_the_problems_of_an_attempt(self):
+    probs = ["tx: no match in x.a.log", "ty: no file y.a.log", "collect: not copied back: z"]
+    self.assertEqual(own_problems(probs, {"ty"}, "completed"), ["tx: no match in x.a.log", "collect: not copied back: z"])
+    self.assertEqual(own_problems(probs, set(), "failed"), ["collect: not copied back: z"])  # (what its failure says already)
+    self.assertEqual(own_problems(probs, set(), "not run"), ["collect: not copied back: z"])
 
   def test_a_name_of_before(self):
     self.assertEqual(without_step("step=x_n=1_kind=a", "x"), "n=1_kind=a")
@@ -178,6 +192,44 @@ class ToPointsTest(Base):
     slots = st["points"][("local%default", next(p["key"] for p in y.data_points(new)[0] if p["slug"] == a["slug"]))]["slots"]
     self.assertEqual([x["state"] for x in slots], ["collected", "to do", "to do"])
 
+  def test_a_crash_slurm_called_cancelled(self):
+    """A step that aborted (Slurm: cancelled, 0:6): failed, its problems of values not found gone; another step's values
+    not its problems; one that never ran: none, no values."""
+    y, d = self.convert("old", OLD, JOB)
+    probs = ["tx: no match in x.a.log", "ty: no match in y.a.log", "collect: not copied back: z"]
+    with self.sb.patched_env():
+      r = self.sb.add_run(y, "old", "n=1", started=1)
+      y.x("UPDATE runs SET points=? WHERE id=?", (json.dumps([{"slug": "n=1_kind=a", "values": {"n": 1, "kind": "a"}, "metrics": {"ty": 2.5}, "problems": probs},
+                                                          {"slug": "n=1_kind=b", "values": {"n": 1, "kind": "b"}, "metrics": {"tx": 1}, "problems": probs}]), r))
+      self.steps(y, r, [step(1, "x in n=1_kind=a", "CANCELLED", "0:6"), step(2, "y in n=1_kind=a")])
+      old, new, plan = self.plan(y, d, "old")
+    of = {(json.loads(a["point"])["kind"], json.loads(a["point"])["step"]): a for a in plan["attempts"]}
+    x, yy, b = of[("a", "x")], of[("a", "y")], of[("b", "x")]
+    self.assertEqual((x["state"], x["reason"], json.loads(x["problems"])), ("failed", "it crashed: signal 6 (SIGABRT)", [probs[2]]))
+    self.assertEqual((yy["state"], json.loads(yy["problems"]), json.loads(yy["metrics"])), ("completed", probs[1:], {"ty": 2.5}))
+    self.assertEqual((b["state"], json.loads(b["problems"]), json.loads(b["metrics"])), ("not run", [probs[2]], {}))
+
+  def test_attempts_converted_before_put_right_once(self):
+    """Attempts of a conversion of before (cancelled after they started; problems of values not found; their history at
+    the conversion's time): put right once, at the start; their history at the times of their runs."""
+    y, d = self.convert("old", OLD, JOB)
+    with self.sb.patched_env():
+      r = self.sb.add_run(y, "old", "n=1", started=1, queued=3.0)
+      self.steps(y, r, [step(1, "x in n=1_kind=a"), step(2, "y in n=1_kind=a")])
+      y.convert_to_points("old", write=True)
+      aid = y.q("SELECT id FROM attempts WHERE study='old' AND state='completed' ORDER BY id")[0]["id"]
+      y.x("UPDATE attempts SET state='cancelled', exit_code='0:6', problems=? WHERE id=?", (json.dumps(["tx: no match in x.a.log"]), aid))
+      y.x("UPDATE attempt_events SET at=999 WHERE attempt=?", (aid,))
+      y.x("DELETE FROM settings WHERE key='points_fixed'")
+      self.assertGreater(y.fix_converted(), 0)
+      a = y.one("SELECT state, reason, problems, started, finished FROM attempts WHERE id=?", (aid,))
+      self.assertEqual((a["state"], a["reason"], a["problems"]), ("failed", "it crashed: signal 6 (SIGABRT)", "[]"))
+      ev = {e["what"]: e["at"] for e in y.attempt_history("old", aid)}
+      self.assertEqual(ev.get("asked"), 3.0)  # (when its job was)
+      self.assertEqual((ev.get("running"), ev.get("failed")), (a["started"], a["finished"]))
+      self.assertNotIn("cancelled", ev)
+      self.assertEqual(y.fix_converted(), 0)  # (once)
+
   def test_an_outdated_run_stays_outdated_with_its_reason(self):
     y, d = self.convert("old", OLD, JOB)
     with self.sb.patched_env():
@@ -213,6 +265,22 @@ class ToPointsTest(Base):
     self.assertEqual([x["name"] for x in new.steps], ["demo", "demo_2"])
     self.assertEqual([(json.loads(a["point"])["step"], a["rep"], a["warm"], a["state"]) for a in plan["attempts"]],
                      [("demo", 1, 1, "completed"), ("demo", 2, 0, "completed"), ("demo_2", 1, 1, "completed"), ("demo_2", 2, 0, "completed")])
+
+  def test_how_it_was_converted(self):
+    """Of a converted study: what its conversion noted and its problems, worked out again from its backups (its job script
+    rewritten since: the backup's); the head says how many problems; one not converted: None."""
+    old = OLD + '[[extract]]\nname = "size"\nfile = "kind=a_n={n}/x.a.log"\nregex = "s ([0-9]+)"\n'
+    y, d = self.convert("old", old, JOB)
+    with self.sb.patched_env():
+      self.assertIsNone(y.study_head("old")["converted"])
+      y.convert_to_points("old", write=True)
+      (d / "job.sh").write_text("#!/bin/bash\necho changed\n")
+      c = y.conversion_notes("old")
+      self.assertEqual(len(c["problems"]), 1)
+      self.assertIn("extract size: kind=a_n={n}/x.a.log is of another point's directory", c["problems"][0])
+      self.assertTrue(any("#SBATCH" in x or "dropped" in x for x in c["notes"]), c["notes"])
+      self.assertIn('+[[step]]', c["diff"])
+      self.assertEqual(y.study_head("old")["converted"], 1)
 
   def test_written_whole_or_not_at_all(self):
     y, d = self.convert("old", OLD, JOB)

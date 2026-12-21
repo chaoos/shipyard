@@ -72,14 +72,40 @@ def matched(launches: list[dict], rows: list[dict]) -> list[dict | None]:
 
 
 def step_state(x: dict) -> tuple[str, str | None]:
-  """(state, reason) of a job step as Slurm or its capture said it."""
+  """(state, reason) of a job step as Slurm or its capture said it. One Slurm calls cancelled that had started: it ran, and
+  failed (a program that aborts, SIGABRT, is cancelled to Slurm): not cancelled, which is a repeat that never started now."""
   if x["state"] is None:
     return "failed", "it did not end"
   st = SLURM.get(str(x["state"]).split()[0], "failed")
-  code = str(x["exit"] or "0").split(":")[0]
+  code, _, sig = str(x["exit"] or "0").partition(":")
   if st == "completed" and code not in ("", "0"):
     return "failed", f"exit {x['exit']}"
+  if st == "cancelled" and x.get("started"):
+    return "failed", killed_by(sig)
   return st, (f"exit {x['exit']}" if st == "failed" and x["exit"] else None)
+
+
+SIGNALS = {"4": "SIGILL", "6": "SIGABRT", "7": "SIGBUS", "8": "SIGFPE", "9": "SIGKILL", "11": "SIGSEGV", "15": "SIGTERM"}
+CRASHES = ("4", "6", "7", "8", "11")  # (the program's own: an assertion, a bad address, …)
+
+
+def killed_by(sig: str) -> str:
+  """Why a step Slurm said was cancelled after it started ended, by the signal that ended it."""
+  name = f"signal {sig}" + (f" ({SIGNALS[sig]})" if sig in SIGNALS else "")
+  if sig in CRASHES:
+    return f"it crashed: {name}"
+  return f"cancelled while it ran: {name}" if sig not in ("", "0") else "cancelled while it ran"
+
+
+NOT_RAN = ("not run", "cancelled", SUBMIT_FAILED)
+FIXED = "1"  # (fix_converted: the attempts of a conversion of before put right, once)
+
+
+def own_problems(problems: list, others: set, state: str) -> list:
+  """The problems of a run's point that are an attempt's: not of another step's values; of one that did not complete, only
+  its copy back's (a value not found in the files of one that failed: what its failure says already)."""
+  out = [x for x in problems if not (isinstance(x, str) and x.split(":", 1)[0] in others)]
+  return out if state == "completed" else [x for x in out if isinstance(x, str) and x.startswith("collect:")]
 
 
 def glob_of(path: str) -> str:
@@ -181,8 +207,8 @@ class ToPoints:
             "local": None if link else str(here.relative_to(new.dir)) if here.is_relative_to(new.dir) else str(here),
             "run_env": json.dumps({"fp": fp, **env}), "settings": r["settings"],
             "computed": json.dumps(sub["computed"]) if sub.get("computed") else r.get("computed"),
-            "metrics": json.dumps({k: v for k, v in (sub.get("metrics") or {}).items() if k not in others}),
-            "problems": json.dumps(sub.get("problems") or []), "error": r["error"] if state == r["state"] else None,
+            "metrics": json.dumps({} if state in NOT_RAN else {k: v for k, v in (sub.get("metrics") or {}).items() if k not in others}),
+            "problems": json.dumps(own_problems(sub.get("problems") or [], others, state)), "error": r["error"] if state == r["state"] else None,
             "dont_count": int(off == 1 or isinstance(off, list) and sub["slug"] in off),
             "do_count": int(on == 1 or isinstance(on, list) and sub["slug"] in on) or None,
             "assumed": r["assumed"], "asked": r["asked"], "fetched": r["fetched"],
@@ -204,6 +230,8 @@ class ToPoints:
       return "not run", SAY.get(r["state"], r["state"])
     if known:  # (Slurm or its captures told of the others)
       return "not run", "no job step of it ran" if r["state"] == "completed" else f"the job ended before it ({SAY.get(r['state'], r['state'])})"
+    if r["state"] == "cancelled":  # (it had started: it ran, and was ended)
+      return "failed", killed_by(str(r["exit_code"] or "").partition(":")[2])
     if alone or r["state"] == "completed":
       return r["state"], r["reason"]
     return r["state"], f"the run {SAY.get(r['state'], r['state'])}: which of its steps is not known"
@@ -244,6 +272,7 @@ class ToPoints:
         self.db.executemany("INSERT OR IGNORE INTO attempt_accepted (attempt, fp_then, fp_now, at) VALUES (?, ?, ?, strftime('%s', 'now'))",
                             [(ids[i], then, now) for i, then, now in plan["accepted"]])
         self.db.execute("UPDATE batches SET kind='collect' WHERE study=?", (name,))
+        self.old_times(f"IN ({','.join('?' * len(ids))})", ids)
         self.db.commit()
       except BaseException:
         self.db.rollback()
@@ -399,9 +428,97 @@ class ToPoints:
           out[-1]["new"] = True
         else:
           log.debug(said)
+    try:
+      self.fix_converted()
+    except Exception as e:  # (said, and tried again at the next start)
+      log.warning(f"the attempts of studies converted before: not put right: {e}")
     if out:
       self.changed()
     return out
+
+  def conversion_notes(self, name: str) -> dict | None:
+    """How a study was converted to data points, worked out again from its backups (study.toml.before-points, its job
+    scripts'): {at: when (the backup's time), notes, problems (as Convert… said them: some may be put right since), diff (of
+    study.toml then and now)}; None: not a converted one."""
+    s = self.study(name)
+    backup = s.path.with_name(s.path.name + BEFORE)
+    if not s.data_points or not backup.is_file():
+      return None
+    text = backup.read_text()
+    conv = convert_study(s.dir, tomllib.loads(text), backups=True)
+    return {"at": backup.stat().st_mtime, "notes": conv["notes"], "problems": conv["problems"], "diff": toml_diff(text, s.path.read_text())}
+
+  def conversion_problems(self, s: Study) -> int | None:
+    """How many problems the conversion of a study said (conversion_notes; kept by its backup's time); None: not converted."""
+    backup = s.path.with_name(s.path.name + BEFORE)
+    try:
+      stamp = (str(backup), backup.stat().st_mtime_ns)
+    except OSError:
+      return None
+    memo = self.__dict__.setdefault("_conv_probs", {})
+    if memo.get(s.name, (None,))[0] != stamp:
+      try:
+        conv = convert_study(s.dir, tomllib.loads(backup.read_text()), backups=True)
+        memo[s.name] = (stamp, len(conv["problems"]))
+      except (OSError, ValueError):
+        memo[s.name] = (stamp, 0)
+    return memo[s.name][1]
+
+  def old_times(self, which: str, args) -> None:
+    """The history of attempts converted (which: SQL of their ids) at the times of their runs, not the conversion's: asked
+    when its job was, its state when it ended (or started). Under the lock, not committed."""
+    self.db.execute(f"""UPDATE attempt_events SET at = COALESCE((SELECT COALESCE(j.queued, j.submitted, j.started, t.started) FROM attempts t
+      JOIN jobs j ON j.id = t.job WHERE t.id = attempt_events.attempt), at) WHERE what = 'asked' AND attempt {which}""", args)
+    self.db.execute(f"""UPDATE attempt_events SET at = COALESCE((SELECT COALESCE(t.finished, t.started) FROM attempts t
+      WHERE t.id = attempt_events.attempt), at) WHERE what NOT IN ('asked', 'running') AND attempt {which} AND seen = (SELECT min(e.seen)
+      FROM attempt_events e WHERE e.attempt = attempt_events.attempt)""", args)
+
+  def fix_converted(self) -> int:
+    """Once: the attempts of studies converted before the conversion did these (FIXED): one Slurm said was cancelled
+    that had started failed (it ran: cancelled is one that never started now), the problems of one that did not complete
+    only its copy back's, none of another step's values, no values of one that never ran; their history at the times of
+    their runs. How many changed."""
+    if self.setting("points_fixed") == FIXED:
+      return 0
+    rows = self.q("SELECT t.id, t.study, t.state, t.exit_code, t.started, t.point, t.problems, t.metrics FROM attempts t "
+                  "JOIN jobs j ON j.id = t.job WHERE j.old_run IS NOT NULL")
+    others: dict = {}
+    for name in {r["study"] for r in rows}:
+      try:
+        s = self.study(name)
+      except Exception:  # (gone, or it does not read: its own values only)
+        continue
+      ex = getattr(s, "extract", [])
+      for st in {e.get("step") for e in ex} | {x["name"] for x in getattr(s, "steps", [])}:
+        others[(name, st)] = {col_of(e) for e in ex if e.get("step") not in (None, st)} - {col_of(e) for e in ex if e.get("step") in (None, st)}
+    n, failed = 0, []
+    with self.lock:
+      try:
+        for r in rows:
+          state, reason = r["state"], None
+          if state == "cancelled" and r["started"]:
+            state, reason = "failed", killed_by(str(r["exit_code"] or "").partition(":")[2])
+            failed.append(r["id"])
+          step = (json.loads(r["point"] or "{}") or {}).get("step")
+          probs = own_problems(json.loads(r["problems"] or "[]"), others.get((r["study"], step), set()), state)
+          metrics = "{}" if state in NOT_RAN else r["metrics"]
+          if state != r["state"] or probs != json.loads(r["problems"] or "[]") or metrics != r["metrics"]:
+            n += 1
+            self.db.execute("UPDATE attempts SET state=?, reason=COALESCE(?, reason), problems=?, metrics=? WHERE id=?",
+                            (state, reason, json.dumps(probs), metrics, r["id"]))
+        if failed:  # (its cancelled of the conversion: failed now, said by the trigger when it ended)
+          self.db.execute(f"DELETE FROM attempt_events WHERE what='cancelled' AND attempt IN ({','.join('?' * len(failed))})", failed)
+        self.old_times("IN (SELECT t.id FROM attempts t JOIN jobs j ON j.id = t.job WHERE j.old_run IS NOT NULL)", ())
+        self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('points_fixed', ?)", (FIXED,))
+        self.db.commit()
+      except BaseException:
+        self.db.rollback()
+        raise
+    if n:
+      log.info(f"{n} attempts of studies converted before put right ({len(failed)} cancelled after they started: failed)")
+      self.rows_anew()
+      self.changed()
+    return n
 
   def backup_db(self) -> Path:
     """The database as it was before the first study was converted (once): shipyard.sqlite.before-points."""

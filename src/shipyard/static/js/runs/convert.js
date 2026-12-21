@@ -6,9 +6,10 @@ import {app} from '../app.js';
 import {formDirty} from '../form/read.js';
 import {udiffBox} from '../history.js';
 import {toast} from '../lib/toast.js';
-import {api, cls, esc} from '../lib/util.js';
+import {api, cls, esc, fmtWhen} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {loadRun, studyTitle} from './study.js';
+import {renderRun} from './view.js';
 export const CONVERT_BTN = '<button data-sconvert title="Make it a study of data points: each launch of its job script a step script, each run a job, each of its points × the step scripts an attempt (shows what it would be first, writes nothing until Convert; backups first)">Convert…</button>';
 const many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 // the runs as attempts: of each state how many (most first)
@@ -61,9 +62,35 @@ function openConvert(name) {
     if (ev.target.closest('[data-vgo]')) { ev.preventDefault(); convert(); }
   });
 }
+// How it was converted…: a study converted to data points, as its conversion said it (worked out again from its backups,
+// GET …/converted): its problems (some may be put right since), the converter's notes, study.toml then and now
+export const CONVERTED_BTN = '<button type="button" class="small" data-sconverted title="How its job script became step scripts and its runs attempts: what the conversion noted, its problems, study.toml then and now">How it was converted…</button>';
+const SEEN = name => `shipyard.convSeen.${name}`;
+export function convSeen(name) { try { return localStorage.getItem(SEEN(name)) === '1'; } catch { return false; } }
+function openConverted(name) {
+  const dl = openDialog(`<form method="dialog"><h4>How “${esc(studyTitle())}” (${esc(name)}) was converted to data points</h4>
+    <p class="meta">Each launch of its job script became a step script, the lines before them its setup (Settings → Steps and Job); each run a job, each of its points × the step scripts an attempt. Worked out again from the backups: <code>study.toml.before-points</code> and its job scripts' <code>.before-points</code>.</p>
+    <div data-vsaid><p class="meta pulse">working it out…</p></div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no" data-vseen>Looked at</button><button value="no">Close</button></div></form>`, {id: 'converted-dlg', cls: 'wide'});
+  api(`/api/study/${encodeURIComponent(name)}/converted`).then(r => {
+    if (!dl.isConnected) return;
+    const diff = (r.diff || '').split('\n').filter((l, i) => !(i < 2 && /^(---|\+\+\+) /.test(l)));
+    while (diff.length && !diff[diff.length - 1]) diff.pop();
+    dl.querySelector('[data-vsaid]').innerHTML = r.notes === null ? '<p class="meta">It was not converted: its backup is not there.</p>'
+      : `<p class="meta">Converted ${esc(fmtWhen(r.at))}.</p>
+      ${r.problems.length ? `<div class="banner warn" data-vproblems style="margin:0 0 10px">Problems it said, to put right in Settings or Post-process (some may be already):<ul>${r.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '<p>It said no problems.</p>'}
+      ${r.notes.length ? `<details data-vnotes open><summary class="meta">${many(r.notes.length, 'note')} of the converter</summary><ul class="meta">${r.notes.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>` : ''}
+      ${diff.length ? `<div class="subhead">study.toml: before the conversion → now</div><div data-vdiff>${udiffBox(diff, false)}</div>` : ''}`;
+  }).catch(e => { if (dl.isConnected) dl.querySelector('[data-vsaid]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
+  dl.addEventListener('click', ev => {
+    if (ev.target.closest('[data-vseen]')) { try { localStorage.setItem(SEEN(name), '1'); } catch { } if (app.runSel === name) renderRun(); }
+  });
+}
 export function wireStudyConvert() {
   document.addEventListener('click', ev => {
     const b = ev.target.closest && ev.target.closest('[data-sconvert]');
     if (b && app.runSel && !app.runNew) { ev.preventDefault(); openConvert(app.runSel); }
+    const c = ev.target.closest && ev.target.closest('[data-sconverted]');
+    if (c && app.runSel && !app.runNew) { ev.preventDefault(); openConverted(app.runSel); }
   });
 }

@@ -548,6 +548,7 @@ Handler.ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/toml", Handler.post_study_toml),
   ("POST", r"/api/study/([\w.-]+)/delete", Handler.post_study_delete),
   ("GET", r"/api/study/([\w.-]+)/convert", Handler.get_study_convert),
+  ("GET", r"/api/study/([\w.-]+)/converted", Handler.get_study_converted),
   ("POST", r"/api/study/([\w.-]+)/convert", Handler.post_study_convert),
   ("GET", r"/api/study/([\w.-]+)/copy", Handler.get_study_copy),
   ("POST", r"/api/study/([\w.-]+)/copy", Handler.post_study_copy),

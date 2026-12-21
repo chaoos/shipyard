@@ -12,6 +12,7 @@ import {state} from '../live.js';
 import {attnOfStudy, buildsSaid, goingOn, sinceOf, verifySaid} from './glance.js';
 import {runList} from './study.js';
 import {verifyKnown} from './verify.js';
+import {CONVERTED_BTN, convSeen} from './convert.js';
 import {ovCollectsHtml, ovMachinesHtml, ovPointsText, ovRepeatsHtml} from '../points/overview.js';
 const ph = w => `<span class="ph" style="width:${w}"></span>`;
 const targetsIn = h => Array.isArray(h.targets) ? h.targets : [...new Set(Object.values(h.targets_of || {}).flatMap(o => Object.values(o).flat()))];  // (the list's entry; the head)
@@ -33,6 +34,7 @@ export function studyOverviewHtml(h, d, failed = false) {
       <div class="meta">${h.targets_of ? whatHtml(h) : ph('30%')} · ${what || (failed ? 'its data points could not be loaded' : ph('22em'))}${h.launcher ? ' · launcher ' + esc(h.launcher) : ''}</div>
       <div class="meta">commit: ${d ? pinsHtml(d) : failed ? esc(h.commit || '') : `<span class="mono">${ph('26em')}</span>`}</div>
       <div class="meta pathline">${h.results ? pathsHtml(h) : h.dir ? pathCopy(h.dir, 'the study\'s directory', 60) : ph('30%')}</div>
+      ${h.converted != null ? `<div class="meta">converted from a study of runs (a job script): ${CONVERTED_BTN}</div>` : ''}
     </details></div></div>`;
 }
 
@@ -52,7 +54,8 @@ const ACT_TIP = {open: 'Data points with it chosen (looked at then)', rerun: 'Th
   plan: 'Data points: the outdated ones say what changed', fetch: 'What is missing and whether it is on the machine, then Fetch', verify: 'The tab Verify',
   connect: 'Connect the machine (one that asks for a password or MFA: shipyard connect in a terminal)', looked: 'All of them looked at: out of this list'};
 function attnHtmlOf(h, d) {
-  const probs = d && d.problems && d.problems.length ? [`<li><span class="mk err" aria-hidden="true">✕</span><span class="tx">${d.problems.length} problem${d.problems.length > 1 ? 's' : ''} in its settings (said above, each a link to its field): Collect… refuses until ${d.problems.length > 1 ? 'they are' : 'it is'} put right</span><span class="acts"><button type="button" class="small" data-rtab="settings" title="Its settings">Settings</button></span></li>`] : [];
+  const conv = h.converted && !convSeen(h.name) ? [`<li data-ovitem="converted"><span class="mk warn" aria-hidden="true">⚠</span><span class="tx">Converted from a study of runs: the conversion said ${h.converted} problem${h.converted > 1 ? 's' : ''} to put right</span><span class="acts">${CONVERTED_BTN}</span></li>`] : [];
+  const probs = [...conv, ...(d && d.problems && d.problems.length ? [`<li><span class="mk err" aria-hidden="true">✕</span><span class="tx">${d.problems.length} problem${d.problems.length > 1 ? 's' : ''} in its settings (said above, each a link to its field): Run… refuses until ${d.problems.length > 1 ? 'they are' : 'it is'} put right</span><span class="acts"><button type="button" class="small" data-rtab="settings" title="Its settings">Settings</button></span></li>`] : [])];
   if (!ovAttn || ovAttn.failed) return `<h4>Needs attention${probs.length ? ` <span class="meta">${probs.length}</span>` : ''}</h4>${probs.length ? `<ul class="att">${probs.join('')}</ul>` : ''}`
     + (ovAttn ? `<p class="bad">${esc(ovAttn.failed.message)}</p>` : '<p class="meta pulse" role="status">loading…</p>');
   const items = attnOfStudy(ovAttn.items, h.name, {codes: (h.codes || [h.code]).filter(Boolean), targets: d ? d.all_targets || [...new Set(d.runs.map(r => r.target))] : targetsIn(h), going: d ? goingOn(d) : null});

@@ -497,7 +497,8 @@ class Catalog:
     a, old = self.known(f"summary:{name}")
     was = json.loads(a.data) if a else {}
     return {**self.study_is(s), "ran": bool(self.q("SELECT 1 FROM runs WHERE study=? UNION ALL SELECT 1 FROM attempts WHERE study=? LIMIT 1", (name, name))),
-            "counts": was.get("counts"), "done": was.get("done"), "at": a.at if a else None, "working": old if a else None}
+            "counts": was.get("counts"), "done": was.get("done"), "at": a.at if a else None, "working": old if a else None,
+            "converted": self.conversion_problems(s) if s.data_points else None}  # (converted from a study of runs: the problems it said; None: not)
 
   def study_done(self, s: Study) -> bool:
     return self.study_summary(s)["done"]

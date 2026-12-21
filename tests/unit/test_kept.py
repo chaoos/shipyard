@@ -383,7 +383,7 @@ class HeadTest(KeptCase):
     h = self.head()
     self.assertEqual([h[k] for k in ("counts", "done", "at", "working", "ran")], [None, None, None, None, False])
     plan = self.y.study_plan(self.name)
-    mine = {k: v for k, v in h.items() if k not in ("counts", "done", "at", "working", "ran")}
+    mine = {k: v for k, v in h.items() if k not in ("counts", "done", "at", "working", "ran", "converted")}  # (converted: the head's own)
     self.assertEqual(mine, json.loads(json.dumps({k: plan[k] for k in mine})))  # (as the plan says it)
     self.assertLessEqual({"name", "title", "description", "codes", "targets_of", "dir", "results"}, set(mine))
 
