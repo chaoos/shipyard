@@ -222,13 +222,14 @@ class Attention:
                                for b in reversed(done)]})
 
   def attn_machines(self, items):
-    """machine:M: not connected (disconnected, closed, or its ssh failing for OFF_AFTER s) with runs or builds under way there."""
+    """machine:M: not connected (disconnected, closed, or its ssh failing for OFF_AFTER s) with runs, attempts or builds under way there."""
     from .runs.helpers import UNDER_WAY
     going: dict = {}
-    for r in self.q(f"SELECT target, COUNT(*) AS n FROM batch_items WHERE state IN ({','.join('?' * len(UNDER_WAY))}) GROUP BY target", UNDER_WAY):
-      going.setdefault(base_of(r["target"]), [0, 0])[0] += r["n"]
+    for r in self.q(f"SELECT target, slot IS NOT NULL AS att, COUNT(*) AS n FROM batch_items WHERE state IN ({','.join('?' * len(UNDER_WAY))}) "
+                    "GROUP BY target, att", UNDER_WAY):  # (slot: an attempt's)
+      going.setdefault(base_of(r["target"]), [0, 0, 0])[2 if r["att"] else 0] += r["n"]
     for r in self.q(f"SELECT machine, COUNT(*) AS n FROM builds WHERE state IN ({','.join('?' * len(ACTIVE))}) GROUP BY machine", ACTIVE):
-      going.setdefault(base_of(r["machine"]), [0, 0])[1] += r["n"]
+      going.setdefault(base_of(r["machine"]), [0, 0, 0])[1] += r["n"]
     if not going:
       return
     now = time.time()
@@ -238,8 +239,8 @@ class Attention:
       since = (self.contact.get(name) or {}).get("error_since")
       if c["state"] == "error" and since and now - since < self.OFF_AFTER:
         continue
-      runs, builds = going[name]
-      what = listed([x for x in (runs and f"{runs_said(runs)}", builds and f"{builds} build{'s' if builds != 1 else ''}") if x])
+      runs, builds, atts = going[name]
+      what = listed([x for x in (runs and runs_said(runs), atts and runs_said(atts, "collect"), builds and f"{builds} build{'s' if builds != 1 else ''}") if x])
       err = str(c.get("error") or c.get("poll_error") or "").strip().splitlines()
       state = {"disconnected": "disconnected", "closed": "not connected"}.get(c["state"], "connection failing")
       items.append({"item": f"machine:{name}", "sig": "offline", "kind": "machine", "red": True, "title": self.title_now("machine", name),

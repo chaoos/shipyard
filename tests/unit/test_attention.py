@@ -11,6 +11,7 @@ import time
 import unittest
 from unittest import mock
 
+from tests.pointcase import STEP, PointCase
 from tests.support import Sandbox
 from tests.unit.test_states import Case, T
 
@@ -266,6 +267,50 @@ class MachinesTest(AttentionCase):
     self.assertEqual((x["sig"], x["href"], x["text"][:15]), ("5.0", "#/config/machines/local/test", "its test failed"))
     self.y.x("UPDATE machine_tests SET fingerprint='other'")  # (of settings since changed)
     self.assertNotIn("test:local", self.items())
+
+
+class PointsTest(PointCase):
+  """Of a study of data points: its outdated repeats, its attempts with files Fetch can copy back, a machine not connected
+  with attempts under way there."""
+
+  def setUp(self):
+    self.y.x("DELETE FROM dismissed")
+
+  def mine(self):
+    self.y.attention_anew()
+    return {x["item"]: x for x in self.y.attention(ask=False)["items"] if x.get("study") in (None, self.name)}  # (summary: worked out here)
+
+  def summary(self):
+    self.y.answer(f"summary:{self.name}", lambda: self.y.study_summary(self.y.study(self.name)), now=True)
+
+  def test_outdated_and_fetch(self):
+    out = '[[output]]\nname = "o"\npath = "out.txt"\n'
+    self.study(tail=out)
+    a, b = self.att("step=a_n=1", finished=time.time(), dir="/nowhere/a"), self.att("step=a_n=2", finished=time.time(), dir="/nowhere/b")
+    self.local(a, **{"out.txt": "ok\n"})
+    self.summary()
+    x = self.mine()
+    self.assertEqual(list(x), [f"fetch:{self.name}"])
+    x = x[f"fetch:{self.name}"]
+    self.assertEqual((x["text"], x["runs"], x["points"], [a["act"] for a in x["acts"]]),
+                     ("files missing of 1 attempt: Fetch can copy them back", [b], True, ["fetch"]))
+    self.local(b, **{"out.txt": "ok\n"})
+    self.study(tail=out, step=STEP + "echo changed\n")
+    self.summary()
+    x = self.mine()
+    self.assertEqual(list(x), [f"outdated:{self.name}"])
+    x = x[f"outdated:{self.name}"]
+    self.assertEqual((x["text"], x["runs"], x["points"], [a["act"] for a in x["acts"]]),
+                     ("2 outdated repeats: collected, but not as they would run now", [a, b], True, ["plan"]))
+
+  def test_not_connected_with_attempts_under_way(self):
+    self.study()
+    aid = self.att(state="running")
+    conns = {"local": {"state": "disconnected", "error": "", "poll_error": "", "hint": ""}}
+    with mock.patch.object(type(self.y), "connections", return_value=conns):
+      self.assertEqual(self.mine()["machine:local"]["text"], "disconnected, 1 attempt under way there")
+      self.y.x("UPDATE attempts SET state='completed' WHERE id=?", (aid,))
+      self.assertNotIn("machine:local", self.mine())
 
 
 class WebTest(unittest.TestCase):
