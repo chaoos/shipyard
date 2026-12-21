@@ -1132,8 +1132,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   keyboard; the choice is kept per browser tab. A double click (or Enter) opens the data point's tab. The bar acts on
   what is chosen, each command with how many it does and what it leaves out and why: *Run…*, *Rerun…*, *N more…*,
   *Count* / *Don't count*, *Accept as current…*, *Fetch…*, *Cancel*, *Delete…*, *Never run…* (a rule per machine that
-  catches them; their attempts stay). **Jobs**: the study's jobs by Run: shape, Slurm job, state, its attempts (a
-  line each), node-hours, its *history* (made, submitted, queued and why, running, how it ended, cancel asked), the job's
+  catches them; their attempts stay). **Jobs**: the study's jobs by Run: shape, Slurm job, state, once it started
+  its progress (a bar of its steps: completed, failed, not run, the one running; *12 of 80 steps ended · step 13
+  running*), its attempts (a line each), node-hours, its *history* (made, submitted, queued and why, running, how it ended, cancel asked), the job's
   own stdout, stderr and `job.sh`, *Cancel* (`shipyard study jobs NAME [--run K]`). A job `sacct` says ended has ended,
   also while `squeue` still has it *completing* (its nodes not cleaned up yet).
   In a terminal: `shipyard study status NAME` (repeats by state, by machine; `--run K`, `--all`) and `study points

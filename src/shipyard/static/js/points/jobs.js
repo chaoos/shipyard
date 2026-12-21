@@ -1,6 +1,6 @@
 // The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Run, the newest first (the
 // newest and those with jobs under way unfolded), each job a row: the scheduler's id, where, its kind, shape (sbatch options),
-// state (of a machine not connected: what was last known, said so, since when), times, node-hours, its attempts by state (a
+// state (of a machine not connected: what was last known, said so, since when), its steps ended (a bar), times, node-hours, its attempts by state (a
 // line each when unfolded: a click opens its data point's tab); its history; its own job.sh, stdout, stderr (on the machine); Cancel
 import {app} from '../app.js';
 import {askingHtml, failedHtml, loadingHtml} from '../lib/load.js';
@@ -45,11 +45,25 @@ function collectHtml(c, open, offline) {
   const shapes = c.jobs.some(j => j.shape.length);  // (none: runs of before: no column of them)
   return `<details class="jcollect"${open ? ' open' : ''}>${head}${open ? `<table class="jobs"><tr><th>job</th><th>where</th>${shapes ? '<th>shape</th>' : ''}<th>state</th><th>times</th><th class="num" title="node-hours">node-h</th><th>attempts</th><th></th></tr>${c.jobs.map(j => jobRowHtml(j, offline, shapes)).join('')}</table>` : ''}</details>`;
 }
+// a job's progress once it started: its steps (attempts) that ended of all, a bar of them by how they ended (completed,
+// failed, not run) and the one running; none before it started
+const STEP_ENDS = [['completed', 'jp-ok', 'completed'], ['failed', 'jp-err', 'failed'], ['not run', 'jp-none', 'not run or cancelled']];
+const stepEnd = st => st === 'completed' ? 'completed' : ['not run', 'cancelled'].includes(st) ? 'not run' : ['waiting', 'submitting', 'queued', 'running'].includes(st) ? null : 'failed';
+function jobProgressHtml(j) {
+  const n = j.attempts.length;
+  if (!n || !(j.started || ['running', 'completed', 'failed', 'timeout', 'oom', 'node_fail', 'preempted', 'lost', 'cancelled'].includes(j.state))) return '';
+  const by = {completed: 0, failed: 0, 'not run': 0};
+  for (const a of j.attempts) { const e = stepEnd(a.state); if (e) by[e]++; }
+  const ended = by.completed + by.failed + by['not run'], run = j.attempts.findIndex(a => a.state === 'running');
+  const seg = (k, c) => k ? `<span class="${c}" style="width:${(100 * k / n).toFixed(2)}%"></span>` : '';
+  const tip = [...STEP_ENDS.map(([k, , w]) => by[k] ? `${by[k]} ${w}` : ''), run >= 0 ? `step ${run + 1} running` : '', n - ended - (run >= 0) ? `${n - ended - (run >= 0)} to come` : ''].filter(Boolean).join(', ');
+  return `<div class="jprog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${ended}" aria-label="steps ended" title="${esc(tip)}">${STEP_ENDS.map(([k, c]) => seg(by[k], c)).join('')}${run >= 0 ? seg(1, 'jp-run') : ''}</div><div class="meta">${ended} of ${n} step${n === 1 ? '' : 's'} ended${run >= 0 ? ` · step ${run + 1} running` : ''}</div>`;
+}
 // (Slurm's reason of a job waiting, Priority, Resources, None …: of one queued only)
 const pendWhy = j => j.reason && !(/^[A-Z][A-Za-z]+$/.test(j.reason) && j.state !== 'queued') ? j.reason : null;
 function jobRowHtml(j, offline, shapes = true) {
   const m = machineOf(j.target), off = JOB_UNDER_WAY.includes(j.state) && offline[m];
-  const state = `${badge(j.state || 'not submitted')}${off ? ` <span class="meta stale" title="${esc(mT(m))} is not connected: what was last known">last known${off.since ? `; not connected since ${esc(fmtWhen(off.since))}` : ''}</span>` : ''}${pendWhy(j) ? ` <span class="meta">${esc(pendWhy(j))}</span>` : ''}${j.est_start && j.state === 'queued' ? ` <span class="meta">starts ~${esc(j.est_start)}</span>` : ''}${j.error ? `<div class="meta err">${esc(j.error)}</div>` : ''}`;
+  const state = `${badge(j.state || 'not submitted')}${off ? ` <span class="meta stale" title="${esc(mT(m))} is not connected: what was last known">last known${off.since ? `; not connected since ${esc(fmtWhen(off.since))}` : ''}</span>` : ''}${pendWhy(j) ? ` <span class="meta">${esc(pendWhy(j))}</span>` : ''}${j.est_start && j.state === 'queued' ? ` <span class="meta">starts ~${esc(j.est_start)}</span>` : ''}${j.error ? `<div class="meta err">${esc(j.error)}</div>` : ''}${jobProgressHtml(j)}`;
   const times = [j.submitted ? `submitted ${fmtWhen(j.submitted)}` : '', j.started ? `started ${fmtWhen(j.started)}` : '', j.finished ? `ended ${fmtWhen(j.finished)}` : '', j.elapsed ? `took ${fmtSecs(j.elapsed)}` : ''].filter(Boolean).join(' · ');
   const by = {};
   for (const a of j.attempts) by[a.state] = (by[a.state] || 0) + 1;

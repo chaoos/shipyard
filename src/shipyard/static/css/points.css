@@ -80,6 +80,9 @@ table.jobs tr.jatts td, table.jobs tr.jfiles td { border-top: 0; padding-top: 0;
 table.jobs tr.jatts div { margin: 2px 0; }
 table.jobs .stale { font-style: italic; }
 table.jobs .err { color: var(--err); }
+.jprog { display: flex; width: 100%; max-width: 160px; min-width: 60px; height: 6px; margin: 5px 0 2px; border-radius: 3px; overflow: hidden; background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }
+.jprog > span { height: 100%; } .jprog .jp-ok { background: var(--ok); } .jprog .jp-err { background: var(--err); }
+.jprog .jp-none { background: color-mix(in srgb, var(--err) 30%, var(--none-bg)); } .jprog .jp-run { background: var(--run); min-width: 3px; }
 table.jobs td.jacts { display: flex; flex-wrap: wrap; gap: 4px; }
 table.jobs td:first-child { font-size: 12px; }
 /* the Overview of a study of data points: its repeats as a bar by state (a part each, a link choosing them), by machine, its
