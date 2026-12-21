@@ -86,14 +86,14 @@ def left_why(x) -> str:
 class Packing:
   """Yard: the plan of a Collect."""
 
-  def resolve_point(self, s: Study, p: dict, root: str, snap=None, aid=None, rep=1, build=None) -> dict:
+  def resolve_point(self, s: Study, p: dict, root: str, snap=None, aid=None, rep=1, build=None, explain=False) -> dict:
     """How an attempt of data point p runs (resolve_run of step_study): its directory, environment, options, files, the
-    step script filled ({launcher} with its step's name sy<ID> and limit)."""
+    step script filled ({launcher} with its step's name sy<ID> and limit); explain: how its step.sh comes about (the preview's)."""
     st = s.step_for(p["step"], p["target"])
     run = {"id": aid, "target": p["target"], "instance": p["instance"], "rep": rep, "build": build, "code": p["code"],
            "point": {"slug": p["slug"], "values": p["values"], "subs": None},
            "step_name": f"sy{aid if aid is not None else 0}", "step_time": st["time"]}
-    return self.resolve_run(step_study(s, p), run, root, snap)
+    return self.resolve_run(step_study(s, p), run, root, snap, explain=explain)
 
   def measured(self, s: Study) -> dict:
     """{(target, key): seconds} the last attempt of each data point that completed took."""

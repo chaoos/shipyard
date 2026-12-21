@@ -38,7 +38,7 @@ class PointPreviews:
     root = self.root(m, resolve=False) or m.root_expr
     warm = bool(s.warmup)
     try:
-      rr = self.resolve_point(s, p, root, None, "N", 1, None)
+      rr = self.resolve_point(s, p, root, None, "N", 1, None, explain=True)
     except ValueError as e:
       out["error"] = f"{p['target']} {p['slug']}: {e}"
       return out
@@ -58,6 +58,11 @@ class PointPreviews:
     out["res"] = {**rr["res"], "time": st["time"]}
     out["node_hours"] = s.node_hours({**rr["res"], "time": st["time"]})
     out["placeholders"] = self.preview_placeholders(s, rr)
+    if rr.get("explain"):  # (how its step.sh comes about: the options, the environment, the setup and step script, each placeholder's value and where it is from)
+      ex = rr["explain"]
+      at = next((i for i, x in enumerate(ex["script"]) if x.get("ph") == "env"), 0)  # (step.sh from its {env} on: the #SBATCH lines are the job's)
+      out["job"] = {**ex, "script": ex["script"][at:], "own": [], "ntasks": 1, "jobdir": jobdir, "env_sh": env_sh, "run_dir": rr["run_dir"],
+                    "study": s.name, "task": "", "files": sorted(out["files"]), "points": True}
     warns = [f"step {x['name']}: {w}" for x in s.steps for w in x["warnings"]]
     out["warnings"] = list(dict.fromkeys(runs_dropped(old) + warns + s.profile_notes()))  # (profiled: its times include the profiler's overhead)
     return out

@@ -682,12 +682,17 @@ class Resolving:
                         ["code", c]))
     sd = s.data.get("script")
     script_name = s.script_file or str((sd.get(s.code) if isinstance(sd, dict) else sd) or "") or "the job script"
-    js = layer(f"job script {script_name}" if s.data.get("script") or s.script_file else "the job script", f"{s.name}/{script_name}",
-               "the study's job script" + (f" for {s.job_label(s.job)}" if s.jobs else "") + ": its #SBATCH lines (and tasks per run), the script of each run",
-               ["study", "script"])
-    pl = layer(f"this point ({p['slug']})", f"{s.name}: values", "the study's values at this point (What varies, and the values worked out of them)",
-               ["study", "values"])
-    rl = layer(f"this run (repeat {run['rep']})", "", "the run itself: its own directory, its repeat")
+    if s.data_points:  # (an attempt's step.sh: the study's (or its machine's) options and setup, then the step script)
+      js = layer(f"step {p['values'].get('step')}", f"{s.name}: steps", "the study's job settings (its #SBATCH options, its setup; its machine's, "
+                 "Settings → Job) and the step script of this step (Settings → Steps)", ["study", "steps"])
+    else:
+      js = layer(f"job script {script_name}" if s.data.get("script") or s.script_file else "the job script", f"{s.name}/{script_name}",
+                 "the study's job script" + (f" for {s.job_label(s.job)}" if s.jobs else "") + ": its #SBATCH lines (and tasks per run), the script of each run",
+                 ["study", "script"])
+    pl = layer(f"this {'data ' if s.data_points else ''}point ({p['slug']})", f"{s.name}: values",
+               "the study's values at this point (What varies, and the values worked out of them)", ["study", "values"])
+    rl = layer(f"this attempt (repeat {run['rep']})" if s.data_points else f"this run (repeat {run['rep']})", "",
+               "the attempt itself: its own directory, its repeat" if s.data_points else "the run itself: its own directory, its repeat")
     bl = layer(f"the builds {' + '.join(cfg.title('codes', c) + ':' + i for c, i in group)}" if group else f"the build {cfg.title('codes', s.code)}:{run['instance']}", "",
                "what the run runs: the directories and vars of its build"
                + ("" if snap else " (when it is submitted: a snapshot of the build, a copy of its install)"), ["build"])

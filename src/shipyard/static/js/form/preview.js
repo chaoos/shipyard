@@ -158,12 +158,13 @@ function jobHtml(p) {
     : `<span class="xn" style="--c:var(${col(n)})" data-d="${n}" title="${esc(L[n].name + (L[n].table ? ' — ' + L[n].table : ''))}"></span>`;
   const line = (body, n) => `<span class="jl">${body}</span>${pbadge(n)}\n`;
   const slurm = j.launcher === 'slurm', sb = slurm ? '#SBATCH ' : '# (#SBATCH) ';
-  let out = `<span class="jc">#!/bin/bash</span>\n<span class="jc"># shipyard: study ${esc(j.study || '')}, ${esc(p.pick.target)}${slurm ? `, a job array of ${j.ntasks} run${j.ntasks !== 1 ? 's' : ''}` : `, ${j.ntasks} run${j.ntasks !== 1 ? 's' : ''} one after another (no scheduler)`}</span>\n`;
+  let out = j.points ? `<span class="jc"># the job's #SBATCH options (its allocation: shipyard's job script for the data points of this machine and options)</span>\n`
+    : `<span class="jc">#!/bin/bash</span>\n<span class="jc"># shipyard: study ${esc(j.study || '')}, ${esc(p.pick.target)}${slurm ? `, a job array of ${j.ntasks} run${j.ntasks !== 1 ? 's' : ''}` : `, ${j.ntasks} run${j.ntasks !== 1 ? 's' : ''} one after another (no scheduler)`}</span>\n`;
   out += j.own.map(o => line(`<span class="tk fixed" style="--c:var(--muted)" title="${esc(o.why)}">${sb}${esc(o.text)}</span>`, null)).join('');
   out += j.sbatch.map(o => line(`<span class="tk" style="--c:var(${col(o.layer)})" title="${esc(hist(o))}">${sb}${toks(o.tokens)}</span>${o.events.length > 1 ? `<span class="jrep" title="${esc(hist(o))}" data-d="replaces ${esc(o.events.slice(0, -1).map(e => e.text.split('=').slice(1).join('=') || e.text).reverse().join(', '))}"></span>` : ''}`, o.layer)).join('');
-  out += `\n<span class="jc"># 1. this run, its own directory (task table: tasks/INDEX.sh, by the array index)</span>\n`;
-  out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => l.name.startsWith('this run')))})">cd ${esc(shPath(j.run_dir))}</span>`, L.findIndex(l => l.name.startsWith('this run')));
-  out += `<span class="jc"># 2. the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh; its {env} loads the environment${jobFilled ? '' : ' (tick “placeholders filled in” to see it)'}${(j.outputs || []).length ? `; when it ends, shipyard copies ${esc(j.outputs.join(', '))} into its directory (the lines it adds: in its job.sh, below)` : ''}</span>\n<span class="jsep"></span>`;
+  out += `\n<span class="jc"># 1. ${j.points ? 'the attempt\'s own directory (each attempt of the job: a job step there)' : 'this run, its own directory (task table: tasks/INDEX.sh, by the array index)'}</span>\n`;
+  out += line(`<span class="tk" style="--c:var(${col(L.findIndex(l => /^this (run|attempt)/.test(l.name)))})">cd ${esc(shPath(j.run_dir))}</span>`, L.findIndex(l => /^this (run|attempt)/.test(l.name)));
+  out += `<span class="jc"># 2. ${j.points ? 'its step.sh, run there with: bash step.sh (the environment, the setup, the step script); its {env} loads the environment' : `the run's script: ${esc('job.sh')} in its directory, run there with: bash job.sh; its {env} loads the environment`}${jobFilled ? '' : ' (tick “placeholders filled in” to see it)'}${(j.outputs || []).length ? `; when it ends, shipyard copies ${esc(j.outputs.join(', '))} into its directory (the lines it adds: in its job.sh, below)` : ''}</span>\n<span class="jsep"></span>`;
   // a # shipyard: for block (values in one run, several builds of a code): open, each copy with its own values (as
   // job.sh has them, after a comment naming it); closed, as written; the caret before it switches
   const treeHtml = (items, path) => {
@@ -199,16 +200,18 @@ function jobHtml(p) {
   const isPick = m => m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code));
   const machines = ms.length > 1 ? `<span class="segs" style="margin-bottom:0">${ms.map(m => `<a${asBtn(isPick(m))} class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(msgT(m.launch_error) || `the same point on ${tT(m.target)}`)}">${ico('machine')}${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';
   return `<div class="xpl">
-    <div class="row xhead">${machines}<span class="meta">${slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how)</span>
+    <div class="row xhead">${machines}<span class="meta">${j.points ? `what an attempt of ${esc(p.pick.slug)} runs` : slurm ? 'what is submitted with sbatch, for this run' : 'what runs, for this run (no scheduler: the #SBATCH lines are comments)'}; each part in the colour of where it comes from (hover: how; a placeholder: click, where its value comes from)</span>
       <label class="meta" style="margin-left:auto;display:inline-flex;gap:5px;align-items:center"><input type="checkbox" data-jfill ${jobFilled ? 'checked' : ''}>placeholders filled in</label></div>
     <pre class="xtok jobscript">${out}</pre>
     <div class="subhead">Order of precedence <span class="help">where the parts come from, the least specific first: a later one wins (the machine's options, then the environment's, the code's, the job script's, the study's own on the machine); then where the placeholders come from</span></div>${layers}
     <div class="subhead">#SBATCH options <span class="help">how each came about: an option given again replaces the earlier one</span></div>${opts}
-    <div class="subhead">Placeholders <span class="help">their values for this run and where they come from</span></div>${phs}
-    <details ${keepOpen('job-files')}><summary class="meta">the files as shipyard writes them on the machine: the array's script, the run's task file, the run's job.sh</summary>
+    <div class="subhead">Placeholders <span class="help">their values for this ${j.points ? 'attempt' : 'run'} and where they come from</span></div>${phs}
+    ${j.points ? `<details ${keepOpen('job-files')}><summary class="meta">the files as shipyard writes them on the machine: the job's script, the attempt's step.sh</summary>
+      <p class="meta">${esc(shPath(j.jobdir))}/job.sh <span class="help">(the job: its attempts one after another, each a job step)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.job_script || '')}</pre>
+      <p class="meta">${esc(shPath(j.run_dir))}/step.sh <span class="help">(the attempt's)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>` : `<details ${keepOpen('job-files')}><summary class="meta">the files as shipyard writes them on the machine: the array's script, the run's task file, the run's job.sh</summary>
       <p class="meta">${esc(shPath(j.jobdir))}/job.sh <span class="help">(the job array: one for the runs on ${esc(tT(p.pick.target))} with the same build and options; submitted with sbatch)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.array_script || '')}</pre>
       <p class="meta">${esc(shPath(j.jobdir))}/tasks/INDEX.sh <span class="help">(this run's: sourced by its task)</span></p><pre class="log" data-lang="sh">${esc(j.task || '')}</pre>
-      <p class="meta">${esc(shPath(j.run_dir))}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`;
+      <p class="meta">${esc(shPath(j.run_dir))}/job.sh <span class="help">(the run's script)</span></p><pre class="log" data-lang="sh" style="max-height:40vh">${esc(p.script || '')}</pre></details></div>`}`;
 }
 export function wireJobView() {
   document.addEventListener('change', ev => { if (ev.target.matches && ev.target.matches('[data-jfill]')) { jobFilled = ev.target.checked; updatePreviewParts(); } });
@@ -242,7 +245,7 @@ export function showFormTab(k) {  // (only shows another part of the form: the f
   if (app.runFormTab === 'outputs') loadOutMatches();
   if (['build', 'script', 'summary'].includes(app.runFormTab) && !app.runBuilds.busy && (!app.runBuilds.out || app.runBuilds.sent !== JSON.stringify(readStudyForm()) || app.runFormTab === 'build')) loadBuilds();
   else if (app.runFormTab === 'script') autoPrograms();
-  if (app.runFormTab === 'script') { const f = readStudyForm(); followUnit(f); $('#sf-ph').innerHTML = placeholdersHtml(f); }
+  if (['script', 'steps'].includes(app.runFormTab)) { const f = readStudyForm(); followUnit(f); $('#sf-ph').innerHTML = placeholdersHtml(f); }
   syncRoute();
   const g = $('#study-form .sgrid'), h = $('#study-form > .shead');  // (the tab's top, under the sticky head: in sight)
   if (g.getBoundingClientRect().top < h.getBoundingClientRect().bottom) g.scrollIntoView({block: 'start'});
