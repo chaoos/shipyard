@@ -558,14 +558,17 @@ class EnvRenameTest(YardCase):
     self.assertIn("codes.a", r["error"])
 
   def test_rename_refused_while_under_way(self):
-    for state in ("running", "pending"):
+    for state in ("running", "pending", "queued"):
       with self.subTest(state=state):
         if state == "running":
           x = self.build_row("demo", "local%default", "default", state="running")
-        else:
+        elif state == "pending":
           self.y.x("DELETE FROM builds WHERE id=?", (x,))
-          self.run_row("demo", state="pending")
-        what = "builds" if state == "running" else "runs"
+          r = self.run_row("demo", state="pending")
+        else:
+          self.y.x("DELETE FROM runs WHERE id=?", (r,))
+          self.y.x("INSERT INTO attempts (study, target, pkey, slug, rep, state) VALUES ('demo', 'local%default', 'n=1', 'n=1', 1, 'queued')")
+        what = {"running": "builds", "pending": "runs", "queued": "attempts"}[state]
         with self.assertRaisesRegex(ValueError, f"environment default of local: 1 {what} under way"):
           self.y.save_entity("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
         self.assertEqual(list(self.y.config().machines["local"]["envs"]), ["default"])
@@ -580,11 +583,33 @@ class EnvRenameTest(YardCase):
     self.y.x("INSERT INTO moves (run, old_run, old_study, old_rep, src, dest, done) VALUES (?, ?, 'demo', 1, 'x', ?, 0)", (a, a, f"runs/local@default/n=1/{a}"))
     runs = {}
     self.y.rename_machine("local%default", "local%gnu", runs)
-    self.assertEqual(runs, {"moved": 1})
+    self.assertEqual(runs, {"moved": 1, "attempts": 0})
     self.assertEqual([x["target"] for x in self.y.q("SELECT target FROM runs WHERE id IN (?, ?)", (a, b))], ["local%gnu"] * 2)
     self.assertEqual([(d / "local@gnu" / "n=1" / str(r) / "stdout").read_text() for r in (a, b)], [f"{a}\n", f"{b}\n"])
     self.assertFalse((d / "local@default").exists())
     self.assertEqual(self.y.q("SELECT dest FROM moves WHERE run=?", (a,))[0]["dest"], f"runs/local@gnu/n=1/{a}")
+
+
+  def test_attempts_go_along(self):
+    """Attempts and their jobs: the rows, the directories copied back (an attempt's own; a converted one's, which its local
+    names: after it)."""
+    j = self.y.x("INSERT INTO jobs (study, target, kind, state) VALUES ('demo', 'local%default', 'repeat', 'completed')")[0]
+    add = lambda slug, local=None: self.y.x(  # noqa: E731
+      "INSERT INTO attempts (study, target, pkey, slug, rep, state, job, local) VALUES ('demo', 'local%default', ?, ?, 1, 'completed', ?, ?)",
+      (slug, slug, j, local))[0]
+    own, conv = add("step=a_n=1"), add("step=a_n=2", "runs/local@default/n=2/77/a")
+    d = self.sb.studies / "demo" / "runs"
+    for p in (d / "local@default" / "step=a_n=1" / str(own), d / "local@default" / "n=2" / "77" / "a"):
+      p.mkdir(parents=True)
+      (p / "stdout").write_text("ok\n")
+    r = self.y.save_entity("machines", "local", form=self.local_gnu(), renames={"default": "gnu"})
+    self.assertEqual(r["moved"], ["environment default → gnu: 0 builds, 0 runs, 2 attempts"])
+    self.assertEqual({x["target"] for x in self.y.q("SELECT target FROM attempts UNION ALL SELECT target FROM jobs")}, {"local%gnu"})
+    self.assertEqual((d / "local@gnu" / "step=a_n=1" / str(own) / "stdout").read_text(), "ok\n")
+    self.assertEqual(self.y.one("SELECT local FROM attempts WHERE id=?", (conv,))["local"], "runs/local@gnu/n=2/77/a")
+    s = self.y.study("demo")
+    self.assertEqual((self.y.attempt_local(s, self.y.one("SELECT * FROM attempts WHERE id=?", (conv,))) / "stdout").read_text(), "ok\n")
+    self.assertFalse((d / "local@default").exists())
 
 
 class ConfigDraftTest(YardCase):

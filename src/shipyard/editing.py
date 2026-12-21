@@ -26,6 +26,7 @@ from .machines import Machine
 from .machinetest import machine_fingerprint
 from .names import base_of, env_of
 from .runs.helpers import UNDER_WAY
+from .runs.repeats import UNDER_WAY as ATT_UNDER_WAY
 from .studies import run_dir_name
 
 
@@ -225,15 +226,17 @@ class Editing(Impact):
             "notes": notes}
 
   def refuse_under_way(self, cfg: Config, machine, envs):
-    """Environments of the machine are not renamed while builds or runs are under way there ("": the machine's own)."""
+    """Environments of the machine are not renamed while builds, runs or attempts are under way there ("": the machine's own)."""
     for e in envs:
       t = target_of(machine, e)
       b = self.one(f"SELECT COUNT(*) AS n FROM builds WHERE machine=? AND state IN ({','.join('?' * len(ACTIVE))})",
                    (t, *ACTIVE))["n"]
       r = self.one(f"SELECT COUNT(*) AS n FROM runs WHERE target=? AND state IN ({','.join('?' * len(UNDER_WAY))})",
                    (t, *UNDER_WAY))["n"]
-      if b or r:
-        what = " and ".join(([f"{b} builds"] if b else []) + ([f"{r} runs"] if r else []))
+      at = self.one(f"SELECT COUNT(*) AS n FROM attempts WHERE target=? AND state IN ({','.join('?' * len(ATT_UNDER_WAY))})",
+                    (t, *ATT_UNDER_WAY))["n"]
+      if b or r or at:
+        what = " and ".join(([f"{b} builds"] if b else []) + ([f"{r} runs"] if r else []) + ([f"{at} attempts"] if at else []))
         where = f"environment {e}" if e else "the builds without environment"
         raise ValueError(f"{where} of {cfg.title('machines', machine)}: {what} under way there: rename it once they "
                          "ended (or cancel them)")
@@ -287,9 +290,9 @@ class Editing(Impact):
           continue
         runs = {}
         k = self.rename_machine(target_of(name, o), target_of(name, n), runs)
-        if k or runs["moved"]:
+        if k or runs["moved"] or runs["attempts"]:
           moved.append(f"{'environment ' + o if o else 'builds without environment'} → {n or '(none)'}: {k} builds, "
-                       f"{runs['moved']} runs")
+                       f"{runs['moved']} runs" + (f", {runs['attempts']} attempts" if runs["attempts"] else ""))
       return {"name": new, "id": new, "title": after.title(kind, new), "file": str(target), "moved": moved, "version": version,
               "also": [{k: a[k] for k in ("file", "kind", "name", "title", "why")} for a in also]}
 
@@ -534,9 +537,10 @@ class Editing(Impact):
     that now has environments), M%E to M%F, ... A target that changes its environment builds in other
     directories: its builds are stale until built again (renamed_from says where they were built). Its runs go along
     (their rows; here, each one's directory in its study's runs/, and the results anew; on the machine their directories
-    stay, which the rows name). runs: a dict that gets {moved}."""
+    stay, which the rows name), and so do attempts and their jobs. runs: a dict that gets {moved (runs), attempts}."""
     moves, seen = {}, set()
-    for table, col in (("builds", "machine"), ("checks", "machine"), ("runs", "target"), ("arrays", "target")):
+    for table, col in (("builds", "machine"), ("checks", "machine"), ("runs", "target"), ("arrays", "target"),
+                       ("attempts", "target"), ("jobs", "target")):
       seen |= {r[col] for r in self.q(f"SELECT DISTINCT {col} FROM {table}") if r[col]}
     for t in seen:
       if "%" in old or "%" in new:
@@ -544,16 +548,18 @@ class Editing(Impact):
           moves[t] = new
       elif base_of(t) == old:  # (the machine: and its environments)
         moves[t] = new + t[len(old):]
-    n, moved, keys = 0, 0, {}
+    n, moved, atts, keys = 0, 0, 0, {}
     with self.lock:
       for a, b in moves.items():
-        for r in self.q("SELECT DISTINCT study FROM runs WHERE target=?", (a,)):
+        for r in self.q("SELECT study FROM runs WHERE target=? UNION SELECT study FROM attempts WHERE target=?", (a, a)):
           keys.setdefault(r["study"], []).append((a, b))
         for r in self.q("SELECT id, dest FROM moves WHERE done=0 AND run IN (SELECT id FROM runs WHERE target=?)", (a,)):
           top, _, rest = r["dest"].partition("/")  # (files not yet in their run's directory (the study not listed): there, then)
           self.x("UPDATE moves SET dest=? WHERE id=?", (f"{top}/{run_dir_name(b)}/{rest.partition('/')[2]}", r["id"]))
         moved += self.x("UPDATE runs SET target=? WHERE target=?", (b, a))[1]
         self.x("UPDATE arrays SET target=? WHERE target=?", (b, a))
+        atts += self.x("UPDATE attempts SET target=? WHERE target=?", (b, a))[1]
+        self.x("UPDATE jobs SET target=? WHERE target=?", (b, a))
         n += self.one("SELECT COUNT(*) AS n FROM builds WHERE machine=?", (a,))["n"]
         mark = (", renamed_from=COALESCE(renamed_from, code || ':' || variant || '@' || machine)"
                 if env_of(a) != env_of(b) else "")
@@ -582,14 +588,21 @@ class Editing(Impact):
           to.parent.mkdir(parents=True, exist_ok=True)
           d.rename(to)
           self.rmdir_empty(d)
+          self.local_moved(s, d, to)
       try:
         self.write_results(s, again=True)
       except Exception as e:
         log.warning(f"study {key}: results not rewritten: {e}")
     if runs is not None:
-      runs.update(moved=moved)
-    log.info(f"machine {old} renamed to {new}: {n} builds, {moved} runs moved")
+      runs.update(moved=moved, attempts=atts)
+    log.info(f"machine {old} renamed to {new}: {n} builds, {moved} runs, {atts} attempts moved")
     return n
+
+  def local_moved(self, s, d, to):
+    """The attempts whose files here are in d (converted runs of before name it: relative to the study, or absolute) in to."""
+    for was, now in ((str(d.relative_to(s.dir)), str(to.relative_to(s.dir))), (str(d), str(to))):
+      self.x("UPDATE attempts SET local=? || substr(local, ?) WHERE study=? AND (local=? OR local LIKE ? ESCAPE '\\')",
+             (now, len(was) + 1, s.name, was, was.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"))
 
   def explain_draft(self, cfg: Config, overrides: dict, code: str, want: dict) -> dict:
     """{targets [[machine, variant]], machine, variant, explain, inherited | error} of a code as a form would save it
