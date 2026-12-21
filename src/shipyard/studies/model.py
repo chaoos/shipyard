@@ -17,7 +17,7 @@ from .script import script_header_end
 from .envs import build_id, env_problem
 from .extract import check_extract, check_outputs, check_columns, collect_globs
 from .views import StudyViews
-from .checks import StudyChecks
+from .checks import OTHER_DIR, StudyChecks
 from .points import StudyPoints
 from .build import StudyBuild
 from .old import StudyOld
@@ -300,7 +300,11 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
         elif glob_pat not in ALWAYS_COLLECT + self.collect:
           self.collect.append(glob_pat)
     self.extract_stale = self.stale_extract(self.extract)  # (a placeholder of a value no longer there: no value, not an error)
-    for e in self.extract:  # (the files values are taken from: copied back, a placeholder as any name; of an output's: as it is)
+    self.extract_elsewhere = {i for i, e in enumerate(self.extract) if self.data_points  # (a file of another point's directory: never here)
+                              and OTHER_DIR.match(self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout"))}
+    for i, e in enumerate(self.extract):  # (the files values are taken from: copied back, a placeholder as any name; of an output's: as it is)
+      if i in self.extract_elsewhere:
+        continue
       f = e.get("file") or "stdout"
       pat = self.output_paths.get(f, f)
       for glob_pat in collect_globs(pat):

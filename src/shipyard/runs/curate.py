@@ -297,6 +297,8 @@ class Curating:
       except OSError:
         out[f] = None
     out["problems"] = json.loads(a["problems"] or "[]")
+    if a["state"] != "completed":  # (a value not found in the files of one that failed: what its failure says already)
+      out["problems"] = [x for x in out["problems"] if isinstance(x, str) and x.startswith("collect:")]
     out["found"] = None
     if local.is_dir():
       try:

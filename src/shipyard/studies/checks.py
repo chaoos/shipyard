@@ -27,6 +27,9 @@ RUNS_OWN = re.compile(r"\$\(|`|\$\$|\$\{?(?:RANDOM|BASHPID|SLURM_JOB_?ID)\b|\$\{
                       r"|\$\{?SLURM_ARRAY_TASK_ID\b.*\$\{?SLURM_ARRAY_JOB_ID\b")
 
 
+OTHER_DIR = re.compile(r"^(?!\{)([^/{}]*=[^/]*)/")  # (a file of a point's own directory in a run of several: code=kronos_L={L}/…)
+
+
 def set_vars(path: str, scripts: list[str]) -> str:
   """An output file's path with the shell variables the job scripts set as they set them (several times: all of them)."""
   def one(m):
@@ -65,6 +68,11 @@ class StudyChecks:
     out = {}
     for i, e in enumerate(extract):
       pat = self.output_paths.get(e.get("file") or "stdout", e.get("file") or "stdout")
+      other = OTHER_DIR.match(pat) if getattr(self, "data_points", False) else None
+      if other:
+        out[i] = (f"{pat} is in another data point's directory ({other[1]}/: a run of several points had one each); each data "
+                  "point has its own directory now, so it is never there: take it from a file of the data point's own, or derive it from its values")
+        continue
       try:
         self.check_ph(pat, f"the file {pat!r}")
       except ValueError as x:

@@ -361,6 +361,17 @@ class AttemptsTest(PointCase):
   """Of a study of data points: what the output files' paths match (the outputs form) and capture (Post-process) is
   looked for in its attempts' files copied back."""
 
+  def test_a_file_of_another_points_directory(self):
+    """A value taken from code=x_n={n}/… (a run of several points had a directory each): said wrong, never a file missing."""
+    self.study(tail='[[extract]]\nname = "size"\nfile = "code=x_n={n}/out.csv"\nhow = "csv"\ncolumn = "s"\n')
+    s = self.y.study(self.name)
+    self.assertRegex(s.extract_stale[0], r"^code=x_n=\{n\}/out\.csv is in another data point's directory")
+    self.assertEqual(s.extract_elsewhere, {0})
+    self.assertNotIn("code=x_n=*/out.csv", s.collect)
+    a = self.att("step=a_n=1", finished=10.0)
+    self.local(a, stdout="a\n")
+    self.assertEqual(self.y.attempt_missing(s, self.y.one("SELECT * FROM attempts WHERE id=?", (a,))), [])
+
   def test_matches_and_captured(self):
     self.study(tail='[[output]]\nname = "res"\npath = "$SCRATCH/out_{n}.json"\n')
     a, b = self.att("step=a_n=1", finished=10.0), self.att("step=a_n=2", finished=20.0)

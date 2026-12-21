@@ -329,7 +329,9 @@ class States:
     it = lambda what, *paths, code=None, step=None, there=None, when=None: {"what": what, "paths": list(paths), "there": there, "code": code, "step": step,  # noqa: E731
                                                                          "of": there or paths[0], "when": when}
     out = {o["path"]: it(o["name"], o["path"], there=o.get("there"), when=s.whens.get(o["name"])) for o in s.outputs}
-    for e in s.extract:
+    for i, e in enumerate(s.extract):
+      if i in getattr(s, "extract_elsewhere", ()):  # (a file it never has: the value is said to be wrong, not the file missing)
+        continue
       f = e.get("file") or "stdout"
       path = s.output_paths.get(f, f)
       if f not in STD_FILES and path not in out:

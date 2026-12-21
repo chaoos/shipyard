@@ -209,6 +209,8 @@ class CurateTest(CurateCase):
     e = self.y.attempt_errors(self.name, a["id"])
     self.assertEqual((e["state"], e["exit"]), ("failed", "3:0"))
     self.assertTrue(e["stderr"].startswith("boom"))
+    self.y.x("UPDATE attempts SET problems=? WHERE id=?", ('["t: no match in out", "collect: not copied back: x"]', a["id"]))
+    self.assertEqual(self.y.attempt_errors(self.name, a["id"])["problems"], ["collect: not copied back: x"])  # (a value not found: its failure says why)
     whats = [h["what"] for h in self.y.attempt_history(self.name, a["id"])]
     self.assertEqual((whats[0], whats[-1]), ("asked", "copied back"))
     self.assertIn("failed", whats)
