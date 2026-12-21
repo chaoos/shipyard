@@ -230,24 +230,23 @@ class ConvertCommandTest(Base):
   """study convert: shown, refused while runs are under way, backups first, written, again after it was cut short."""
 
   def test_shown_refused_written_and_again(self):
+    """Shown first (nothing written), refused while a run is under way, written (backups first), again after it: only
+    what is not done yet."""
     y, d = self.convert("old", OLD, JOB)
     with self.sb.patched_env():
       r = self.sb.add_run(y, "old", "n=1", started=1, run_dir="/far/old/n=1/1")
       self.steps(y, r, [step(1, "x in n=1_kind=a", finished=10.0 + 400), step(2, "y in n=1_kind=a"), step(3, "x in n=1_kind=b"), step(4, "y in n=1_kind=b")])
       busy = self.sb.add_run(y, "old", "n=2", state="pending")
-    shown = self.sb.cli("study", "convert", "old", "--show").stdout
-    self.assertIn('-script = "job.sh"', shown)
-    self.assertIn("2 runs → 8 attempts", shown)
-    self.assertIn("old: not converted: 1 of its runs under way", shown)
-    self.assertIn('script = "job.sh"', (d / "study.toml").read_text())
-    r2 = self.sb.cli("study", "convert", "old", check=False)
-    self.assertEqual(r2.returncode, 1)
-    self.assertIn("not converted: 1 of its runs under way", r2.stdout)
-    self.assertFalse((d / "study.toml.before-points").exists())
-    with self.sb.patched_env():
+      shown = y.convert_to_points("old")
+      self.assertIn('-script = "job.sh"', shown["diff"])
+      self.assertEqual((shown["jobs"], shown["attempts"], shown["done"]), (2, 8, False))
+      self.assertEqual(shown["refused"], "1 of its runs under way (or being copied back): when they ended (or are cancelled)")
+      self.assertIn('script = "job.sh"', (d / "study.toml").read_text())
+      self.assertFalse(y.convert_to_points("old", write=True)["done"])
+      self.assertFalse((d / "study.toml.before-points").exists())
       y.x("UPDATE runs SET state='cancelled' WHERE id=?", (busy,))
-    done = self.sb.cli("study", "convert", "old").stdout
-    self.assertIn("old: converted", done)
+      done = y.convert_to_points("old", write=True)
+      self.assertEqual((done["done"], done["again"], done["refused"]), (True, False, None))
     self.assertEqual((d / "study.toml.before-points").read_text(), OLD)
     self.assertEqual((d / "job.sh.before-points").read_text(), JOB)
     self.assertTrue((self.sb.state / "shipyard.sqlite.before-points").exists())
@@ -259,11 +258,34 @@ class ConvertCommandTest(Base):
       self.assertEqual(y.q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 8)
       self.assertEqual(y.q("SELECT count(*) n FROM events WHERE what='convert' AND subject='old'")[0]["n"], 1)
       st = y.repeat_states(s)
-    self.assertEqual(st["counts"], {"files missing": 4, "not run": 4, "to do": 16})  # (their outputs: none here in this test)
-    again = self.sb.cli("study", "convert", "old").stdout
-    self.assertIn("old: converted already", again)
+      self.assertEqual(st["counts"], {"files missing": 4, "not run": 4, "to do": 16})  # (their outputs: none here in this test)
+      again = y.convert_to_points("old", write=True)
+      self.assertEqual((again["done"], again["again"]), (True, True))
+      self.assertEqual(y.q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 8)
+
+  def test_at_start(self):
+    """Any command (and serve) converts every study of the old kind first: its runs under way failed, said; one that does
+    not convert stays, said; a study of data points as it is."""
+    y, d = self.convert("old", OLD, JOB)
     with self.sb.patched_env():
-      self.assertEqual(self.sb.yard().q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 8)
+      done = self.sb.add_run(y, "old", "n=1", started=1)
+      busy = self.sb.add_run(y, "old", "n=2", state="running", started=2)
+    bad = self.sb.add_study("bad", 'name = "bad"\ncode = "demo"\ntargets = ["local%default"]\nscript = "job.sh"\n[axes]\nn = [1]\n',
+                            script="#!/bin/bash\n{launcher} {prefix}/bin/demo\necho after\n{launcher} {prefix}/bin/demo\n")
+    r = self.sb.cli("study", "list")
+    self.assertIn("shipyard: study old: converted to data points (", r.stderr)
+    self.assertIn("1 runs under way are not followed any more: failed", r.stderr)
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      self.assertTrue(y.study("old").data_points)
+      self.assertEqual(y.one("SELECT state, error FROM runs WHERE id=?", (busy,)), {"state": "failed", "error": "under way when it was converted"})
+      self.assertEqual(y.one("SELECT state FROM runs WHERE id=?", (done,))["state"], "completed")
+      self.assertGreater(y.q("SELECT count(*) n FROM attempts WHERE study='old'")[0]["n"], 0)
+      bad_now = y.study("bad").data_points
+    self.assertEqual("shipyard: study bad: not converted" in r.stderr, not bad_now)
+    again = self.sb.cli("study", "list")
+    self.assertNotIn("study old:", again.stderr)  # (once)
+    shutil.rmtree(bad)
 
   def test_cut_short_after_the_database(self):
     y, d = self.convert("old", OLD, JOB)

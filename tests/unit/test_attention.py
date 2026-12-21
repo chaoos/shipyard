@@ -335,8 +335,8 @@ class WebTest(unittest.TestCase):
       with sb.patched_env():
         y = sb.yard()
         try:
-          b = y.x("INSERT INTO batches (study, kind, created) VALUES ('demo', 'run', 1)")[0]
-          sb.add_run(y, "demo", "n=1", "failed", batch=b, finished=time.time())
+          b = y.x("INSERT INTO batches (study, kind, created) VALUES ('demo', 'collect', 1)")[0]  # (demo converted when it started)
+          sb.add_attempt(y, "demo", "step=demo_n=1", 1, "failed", batch=b, finished=time.time())
           y.events_sweep()
         finally:
           y.db.close()

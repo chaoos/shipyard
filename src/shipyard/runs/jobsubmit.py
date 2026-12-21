@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 from collections import defaultdict
+from pathlib import PurePosixPath
 
 from ..hub import EOF, TIMESTAMPER, Disconnected, NoAnswer, job_script as detached_script
 from ..common import ACTIVE, BAD, log
@@ -253,7 +254,14 @@ class JobSubmitting:
         groups[(a["build"], p["step"], p["code"])].append((a, p, rr))
       for (b, _, _), items in groups.items():
         try:
-          missing, _ = self.missing_programs(m, step_study(s, items[0][1]), b, [(a, rr) for a, _, rr in items], snaps[b][2])
+          ss, look = step_study(s, items[0][1]), [(a, rr) for a, _, rr in items]
+          missing, broken = self.missing_programs(m, ss, b, look, snaps[b][2])
+          if broken:  # (in the build, not in its snapshot: one cut short; made again, looked at again)
+            log.warning(f"study {s.name}: snapshot{'s' if len(broken) > 1 else ''} {', '.join(broken)} incomplete (a program of the build not in it): made again")
+            for d in broken:
+              bid = int(PurePosixPath(d).name[1:])
+              self.snapshot_build(m, root, bid, anew={bid}, step=lambda text: self.attempts_step(ids, text))
+            missing, _ = self.missing_programs(m, ss, b, look, snaps[b][2])
         except Exception as e:
           log.warning(f"study {s.name}: the programs of build {b}: {e}")
           missing = {}

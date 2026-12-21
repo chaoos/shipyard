@@ -430,7 +430,7 @@ class RoutesTest(unittest.TestCase):
       self.assertGreaterEqual(float(again["X-Shipyard-At"]), float(h["X-Shipyard-At"]))
       (sb.studies / "demo" / "study.toml").write_text((sb.studies / "demo" / "study.toml").read_text().replace("[1, 2]", "[1, 2, 3]"))
       self.assertEqual([len(get("/api/study/demo", h["ETag"])[2]["runs"]) for _ in range(2)], [3, 3])  # (a page of before: the new one)
-      self.assertEqual(get("/api/studies")[2]["studies"][0]["counts"], {"new": 3})
+      self.assertEqual(get("/api/studies")[2]["studies"][0]["counts"], {"to do": 3})  # (demo converted when it started: its repeats)
       self.assertEqual([get(f"/api/study/{n}?kept=1")[0] for n in ("demo/results", "demo/captured", "demo/batches", "demo/verify", "demo/head", "no", "no/results", "no/head")],
                        [200, 200, 200, 200, 200, 404, 404, 404])
 

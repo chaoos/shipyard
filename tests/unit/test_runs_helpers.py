@@ -14,6 +14,7 @@ import time
 import unittest
 from pathlib import Path
 
+from shipyard.runs.pack import step_study
 from tests.support import Sandbox
 
 # a program the build does not have, and one it has
@@ -124,6 +125,12 @@ class SnapshotTest(unittest.TestCase):
   def setUp(self):
     self.snaps = Path(self.rootdir) / "snapshots"
     shutil.rmtree(self.snaps, ignore_errors=True)
+
+  def study(self, name, step=None):
+    """The study (converted at the start of the CLI: of data points, a step script per launch) as an attempt of its first
+    data point (of that step) sees it."""
+    s = self.y.study(name)
+    return step_study(s, next(p for p in self.y.data_points(s)[0] if step in (None, p["step"])))
 
   def snap(self, bid=None, **kw):
     return self.y.snapshot_build(self.m, self.rootdir, bid or self.b1["id"], **kw)
@@ -374,7 +381,7 @@ class SnapshotTest(unittest.TestCase):
 
   def test_programs_in_the_snapshot(self):
     d, values = self.snap()
-    s = self.y.study("demo")
+    s = self.study("demo")
     missing, broken = self.y.missing_programs(self.m, s, self.b1["id"], self.resolved(values["prefix"], (101, 102)),
                                               values["_replace"])
     self.assertEqual((missing, broken), ({}, set()))
@@ -383,7 +390,7 @@ class SnapshotTest(unittest.TestCase):
     bid = self.b1["id"]
     d, values = self.snap()
     (Path(d) / "prefix/bin/demo").unlink()
-    s = self.y.study("demo")
+    s = self.study("demo")
     missing, broken = self.y.missing_programs(self.m, s, bid, self.resolved(values["prefix"], (101, 102)),
                                               values["_replace"])
     self.assertEqual(set(missing), {101, 102})
@@ -396,7 +403,7 @@ class SnapshotTest(unittest.TestCase):
 
   def test_program_the_build_does_not_have_is_missing_not_broken(self):
     d, values = self.snap()
-    s = self.y.study("other")
+    s = self.study("other")
     with self.assertLogs("shipyard", "WARNING") as logs:  # (runs not submitted, and why: in the log)
       missing, broken = self.y.missing_programs(self.m, s, self.b1["id"], self.resolved(values["prefix"]),
                                                 values["_replace"])
@@ -411,9 +418,10 @@ class SnapshotTest(unittest.TestCase):
     self.assertIn("demo", why.split("its bin/ has:")[1].split(")")[0].replace(",", " ").split())  # (what is there instead)
 
   def test_program_the_build_does_not_have_named_last(self):
-    # (the last look on the machine finds it in neither the snapshot nor the build: still why, not an exit code)
+    # (the last look on the machine finds it in neither the snapshot nor the build: still why, not an exit code; the
+  # conversion made each launch a step script of its own: that of the program last)
     d, values = self.snap()
-    missing, broken = self.y.missing_programs(self.m, self.y.study("last"), self.b1["id"],
+    missing, broken = self.y.missing_programs(self.m, self.study("last", "nosuch"), self.b1["id"],
                                               self.resolved(values["prefix"]), values["_replace"])
     self.assertEqual(broken, set())
     self.assertEqual(list(missing), [101])
@@ -424,7 +432,7 @@ class SnapshotTest(unittest.TestCase):
   def test_program_not_executable(self):
     d, values = self.snap()
     (Path(d) / "prefix/bin/demo").chmod(0o644)
-    missing, broken = self.y.missing_programs(self.m, self.y.study("demo"), self.b1["id"],
+    missing, broken = self.y.missing_programs(self.m, self.study("demo"), self.b1["id"],
                                               self.resolved(values["prefix"]), values["_replace"])
     self.assertEqual(list(missing), [101])
     self.assertIn("not an executable file", missing[101])
@@ -436,45 +444,43 @@ class SnapshotTest(unittest.TestCase):
     data.parent.mkdir()
     data.write_text("1 2 3\n")
     data.chmod(0o644)
-    self.assertEqual(self.y.missing_programs(self.m, self.y.study("data"), self.b1["id"],
+    self.assertEqual(self.y.missing_programs(self.m, self.study("data"), self.b1["id"],
                                              self.resolved(values["prefix"]), values["_replace"]), ({}, set()))
     (Path(d) / "prefix/bin/demo").chmod(0o644)  # (a program, though: executable)
-    missing, _ = self.y.missing_programs(self.m, self.y.study("data"), self.b1["id"], self.resolved(values["prefix"]),
+    missing, _ = self.y.missing_programs(self.m, self.study("data"), self.b1["id"], self.resolved(values["prefix"]),
                                          values["_replace"])
     self.assertIn("{prefix}/bin/demo", missing[101])
     self.assertNotIn("data.txt", missing[101])
 
   def test_no_runs_nothing_to_look_at(self):
-    self.assertEqual(self.y.missing_programs(self.m, self.y.study("demo"), self.b1["id"], []), ({}, set()))
+    self.assertEqual(self.y.missing_programs(self.m, self.study("demo"), self.b1["id"], []), ({}, set()))
 
-  # a Try, through the CLI
-  def try_run(self):
-    n = len(self.y.q("SELECT id FROM runs"))
-    self.sb.cli("study", "try", "demo", "--point", "n=1", "--on", "local%default")
-    rows = self.y.q("SELECT * FROM runs WHERE study='demo' ORDER BY id")
-    self.assertEqual(len(rows), n + 1, [dict(r) for r in rows])  # (one point: one run, new each time)
+  # a Collect, through the CLI
+  def collect(self):
+    n = len(self.y.q("SELECT id FROM attempts"))
+    self.sb.cli("study", "more" if n else "collect", "demo", "--point", "step=demo_n=1", "--on", "local%default")
+    rows = self.y.q("SELECT * FROM attempts WHERE study='demo' ORDER BY id")
+    self.assertEqual(len(rows), n + 1, [dict(r) for r in rows])  # (one data point: one attempt, new each time)
     return rows[-1]
 
-  def test_try_runs_the_snapshot_made_again_when_incomplete(self):
+  def test_collect_runs_the_snapshot_made_again_when_incomplete(self):
     bid = self.b1["id"]
     s = self.snaps / f"b{bid}"
-    r = self.try_run()
-    self.assertEqual(r["state"], "pending", r["error"])
-    self.assertIsNone(r["reason"])  # (what the submission did: cleared once pending)
-    self.assertEqual(r["build"], bid)
+    a = self.collect()
+    self.assertEqual(a["state"], "queued", a["error"])
+    self.assertEqual(a["build"], bid)
     self.assertTrue(is_exe(s / "prefix/bin/demo"))
     self.assert_clean()
-    jobdir = Path(self.y.one("SELECT jobdir FROM arrays WHERE id=?", (r["array"],))["jobdir"])
-    texts = "\n".join(p.read_text() for p in [jobdir / "tasks/0.sh", *Path(r["run_dir"]).iterdir()] if p.is_file())
-    self.assertIn(f"{s}/prefix/bin/demo", texts)  # (the run runs the snapshot's program, with its env.sh)
+    jobdir = Path(self.y.one("SELECT dir FROM jobs WHERE id=?", (a["job"],))["dir"])
+    texts = "\n".join(p.read_text() for p in [*jobdir.rglob("*"), *Path(a["dir"]).iterdir()] if p.is_file())
+    self.assertIn(f"{s}/prefix/bin/demo", texts)  # (the attempt runs the snapshot's program, with its env.sh)
     self.assertIn(f"{s}/env.sh", texts)
     self.assertNotIn(f"{self.paths1['install']}/bin/demo", texts)
     (s / "prefix/bin/demo").unlink()  # (one cut short)
-    r = self.try_run()
-    self.assertEqual(r["state"], "pending", r["error"])  # (not failed: made again before the run went in)
+    a = self.collect()
+    self.assertEqual(a["state"], "queued", a["error"])  # (not failed: made again before the job went in)
     self.assertTrue(is_exe(s / "prefix/bin/demo"))
     self.assert_clean()
-
 
 class SubmittingTest(unittest.TestCase):
   """still_submitting and submit_step on rows of runs."""

@@ -14,9 +14,11 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 import tomllib
 from pathlib import Path
 
+from ..common import log
 from ..studies import SUBMIT_FAILED, Study
 from ..studies.tosteps import convert_study, toml_diff
 from ..studies.form import study_toml
@@ -349,6 +351,40 @@ class ToPoints:
     self.changed()
     if not converted and not said:  # (no version written: an event of its own)
       self.event("convert", "study", name, summary, detail=detail)
+    return out
+
+  def convert_left(self) -> list[dict]:
+    """At start (serve, the command line): every study of the old kind (a job script) converted, as Convert… does (backups
+    first); its runs still under way failed ("under way when it was converted": they are not followed any more). [{study,
+    done, refused, attempts}] of each one there was; one that cannot be (its study.toml does not convert): said, it stays
+    as it is (to put right in its file, then converted at the next start)."""
+    out = []
+    try:
+      studies = self.studies()
+    except Exception as e:  # (the configuration does not read: nothing converted now)
+      log.warning(f"studies not converted: {e}")
+      return out
+    for name, s in studies.items():
+      if not hasattr(s, "data_points") or s.data_points:
+        continue
+      try:
+        now = time.time()
+        with self.lock:
+          n = self.db.execute(f"UPDATE runs SET state='failed', error='under way when it was converted', finished=COALESCE(finished, ?) "
+                              f"WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))})", (now, name, *UNDER_WAY)).rowcount
+          self.db.execute("UPDATE runs SET copying=NULL, fetching=NULL WHERE study=? AND (copying IS NOT NULL OR fetching IS NOT NULL)", (name,))
+          self.db.commit()
+        r = self.convert_to_points(name, write=True)
+      except Exception as e:
+        r = {"done": False, "refused": str(e), "attempts": 0}
+      out.append({"study": name, "done": bool(r.get("done")), "refused": r.get("refused"), "attempts": r.get("attempts", 0), "stopped": n if r.get("done") else 0})
+      if r.get("done"):
+        log.info(f"study {name}: converted to data points ({r.get('attempts', 0)} attempts; {n} runs under way failed)" if n else
+                 f"study {name}: converted to data points ({r.get('attempts', 0)} attempts)")
+      else:
+        log.warning(f"study {name}: not converted to data points: {r.get('refused')}")
+    if out:
+      self.changed()
     return out
 
   def backup_db(self) -> Path:

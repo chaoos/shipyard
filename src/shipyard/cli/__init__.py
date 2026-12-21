@@ -211,6 +211,12 @@ def main() -> int:
   try:
     if args.cmd != "serve":
       y.config()
+    if args.cmd != "drive":  # (every study of the old kind: converted to data points, once; serve: logged)
+      for c in y.convert_left():
+        if args.cmd != "serve":
+          print(f"shipyard: study {c['study']}: " + (f"converted to data points ({c['attempts']} attempts"
+                + (f"; {c['stopped']} runs under way are not followed any more: failed" if c["stopped"] else "") + ")" if c["done"]
+                else f"not converted to data points: {c['refused']} (put it right in its study.toml)"), file=sys.stderr)
     return args.fn(y, args) or 0
   except (ValueError, RuntimeError, NotFound) as e:
     try:

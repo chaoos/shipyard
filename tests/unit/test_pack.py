@@ -176,8 +176,9 @@ class PackTest(unittest.TestCase):
     self.assertEqual(rr["run_dir"], "/R/studies/dp/runs/local@default/step=b_n=2/77")
 
   def test_not_a_study_of_data_points(self):
+    self.sb.add_study("old")  # (one of runs, written after the CLI converted those there were)
     with self.assertRaises(ValueError) as e, self.sb.patched_env():
-      self.y.collect_plan("demo") if "demo" in self.y.studies() else self.y.collect_plan(next(n for n, s in self.y.studies().items() if n != "dp"))
+      self.y.collect_plan("old")
     self.assertIn("not a study of data points", str(e.exception))
 
   def test_the_rules_over_random_studies(self):
@@ -227,15 +228,14 @@ class PackTest(unittest.TestCase):
               self.assertLessEqual(ch["first"]["time"] if ch["first"] else 0, lim, case)
               self.assertLessEqual(ch["array"]["time"] if ch["array"] else 0, lim, case)
 
-  def test_cli_plan_of_data_points_and_of_runs(self):
+  def test_cli_plan_of_data_points(self):
     r = self.sb.cli("study", "plan", "dp", "--next")
     self.assertIn("Collect 4 repeats of 4 data points", r.stdout)
     r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=1", "--state", "to do")
     self.assertIn("Collect 3 repeats of 1 data point on 1 machine: 1 warm-up, 2 repeats; 2 jobs", r.stdout)
-    other = next(n for n in self.y.studies() if n != "dp")
-    r = self.sb.cli("study", "plan", other, "--next", check=False)
+    r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=9", check=False)  # (not one of the study: said, as the old submit did)
     self.assertNotEqual(r.returncode, 0)
-    self.assertIn("a study of runs", r.stdout + r.stderr)
+    self.assertIn("dp: no data point step=a_n=9", r.stdout + r.stderr)
 
 if __name__ == "__main__":
   unittest.main()

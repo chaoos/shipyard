@@ -1276,20 +1276,6 @@ class StudyPlanTest(unittest.TestCase):
     """The configuration's run settings of its machines count: {P} in the run env of local%pe, not of local%default."""
     said = "the job script for local%default: its runs with P = 1, 2 are all the same (nothing else they get uses it either)"
     self.assertEqual(self.plan("unused")["warnings"], ["{P} is not used in " + said])
-    r = self.sb.cli("study", "plan", "unused")
-    self.assertIn("warning: {P} is not used in " + said, r.stdout)
-
-  def test_cli_study_plan(self):
-    r = self.sb.cli("study", "plan", "demo")
-    self.assertIn("2 runs", r.stdout)
-    self.assertIn("n=1", r.stdout)
-    self.assertIn("never built", r.stdout)
-    r = self.sb.cli("study", "plan", "group")  # (two builds on one target: it once)
-    self.assertRegex(r.stdout, r"^group: demo:default, dbg on [^,]*, 2 runs \(variant 2 × n 2\)\n")
-    r = self.sb.cli("study", "plan", "broken", check=False)
-    self.assertNotEqual(r.returncode, 0)
-    self.assertIn("repeats", r.stderr + r.stdout)
-
 
 class SubmitChoiceTest(unittest.TestCase):
   """Yard.submit_study of the points and machines named (--point, --on): one not of the study is an error that names
@@ -1331,16 +1317,6 @@ class SubmitChoiceTest(unittest.TestCase):
     self.assertEqual((r["runs"], r["skipped"]), (1, 0))
     r = self.submit("fill", only=["n=2"], on=["local"])  # (a machine: its environments)
     self.assertEqual((r["runs"], r["skipped"]), (1, 0))
-
-  def test_cli_names_what_is_not_of_the_study(self):
-    for args, says in [(("study", "try", "demo", "--point", "n=7", "--on", "local%default"), "n=7"),
-                       (("study", "try", "demo", "--point", "n=1", "--on", "nowhere"), "nowhere"),
-                       (("study", "submit", "demo", "--point", "n=7", "--detach"), "n=7")]:
-      with self.subTest(args=args):
-        r = self.sb.cli(*args, check=False)
-        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        self.assertRegex(r.stderr, rf"^shipyard: .*{says}")
-
 
 if __name__ == "__main__":
   unittest.main()

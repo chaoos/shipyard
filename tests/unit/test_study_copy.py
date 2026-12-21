@@ -233,9 +233,9 @@ class StudyCopyRouteTest(unittest.TestCase):
     self.addCleanup(sb.close)
     with sb.server():
       look = sb.get("/api/study/demo/copy")
-      self.assertEqual((look["title"], look["files"], look["locations"][0]["id"], look["error"]), ("demo (copy)", ["study.toml", "job.sh"], "1", None))
+      self.assertEqual((look["title"], look["files"], look["locations"][0]["id"], look["error"]), ("demo (copy)", ["study.toml"], "1", None))  # (converted when it started: its job script no longer named)
       r = sb.post("/api/study/demo/copy", {"title": "Mine", "location": look["location"]})
-      self.assertEqual((r["name"], r["title"], r["from"]), ("1", "Mine", {"name": "demo", "title": "demo", "n": 1}))
+      self.assertEqual((r["name"], r["title"], r["from"]), ("1", "Mine", {"name": "demo", "title": "demo", "n": 2}))  # (its version 2: the conversion)
       self.assertEqual(sb.post("/api/study/demo/copy", {"id": "1"}, ok=False), (400, {"error": "id 1 is taken: a study has it"}))
       self.assertIn("1", [x["name"] for x in sb.get("/api/studies")["studies"]])
 

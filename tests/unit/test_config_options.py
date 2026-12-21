@@ -164,7 +164,7 @@ class ConfigOptionsTest(unittest.TestCase):
     self.assertIn("the nodes the run's tasks need, by --ntasks-per-node of environment four", ph["nodes"]["source"])
 
   def test_time(self):
-    """--time of the configuration: the node-hours, in the plan (the CLI's too) and the preview."""
+    """--time of the configuration: the node-hours, in the plan and the preview."""
     for name, head, kw, hours in (("time", "--nodes=2", {"env": "timed"}, 2.0), ("time2", "--nodes=2;--time=30", {"env": "timed"}, 1.0),
                                   ("time3", "", {"code": '"wide"'}, 1.0), ("time4", "--nodes=2", {"env": "timed", "machine": "bare"}, None)):
       with self.subTest(name):
@@ -172,7 +172,6 @@ class ConfigOptionsTest(unittest.TestCase):
         self.assertEqual((plan["node_hours"], prev["node_hours"]), (hours, hours))
     with self.sb.patched_env():
       self.assertEqual(self.y.study_plan("time")["node_hours"], {"local": 2.0})
-    self.assertRegex(self.sb.cli("study", "plan", "time").stdout, r"node-hours: \S+ 2\.0")
 
   def test_run_group(self):
     """The options of all its codes, each with its own run vars, whichever comes first."""
