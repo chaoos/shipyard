@@ -25,7 +25,7 @@ def steps_form(data: dict, read) -> dict:
                        "when": str(o.get("when", "") or ""), "keep": keep is None or str(o.get("name") or o.get("path", "")) in keep}
   text = lambda x: read(x["file"]) if x.get("file") else str(x.get("script") or "")  # noqa: E731
   steps = [{"name": str(s.get("name", "")), "time": str(s.get("time", "")), "code": str(s.get("code") or ""), "tasks": str(s.get("tasks") or ""),
-            "file": str(s.get("file") or ""), "script": text(s),
+            "when": str(s.get("when") or ""), "file": str(s.get("file") or ""), "script": text(s),
             "outputs": [out_row(o) for o in s.get("output") or [] if isinstance(o, dict)],
             "machines": [{"machines": [str(t) for t in m.get("machines") or []], "file": str(m.get("file") or ""), "script": text(m),
                           "tasks": str(m.get("tasks") or "")} for m in s.get("machines") or [] if isinstance(m, dict)]}
@@ -116,6 +116,10 @@ def steps_from_form(f: dict, codes: list[str], files: dict) -> tuple[dict, list[
       st["script"] = text(s)
     if t("tasks", s):
       st["tasks"] = _tasks(t("tasks", s), ["steps", i, "tasks"], "steps", f"{w}: tasks")
+    if t("when", s):
+      if "\n" in t("when", s):
+        raise FieldError(f"{w}: only if: one line (e.g. L % 4 == 0)", ["steps", i, "when"], "steps")
+      st["when"] = t("when", s)
     outs = []
     for k, o in enumerate(s.get("outputs") or []):
       if not isinstance(o, dict) or not t("path", o) and not t("name", o):

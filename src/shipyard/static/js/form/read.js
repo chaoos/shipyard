@@ -100,7 +100,7 @@ export function normForm(f) {
     computed: (f.computed || []).filter(c => t(c.name).trim() || t(c.expr).trim()).map(c => ({name: t(c.name).trim(), expr: t(c.expr).trim(), about: t(c.about).trim()})), repeats: t(f.repeats || '1'), warmup: t(f.warmup || ''),
     script: f.scripts && formUnits(f).length > 1 ? JSON.stringify(Object.fromEntries(formUnits(f).map(u => [u.key, t(f.scripts[u.key]).replace(/\s+$/, '')]))) : t(f.script).replace(/\s+$/, ''),
     files: (f.files || []).filter(x => t(x.name).trim() || t(x.text)).map(x => ({name: t(x.name).trim(), text: t(x.text).replace(/\s+$/, ''), fill: x.fill !== false, code: t(x.code), step: t(x.step)})),
-    steps: (f.steps || []).map(s => ({name: t(s.name).trim(), time: t(s.time).trim(), code: t(s.code), tasks: t(s.tasks).trim(), file: t(s.file).trim(), script: t(s.script).replace(/\s+$/, ''),
+    steps: (f.steps || []).map(s => ({name: t(s.name).trim(), time: t(s.time).trim(), code: t(s.code), tasks: t(s.tasks).trim(), when: t(s.when).trim(), file: t(s.file).trim(), script: t(s.script).replace(/\s+$/, ''),
       outputs: (s.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), when: t(o.when).trim(), about: t(o.about).trim(), keep: o.keep !== false})),
       machines: (s.machines || []).map(v => ({machines: [...(v.machines || [])].sort(), tasks: t(v.tasks).trim(), script: t(v.script).replace(/\s+$/, '')}))})),
     setup: t(f.setup).replace(/\s+$/, ''), job_time: t(f.job_time).trim(), sbatch: t(f.sbatch).split('\n').map(x => x.trim()).filter(Boolean).join('\n'),
@@ -235,7 +235,7 @@ export function changeHtml([k, a, b]) {
   }
   else if (k === 'script' || k === 'hooks' || k === 'setup' || k === 'sbatch') body = diffHtml(a, b);
   else if (k === 'steps') body = byName(a, b, x => `<code>${esc(x.name)}</code>`, false, (x, y) => {
-    const L = ['time', 'code', 'tasks', 'file'].filter(f => x[f] !== y[f]).map(f => `${f} ${qq(x[f])} → ${qq(y[f])}`);
+    const L = ['time', 'code', 'tasks', 'when', 'file'].filter(f => (x[f] || '') !== (y[f] || '')).map(f => `${f} ${qq(x[f])} → ${qq(y[f])}`);
     if (!same(x.outputs, y.outputs)) L.push(`output files: ${esc(y.outputs.map(o => o.name).join(', ') || 'none')}`);
     if (!same(x.machines, y.machines)) L.push(`versions for other machines: ${y.machines.length}`);
     return `<code>${esc(y.name)}</code>${L.length ? ': ' + L.join(' · ') : ''}${x.script !== y.script ? diffHtml(x.script, y.script) : ''}`;

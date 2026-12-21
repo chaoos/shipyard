@@ -268,6 +268,16 @@ def when_field(e: Exception, rows) -> Exception:
   return e if i is None else FieldError(str(e), ["outputs", i, "when"], "outputs")
 
 
+def step_field(e: Exception, rows) -> Exception:
+  """An error of the study of a form whose step's condition is wrong (… step NAME: when = …): a FieldError at its field
+  (["steps", i, "when"], i: the form's step of that name); another: as it is."""
+  m = re.search(r"(?:^|: )step ([^\s:]+): when = ", str(e))
+  if not m or getattr(e, "path", None) is not None:
+    return e
+  i = next((i for i, s in enumerate(rows or []) if isinstance(s, dict) and str(s.get("name") or "").strip() == m[1]), None)
+  return e if i is None else FieldError(str(e), ["steps", i, "when"], "steps")
+
+
 def never_field(e: Exception) -> Exception:
   """An error of the study of a form whose rule of points never run is wrong (… never run N: …): a FieldError at its field
   (["never", N - 1, "when"], tab What runs where); another: as it is."""

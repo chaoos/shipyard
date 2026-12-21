@@ -49,6 +49,7 @@ function stPanel(f, s, i, cur) {
       ${sfld('time', '', '', {html: `<input type="text" data-st="time" value="${esc(s.time || '')}" placeholder="00:10:00" spellcheck="false" class="mono" style="max-width:160px">`, hint: 'the limit of one of its data points (its job step: <code>srun --time</code>): minutes, MM:SS, HH:MM:SS'})}
       ${code ? sfld('code', '', '', {html: code}) : ''}
       ${sfld('tasks', '', '', {html: `<input type="text" data-st="tasks" value="${esc(s.tasks || '')}" placeholder="the study's (Job)" spellcheck="false" class="mono" style="max-width:240px">`, hint: 'the tasks of its data points, if not the study\'s: <code>{ntasks}</code>, e.g. <code>{gpus}</code>'})}
+      ${sfld('only if', '', '', {html: `<input type="text" data-st="when" value="${esc(s.when || '')}" placeholder="every point" spellcheck="false" class="mono" style="max-width:320px">`, hint: 'optional: its data points only where this holds of the values, e.g. <code>L % 4 == 0</code>, <code>P in [1, 2] and L >= 8</code>: <code>and or not</code>, <code>== != &lt; &gt; &lt;= &gt;=</code>, <code>in [4, 8]</code>, arithmetic. The others are no data points of it'})}
       ${sfld('in a file', '', '', {html: `<input type="text" data-st="file" value="${esc(s.file || '')}" placeholder="none: in study.toml" spellcheck="false" class="mono" style="max-width:320px">`, hint: 'optional: the script kept in a file of the study\'s directory (e.g. <code>steps/WilsonDirac.sh</code>)'})}
     </div>
     ${stArea('data-st="script"', s.script, STEP_NEW, Math.max(6, Math.min(24, String(s.script || '').split('\n').length + 2)))}
@@ -97,7 +98,7 @@ export function readSteps(root, f) {
   const panels = [...root.querySelectorAll('[data-step]')];
   if (panels.length || !(f.steps || []).length || root.querySelector('[data-stadd]')) {
     f.steps = panels.map(p => ({name: val(p, '[data-st="name"]'), time: val(p, '[data-st="time"]'), code: val(p, '[data-st="code"]') || ((app.runForm.steps || [])[+p.dataset.step] || {}).code || '',
-      tasks: val(p, '[data-st="tasks"]'), file: val(p, '[data-st="file"]'), script: val(p, '[data-st="script"]'),
+      tasks: val(p, '[data-st="tasks"]'), when: val(p, '[data-st="when"]'), file: val(p, '[data-st="file"]'), script: val(p, '[data-st="script"]'),
       outputs: [...p.querySelectorAll('[data-stout]')].map(r => ({name: val(r, '[data-r="name"]'), path: val(r, '[data-r="path"]'), about: val(r, '[data-r="about"]'), when: val(r, '[data-r="when"]'), keep: val(r, '[data-r="keep"]')})),
       machines: [...p.querySelectorAll('[data-stver]')].map(r => ({machines: checked(r, 'vm'), file: r.dataset.file || '', tasks: val(r, '[data-r="tasks"]'), script: val(r, '[data-r="script"]')}))}));
   }
@@ -152,7 +153,7 @@ export function wireStepForm() {
     if (tab) return stShow(+tab.dataset.sttab);
     const p = t.closest('[data-step]'), i = p ? +p.dataset.step : null;
     const idx = (el, sel) => [...p.querySelectorAll(sel)].indexOf(el.closest(sel));
-    if (t.closest('[data-stadd]')) return stChange(f => { f.steps = [...(f.steps || []), {name: freeName(f, 'step' + ((f.steps || []).length + 1)), time: '00:10:00', code: '', tasks: '', file: '', script: STEP_NEW, outputs: [], machines: []}]; app.sfStep = f.steps.length - 1; },
+    if (t.closest('[data-stadd]')) return stChange(f => { f.steps = [...(f.steps || []), {name: freeName(f, 'step' + ((f.steps || []).length + 1)), time: '00:10:00', code: '', tasks: '', when: '', file: '', script: STEP_NEW, outputs: [], machines: []}]; app.sfStep = f.steps.length - 1; },
       '#study-form [data-step]:not([hidden]) [data-st="name"]');
     if (t.closest('[data-strm]') && p) {
       const s = (app.runForm.steps || [])[i] || {};

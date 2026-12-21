@@ -749,8 +749,10 @@ examples:
 6. **Steps:** the step scripts, a tab each (*+ Step*, *Copy from* another). A step script is what one data point runs:
    its program's launch, one job step. Its *name* is `{step}`, a value of the data points (a column of the results,
    `step=NAME` in a data point's name), its *time* the limit of one data point (`srun --time`; required), its *code*
-   (optional: only that code's builds run it; none: every code's), its own *tasks* (else the study's, tab Job), the
-   script (or a file of the study: `file = "steps/WilsonDirac.sh"`), its outputs (of this step only; those of *Output* are
+   (optional: only that code's builds run it; none: every code's), its own *tasks* (else the study's, tab Job), *only if*
+   (optional: `when = "L % 4 == 0"`, a condition of the point's values, its code and variant, as an output file's: the
+   step's data points are only the points where it holds, the others are none of it; one it cannot be worked out for,
+   a division by zero, stays, with that problem), the script (or a file of the study: `file = "steps/WilsonDirac.sh"`), its outputs (of this step only; those of *Output* are
    of every step) and *versions for other machines* (another script for the machines ticked, where the program differs
    there). *Setup*, above the steps, runs before every step: what all of them share.
    ```toml

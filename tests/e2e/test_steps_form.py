@@ -143,6 +143,24 @@ class StepsFormTest(PageTest):
     expect(t).to_be_visible()
     expect(t).to_be_focused()
 
+  def test_a_step_only_if(self):
+    pg = self.settings("steps")
+    pg.errors = NoRefusals(pg.errors)  # (the preview of a form that is wrong: refused)
+    w = pg.locator('[data-step="1"] [data-st="when"]')
+    pg.locator("#study-form .sttabs [data-sttab='1']").click()
+    w.fill("k > 1")  # (no such value: refused at its field)
+    expect(w).to_have_attribute("aria-invalid", "true", timeout=3000)
+    w.fill("n % 2 == 1")
+    expect(w).not_to_have_attribute("aria-invalid", "true", timeout=3000)
+    pg.locator('#study-form .stabs [data-sftab="summary"]').click()
+    s = pg.locator("#sf-summary")
+    expect(s).to_contain_text("at most 6 data points")
+    expect(s).to_contain_text("only if n % 2 == 1")
+    self.save(pg, "((f.steps || [])[1] || {}).when === 'n % 2 == 1'")
+    self.assertEqual(self.toml()["step"][1]["when"], "n % 2 == 1")
+    pg = self.open(f"#/runs/{NAME}")
+    expect(pg.locator("#v-run")).to_contain_text("10 data points × 3 repeats")  # (of each target: a 3, b n = 1 and 3; was 12)
+
   def test_preview_of_an_attempt(self):
     pg = self.settings("preview")
     pick = pg.locator("#sf-pick")

@@ -11,12 +11,13 @@ from typing import TYPE_CHECKING
 from ..capture import capture_problem
 from .keys import NAME_RE
 from .values import time_hours
+from .when import when_env
 
 if TYPE_CHECKING:
   from ..config import Config
 
 
-STEP_KEYS = {"name", "time", "code", "script", "file", "tasks", "machines", "output"}
+STEP_KEYS = {"name", "time", "code", "script", "file", "tasks", "when", "machines", "output"}  # (when: only if, of the values of its points)
 STEP_MACHINE_KEYS = {"machines", "script", "file", "tasks"}
 MACHINE_KEYS = {"machines", "setup", "sbatch", "job_time", "tasks", "profile"}  # ([[machine]]: of some machines, instead of the study's)
 POINTS_KEYS = {"step", "setup", "job_time", "sbatch", "machine"}  # (a study of data points: these instead of GONE)
@@ -227,7 +228,7 @@ class StudySteps:
     return str(t).strip()
 
   def read_steps(self, raw) -> list[dict]:
-    """[[step]]: [{name, time, code, text, file, tasks, machines: [{machines, text, file, tasks, problem, warnings}], problem,
+    """[[step]]: [{name, time, code, text, file, tasks, when, machines: [{machines, text, file, tasks, problem, warnings}], problem,
     warnings}] (outputs: read with the study's)."""
     if not isinstance(raw, list) or not raw or not all(isinstance(x, dict) for x in raw):
       raise ValueError(f"{self.name}: [[step]] tables: name, time and the script of each binary's data points")
@@ -252,7 +253,10 @@ class StudySteps:
       outs = x.get("output", [])
       if not isinstance(outs, list) or not all(isinstance(o, dict) for o in outs):
         raise ValueError(f"{self.name}: {w}: [[step.output]] tables: the files its data points write (name, path)")
-      s = {"name": name, "time": time, "code": code, "text": text, "file": file, "tasks": self.step_tasks(x, w),
+      when = x.get("when")
+      if when is not None and (not isinstance(when, str) or "\n" in when.strip()):
+        raise ValueError(f"{self.name}: {w}: when = the condition of its data points' values, one line (e.g. \"L % 4 == 0\")")
+      s = {"name": name, "time": time, "code": code, "text": text, "file": file, "tasks": self.step_tasks(x, w), "when": (when or "").strip(),
            "problem": step_problem(text), "warnings": step_warnings(text), "machines": [], "output_rows": outs}
       ms = x.get("machines", [])
       if not isinstance(ms, list) or not all(isinstance(m, dict) for m in ms):
@@ -277,6 +281,34 @@ class StudySteps:
                               "problem": step_problem(mt), "warnings": step_warnings(mt)})
       out.append(s)
     return out
+
+  def check_step_whens(self) -> dict:
+    """{a step's name: its condition (When)}: its data points are those of the study's points where it holds (when = "L %
+    4 == 0"); it reads the values of a point only (its code, variant and step too), not what a machine or job has. A code
+    the study has not (renamed): in when_gone, as an output's."""
+    allowed = set(self.value_names()) | {"code", "variant", "step"}
+    out = {}
+    for s in self.steps:
+      if not s.get("when"):
+        continue
+      w = self.make_when(s["when"], f"{self.name}: step {s['name']}: when", True)
+      other = [n for n in w.names if n not in allowed]
+      if other:
+        raise w.bad(f"{', '.join(other)}: not a value of a data point (the values: {', '.join(sorted(allowed))}); a machine that is "
+                    "never to run some: What runs where")
+      self.when_gone += w.gone
+      out[s["name"]] = w
+    return out
+
+  def step_holds(self, p: dict) -> tuple[bool, str | None]:
+    """Whether a point (its values, with its step) is one of its step's data points (its condition: not False), and why not
+    if it cannot be worked out there (a division by zero: it is kept, with that problem)."""
+    w = (getattr(self, "step_whens", None) or {}).get(p.get("step"))
+    if w is None:
+      return True, None
+    said = []
+    ok = self.holds(w, when_env(p, p.get("code") or self.step_of(p["step"])["code"] or self.code, p.get("variant")), said)
+    return ok is not False, (said or [None])[0]
 
   def step_key(self, d: dict, what: str) -> str | None:
     """step = the step script a value taken, derived column or input file is of (a study of data points); None: of all."""

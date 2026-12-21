@@ -272,6 +272,26 @@ class StepScopeTest(Loose):
     caught = [p["slug"] for p in s.points()[0] if s.never_why("local%default", p["values"])]
     self.assertEqual(caught, ["step=a_n=2"])
 
+  def test_a_step_only_where_its_condition_holds(self):
+    h = HEAD.replace("n = [1, 2]", "n = [1, 2, 4, 8]\nm = [3, 6]")
+    s = self.load(h + step("a", when="n % 4 == 0") + step("b"))
+    pts, problems = s.points()
+    self.assertEqual(problems, [])
+    self.assertEqual([p["slug"] for p in pts if p["values"]["step"] == "a"], ["step=a_n=4_m=3", "step=a_n=4_m=6", "step=a_n=8_m=3", "step=a_n=8_m=6"])
+    self.assertEqual(sum(p["values"]["step"] == "b" for p in pts), 8)
+    self.assertEqual(s.steps[0]["when"], "n % 4 == 0")
+    self.assertEqual([p["slug"] for p in self.load(h + step("a", when="n * m > 20 and m != 3")).points()[0]], ["step=a_n=4_m=6", "step=a_n=8_m=6"])
+    two = 'code = ["demo", "mini"]\ntargets = ["local%default"]\n[axes]\nn = [1, 2]\n' + step("a", when="code == mini or n == 2")
+    self.assertEqual([p["slug"] for p in self.load(two).points()[0]], ["code=demo_step=a_n=2", "code=mini_step=a_n=1", "code=mini_step=a_n=2"])
+    held = self.load(h + step("a", when="8 / (n - 1) > 1"))  # (not worked out there: the point stays, with why)
+    pts, problems = held.points()
+    self.assertEqual([p["slug"] for p in pts if p["problem"]], ["step=a_n=1_m=3", "step=a_n=1_m=6"])
+    self.assertIn("divi", problems[0])
+    self.bad(h + step("a", when="k > 1"), "step a: when = 'k > 1': k: no name")
+    self.bad(h + step("a", when="nodes > 1"), "step a: when = 'nodes > 1': nodes: not a value of a data point")
+    self.bad(h + step("a", when="n >"), "step a: when = 'n >'")
+    self.bad(h + step("a") + "when = 3\n", "step a: when = the condition of its data points' values")
+
   def test_an_input_file_of_a_step(self):
     s = self.load(HEAD + step("a") + step("b") + '[[files]]\nname = "in.txt"\nsource = "in.txt"\nstep = "a"\n'
                   '[[files]]\nname = "in.txt"\nsource = "in_b.txt"\nstep = "b"\n', {"in.txt": "x", "in_b.txt": "y"})

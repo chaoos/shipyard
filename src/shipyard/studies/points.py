@@ -48,12 +48,15 @@ class StudyPoints:
         p, problem = dict(axes), None
         try:
           self.derive(p)
+          ok, why = self.step_holds(p)  # (a step's condition: its data points only where it holds)
+          if not ok:
+            continue
           q = self.hook("point", dict(p))
           if q is False:
             continue
           if q is not None:
             p = self.same_size(p, dict(q))
-          problem = self.hook("check", dict(p)) or None
+          problem = self.hook("check", dict(p)) or why
         except ValueError as e:
           problem = str(e).removeprefix(f"{self.name}: ")
         key = json.dumps({k: axes[k] for k in sorted(axes)}, sort_keys=True)

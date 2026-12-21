@@ -256,6 +256,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.output_paths = {k: o["path"] for o in self.outputs for k in (o.get("there"), o["name"]) if k}  # (in the run's directory; one written elsewhere by its path too)
     self.output_there = {k: o["there"] for o in self.outputs if "there" in o for k in (o["there"], o["name"])}
     self.whens = self.check_whens(cfg)  # ({output: its condition (When)}: copied back only where it holds)
+    self.step_whens = self.check_step_whens() if self.steps else {}  # ({step: its condition}: its data points only where it holds)
     self.never = self.check_never(d.get("never", []), cfg)  # (points a machine will not take: never run, studies/never.py)
     sure = {k for o in self.outputs if o["name"] not in self.whens for k in (o["name"], o.get("there"), o["path"]) if k}
     self.when_of = {k: self.whens[o["name"]] for o in self.outputs if o["name"] in self.whens for k in (o["name"], o.get("there"), o["path"]) if k and k not in sure}

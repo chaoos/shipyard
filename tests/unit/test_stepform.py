@@ -56,6 +56,7 @@ tasks = 4
 [[step]]
 name = "invert"
 time = "00:20:00"
+when = "P > 1"
 file = "steps/invert.sh"
 
 [[machine]]
@@ -104,6 +105,7 @@ class StepFormTest(unittest.TestCase):
                      ("kronos", "00:10:00", ["wd", "csv"], [True, False]))
     self.assertEqual(wd["machines"], [{"machines": ["qbig18%gpu"], "file": "", "script": "{launcher} {build}/bin/wd2 --p {P}\n", "tasks": "4"}])
     self.assertEqual((inv["file"], inv["script"]), ("steps/invert.sh", "{launcher} {build}/bin/inv\n"))
+    self.assertEqual((wd["when"], inv["when"]), ("", "P > 1"))
     self.assertEqual((f["sbatch"], f["job_time"]), ("--nodes={nodes}\n--partition=normal", "04:00:00"))
     self.assertEqual(f["machine_rows"][0]["sbatch"], "--partition=gpu")
     self.assertEqual(f["files"][0]["step"], "invert")
@@ -137,6 +139,7 @@ class StepFormTest(unittest.TestCase):
              (lambda f: f["steps"][0]["machines"][0].update(script=""), ["steps", 0, "machines", 0, "script"], "steps", "its script"),
              (lambda f: f["steps"][0]["machines"].append({"machines": ["qbig18%gpu"], "script": "x"}), ["steps", 0, "machines", 1, "machines"], "steps", "in two"),
              (lambda f: f["steps"][0]["outputs"].append({"name": "x", "path": ""}), ["steps", 0, "outputs", 2, "path"], "steps", "its path"),
+             (lambda f: f["steps"][1].update(when="P > 1\nor P < 1"), ["steps", 1, "when"], "steps", "one line"),
              (lambda f: f.update(sbatch="--time=01:00:00"), ["sbatch"], "job", "--time is shipyard's"),
              (lambda f: f.update(sbatch="partition=gpu"), ["sbatch"], "job", "an option"),
              (lambda f: f.update(job_time="soon"), ["job_time"], "job", "longest job"),
@@ -189,6 +192,19 @@ class PointsPreviewTest(CollectCase):
     out = self.y.study_check(self.name, f)
     self.assertTrue(out["changed"])
     self.assertIn('time = "00:07:00"', out["toml"])
+
+  def test_a_wrong_condition_of_a_step_at_its_field(self):
+    self.dp()
+    f = self.form()
+    f["steps"][0]["when"] = "n % 2 == 0"
+    out = self.y.study_check(self.name, f)
+    self.assertEqual(out["errors"], [])
+    self.assertIn('when = "n % 2 == 0"', out["toml"])
+    self.assertEqual([r["slug"] for r in self.y.study_preview(self.name, f)["runs"]], ["step=a_n=2"])
+    f["steps"][0]["when"] = "k == 1"
+    err = self.y.study_check(self.name, f)["errors"]
+    self.assertEqual([(e["path"], e["tab"]) for e in err], [(["steps", 0, "when"], "steps")])
+    self.assertIn("step a: when = 'k == 1': k: no name", err[0]["msg"])
 
 
 if __name__ == "__main__":

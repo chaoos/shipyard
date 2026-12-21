@@ -20,7 +20,7 @@ from ..events import size_said
 from ..kept import mtime_of, study_stamp
 from ..names import base_of
 from ..status import AllJobs, brief
-from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field, never_field
+from ..studies import Study, build_id, study_files, study_from_form, study_sources, study_to_form, study_toml, when_field, never_field, step_field
 from ..studies.values import point_values
 from .helpers import UNDER_WAY, dir_kb
 from .repeats import UNDER_WAY as ATT_UNDER_WAY
@@ -222,7 +222,7 @@ class Catalog:
       except (tomllib.TOMLDecodeError, OSError):
         old = {}
     data, files = study_from_form(form, old)
-    return {"f": f, "target": f, "data": data, "files": files, "old": old, "new": new, "outputs": form.get("outputs")}
+    return {"f": f, "target": f, "data": data, "files": files, "old": old, "new": new, "outputs": form.get("outputs"), "steps": form.get("steps")}
 
   @contextlib.contextmanager
   def draft_study(self, draft: dict):
@@ -242,8 +242,8 @@ class Catalog:
         s = Study(check / f.name, self.config())
         if s.when_gone:  # (a code or machine its condition names that is not there: Save refuses it)
           raise ValueError(s.when_gone[0])
-      except ValueError as e:  # (an output file's condition, a rule of points never run: at its field)
-        if (x := when_field(e, draft.get("outputs"))) is e and (x := never_field(e)) is e:
+      except ValueError as e:  # (an output file's or a step's condition, a rule of points never run: at its field)
+        if (x := when_field(e, draft.get("outputs"))) is e and (x := never_field(e)) is e and (x := step_field(e, draft.get("steps"))) is e:
           raise
         raise x from None
       yield s
