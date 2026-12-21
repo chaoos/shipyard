@@ -39,7 +39,7 @@ export function pointsBarHtml(P, g) {
     const x = c[act], dis = !x.n || ptBusy.has(act), left = ptLeftText(x.left);
     return `<button data-ptact="${act}" class="${act === 'collect' ? 'primary' : act === 'delete' ? 'danger' : ''}${ptBusy.has(act) ? ' busy' : ''}" ${dis ? 'disabled' : ''} title="${esc(`${tip}.\n${x.n ? `Of the chosen: ${ofText(x.n, x.of)}` : `None of the chosen`}${left ? `; left out: ${left}` : ''}`)}">${esc(labelOf(label, x.n))}</button>`;
   };
-  return `<div class="cmdbar ptbar on"><span class="said"><b>${ofText(n, 'repeats')} chosen</b> of ${ofText(pts, 'data points')}${hidden ? ` <span class="meta">(${hidden} not shown: the filter or machine)</span>` : ''} · <a href="#" data-ptact="clear">clear</a></span>
+  return `<div class="cmdbar ptbar on"><span class="said"><b>${ofText(n, 'repeats')} chosen</b> of ${ofText(pts, 'data points')}${hidden ? ` <span class="meta">(${hidden} not shown: the filter)</span>` : ''} · <a href="#" data-ptact="clear">clear</a></span>
     <span class="cmds">${CMDS.map(btn).join('')}</span></div>`;
 }
 // Run… of the head: of the chosen (those to run of them), else of all to run; off until the data points are in

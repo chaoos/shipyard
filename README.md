@@ -1117,7 +1117,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   outdated · never run), by machine; *Since you last looked*: each Run since, by state (*#105 Thu 17:35: 2,790
   collected, 93 failed, 1,302 not run (warm-up failed), 1,116 queued (daint)*); a count chooses those repeats on Data
   points. **Data points**: a row per data point (grouped by their values, then step; a filter typed as the points' table's,
-  and *+ Filter…*: a value's dropdown, the data points of the values ticked, as Results, Post-process and Plot have), a
+  and *+ Filter…*: a value's dropdown, the data points of the values ticked, as Results, Post-process and Plot have; or
+  *machine*: the columns of the machines ticked), a
   column per machine (the machine over its environments); a cell is the data point's repeats as small squares, the
   warm-ups apart (`▪|▪▪▪▪▪`), coloured by state; hover: the repeat, its attempt, why. Click chooses (a square, a cell, a
   row, a column, Shift a range), or choose by state (the chips) or by Run; arrows, Space, Shift and Enter on the

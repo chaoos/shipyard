@@ -1,8 +1,8 @@
 // The tab Data points of a study of data points: a row per data point (its values, step last), a column per target, a cell its
 // repeats as small squares (the warm-ups apart), coloured by state; hover: the repeat, why, its attempt. It fits the page as
 // Runs' table does (runs/matrix.js: bands of whole machines under one another, never sideways; the values the same in every
-// row said above it); the filter of the values typed (NAME=VALUE …), the conditions chosen (+ Filter…: a value's, those ticked of it)
-// and the machine's select show some rows only
+// row said above it); the filter of the values typed (NAME=VALUE …) and the conditions chosen (+ Filter…: a value's or the
+// machines', those ticked of it) show some rows and columns only
 import {app} from '../app.js';
 import {mT, shownVal, tT, valueTitle} from '../lib/names.js';
 import {failedHtml, loadingHtml} from '../lib/load.js';
@@ -12,7 +12,7 @@ import {view} from '../nav.js';
 import {bandsOf, colPx, roomOf} from '../runs/matrix.js';
 import {machineOf, targetShort} from '../runs/glance.js';
 import {worked} from '../runs/study.js';
-import {onFilter, renderRun} from '../runs/view.js';
+import {renderRun} from '../runs/view.js';
 import {sqKeysOf, ptChosenGone, ptChosenSave, ptTick, rectKeys, chooseSqs} from './choose.js';
 import {pointsBarHtml, ptAsked} from './cmdbar.js';
 import {ptTabKey, showPoint} from './ptab.js';
@@ -30,22 +30,27 @@ export async function loadPoints(now) {
 }
 export const pointsNow = () => app.ptData && app.ptData.name === app.runSel && !app.ptData.failed ? app.ptData.data : null;
 export const ptTag = () => app.ptData && app.ptData.name === app.runSel ? app.ptData.failed ? String(app.ptData.failed.message) : tagOf(app.ptData.data) : null;
-// what the grid shows: its rows (of the filter), the targets (of the machine chosen), the values the same in all of them
+// what the grid shows: its rows (of the filter), the targets (of the machines ticked), the values the same in all of them
+const MACH = '@machine';  // (the condition of the machines: their targets ticked; not a value's name)
 function gridOf(P) {
-  for (const k of Object.keys(app.ptWhere)) if (!P.axes.includes(k)) delete app.ptWhere[k];  // (a value the study has no more: no condition)
-  const targets = P.targets.filter(t => !app.runOn || t === app.runOn), all = gridRows(P, targets), rows = all.filter(r => rowMatch(r, app.ptQ) && whereMatch(r));
+  for (const k of Object.keys(app.ptWhere)) if (!P.axes.includes(k) && k !== MACH) delete app.ptWhere[k];  // (a value the study has no more: no condition)
+  const ms = app.ptWhere[MACH] && app.ptWhere[MACH].filter(t => P.targets.includes(t));  // (a machine the study has no more: not ticked)
+  if (ms && ms.length) app.ptWhere[MACH] = ms; else delete app.ptWhere[MACH];
+  const targets = P.targets.filter(t => !ms || !ms.length || ms.includes(t)), all = gridRows(P, targets), rows = all.filter(r => rowMatch(r, app.ptQ) && whereMatch(r));
   const texts = rows.map(r => Object.fromEntries(P.axes.map(n => [n, r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n]))])));
   const same = rows.length > 1 ? P.axes.filter(n => new Set(texts.map(t => t[n])).size === 1) : [];
   return {targets, all, rows, texts, names: P.axes.filter(n => !same.includes(n)), same: same.map(n => [n, texts[0][n]])};
 }
-// whether a row is of the conditions chosen (but: of that one's name)
+// whether a row is of the values' conditions chosen (but: of that one's name; the machines' chose the columns)
 const vk = v => v === undefined ? '' : JSON.stringify(v);  // (a value as a condition has it; none: '')
-const whereMatch = (r, but = null) => Object.entries(app.ptWhere).every(([k, vs]) => k === but || !vs.length || vs.includes(vk(r.values[k])));
+const whereMatch = (r, but = null) => Object.entries(app.ptWhere).every(([k, vs]) => k === but || k === MACH || !vs.length || vs.includes(vk(r.values[k])));
 let ptAdding = null;  // (a condition begun, nothing ticked yet: {study, name})
 // the conditions' line: a dropdown per value chosen (its values ticked; beside each how many data points of the others shown
-// have it), + Filter… of the values of more than one
+// have it) or of the machines (each its data points of the values' conditions), + Filter… of the values and machines of more
+// than one
 function whereHtml(P, all) {
   const vals = {};
+  if (P.targets.length > 1) vals[MACH] = new Map(P.targets.map(t => [t, [t, 0]]));
   for (const n of P.axes) {
     const m = new Map();
     for (const r of all) { const k = vk(r.values[n]); if (!m.has(k)) m.set(k, [r.values[n], 0]); }
@@ -54,13 +59,14 @@ function whereHtml(P, all) {
   const names = [...Object.keys(app.ptWhere).filter(k => k in vals), ...(ptAdding && ptAdding.study === app.runSel && !(ptAdding.name in app.ptWhere) && ptAdding.name in vals ? [ptAdding.name] : [])];
   const drops = names.map(k => {
     const m = vals[k], on = app.ptWhere[k] || [];
-    for (const r of all) if (rowMatch(r, app.ptQ) && whereMatch(r, k)) m.get(vk(r.values[k]))[1]++;
-    const txt = v => (v === undefined ? '' : valText(shownVal(k, v))) || '(none)', l = valueTitle(k);
+    if (k === MACH) { for (const r of gridRows(P)) if (rowMatch(r, app.ptQ) && whereMatch(r)) for (const t of Object.keys(r.by)) m.get(t)[1]++; }
+    else for (const r of all) if (rowMatch(r, app.ptQ) && whereMatch(r, k)) m.get(vk(r.values[k]))[1]++;
+    const txt = v => k === MACH ? tT(v) : (v === undefined ? '' : valText(shownVal(k, v))) || '(none)', l = k === MACH ? 'machine' : valueTitle(k);
     return dropHtml(k, `${l}: ${on.filter(x => m.has(x)).map(x => txt(m.get(x)[0])).join(', ') || 'choose…'}`, `only the data points with one of these: ${l}`,
       [...m].map(([x, [v, n]]) => [x, txt(v), on.includes(x), n]), {attr: 'data-pwv', pre: 'pt-w-', unit: 'data point', more: closeBtn(`data-pwrm="${esc(k)}"`, `Any ${l} again`)});
   }).join('');
-  const more = P.axes.filter(n => !names.includes(n) && vals[n].size > 1);
-  return drops + (more.length ? `<select id="pt-add" class="tfilter" aria-label="add a condition" title="Only the data points with some values: of one of the values of the study"><option value="">+ Filter…</option>${more.map(n => `<option value="${esc(n)}">${esc(valueTitle(n))}</option>`).join('')}</select>` : '');
+  const more = [MACH, ...P.axes].filter(n => n in vals && !names.includes(n) && vals[n].size > 1);
+  return drops + (more.length ? `<select id="pt-add" class="tfilter" aria-label="add a condition" title="Only the data points with some values (of one of the values of the study) or on some machines"><option value="">+ Filter…</option>${more.map(n => `<option value="${esc(n)}">${esc(n === MACH ? 'machine' : valueTitle(n))}</option>`).join('')}</select>` : '');
 }
 let gridDrawn = null;  // ({targets, left, floor, key}: the bands drawn last; the pane resized: drawn anew when they would be others)
 const floorOf = P => Math.max(64, Math.min(150, Math.max(1, ...P.points.map(p => p.slots.length)) * SQ + 22));
@@ -76,7 +82,7 @@ export function pointsTabHtml() {
   const said = g.same.length ? `<span class="meta tnote">${g.same.map(([k, v]) => `<span class="mono">${esc(valueTitle(k))}</span> ${esc(v)}`).join(' · ')} in every data point</span>` : '';
   const pick = P.collects.length ? `<select data-ptcollect class="tfilter" aria-label="choose by Run" title="Choose the repeats a Run made attempts of"><option value="">choose by Run…</option>${[...P.collects].reverse().map(c => `<option value="${c.id}">#${c.id}${c.note ? ` “${esc(c.note)}”` : ''}${c.created > 1 ? ` · ${esc(fmtWhen(c.created))}` : ''}</option>`).join('')}</select>` : '';
   const line = `<div class="ptline row"><input type="search" id="pt-q" value="${esc(app.ptQ)}" placeholder="filter: NAME=VALUE …" aria-label="filter the data points by their values" title="Only the data points of these values: each word a value (NAME=VALUE: of that name, beginning so), all of them">
-    ${whereHtml(P, g.all)}${P.targets.length > 1 ? onFilter(P.points, 'data points') : ''}<span class="meta">${n.toLocaleString('en-US')} data point${n === 1 ? '' : 's'}${g.rows.length < g.all.length ? ` (of ${g.all.length} rows: the filter)` : ''}</span>${stateChips(counts, {pick: true})}${pick}${said}</div>`;
+    ${whereHtml(P, g.all)}<span class="meta">${n.toLocaleString('en-US')} data point${n === 1 ? '' : 's'}${g.rows.length < g.all.length ? ` (of ${g.all.length} rows: the filter)` : ''}</span>${stateChips(counts, {pick: true})}${pick}${said}</div>`;
   const bar = pointsBarHtml(P, g);
   if (!P.points.length) return `${line}<p class="meta">The study has no data points: Settings → What varies, Steps.</p>`;
   if (!g.rows.length) return `${line}${bar}<p class="meta">No data point matches ${app.ptQ.trim() ? `“${esc(app.ptQ)}”` : 'the filter'}${app.ptQ.trim() && Object.values(app.ptWhere).some(v => v.length) ? ' and the conditions chosen' : ''}.</p>`;

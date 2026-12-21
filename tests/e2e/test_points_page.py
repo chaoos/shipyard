@@ -122,6 +122,28 @@ class PointsGridTest(PageTest):
     expect(pg.locator("#pt-w-n")).to_have_count(0)
     self.assertEqual(pg.evaluate("document.activeElement.id"), "pt-add")
 
+  def test_the_machines_chosen_of_the_filter(self):
+    pg = self.grid()
+    cols = lambda: pg.locator("table.pgrid th.eh")  # noqa: E731
+    expect(cols()).to_have_count(5)
+    expect(pg.locator("#run-view [data-onfilter]")).to_have_count(0)  # (no machine select of its own: + Filter… has it)
+    pg.select_option("#pt-add", "@machine")
+    d = pg.locator("#pt-w-\\@machine")
+    expect(d.locator("label")).to_have_count(5)
+    expect(d.locator("label").first).to_contain_text("6 data points")
+    d.locator('input[value="local%e2"]').check()
+    expect(cols()).to_have_count(1)
+    d.locator('input[value="local%e3"]').check()
+    expect(cols()).to_have_count(2)
+    expect(pg.locator("table.pgrid .q")).to_have_count(6 * 2 * 3)
+    pg.keyboard.press("Escape")
+    pg.select_option("#pt-add", "n")
+    pg.locator("#pt-w-n").locator('input[value="2"]').check()
+    expect(d.locator("label").first).to_contain_text("2 data points")  # (of the values' conditions: n 2)
+    expect(pg.locator("table.pgrid .q")).to_have_count(2 * 2 * 3)
+    pg.locator('[data-pwrm="@machine"]').click()  # (every machine again)
+    expect(cols()).to_have_count(5)
+
   def test_counts_by_repeat_state_in_the_head_and_the_list(self):
     pg = self.grid()
     head = pg.locator(".svhead .chips.counts")

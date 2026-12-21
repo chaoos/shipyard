@@ -196,8 +196,8 @@ export function wireRunList() {
 export const runBadge = (s, x = null, attrs = '') => mixedSteps(x) ? mixedBadge(x, attrs)
   : `<span class="badge ${cls(s)}${s === 'new' ? ' hollow' : ''}">${esc(runStateLabel(s))}</span>`;
 const mixedBadge = (x, attrs = '') => `<span class="badge ${cls(x.state)} mixed"${attrs} title="${esc(mixedTip(x) + (attrs ? '\n(a click: the steps that failed)' : ''))}"><i>partially</i> <i>completed</i></span>`;
-// the tabs Runs and Builds: their machine select is the study's "on" (what the actions act on: they show that)
-export function onFilter(items, what) {
+// the tab Builds: its machine select is the study's "on" (what the actions act on: they show that)
+function onFilter(items, what) {
   const counts = {};
   for (const x of items) counts[x.target] = (counts[x.target] || 0) + 1;
   if (app.runOn && !counts[app.runOn]) counts[app.runOn] = 0;  // (the machine chosen has none of those shown: still the one chosen)
