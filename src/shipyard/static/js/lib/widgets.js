@@ -447,8 +447,8 @@ export function openDialog(html, {id = '', cls = 'ask'} = {}) {
 }
 // A dropdown of boxes: [[value, shown, ticked, how many runs]]; each box attr="id" (data-dv: the Data selector's); pre: of the
 // details' id (data-d-ID); more: after it. Closed by a click outside it or Escape (wireDrops)
-export const dropHtml = (id, label, title, items, {attr = 'data-dv', more = '', pre = 'data-d-'} = {}) => `<span class="ddrop"><details class="mval" id="${esc(pre + id)}"><summary title="${esc(title)}">${esc(label)}</summary><div class="mval-list" role="group" aria-label="${esc(title)}">${items.map(([v, l, on, n]) =>
-  `<label><input type="checkbox" ${attr}="${esc(id)}" value="${esc(v)}" ${on ? 'checked' : ''}> ${esc(l)}${n === undefined ? '' : ` <span class="meta">${n} run${n === 1 ? '' : 's'}</span>`}</label>`).join('')}</div></details>${more}</span>`;
+export const dropHtml = (id, label, title, items, {attr = 'data-dv', more = '', pre = 'data-d-', unit = 'run'} = {}) => `<span class="ddrop"><details class="mval" id="${esc(pre + id)}"><summary title="${esc(title)}">${esc(label)}</summary><div class="mval-list" role="group" aria-label="${esc(title)}">${items.map(([v, l, on, n]) =>
+  `<label><input type="checkbox" ${attr}="${esc(id)}" value="${esc(v)}" ${on ? 'checked' : ''}> ${esc(l)}${n === undefined ? '' : ` <span class="meta">${n} ${unit}${n === 1 ? '' : 's'}</span>`}</label>`).join('')}</div></details>${more}</span>`;
 export function wireDrops() {
   document.addEventListener('click', ev => {  // (a dropdown closes on a click outside it)
     document.querySelectorAll('.ddrop details[open]').forEach(x => { if (!x.contains(ev.target)) x.open = false; });
