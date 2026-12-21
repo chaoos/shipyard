@@ -41,7 +41,7 @@ function gridOf(P) {
 // whether a row is of the conditions chosen (but: of that one's name)
 const vk = v => v === undefined ? '' : JSON.stringify(v);  // (a value as a condition has it; none: '')
 const whereMatch = (r, but = null) => Object.entries(app.ptWhere).every(([k, vs]) => k === but || !vs.length || vs.includes(vk(r.values[k])));
-let adding = null;  // (a condition begun, nothing ticked yet: {study, name})
+let ptAdding = null;  // (a condition begun, nothing ticked yet: {study, name})
 // the conditions' line: a dropdown per value chosen (its values ticked; beside each how many data points of the others shown
 // have it), + Filter… of the values of more than one
 function whereHtml(P, all) {
@@ -51,7 +51,7 @@ function whereHtml(P, all) {
     for (const r of all) { const k = vk(r.values[n]); if (!m.has(k)) m.set(k, [r.values[n], 0]); }
     vals[n] = m;
   }
-  const names = [...Object.keys(app.ptWhere).filter(k => k in vals), ...(adding && adding.study === app.runSel && !(adding.name in app.ptWhere) && adding.name in vals ? [adding.name] : [])];
+  const names = [...Object.keys(app.ptWhere).filter(k => k in vals), ...(ptAdding && ptAdding.study === app.runSel && !(ptAdding.name in app.ptWhere) && ptAdding.name in vals ? [ptAdding.name] : [])];
   const drops = names.map(k => {
     const m = vals[k], on = app.ptWhere[k] || [];
     for (const r of all) if (rowMatch(r, app.ptQ) && whereMatch(r, k)) m.get(vk(r.values[k]))[1]++;
@@ -123,7 +123,7 @@ export function wirePointGrid() {
     if (ev.detail === 1) { before = new Set(app.ptChosen); onSq = !!ev.target.closest('table.pgrid .q[data-sq], table.pgrid td.pc[data-pc]'); }
     const rm = ev.target.closest('[data-pwrm]');
     if (rm) {  // (a condition gone: any value of it again)
-      app.ptWhere = {...app.ptWhere}; delete app.ptWhere[rm.dataset.pwrm]; adding = null;
+      app.ptWhere = {...app.ptWhere}; delete app.ptWhere[rm.dataset.pwrm]; ptAdding = null;
       renderRun();
       const a = document.getElementById('pt-add'); if (a) a.focus();
       return;
@@ -133,9 +133,9 @@ export function wirePointGrid() {
   v.addEventListener('change', ev => {
     if (view !== 'run' || app.runTab !== 'points') return;
     if (ev.target.id === 'pt-add' && ev.target.value) {  // (its boxes; a condition once one is ticked)
-      adding = {study: app.runSel, name: ev.target.value};
+      ptAdding = {study: app.runSel, name: ev.target.value};
       renderRun();
-      const x = document.getElementById('pt-w-' + adding.name);
+      const x = document.getElementById('pt-w-' + ptAdding.name);
       if (x) { x.open = true; x.querySelector('summary').focus(); }
       return;
     }
@@ -144,7 +144,7 @@ export function wirePointGrid() {
       const on = [...v.querySelectorAll(`[data-pwv="${CSS.escape(w)}"]:checked`)].map(x => x.value);
       app.ptWhere = {...app.ptWhere, [w]: on};
       if (!on.length) delete app.ptWhere[w];
-      adding = on.length ? null : {study: app.runSel, name: w};  // (none: no condition, its boxes still there)
+      ptAdding = on.length ? null : {study: app.runSel, name: w};  // (none: no condition, its boxes still there)
       renderRun();
       return;
     }
