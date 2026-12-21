@@ -8,6 +8,7 @@ import {openDialog} from '../lib/widgets.js';
 import {fetchDialog} from '../runs/fetch.js';
 import {verifyGate} from '../runs/verify.js';
 import {renderRun} from '../runs/view.js';
+import {ptAccept} from './accept.js';
 import {chosenOf, ptChosenSave} from './choose.js';
 import {askKeys, cmdCounts} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
@@ -90,7 +91,6 @@ async function askFirst(act, x) {
   });
   if (act === 'rerun') return q(`Rerun ${n}`, '<p class="meta">A new attempt of each, in a Collect of its own (its plan as Collect… makes it). It replaces the attempt that counts once it succeeds; failed, the old one still counts.</p><label style="display:block">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Rerun');
   if (act === 'more') return q(`More repeats of ${n}`, '<p class="meta">Slots added to each data point, collected at once (a Collect of its own).</p><label>How many more of each <input type="number" data-pf="n" min="1" value="1" style="width:70px"></label> <label style="display:block;margin-top:8px">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Collect');
-  if (act === 'accept') return q(`Accept ${n} as current`, '<p class="meta">What changed since they ran (the step script, setup, an input file, the sbatch options, the build) does not matter to them: they count again. Undone by Don\'t count, or the CLI (study accept --undo).</p>', 'Accept');
   if (act === 'delete') return q(`Delete ${n}`, `<p class="meta">They go, and it cannot be undone: their files copied back, their rows and history. A repeat left without an attempt is to do again.</p><label class="askopt"><input type="checkbox" data-pf="there"><span>also their directories on the machines</span></label>`, 'Delete', true);
   if (act === 'never') return q(`Never run ${n}`, '<p class="meta">A rule of the study (Settings → What runs where: Never run), a rule per machine, that catches them: Collect… leaves them out. Their attempts stay.</p><label style="display:block">Why <input type="text" data-pf="why" placeholder="e.g. too large for this machine" style="width:100%"></label>', 'Add the rule');
   return {};
@@ -115,10 +115,10 @@ async function ptAct(act, b) {
   const chosen = chosenOf(P), x = cmdCounts(P, chosen)[act];
   if (act === 'collect') return collectAsk();
   if (!x || !x.n) return;
-  if (act === 'fetch') {
+  if (act === 'fetch' || act === 'accept') {  // (looked at first, in a dialog of their own)
     ptBusy.add(act); if (b) b.classList.add('busy');
     let done = null;
-    try { done = await ptFetch(name, ptSelOf(chosen)); } catch (e) { toastError(e, 'Fetch: '); } finally { ptBusy.delete(act); }
+    try { done = await (act === 'fetch' ? ptFetch : ptAccept)(name, ptSelOf(chosen)); } catch (e) { toastError(e, `${act === 'fetch' ? 'Fetch' : 'Accept'}: `); } finally { ptBusy.delete(act); }
     if (done != null) await loadPoints(true);
     return renderRun();
   }

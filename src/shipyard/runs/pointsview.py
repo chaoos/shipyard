@@ -112,7 +112,8 @@ class PointsView:
   def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="", look=False) -> dict:
     """A command of the command bar on the repeats chosen: rerun, more (n), count, dont_count, accept, unaccept, fetch, cancel,
     delete (there: on the machines too), never (why). {act, done: how many it did, …what it says}. Fetch with look: nothing
-    fetched, rows: [{id, target, slug, rep, run_dir, missing, fetching}] of the attempts it would (Fetch's dialog looks first)."""
+    fetched, rows: [{id, target, slug, rep, run_dir, missing, fetching}] of the attempts it would (Fetch's dialog looks first);
+    Accept with look: nothing accepted, attempt_changes_of's groups and other (its dialog shows what changed first)."""
     if act not in ACTS:
       raise ValueError(f"no such command: {act} (one of {', '.join(ACTS)})")
     if not sel:
@@ -120,6 +121,8 @@ class PointsView:
     if act in ("rerun", "more"):
       r = self.rerun(name, sel, note) if act == "rerun" else self.more(name, sel, int(n or 1), note)
       return {"act": act, "done": r["attempts"], **{k: r.get(k) for k in ("batch", "jobs", "builds", "left", "problems")}}
+    if act == "accept" and look:  # (what changed since they ran: Accept's dialog shows it first)
+      return {"act": act, "done": 0, **self.attempt_changes_of(name, sel)}
     if act == "accept" or act == "unaccept":
       return {"act": act, "done": self.accept_attempts(name, sel, undo=act == "unaccept")}
     if act == "cancel":

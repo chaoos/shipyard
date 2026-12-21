@@ -40,7 +40,8 @@ from .pointsview import PointsView
 from .attview import AttemptView
 from .jobsview import JobsView
 from .attsel import AttemptSelecting
+from .attchanges import AttemptChanges
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating, PointsView, AttemptView, JobsView, AttemptSelecting, PointPreviews):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating, PointsView, AttemptView, JobsView, AttemptSelecting, PointPreviews, AttemptChanges):
   """Yard: studies."""

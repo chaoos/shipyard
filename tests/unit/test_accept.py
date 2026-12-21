@@ -1,9 +1,9 @@
 """Accept as current (runs/curate.py accept_attempts): what changed since an attempt ran accepted for it: it counts; a further
 change: outdated again, the first again: accepted still; undone; only outdated ones; its files missing; deleted with it.
+What changed, shown first (runs/attchanges.py): of each part as it ran against now, the attempts of the same change together.
 
-(Of before, of runs, no longer here: what was accepted is what the page showed of how it changed, the runs of the same change
-together, a build in another environment, pins, runs of before shipyard recorded how they ran, a run of several points:
-an attempt's is its fingerprint of then and of now.)"""
+(Of before, of runs, no longer here: pins, runs of before shipyard recorded how they ran, a run of several points: an
+attempt's is its fingerprint of then and of now.)"""
 
 import unittest
 
@@ -56,6 +56,27 @@ class AcceptTest(PointCase):
     self.assertEqual(self.now(a), [("accepted", True)])
     built("host a\nenv X=c\n")
     self.assertEqual(self.now(a), [("outdated", False)])
+
+  def test_what_changed(self):
+    """Accept's dialog first (points_act accept, look): of each part that changed how, as it ran against now; the attempts of
+    the same change together; one that is not outdated counted apart; the why of each says which part."""
+    self.study(step=ONE, head='sbatch = ["--mem=1G"]')
+    a, b, c = self.att(), self.att(N2), self.att(rep=2)
+    self.study(step=TWO, head='sbatch = ["--mem=1G"]')
+    self.y.x("UPDATE attempts SET run_env=json_set(run_env, '$.parts.sbatch', 'gone') WHERE id=?", (c,))  # (its sbatch options then not kept)
+    st = self.y.repeat_states(self.y.study(self.name))["attempts"]
+    self.assertEqual([st[i]["why"] for i in (a, c)], [["its step script changed"], ["its step script changed", "the sbatch options changed"]])
+    got = self.y.points_act(self.name, "accept", {"points": [N1, N2]}, look=True)
+    self.assertEqual(([[x["id"] for x in g["attempts"]] for g in got["groups"]], got["other"]), ([[b, a], [c]], 0))
+    step = {"why": "its step script changed", "kind": "script", "as": "recorded", "files": [
+      {"name": "the step script of a", "status": "changed", "diff": ["@@ -1,2 +1,2 @@", "-echo one", "+echo two", " {launcher} {prefix}/bin/demo --n {n}"]}]}
+    self.assertEqual(got["groups"][0]["items"], [step])
+    self.assertEqual(got["groups"][1]["items"], [step, {"why": "the sbatch options changed", "kind": "sbatch", "as": "recorded", "diff": ["@@ -1 +1 @@", "-(not kept)", "+--mem=1G"]}])
+    self.assertEqual(self.accept(a), 1)
+    self.assertEqual(self.y.points_act(self.name, "accept", {"attempts": [a, b]}, look=True)["other"], 1)
+    self.y.x("UPDATE attempts SET run_env=json_remove(run_env, '$.parts') WHERE id=?", (b,))  # (one that kept no parts: its why alone)
+    got = self.y.points_act(self.name, "accept", {"attempts": [b]}, look=True)
+    self.assertEqual(got["groups"][0]["items"], [{"why": "it ran another step script, setup, input file, sbatch option or build than it would now"}])
 
   def test_undo(self):
     self.study(step=ONE)

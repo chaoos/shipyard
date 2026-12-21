@@ -46,7 +46,8 @@ class Repeats:
 
   def data_points(self, s: Study) -> tuple[list[dict], list[str]]:
     """Every data point of the study: [{target, code, variant, key, slug, values, axes, step, instance, commit, problem,
-    never: why a rule leaves it out (None: none does), fp: what an attempt of it would run now (point_print)}], problems
+    never: why a rule leaves it out (None: none does), fp: what an attempt of it would run now (point_print), parts: of it, each
+    part's (what_parts)}], problems
     (of the study, of its points)."""
     points, problems = s.points()
     out, commits = [], {}
@@ -69,16 +70,18 @@ class Repeats:
           for t in s.targets_of[c][v]:
             values = {**p["values"], "code": c, "variant": v}
             never = s.never_why(t, when_env(p["values"], code=c, variant=v, branch=ref, target=t))
+            what = None if problem else self.point_what(s, t, values, inst)
             out.append({"target": t, "code": c, "variant": v, "key": p["key"], "slug": p["slug"], "values": p["values"], "axes": p["axes"],
                         "step": p["values"].get("step"), "instance": inst, "commit": commit, "problem": problem or (s.step_for(p["values"]["step"], t)["problem"] if p["values"].get("step") else None),
-                        "never": never, "fp": None if problem else self.point_print(s, t, values, inst)})
+                        "never": never, "fp": what and what_print(what), "parts": what and what_parts(what)})
     if s.script_problem and s.script_problem not in problems:
       problems = [s.script_problem, *problems]
     return out, [*s.when_problems(), *problems]
 
-  def point_print(self, s: Study, target: str, values: dict, instance: str | None) -> str:
-    """What an attempt of a data point runs, as a fingerprint: its step script (of its machine), setup, input files, the
-    study's sbatch options and tasks, the profiler, the build. Another one now than an attempt ran with: it is outdated."""
+  @staticmethod
+  def point_what(s: Study, target: str, values: dict, instance: str | None) -> dict:
+    """What an attempt of a data point runs: its step script (of its machine), setup, input files ([name, fill, text]), the
+    study's sbatch options and tasks, the profiler, the build."""
     st, ts = s.step_for(values["step"], target), s.target_settings(target)
     files = []
     for f in s.files:
@@ -87,9 +90,20 @@ class Repeats:
           files.append([f["name"], f["fill"], (s.dir / f["source"]).read_text()])
         except OSError as e:
           files.append([f["name"], f["fill"], f"({e.strerror})"])
-    what = {"step": st["text"], "setup": ts["setup"], "files": files, "sbatch": ts["sbatch"], "tasks": st["tasks"] or ts["tasks"],
+    return {"step": st["text"], "setup": ts["setup"], "files": files, "sbatch": ts["sbatch"], "tasks": st["tasks"] or ts["tasks"],
             "profile": ts["profile"], "build": instance}
-    return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+  def point_print(self, s: Study, target: str, values: dict, instance: str | None) -> str:
+    """What an attempt of a data point runs (point_what), as a fingerprint. Another one now than an attempt ran with: it is outdated."""
+    return what_print(self.point_what(s, target, values, instance))
+
+  def keep_what(self, s: Study, p: dict) -> dict:
+    """What an attempt of the data point p runs, its parts' texts into blobs: its parts (what_parts), for run_env."""
+    texts = part_texts(self.point_what(s, p["target"], {**p["values"], "code": p["code"], "variant": p["variant"]}, p["instance"]))
+    for k, v in texts.items():
+      for x in ([f[2] for f in v] if k == "files" else [v]):
+        self.blob_put(x)
+    return what_parts_of(texts)
 
   def accepted_prints(self, s: Study) -> dict[int, set]:
     """{attempt: {(fingerprint then, now)}}: the changes accepted for each of the study's attempts."""
@@ -132,10 +146,53 @@ class Repeats:
     return out
 
 
+# the parts of what an attempt runs (point_what), as its why says them changed
+PARTS = {"step": "its step script", "setup": "the setup", "files": "its input files", "sbatch": "the sbatch options", "tasks": "its tasks",
+         "profile": "the profiler", "build": "the build it runs"}
+
+
+def what_print(what: dict) -> str:
+  """point_what as a fingerprint."""
+  return hashlib.sha256(json.dumps(what, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def part_texts(what: dict) -> dict:
+  """Each part of point_what as a text (an input file's: its own, of each [name, fill, text]): what blobs keeps of it."""
+  return {"step": what["step"] or "", "setup": what["setup"] or "", "files": [[n, fill, text] for n, fill, text in what["files"]],
+          **{k: json.dumps(what[k], sort_keys=True, default=str) for k in ("sbatch", "tasks", "profile", "build")}}
+
+
+def what_parts(what: dict) -> dict:
+  """Of each part of point_what its text's hash (blob_hash: blobs has the text by it, once an attempt of it was submitted):
+  what an attempt keeps of what it ran (run_env's parts), to say which of them changed and how."""
+  return what_parts_of(part_texts(what))
+
+
+def what_parts_of(texts: dict) -> dict:
+  """what_parts of part_texts' texts (each by its hash, as history.py blob_hash)."""
+  h = lambda x: hashlib.sha1(x.encode()).hexdigest()  # noqa: E731
+  return {k: [[n, fill, h(x)] for n, fill, x in v] if k == "files" else h(v) for k, v in texts.items()}
+
+
+def parts_changed(then: dict | None, now: dict | None) -> list[str]:
+  """Which parts (PARTS) differ between what an attempt ran (run_env's parts) and what it would run now; [] not known."""
+  if not then or not now:
+    return []
+  return [k for k in PARTS if then.get(k) != now.get(k)]
+
+
 def attempt_print(a) -> str | None:
   """The fingerprint of what an attempt ran (run_env's fp, as submitted)."""
   try:
     return (json.loads(a["run_env"] or "{}") or {}).get("fp")
+  except (ValueError, TypeError, AttributeError):
+    return None
+
+
+def attempt_parts(a) -> dict | None:
+  """Of what an attempt ran each part's fingerprint (run_env's parts, as submitted; what_parts); None: not kept."""
+  try:
+    return (json.loads(a["run_env"] or "{}") or {}).get("parts")
   except (ValueError, TypeError, AttributeError):
     return None
 
@@ -195,7 +252,8 @@ def slot_states(s: Study, points: list[dict], rows, accepted: dict, missing: dic
         e["current"] = "accepted"
       else:
         e["current"], e["why"] = "outdated", ([rb[0]] if rb else []) + (
-          [] if same else before_why(a) or ["it ran another step script, setup, input file, sbatch option or build than it would now"])
+          [] if same else [f"{PARTS[k]} changed" for k in parts_changed(attempt_parts(a), p.get("parts"))] or before_why(a)
+          or ["it ran another step script, setup, input file, sbatch option or build than it would now"])
     e["missing"] = list(missing.get(a["id"]) or [])
     e["counts"] = a["state"] == "completed" and e["current"] in ("yes", "accepted") and not a.get("dont_count") and not e["aside"]
     slots[(p["target"], p["key"])][a["rep"]].append(a)

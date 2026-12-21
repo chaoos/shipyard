@@ -183,7 +183,7 @@ class Sandbox:
   def add_attempt(y, study: str, slug: str, rep=1, state="completed", target=None, batch=None, job=None, **cols) -> int:
     """An attempt of the data point slug (on target; default its first) in the slot rep, in the Yard y's state, as it would run
     now (its fingerprint the one now): its id. batch: its Collect (none: a new one); job: its job (none: a new one of that
-    Collect, Slurm's id 9000+its id). cols: further columns of its row."""
+    Collect, Slurm's id 9000+its id). cols: further columns of its row. What it ran kept as a submitted one keeps it (keep_what)."""
     s = y.study(study)
     p = next(x for x in y.data_points(s)[0] if x["slug"] == slug and target in (None, x["target"]))
     if batch is None:
@@ -192,7 +192,7 @@ class Sandbox:
       job = y.x("INSERT INTO jobs (study, target, batch, kind, state) VALUES (?, ?, ?, 'repeat', ?)", (s.name, p["target"], batch, "completed"))[0]
       y.x("UPDATE jobs SET job=? WHERE id=?", (str(9000 + job), job))
     row = {"study": s.name, "target": p["target"], "pkey": p["key"], "slug": slug, "point": json.dumps(p["values"]), "rep": rep, "warm": int(rep <= s.warmup),
-           "job": job, "variant": p["instance"], "state": state, "run_env": json.dumps({"fp": p["fp"]}), "finished": 1, **cols}
+           "job": job, "variant": p["instance"], "state": state, "run_env": json.dumps({"fp": p["fp"], "parts": p["parts"] and y.keep_what(s, p)}), "finished": 1, **cols}
     return y.x(f"INSERT INTO attempts ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))[0]
 
   # running shipyard

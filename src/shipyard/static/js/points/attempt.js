@@ -9,6 +9,7 @@ import {tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, apiKept, asBtn, badge, esc, fmtH, fmtSecs, fmtSize, fmtWhen, pathCopy, q, shPath, tagOf} from '../lib/util.js';
 import {renderRun} from '../runs/view.js';
+import {ptAccept} from './accept.js';
 import {ptFetch} from './cmdbar.js';
 import {slotName} from './facts.js';
 const AT_WHERE = {local: 'copied back', machine: 'on the machine'};
@@ -76,7 +77,7 @@ function attActs(a) {
   const b = (act, label, title, on) => on ? `<button class="small" data-attact="${act}" title="${esc(title)}">${label}</button>` : '';
   return [b('count', 'Count', 'Count this attempt: its repeat\'s result (also of a Collect not to count)', a.state === 'completed' && !a.counts && a.current !== 'outdated'),
     b('dont_count', "Don't count", 'Not to count this attempt: its repeat is to do again (or another attempt of it counts)', a.counts),
-    b('accept', 'Accept', 'Accept what changed since it ran: it counts as current', a.current === 'outdated'),
+    b('accept', 'Accept…', 'What changed since it ran, to accept it: it counts as current', a.current === 'outdated'),
     b('fetch', 'Fetch…', 'Copy its files back again from the machine (what it misses looked at there first)', a.missing.length > 0),
     b('cancel', 'Cancel', 'Cancel it: waiting or queued, skipped; running, its step cancelled', AT_UNDER_WAY.includes(a.state))].join('');
 }
@@ -129,8 +130,8 @@ export async function attClick(ev, reload) {
 async function attAct(id, btn, reload) {
   const A = attOf(id), act = btn.dataset.attact;
   btn.disabled = true;
-  if (act === 'fetch') {  // (what it misses looked at first)
-    try { await ptFetch(A.data.study, {attempts: [id]}); } catch (e) { toastError(e); }
+  if (act === 'fetch' || act === 'accept') {  // (what it misses, what changed: looked at first)
+    try { await (act === 'fetch' ? ptFetch : ptAccept)(A.data.study, {attempts: [id]}); } catch (e) { toastError(e); }
     btn.disabled = false;
     return reload();
   }

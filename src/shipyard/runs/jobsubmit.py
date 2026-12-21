@@ -302,12 +302,17 @@ class JobSubmitting:
       aj = self.one("SELECT * FROM jobs WHERE id=?", (js[0]["after"],))
       if aj and aj["job"] and aj["state"] not in JOB_FINAL:
         dep, after_dir = aj["job"], aj["dir"]
+    parts = {}  # (what each data point runs, its texts into blobs: before the lock, blob_put takes it)
+    for _, p, _ in resolved:
+      k = (p["target"], p["key"])
+      if k not in parts:
+        parts[k] = self.keep_what(s, p)
     with self.lock:
       for j in js:
         self.db.execute("UPDATE jobs SET dir=? WHERE id=?", (jobdir, j["id"]))
       for a, p, rr in resolved:
         self.db.execute("UPDATE attempts SET dir=?, run_env=? WHERE id=?", (rr["run_dir"], json.dumps({
-          "fp": p["fp"], "env": rr["run_env"], "launch": f"bash {STEP_SCRIPT}", "sbatch": rr["sbatch"], "env_file": True,
+          "fp": p["fp"], "parts": parts[(p["target"], p["key"])], "env": rr["run_env"], "launch": f"bash {STEP_SCRIPT}", "sbatch": rr["sbatch"], "env_file": True,
           "res": {k: rr["res"][k] for k in ("nodes", "ntasks") if k in (rr.get("res") or {})}, "profiled": bool(rr.get("profiled")),
           **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}), a["id"]))
       self.db.commit()
