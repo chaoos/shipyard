@@ -312,7 +312,7 @@ class Attention:
       if us := about["verify"]:
         where = listed(self.title_of("targets", u["target"]) + f" ({u['state']})" for u in us)
         items.append({**base, "item": f"verify:{name}", "sig": ",".join(sorted(f"{u['target']}:{u['instance']}:{u['state']}" for u in us)), "kind": "verify",
-                      "red": any(u["state"] == "failed" for u in us), "text": f"Verify, where runs wait: {where}", "href": study_href(name, "verify"),
+                      "red": any(u["state"] == "failed" for u in us), "text": f"Verify, where {'attempts' if pts else 'runs'} wait: {where}", "href": study_href(name, "verify"),
                       "acts": [{"act": "verify", "label": "Verify"}], "cmd": f"shipyard study verify {word(name)}"})
 
   @staticmethod
@@ -339,16 +339,21 @@ class Attention:
         old.append(r["id"])
       if e["missing"] and fetchable(e["missing"]) and not r["fetching"]:
         fetch.append(r["id"])
+    return {"outdated": old, "fetchable": fetch, "verify": self.summary_verify(s, {r["target"] for r in rows if r["state"] in ("waiting", "pending")}, was)}
+
+  def summary_verify(self, s, on, was=None) -> list[dict]:
+    """[{target, code, instance, label, state}]: the units failed or outdated on the machines where runs (attempts) wait (on);
+    only in the answers' worker (the plan again), else as it was."""
     verify = (was or {}).get("verify", [])
     if self.recording():
       verify = []
-      if on := sorted({r["target"] for r in rows if r["state"] in ("waiting", "pending")}):
+      if on := sorted(on):
         try:
           verify = [{k: u[k] for k in ("target", "code", "instance", "label", "state")}
                     for u in self.verify_state(s.name, on)["units"] if u["state"] in ("failed", "outdated")]
         except Exception as e:
           log.debug(f"attention: verify of {s.name}: {e}")
-    return {"outdated": old, "fetchable": fetch, "verify": verify}
+    return verify
 
   def verify_known(self, name, units):
     """verify_study's own answer, at once: the units it verified as they are now (the summary's next look says the same)."""

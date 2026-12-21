@@ -303,6 +303,19 @@ class PointsTest(PointCase):
     self.assertEqual((x["text"], x["runs"], x["points"], [a["act"] for a in x["acts"]]),
                      ("2 outdated repeats: collected, but not as they would run now", [a, b], True, ["plan"]))
 
+  def test_verify_where_attempts_wait(self):
+    self.study()
+    self.att(state="queued")
+    unit = {"target": T, "code": "demo", "instance": "default", "label": "demo", "state": "failed"}
+    asked = mock.Mock(return_value={"units": [unit, dict(unit, instance="x", state="verified")]})
+    with mock.patch.object(type(self.y), "recording", return_value=True), mock.patch.object(type(self.y), "verify_state", asked):
+      self.summary()
+    asked.assert_called_once_with(self.name, [T])
+    x = self.mine()[f"verify:{self.name}"]
+    self.assertEqual((x["text"], x["red"]), ("Verify, where attempts wait: local%default (failed)", True))
+    self.summary()  # (out of the worker: as it was)
+    self.assertIn(f"verify:{self.name}", self.mine())
+
   def test_not_connected_with_attempts_under_way(self):
     self.study()
     aid = self.att(state="running")
