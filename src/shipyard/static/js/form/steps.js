@@ -4,6 +4,7 @@
 import {app} from '../app.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {cT, mT, tT} from '../lib/names.js';
+import {hmHtml} from '../lib/hm.js';
 import {$, esc} from '../lib/util.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCodes, sfld, tasksHint} from './fields.js';
@@ -72,7 +73,7 @@ export function stepsTabHtml(f) {
 function mRow(f, m) {
   return `<div class="srow mrow" data-mrow><div class="row"><span class="meta">for</span>${stChecks(f, m.machines, 'mm')}<span style="margin-left:auto"><button class="small" data-mrowrm>Remove</button></span></div>
     <div class="fields">
-      ${sfld('longest job', '', '', {html: `<input type="text" data-r="job_time" value="${esc(m.job_time || '')}" placeholder="the study's" spellcheck="false" class="mono" style="max-width:160px">`})}
+      ${sfld('longest job', '', '', {html: `${hmHtml(m.job_time, 'data-r="job_time"', f.job_time, 'longest job')} <span class="meta">empty: the study's${f.job_time ? '' : ' (no limit)'}</span>`})}
       ${sfld('tasks', '', '', {html: `<input type="text" data-r="tasks" value="${esc(m.tasks || '')}" placeholder="the study's" spellcheck="false" class="mono" style="max-width:240px">`})}
       ${sfld('sbatch options', '', '', {html: `<textarea data-r="sbatch" class="mono" rows="${Math.max(2, String(m.sbatch || '').split('\n').length + 1)}" spellcheck="false" placeholder="the study's: one per line, e.g. --partition=gpu">${esc(m.sbatch || '')}</textarea>`})}
       ${sfld('setup', '', '', {html: stArea('data-r="setup"', m.setup, "the study's (tab Steps)", Math.max(2, String(m.setup || '').split('\n').length + 1))})}
@@ -81,7 +82,7 @@ function mRow(f, m) {
 }
 export function jobTabHtml(f) {
   return `<div class="fields">
-      ${sfld('longest job', 'job_time', f.job_time || '', {mono: true, ph: '04:00:00', hint: 'the longest job shipyard makes: it puts as many data points of a shape (a machine and its sbatch options) into a job as fit (each step\'s time, or 1.5 × what it last took); empty: no limit (the machine\'s is yours to know)'})}
+      ${sfld('longest job', 'job_time', f.job_time || '', {html: hmHtml(f.job_time, 'data-s="job_time"', '', 'longest job'), hint: 'the longest job shipyard makes: it puts as many data points of a shape (a machine and its sbatch options) into a job as fit (each step\'s time, or 1.5 × what it last took); a data point longer alone is left out of a Run. Empty: no limit (the machine\'s is yours to know). Run… can give a Run its own'})}
       ${sfld('tasks per data point', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: '<div class="fielderr" data-ferr="tasks"></div>the tasks (MPI ranks) of a data point\'s job step: <code>{ntasks}</code>, <code>srun --ntasks</code>. A number, or with the values: <code>{gpus}</code>, <code>{nodes} * 4</code>, <code>prod({grid})</code>. A step script may have its own (tab Steps)'})}
       ${sfld('sbatch options', 'sbatch', f.sbatch || '', {area: true, mono: true, rows: Math.max(3, String(f.sbatch || '').split('\n').length + 1), ph: '--nodes={nodes}\n--partition=normal',
         hint: 'what every job asks for, one option per line, with placeholders: <code>--nodes={nodes}</code>, <code>--gpus-per-node=4</code>. The machine\'s options (Configuration → Runs) come first and these win. Shipyard sets <code>--time</code> (the sum of its steps\', at most the longest job), <code>--job-name</code>, <code>--output</code> and <code>--array</code> itself'})}

@@ -22,6 +22,7 @@ import {wireJobView, wireRanges} from './form/preview.js';
 import {wirePoints} from './form/ptable.js';
 import {wireMatchFields} from './form/read.js';
 import {wireStepForm} from './form/steps.js';
+import {wireHm} from './lib/hm.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
 import {focusBack, headOf, inEditor, shortcut, typing, wireActKeys, wireKeys, wireShortcuts} from './lib/keys.js';
 import {onRetry, wireRetry} from './lib/load.js';
@@ -103,6 +104,7 @@ wirePlot();
 wireCopy();
 wireMatchFields();
 wireStepForm();
+wireHm();  // (a time limit's hours and minutes: lib/hm.js)
 wireJobView();
 wirePatch();
 wireBuild();

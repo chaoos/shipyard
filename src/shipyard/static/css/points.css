@@ -35,7 +35,7 @@ pre.ptplan { white-space: pre-wrap; font-size: 12px; max-height: 42vh; overflow:
 pre.ptplan .e { color: var(--err); } pre.ptplan .w { color: var(--warn); }
 /* Run…'s plan (js/points/plan.js): its figures, its jobs per machine, the text folded */
 .pjt { margin: 8px 0 10px; } .pjt > .meta { display: block; margin: 2px 0; } .pjt .warn { color: var(--warn); }
-.pjt .pjtrow { display: inline-flex; gap: 10px; align-items: center; margin: 3px 10px 3px 0; } .pjt .pjtrow input { width: 110px; }
+.pjt .pjtrow { display: inline-flex; gap: 10px; align-items: center; margin: 3px 10px 3px 0; }
 .pjt > [data-pcjth] { display: inline; }
 table.pfacts { border-collapse: collapse; margin: 4px 0 10px; }
 table.pfacts th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 14px 3px 0; white-space: nowrap; vertical-align: top; }

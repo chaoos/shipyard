@@ -3,6 +3,7 @@
 // Delete…, Never run…; Run… also in the head (of the chosen, else of all to run), with its plan before it submits
 import {app} from '../app.js';
 import {toast, toastError} from '../lib/toast.js';
+import {hmHtml, hmPlaceholder, hmSet} from '../lib/hm.js';
 import {api, esc, ico} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {fetchDialog} from '../runs/fetch.js';
@@ -68,8 +69,8 @@ async function collectAsk() {
   const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Run${chosen.length ? ` of the ${chosen.length} chosen` : ''}</h4>
     <p class="meta">${chosen.length ? 'Those of the chosen that are to do, failed or not run' : 'Every repeat of the study that is to do, failed or not run'}: the jobs shipyard would submit, a warm-up first where a data point needs one (its repeats wait for it). The builds they need are built first.</p>
     <div class="pcwhich">${whichHtml(R, W, upTo)}</div>
-    <div class="pjt"><label class="pjtrow"><b>Time limit of each job</b><input type="text" class="mono" data-pcjt placeholder="the study's" spellcheck="false" aria-describedby="pcjt-what"></label><span class="meta" data-pcjth></span>
-      <span class="meta" id="pcjt-what">every job and array task gets it as its --time, as many data points in each as fit (each step at 1.5 × what it took before, else its time limit). Empty: the study's longest job of each machine, each job its steps' sum.</span></div>
+    <div class="pjt"><span class="pjtrow"><b>Time limit of each job</b>${hmHtml('', 'data-pcjt', '', 'time limit of each job')}</span><span class="meta" data-pcjth></span>
+      <span class="meta">every job and array task gets it as its --time, as many data points in each as fit (each step at 1.5 × what it took before, else its time limit). Empty: the study's longest job of each machine, each job its steps' sum.</span></div>
     <div data-pcplan><p class="meta pulse">working out the plan…</p></div>
     <label style="display:block;margin-top:10px">Note <input type="text" data-pcnote maxlength="200" placeholder="what it is for (shown with it)" style="width:100%"></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-pcgo disabled>Run</button></div></form>`, {cls: 'ask wide'});
@@ -83,7 +84,8 @@ async function collectAsk() {
     if (!dl.open || mine !== seq) return;  // (an older plan, a field changed since)
     plan = p;
     const n = plan.repeats + plan.warmups;
-    at('[data-pcjt]').placeholder = `the study's: ${studyLimits(plan)}`; at('[data-pcjth]').innerHTML = timeLimitHint(plan);
+    const one = new Set(Object.values(plan.time_limit.study)).size === 1 ? Object.values(plan.time_limit.study)[0] : '';
+    hmPlaceholder(at('.pjt [data-hm]'), one || ''); at('[data-pcjth]').innerHTML = timeLimitHint(plan);
     at('[data-pcplan]').innerHTML = planHtml(plan);
     at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
@@ -93,16 +95,16 @@ async function collectAsk() {
     i.value = n; upTo = n; which = 'upto'; at('[data-pcwhich="upto"]').checked = true; at('[data-pcuptoof]').textContent = upToSlots(n, W);
     if (!was) draw();
   };
-  const setJt = v => { const i = at('[data-pcjt]'); if (v != null) i.value = v; const now = i.value.trim(); if (now === jt) return; jt = now; draw(); };
+  let jtWait = null;
+  const setJt = v => { clearTimeout(jtWait); if (v != null) hmSet(at('.pjt [data-hm]'), v); const now = at('[data-pcjt]').value; if (now === jt) return; jt = now; draw(); };
   dl.addEventListener('change', ev => {
     if (ev.target.matches('[data-pcwhich]')) { which = ev.target.dataset.pcwhich; draw(); }
     else if (ev.target.matches('[data-pcupto]')) setUpTo(ev.target);
-    else if (ev.target.matches('[data-pcjt]')) setJt();
+    else if (ev.target.matches('[data-pcjt]')) { clearTimeout(jtWait); jtWait = setTimeout(setJt, 450); }  // (the arrows held: once, after)
   });
   dl.addEventListener('keydown', ev => {  // (Enter: the field taken, not the form's Cancel)
     if (ev.key !== 'Enter') return;
-    if (ev.target.matches('[data-pcjt]')) { ev.preventDefault(); setJt(); }
-    else if (ev.target.matches('[data-pcupto]')) { ev.preventDefault(); setUpTo(ev.target); }
+    if (ev.target.matches('[data-pcupto]')) { ev.preventDefault(); setUpTo(ev.target); }
   });
   dl.addEventListener('click', ev => {
     const a = ev.target.closest('[data-pcjtset]');

@@ -797,7 +797,8 @@ examples:
    `{build}/…`, with the data point's values) is in the build used: a program in a `bin/` an executable file, anything
    else there at all. An attempt whose script names one that is not fails before it is submitted, with what the
    directory has instead (a path with a shell variable, `$EXE`, is not checked); the others go in.
-7. **Job:** what the jobs ask for. *Longest job* (`job_time = "04:00:00"`): shipyard puts as many data points of a shape (a
+7. **Job:** what the jobs ask for. *Longest job* (`job_time = "04:00:00"`; hours and minutes, minutes past 59
+   carried into the hours): shipyard puts as many data points of a shape (a
    machine and one set of filled-in sbatch options) into a job as fit (each step's time, or 1.5 × what it last took), more
    into further jobs (each with its warm-ups and repeats); empty: no limit (the machine's is yours to know). A data point
    longer alone is left out of a Run, said; *Run…* can give a Run a time limit of its own. *Tasks per
@@ -998,7 +999,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   ```
   each shape's jobs, steps, time and node-hours, what is left out and why, the builds still to make, the problems, and
   the machines not verified (*Verify first* / *Run anyway*). Above the plan, the *time limit of each job* of this Run
-  (`--job-time TIME` for `study plan` and `study run`): every job and array task gets it as its `--time`, as many data
+  (hours and minutes; `--job-time TIME` for `study plan` and `study run`): every job and array task gets it as its `--time`, as many data
   points in each as fit; changed, the plan is made again (longer: fewer jobs). Empty: the study's longest job of each
   machine (Settings → Job), each job its steps' sum. A data point that alone needs more than a job may take is left out,
   said, with *raise to …* (what it needs); a warm-up and its r1 longer together, each not, run apart (r1 in the array

@@ -47,5 +47,5 @@ export function timeLimitHint(p) {
   const L = p.time_limit, set = (v, text, c = '') => `<a href="#" data-pcjtset="${esc(v)}"${c ? ` class="${c}"` : ''}>${text}</a>`, out = p.long.length ? p.long.length : 0;
   return [out ? `<span class="warn">${out} data point${out === 1 ? '' : 's'} left out, longer alone:</span> ${set(slurmTime(L.need), `raise to ${limitText(L.need)}`)}` : '',
     L.fewest ? set(slurmTime(L.fewest), `fewest jobs from ${limitText(L.fewest)}`) : '',
-    L.given ? set('', `the study's (${esc(studyLimits(p))})`) : ''].filter(Boolean).join(' · ');
+    L.given ? set('', `the study's (${esc(studyLimits(p))})`) : `<span>empty: the study's (${esc(studyLimits(p))})</span>`].filter(Boolean).join(' · ');
 }
