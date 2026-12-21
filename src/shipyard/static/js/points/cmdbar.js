@@ -10,7 +10,7 @@ import {verifyGate} from '../runs/verify.js';
 import {renderRun} from '../runs/view.js';
 import {ptAccept} from './accept.js';
 import {chosenOf, ptChosenSave} from './choose.js';
-import {askKeys, cmdCounts} from './facts.js';
+import {askKeys, cmdCounts, slotName} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
 import {jobTimeHint, jobTimesHtml, planHtml} from './plan.js';
 // the commands: [act, label ({n}: how many), what it does]
@@ -50,14 +50,25 @@ export function collectBtnHtml() {
 }
 // the selection the server takes of the chosen (curate.py chosen_slots: slots)
 const ptSelOf = chosen => ({slots: chosen.map(([p, x]) => [p.target, p.slug, x.rep])});
-// Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted; the longest job of
-// each machine as the study has it, changed for this Run: the plan again (jt: {target: time, '': no limit})
+// which repeats of each data point Run… runs: every one to run, only the next, up to N (of the study's repeats, its warm-ups
+// among them: 1 … R); the slots N is (w1 r1 …)
+const upToSlots = (n, w) => Array.from({length: n}, (_, i) => slotName({rep: i + 1}, w)).join(' ');
+function whichHtml(R, w, n) {
+  const opt = (v, body, more = '') => `<label class="askopt"><input type="radio" name="pcwhich" data-pcwhich="${v}" ${v === 'all' ? 'checked' : ''} ${more}><span>${body}</span></label>`;
+  return opt('all', 'every one to run <span class="meta">(to do, failed or not run)</span>')
+    + opt('next', 'only the next of each data point <span class="meta">(its warm-up, else its next repeat)</span>', 'data-pcnext')
+    + (R > 1 ? opt('upto', `up to <input type="number" data-pcupto min="1" max="${R}" value="${n}" style="width:56px" aria-label="how many repeats of each data point"> repeats of each data point <span class="meta">(of the study's ${R}${w ? ', its warm-ups among them' : ''}: <span class="mono" data-pcuptoof>${upToSlots(n, w)}</span>)</span>`) : '');
+}
+// Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted; which of each data
+// point (whichHtml); the longest job of each machine as the study has it, changed for this Run: the plan again (jt: {target:
+// time, '': no limit})
 async function collectAsk() {
   const P = pointsNow(), chosen = P ? chosenOf(P) : [], sel = chosen.length ? ptSelOf(chosen) : null, name = app.runSel, jt = {};
-  let next = false, plan = null, seq = 0, jtOf = '';
+  const H = app.runData || app.runHead || {}, R = +H.repeats || 1, W = +H.warmup || 0;
+  let which = 'all', upTo = Math.min(R, W + 1), plan = null, seq = 0, jtOf = '';
   const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Run${chosen.length ? ` of the ${chosen.length} chosen` : ''}</h4>
     <p class="meta">${chosen.length ? 'Those of the chosen that are to do, failed or not run' : 'Every repeat of the study that is to do, failed or not run'}: the jobs shipyard would submit, a warm-up first where a data point needs one (its repeats wait for it). The builds they need are built first.</p>
-    <label class="askopt"><input type="checkbox" data-pcnext><span>only the next of each data point <span class="meta">(its warm-up, else its next repeat)</span></span></label>
+    <div class="pcwhich">${whichHtml(R, W, upTo)}</div>
     <div data-pcjts></div>
     <div data-pcplan><p class="meta pulse">working out the plan…</p></div>
     <label style="display:block;margin-top:10px">Note <input type="text" data-pcnote maxlength="200" placeholder="what it is for (shown with it)" style="width:100%"></label>
@@ -67,7 +78,7 @@ async function collectAsk() {
     const mine = ++seq;
     at('[data-pcgo]').disabled = true; at('[data-pcplan]').innerHTML = '<p class="meta pulse">working out the plan…</p>';
     let p;
-    try { p = await api(`/api/study/${encodeURIComponent(name)}/plan`, {sel, next, job_time: jt}); }
+    try { p = await api(`/api/study/${encodeURIComponent(name)}/plan`, {sel, ...whichArg(), job_time: jt}); }
     catch (e) { if (mine === seq) plan = null; if (dl.open && mine === seq) at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
     if (!dl.open || mine !== seq) return;  // (an older plan, a field changed since)
     plan = p;
@@ -77,12 +88,23 @@ async function collectAsk() {
     at('[data-pcplan]').innerHTML = planHtml(plan);
     at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
+  const whichArg = () => ({next: which === 'next', up_to: which === 'upto' ? upTo : null});
+  const setUpTo = i => {
+    const n = Math.max(1, Math.min(R, Math.round(+i.value) || 1)), was = which === 'upto' && n === upTo;
+    i.value = n; upTo = n; which = 'upto'; at('[data-pcwhich="upto"]').checked = true; at('[data-pcuptoof]').textContent = upToSlots(n, W);
+    if (!was) draw();
+  };
   const setJt = (i, v) => { if (v != null) i.value = v; const t = i.dataset.pcjt, now = i.value.trim(); if (jt[t] === now || (!(t in jt) && plan && (plan.job_times.find(o => o.target === t) || {}).used === (now || null))) return; jt[t] = now; draw(); };
   dl.addEventListener('change', ev => {
-    if (ev.target.matches('[data-pcnext]')) { next = ev.target.checked; draw(); }
+    if (ev.target.matches('[data-pcwhich]')) { which = ev.target.dataset.pcwhich; draw(); }
+    else if (ev.target.matches('[data-pcupto]')) setUpTo(ev.target);
     else if (ev.target.matches('[data-pcjt]')) setJt(ev.target);
   });
-  dl.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.matches('[data-pcjt]')) { ev.preventDefault(); setJt(ev.target); } });  // (not the form's Cancel)
+  dl.addEventListener('keydown', ev => {  // (Enter: the field taken, not the form's Cancel)
+    if (ev.key !== 'Enter') return;
+    if (ev.target.matches('[data-pcjt]')) { ev.preventDefault(); setJt(ev.target); }
+    else if (ev.target.matches('[data-pcupto]')) { ev.preventDefault(); setUpTo(ev.target); }
+  });
   dl.addEventListener('click', ev => {
     const a = ev.target.closest('[data-pcjtset]');
     if (!a) return;
@@ -93,7 +115,7 @@ async function collectAsk() {
     if (dl.returnValue !== 'ok' || !plan) return;
     if (!(await verifyGate(plan.machines, name))) return;  // (a machine whose step scripts are not verified: asked first)
     try {
-      const r = await api(`/api/study/${encodeURIComponent(name)}/collect`, {sel, next, job_time: jt, note: at('[data-pcnote]').value.trim()});
+      const r = await api(`/api/study/${encodeURIComponent(name)}/collect`, {sel, ...whichArg(), job_time: jt, note: at('[data-pcnote]').value.trim()});
       toast(r.batch ? `Run #${r.batch}: ${r.attempts} attempt${r.attempts === 1 ? '' : 's'} in ${r.jobs} job${r.jobs === 1 ? '' : 's'}${r.builds && r.builds.length ? `, ${r.builds.length} build${r.builds.length === 1 ? '' : 's'} first` : ''}` : 'Nothing to run');
     } catch (e) { toastError(e, 'Run: '); }
     await loadPoints(true); renderRun();

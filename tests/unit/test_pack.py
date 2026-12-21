@@ -196,6 +196,24 @@ class PackTest(unittest.TestCase):
         self.y.collect_plan("dp", job_time=bad)
       self.assertIn("is not a time", str(e.exception))
 
+  def test_up_to_n_repeats_of_each_data_point(self):
+    p = self.plan(up_to=2)  # (repeats 3, a warm-up: w1 and r1 of each, r2 left out)
+    self.assertEqual((p["warmups"], p["repeats"]), (4, 4))
+    self.assertEqual(p["left"], {"past the first 2 of its data point (up to 2)": 4})
+    self.assertEqual({x["rep"] for _, _, _, x in steps_of(p)}, {1, 2})
+    one = self.plan(up_to=1)  # (the warm-ups only)
+    self.assertEqual((one["warmups"], one["repeats"]), (4, 0))
+    self.attempt("step=a_n=1", 1, state="completed", warm=1)
+    self.attempt("step=a_n=1", 2, state="completed")
+    p = self.plan(up_to=2)  # (step=a_n=1 has its 2: none of it; the others their warm-up and r1)
+    self.assertNotIn("step=a_n=1", {x["slug"] for _, _, _, x in steps_of(p)})
+    self.assertEqual((p["warmups"], p["repeats"]), (3, 3))
+    self.assertEqual(self.plan(up_to=3)["repeats"], self.plan()["repeats"])  # (all: as without; step=a_n=1 its r2)
+    for bad in (0, 4, "2", True):
+      with self.assertRaises(ValueError) as e, self.sb.patched_env():
+        self.y.collect_plan("dp", up_to=bad)
+      self.assertIn("1 to the study's repeats (3, warm-ups included)", str(e.exception))
+
   def test_an_attempt_runs_its_step_named_and_limited(self):
     with self.sb.patched_env():
       s = self.y.study("dp")
@@ -267,6 +285,9 @@ class PackTest(unittest.TestCase):
     r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=9", check=False)  # (not one of the study: said, as the old submit did)
     self.assertNotEqual(r.returncode, 0)
     self.assertIn("dp: no data point step=a_n=9", r.stdout + r.stderr)
+    r = self.sb.cli("study", "plan", "dp", "--up-to", "2")
+    self.assertIn("Run 8 repeats of 4 data points on 1 machine: 4 warm-ups, 4 repeats", r.stdout)
+    self.assertIn("4 past the first 2 of its data point (up to 2)", r.stdout)
     r = self.sb.cli("study", "plan", "dp", "--job-time", "00:25:00")
     self.assertIn(f"longest job on {T}: 00:25:00 for this Run (the study's: no limit)", r.stdout)
 

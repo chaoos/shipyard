@@ -983,9 +983,10 @@ run vars (each with where it is set). `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
 - **Running** (*Run…* on the page, of the repeats chosen, or of the whole study with nothing chosen; `shipyard study
-  run NAME [SEL] [--next] [--job-time TIME] [--note TEXT] [-d]`): the repeats that are *to do*, *failed* or *not run*; the others are left
+  run NAME [SEL] [--next | --up-to N] [--job-time TIME] [--note TEXT] [-d]`): the repeats that are *to do*, *failed* or *not run*; the others are left
   out, each said with why (collected already, under way, never run). *Only the next of each* (`--next`, what a Try was): the
-  first missing repeat of each data point, its warm-up first. It shows its plan first (`shipyard study plan NAME [SEL]`;
+  first missing repeat of each data point, its warm-up first. *Up to N repeats of each* (`--up-to N`, 1 to the study's
+  repeats, its warm-ups among them as Settings counts them: up to 2 of w1 r1 r2 is w1 r1): those past them are left out. It shows its plan first (`shipyard study plan NAME [SEL]`;
   nothing goes in):
   ```
   Run 1,395 repeats of 186 data points on 3 machines: 18 warm-ups, 1,377 repeats; 24 jobs; ~38 node-hours; 2 builds

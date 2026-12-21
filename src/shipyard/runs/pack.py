@@ -122,12 +122,13 @@ class Packing:
       out[(r["target"], r["pkey"])] = r["elapsed"]
     return out
 
-  def collect_plan(self, name, chosen=None, only_next=False, on=None, points=None, states=None, values=None, attempts=None, job_time=None) -> dict:
+  def collect_plan(self, name, chosen=None, only_next=False, on=None, points=None, states=None, values=None, attempts=None, job_time=None, up_to=None) -> dict:
     """What Run… of these repeats would do (submits nothing). chosen: [(target, key, rep)] (default: those of the
     states, TO_COLLECT, of the data points named: points (slugs), on (targets or machines), values ({name: [values]}); a
     rep beyond a data point's slots: a slot more, N more…);
     attempts: [ids]: the repeats of these attempts (a collected one: again, a Rerun); only_next: of each data point the
-    first one (a warm-up first); job_time: the longest job of this Run (job_time_of; default: the study's). {name, shapes: [{target, sbatch, nodes, points, chunks: [{first: {steps, time} | None,
+    first one (a warm-up first); up_to: of each data point its first up_to repeats only (warm-ups included, as the study's
+    repeats count them: 1 … repeats); job_time: the longest job of this Run (job_time_of; default: the study's). {name, shapes: [{target, sbatch, nodes, points, chunks: [{first: {steps, time} | None,
     array: {tasks: [[steps]], time} | None, after: the job waited for (its warm-ups under way; -ID: an attempt of no job) | None, warm: whether the array waits for
     the first job}]}] (a job, an array: also its limit (s: its --time, each task's), hours_max (its node-hours at most: the
     --time × nodes), hours (about: each step as measured before, else its limit)), repeats, warmups, jobs (single + the
@@ -139,6 +140,8 @@ class Packing:
     s = self.study(name)
     if not s.data_points:
       raise ValueError(f"{name}: not a study of data points (Run… and Try… submit its runs; shipyard study convert {name} makes it one)")
+    if up_to is not None and (not isinstance(up_to, int) or isinstance(up_to, bool) or not 1 <= up_to <= s.repeats):
+      raise ValueError(f"{name}: up to {up_to!r} repeats: 1 to the study's repeats ({s.repeats}, warm-ups included)")
     pts, problems = self.data_points(s)
     if unknown := sorted(set(points or ()) - {p["slug"] for p in pts}):
       raise ValueError(f"{name}: no data point {', '.join(unknown)} (shipyard study points {name} names them)")
@@ -180,6 +183,8 @@ class Packing:
           left[left_why(x)] += 1
         elif x["state"] == "never run" and not explicit:
           left[left_why(x)] += 1
+        elif up_to and x["rep"] > up_to:
+          left[f"past the first {up_to} of its data point (up to {up_to})"] += 1
         else:
           take.append(x)
       if take and p["problem"]:

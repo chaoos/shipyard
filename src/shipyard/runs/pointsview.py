@@ -100,15 +100,17 @@ class PointsView:
       raise ValueError(f"{name}: none of the repeats chosen is to run (to do, failed or not run): {said}")
     return {"chosen": chosen}
 
-  def points_plan(self, name, sel: dict | None = None, only_next=False, job_time=None) -> dict:
+  def points_plan(self, name, sel: dict | None = None, only_next=False, job_time=None, up_to=None) -> dict:
     """Run…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it.
-    job_time: {target: the longest job of this Run ("": no limit)}, those not given the study's."""
-    p = self.collect_plan(name, only_next=only_next, job_time=job_times_of(job_time), **self.collect_sel(name, sel))
+    job_time: {target: the longest job of this Run ("": no limit)}, those not given the study's; up_to: of each data point
+    its first N repeats only."""
+    p = self.collect_plan(name, only_next=only_next, job_time=job_times_of(job_time), up_to=up_to, **self.collect_sel(name, sel))
     return {**p, "text": plan_text(p, self.title_of)}
 
-  def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False, job_time=None) -> dict:
-    """Run… of the repeats chosen (collect_study), job_time as points_plan's."""
-    return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, job_time=job_times_of(job_time), **self.collect_sel(name, sel))
+  def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False, job_time=None, up_to=None) -> dict:
+    """Run… of the repeats chosen (collect_study), job_time and up_to as points_plan's."""
+    return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, job_time=job_times_of(job_time), up_to=up_to,
+                              **self.collect_sel(name, sel))
 
   def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="", look=False) -> dict:
     """A command of the command bar on the repeats chosen: rerun, more (n), count, dont_count, accept, unaccept, fetch, cancel,
