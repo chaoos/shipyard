@@ -50,7 +50,7 @@ class CollectEventsTest(CurateCase):
       self.y.x("UPDATE jobs SET submitted=? WHERE study=?", (time.time() - 2 * 86400, self.name))
       bid = self.jobs_()[0]["batch"]
       (x,) = self.items()
-      self.assertEqual((x["item"], x["kind"]), (f"stuck:{bid}", "stuck"))
+      self.assertEqual((x["item"], x["kind"], x["href"], x["points"]), (f"stuck:{bid}", "stuck", f"#/runs/{self.name}/points", True))
       self.assertTrue(x["text"].startswith(f"#{bid}: 6 attempts pending for 2 d"), x["text"])
       self.y.sweep_stuck()
       (e,) = self.events("stuck")
