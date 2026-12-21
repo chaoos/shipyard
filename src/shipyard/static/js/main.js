@@ -74,7 +74,7 @@ wireFormKeys();  // (Mod+s: the study form's Save, the TOML's, Post-process's, P
 shortcut('Escape', () => view === 'config' && !inEditor() && !!$('#cmdpanel'), () => closeCmd());
 wireRunsFit();  // (the matrix's bands as the pane is wide)
 wirePointGrid();  // (the grid of data points: its bands, its filter, choosing)
-wirePointBar();  // (its command bar, Collect…)
+wirePointBar();  // (its command bar, Run…)
 wirePointTabs();  // (a data point's tab, an attempt's view)
 wireJobs();  // (the tab Jobs)
 wirePointsOverview();  // (the Overview's counts that choose)

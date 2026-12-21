@@ -1,5 +1,5 @@
 """What the page shows of a study of data points (runs/pointsview.py): its data points by target with their repeats and why,
-the attempts behind them in brief, its Collects, the machines not connected where repeats are under way; the study's
+the attempts behind them in brief, its Runs, the machines not connected where repeats are under way; the study's
 summary (the list of studies, its head) by repeat state, done, and Needs attention's outdated and files missing in attempts;
 a value no step script uses said so (not of the job script it has none of)."""
 
@@ -72,21 +72,21 @@ class PointsViewTest(AttemptCase):
 
 
 class PointsCommandsTest(AttemptCase):
-  """The page's commands on the squares chosen (sel slots: [[target, slug, rep]]): the plan of Collect… and Collect itself
-  of those to collect, the bar's commands (pointsview.py points_act), each of those chosen only."""
+  """The page's commands on the squares chosen (sel slots: [[target, slug, rep]]): the plan of Run… and Run itself
+  of those to run, the bar's commands (pointsview.py points_act), each of those chosen only."""
 
   def test_the_plan_and_collect_of_the_squares_chosen(self):
     self.run_all(bad=True)
     t = "local%default"
-    with self.assertRaisesRegex(ValueError, "none of the repeats chosen is to collect .*: 2 collected"):
+    with self.assertRaisesRegex(ValueError, "none of the repeats chosen is to run .*: 2 collected"):
       self.y.points_plan(self.name, {"slots": [[t, "step=a_n=1", 1], [t, "step=a_n=1", 2]]})
     p = self.y.points_plan(self.name, {"slots": [[t, "step=a_n=2", 1], [t, "step=a_n=2", 3], [t, "step=a_n=1", 2]]})
     self.assertEqual((p["warmups"], p["repeats"]), (1, 1))  # (its warm-up and r2: not r1, not the collected one)
-    self.assertTrue(p["text"][0].startswith("Collect 2 repeats of 1 data point on 1 machine"))
+    self.assertTrue(p["text"][0].startswith("Run 2 repeats of 1 data point on 1 machine"))
     r = self.y.points_collect(self.name, {"slots": [[t, "step=a_n=2", 1], [t, "step=a_n=2", 3]]}, note="again")
     self.assertEqual(r["attempts"], 2)
     self.assertEqual(self.y.one("SELECT note FROM batches WHERE id=?", (r["batch"],))["note"], "again")
-    self.assertEqual(self.y.points_plan(self.name)["repeats"] + self.y.points_plan(self.name)["warmups"], 1)  # (all to collect: r1, not run, left)
+    self.assertEqual(self.y.points_plan(self.name)["repeats"] + self.y.points_plan(self.name)["warmups"], 1)  # (all to run: r1, not run, left)
 
   def test_the_commands_on_the_chosen_only(self):
     self.run_all()

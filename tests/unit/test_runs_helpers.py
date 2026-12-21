@@ -456,10 +456,10 @@ class SnapshotTest(unittest.TestCase):
   def test_no_runs_nothing_to_look_at(self):
     self.assertEqual(self.y.missing_programs(self.m, self.study("demo"), self.b1["id"], []), ({}, set()))
 
-  # a Collect, through the CLI
+  # a Run, through the CLI
   def collect(self):
     n = len(self.y.q("SELECT id FROM attempts"))
-    self.sb.cli("study", "more" if n else "collect", "demo", "--point", "step=demo_n=1", "--on", "local%default")
+    self.sb.cli("study", "more" if n else "run", "demo", "--point", "step=demo_n=1", "--on", "local%default")
     rows = self.y.q("SELECT * FROM attempts WHERE study='demo' ORDER BY id")
     self.assertEqual(len(rows), n + 1, [dict(r) for r in rows])  # (one data point: one attempt, new each time)
     return rows[-1]

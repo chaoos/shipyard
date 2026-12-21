@@ -49,7 +49,7 @@ class PointCase(unittest.TestCase):
     return self.name
 
   def collect(self, note=None, counts=1, at=1.0):
-    """A Collect of the study: its id."""
+    """A Run of the study: its id."""
     return self.y.x("INSERT INTO batches (study, kind, created, note, counts) VALUES (?, 'collect', ?, ?, ?)", (self.name, at, note, counts))[0]
 
   def att(self, slug="step=a_n=1", rep=1, state="completed", queued=None, **cols):

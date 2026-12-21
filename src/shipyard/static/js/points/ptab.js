@@ -93,7 +93,7 @@ export function pointTabHtml() {
     <div id="ptatt">${S.att ? attemptHtml(S.att, warmup) : '<p class="meta">An attempt: its history, errors, output and files.</p>'}</div></div>`;
 }
 const attBtn = (a, on) => `<button type="button" class="small attbtn${a.id === on ? ' on' : ''}" data-ptatt="${a.id}" aria-pressed="${a.id === on}" title="${esc(attTip(a))}"><span class="rdot ${cls(a.state)}" aria-hidden="true"></span>#${a.id} ${esc(a.state)}${a.counts ? ' ✓' : ''}</button>`;
-const attTip = a => [`#${a.id} ${a.state}${a.exit ? ` (${a.exit})` : ''}${a.counts ? ': it counts' : ''}`, a.collect ? `Collect #${a.collect}${a.job ? `, job ${a.job}` : ''}, step ${a.step}` : '',
+const attTip = a => [`#${a.id} ${a.state}${a.exit ? ` (${a.exit})` : ''}${a.counts ? ': it counts' : ''}`, a.collect ? `Run #${a.collect}${a.job ? `, job ${a.job}` : ''}, step ${a.step}` : '',
   ...a.why, a.aside || '', a.error || ''].filter(Boolean).join('\n');
 
 // after a command of an attempt: the tab, its attempt and Data points as they are now

@@ -11,7 +11,7 @@ const P_TIPS = {
   failed: 'its newest attempt failed: exit ≠ 0, out of memory, its time ran out, cancelled not by you, or its job was refused',
   'not run': 'its newest attempt never started: its warm-up failed, the job\'s time ran out before it, a node failed, or you cancelled it',
   running: 'its attempt runs now', queued: 'its attempt waits: for its job to start, or for the steps before it in the job',
-  'to do': 'no attempt yet (or none that counts): Collect… takes it', 'never run': 'a rule of the study (Never run) leaves its data point out'};
+  'to do': 'no attempt yet (or none that counts): Run… takes it', 'never run': 'a rule of the study (Never run) leaves its data point out'};
 export const isPoints = h => !!(h && h.data_points);  // (a study of data points: [[step]]; the others are of runs)
 export const sqCls = st => 'q ' + cls(st);
 // a repeat's state as a badge, what it means in its title
@@ -45,11 +45,11 @@ export function rowMatch(row, q) {
 }
 // a repeat's name: w1 … its warm-ups, r1 … the others (rep counts both: r1 is rep W+1)
 export const slotName = (x, warmup) => x.rep <= warmup ? `w${x.rep}` : `r${x.rep - warmup}`;
-// what a square says on hover: the repeat, its state and why, its attempt (the one that counts, else its newest): its Collect, job
+// what a square says on hover: the repeat, its state and why, its attempt (the one that counts, else its newest): its Run, job
 export function slotTip(P, p, x, warmup) {
   const id = x.attempt || x.newest, a = id && P.attempts[id], n = (x.attempts || []).length;
   return [`${p.slug} on ${p.target}: ${slotName(x, warmup)}${x.warm ? ' (a warm-up)' : ''}`, `${x.state}${x.why ? ': ' + x.why : ''}`,
-    a ? `#${id}${a.collect ? ` of Collect #${a.collect}` : ''}${a.job ? `, job ${a.job}` : ''}${a.finished ? `, ${fmtWhen(a.finished)}` : ''}` : '',
+    a ? `#${id}${a.collect ? ` of Run #${a.collect}` : ''}${a.job ? `, job ${a.job}` : ''}${a.finished ? `, ${fmtWhen(a.finished)}` : ''}` : '',
     n > 1 ? `${n} attempts` : ''].filter(Boolean).join('\n');
 }
 // the counts of repeats by state as chips (the list of studies, the head, the grid's line); href: each a link there; small: the
@@ -81,7 +81,7 @@ export function cmdCounts(P, chosen) {
   };
   const a = id => P.attempts[id] || {};
   of('collect', 'repeats', x => TO_COLLECT.includes(x.state) || null, x => x.state === 'never run' ? 'never run: a rule leaves them out' : UNDER.includes(x.state) ? 'under way' : `${x.state}: Rerun… them`);
-  of('rerun', 'repeats', x => idsOf(x).length && !UNDER.includes(x.state) && x.state !== 'never run' || null, x => UNDER.includes(x.state) ? 'under way' : x.state === 'never run' ? 'never run: a rule leaves them out' : 'to do, never tried: Collect… them');
+  of('rerun', 'repeats', x => idsOf(x).length && !UNDER.includes(x.state) && x.state !== 'never run' || null, x => UNDER.includes(x.state) ? 'under way' : x.state === 'never run' ? 'never run: a rule leaves them out' : 'to do, never tried: Run… them');
   out.more = {n: pts, of: 'data points', left: {}};
   of('dont_count', 'attempts', x => !!x.attempt || null, () => 'none of their attempts counts');
   of('count', 'attempts', x => !x.attempt && idsOf(x).some(id => a(id).state === 'completed' && !a(id).counts) || null, x => x.attempt ? 'one of their attempts counts already' : 'none of their attempts completed');
@@ -92,7 +92,7 @@ export function cmdCounts(P, chosen) {
   out.never = {n: pts, of: 'data points', left: {}};
   return out;
 }
-// an attempt of a Collect in a word, as the Overview counts them: collected (it counts), not counted (completed, it does not),
+// an attempt of a Run in a word, as the Overview counts them: collected (it counts), not counted (completed, it does not),
 // failed, not run, queued, running
 const AT_FAILED = ['failed', 'timeout', 'oom', 'node_fail', 'preempted', 'lost', 'submission failed'];
 function attWord(a) {
@@ -102,8 +102,8 @@ function attWord(a) {
   return a.state === 'running' ? 'running' : 'queued';
 }
 export const machineOfT = t => t.split('%')[0];  // (a target's machine)
-// The repeats a count of the Overview stands for, as keys to choose: of a state (the repeat's; of a Collect: its attempt's word),
-// a machine, a Collect (those with an attempt of it)
+// The repeats a count of the Overview stands for, as keys to choose: of a state (the repeat's; of a Run: its attempt's word),
+// a machine, a Run (those with an attempt of it)
 export function ovKeys(P, {state = null, machine = null, collect = null} = {}) {
   const out = [];
   for (const p of P.points) {
@@ -118,7 +118,7 @@ export function ovKeys(P, {state = null, machine = null, collect = null} = {}) {
   }
   return out;
 }
-// A Collect by its attempts: {words: {word: n} (attWord's order), why: {word: the reasons said most of them}, where: {word:
+// A Run by its attempts: {words: {word: n} (attWord's order), why: {word: the reasons said most of them}, where: {word:
 // [machines]} (of those under way)}
 const WORDS = ['collected', 'not counted', 'failed', 'not run', 'running', 'queued'];
 export function collectCounts(P, id) {
@@ -136,7 +136,7 @@ export function collectCounts(P, id) {
     why: Object.fromEntries(Object.entries(why).map(([w, o]) => [w, top(o)]))};
 }
 // The repeats Needs attention's item asks for (app.ptAsk): of its attempts (those that failed, files missing), else of its
-// Collect, else of its states (outdated)
+// Run, else of its states (outdated)
 export function askKeys(P, ask) {
   if ((ask.attempts || []).length) {
     const ids = new Set(ask.attempts);

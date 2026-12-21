@@ -1,5 +1,5 @@
 """The runs of a study converted to step scripts (studies/tosteps.py) as jobs and attempts (docs/plan/40-data-points.md §7):
-each run a job (its batch the Collect of the same number); each of its points × the step scripts of its code an attempt,
+each run a job (its batch the Run of the same number); each of its points × the step scripts of its code an attempt,
 its slot the run's place (a tuning launch: the warm-up), its state what Slurm or its capture said of that launch (the
 run's steps, runs/steps.py), else what the run says; current then, current now (an outdated one stays so, with its reason
 of before). Its directory: the point's directory of the run; several steps' attempts in one (studies 1, 4): each its own
@@ -257,7 +257,7 @@ class ToPoints:
     return out
 
   def write_attempts(self, name: str, plan: dict) -> list[int]:
-    """The plan's jobs and attempts in the database, in one transaction; the study's batches its Collects. The attempts' ids."""
+    """The plan's jobs and attempts in the database, in one transaction; the study's batches its Runs. The attempts' ids."""
     ids = []
     with self.lock:
       try:

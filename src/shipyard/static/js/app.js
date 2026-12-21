@@ -73,7 +73,7 @@ export const app = {
   ptOpenOf: new Map(),  // (those open of each study, as they were left)
   ptClosed: new Set(),  // (those closed: Back does not open them again)
   jobsData: null,  // (the tab Jobs: {name, data} or {name, failed}; points/jobs.js)
-  jobsOpen: new Map(),  // (its Collects folded or unfolded by the user: id -> open)
+  jobsOpen: new Map(),  // (its Runs folded or unfolded by the user: id -> open)
   jobAtts: new Set(),  // (the jobs whose attempts are listed)
   jobFile: null,  // (a job's own file shown: {id, which, data, err, busy})
   ptFocus: null,  // (the square the keyboard is on, its key: points/grid.js)

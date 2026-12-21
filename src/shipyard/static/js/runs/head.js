@@ -1,5 +1,5 @@
 // The head of a study on its page, the same on every tab and in sight with its tabs: its title, its repeats by state (each a
-// link to Data points), Collect…, its tabs; the commands of Builds above its table. Until its plan is in the same with what is
+// link to Data points), Run…, its tabs; the commands of Builds above its table. Until its plan is in the same with what is
 // known (h: headNow), the buttons off: nothing moves then. One its study.toml did not convert at the start: Convert…, Settings
 import {app} from '../app.js';
 import {errHtml} from '../form/fields.js';
@@ -48,6 +48,6 @@ export function buildsBarHtml(d) {
   const said = chosenB.length ? `<b>${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen</b>: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a>`
     : `<span class="meta">Build builds what the data points need${sel ? ` (${esc(sel)})` : ''}: tick some for those only</span>`;
   return `<div class="cmdbar${chosenB.length ? ' on' : ''}"><span class="said">${said}</span><span class="cmds">
-      ${toBuild || runBusy.has('build') ? btn('build', `Build${toBuild ? ` ${toBuild}` : ''}`, chosenB.length ? `Build the ${chosenB.length} chosen (those not up to date), without collecting them` : `Build what the data points need${sel ? ` (${sel})` : ''} (not up to date), without collecting them: check the builds, then Collect…, which uses them; to build only some, tick them`, false)
+      ${toBuild || runBusy.has('build') ? btn('build', `Build${toBuild ? ` ${toBuild}` : ''}`, chosenB.length ? `Build the ${chosenB.length} chosen (those not up to date), without running them` : `Build what the data points need${sel ? ` (${sel})` : ''} (not up to date), without running them: check the builds, then Run…, which uses them; to build only some, tick them`, false)
     : buildMark(rel, chosenB.length ? chosenB : buildsOf(d, bOn), building, chosenB.length)}</span></div>`;
 }

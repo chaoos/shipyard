@@ -1,4 +1,4 @@
-"""Following the jobs of Collects (../../docs/plan/40-data-points.md §3): per machine in one call, squeue of the jobs, sacct
+"""Following the jobs of Runs (../../docs/plan/40-data-points.md §3): per machine in one call, squeue of the jobs, sacct
 of the jobs (-X) and of their steps by name (sy<ATTEMPT>: no guessing by order), each attempt's shipyard.step and
 shipyard.started, the shell launcher's runners. A step's state and exit are Slurm's; shipyard.step where Slurm has none (the
 shell launcher, a step skipped). Steps a job did not reach are not run, with why (its time ran out, a node failed, cancelled,
@@ -129,7 +129,7 @@ def nothing_left(atts, warm_state: dict) -> bool:
 
 
 class JobFollowing:
-  """Yard: following the jobs of Collects."""
+  """Yard: following the jobs of Runs."""
 
   def poll_jobs(self, force_study=None) -> list:
     """(poller) The jobs under way, each machine on a thread of its own, as often as they need: [threads]."""

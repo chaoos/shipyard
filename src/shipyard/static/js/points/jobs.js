@@ -1,4 +1,4 @@
-// The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Collect, the newest first (the
+// The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Run, the newest first (the
 // newest and those with jobs under way unfolded), each job a row: the scheduler's id, where, its kind, shape (sbatch options),
 // state (of a machine not connected: what was last known, said so, since when), times, node-hours, its attempts by state (a
 // line each when unfolded: a click opens its data point's tab); its own job.sh, stdout, stderr (on the machine); Cancel
@@ -27,20 +27,20 @@ export async function loadJobs(now = false) {
 }
 const jobsNow = () => app.jobsData && app.jobsData.name === app.runSel && !app.jobsData.failed ? app.jobsData.data : null;
 export const jobsTag = () => app.runTab === 'jobs' && app.jobsData && app.jobsData.name === app.runSel ? [app.jobsData.failed ? String(app.jobsData.failed.message) : tagOf(app.jobsData.data), app.jobFile && app.jobFile.data] : null;
-// (a Collect unfolded: the one the user chose so, else the newest and those with jobs under way)
+// (a Run unfolded: the one the user chose so, else the newest and those with jobs under way)
 const collectOpen = (c, i) => app.jobsOpen.has(c.id) ? app.jobsOpen.get(c.id) : i === 0 || c.jobs.some(j => JOB_UNDER_WAY.includes(j.state));
 
 export function jobsTabHtml() {
   if (app.jobsData && app.jobsData.name === app.runSel && app.jobsData.failed) return failedHtml(app.jobsData.failed, 'jobs');
   const J = jobsNow();
   if (!J) return loadingHtml('the jobs');
-  if (!J.collects.length) return '<p class="meta">No jobs yet: Collect… on Data points submits them.</p>';
+  if (!J.collects.length) return '<p class="meta">No jobs yet: Run… on Data points submits them.</p>';
   const off = Object.entries(J.offline).map(([m, o]) => `<div class="banner warn">${esc(mT(m))} is not connected${o.since ? ` since ${esc(fmtWhen(o.since))}` : ''}: its jobs under way are shown as last known.</div>`).join('');
   return `${off}${J.collects.map((c, i) => collectHtml(c, collectOpen(c, i), J.offline)).join('')}`;
 }
 function collectHtml(c, open, offline) {
   const states = Object.entries(c.states).map(([s, n]) => `<span class="badge ${cls(s)}">${n} ${esc(s)}</span>`).join('');
-  const head = `<summary data-jcfold="${c.id ?? ''}"><b>${c.id != null ? `Collect #${c.id}` : 'Runs of before'}</b>${c.note ? ` “${esc(c.note)}”` : ''}${c.created ? ` <span class="meta">${esc(fmtWhen(c.created))}</span>` : ''}
+  const head = `<summary data-jcfold="${c.id ?? ''}"><b>${c.id != null ? `Run #${c.id}` : 'Runs of before'}</b>${c.note ? ` “${esc(c.note)}”` : ''}${c.created ? ` <span class="meta">${esc(fmtWhen(c.created))}</span>` : ''}
     <span class="meta">· ${c.jobs.length} job${c.jobs.length === 1 ? '' : 's'}</span> <span class="chips counts">${states}</span>${c.counts ? '' : ' <span class="meta" title="its attempts do not count (but those set to count)">not to count</span>'}</summary>`;
   const shapes = c.jobs.some(j => j.shape.length);  // (none: runs of before: no column of them)
   return `<details class="jcollect"${open ? ' open' : ''}>${head}${open ? `<table class="jobs"><tr><th>job</th><th>where</th>${shapes ? '<th>shape</th>' : ''}<th>state</th><th>times</th><th class="num" title="node-hours">node-h</th><th>attempts</th><th></th></tr>${c.jobs.map(j => jobRowHtml(j, offline, shapes)).join('')}</table>` : ''}</details>`;

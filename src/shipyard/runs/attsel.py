@@ -1,7 +1,7 @@
 """Results, Post-process and Plot of a study of data points (docs/plan/40-data-points.md §5): its attempts as the rows of
 runs those read, each with run_states' shape of it (a run of one point), so that a selection (current, latest, all,
 collects:/batches:, versions:, where …) takes attempts as it takes runs: current the attempt that counts of each repeat,
-latest the newest completed of each repeat, a Collect's its attempts."""
+latest the newest completed of each repeat, a Run's its attempts."""
 
 from __future__ import annotations
 import json

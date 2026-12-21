@@ -5,7 +5,7 @@ plot's data in study.toml) and as {use, batches | collects | versions, where} (J
   latest                         of each point on each machine the newest completed run, of any version
   all                            every run that ended
   batches:12,14                  those of these Tries and Runs
-  collects:105,108               those of these Collects (a study of data points: its attempts; batches: the same)
+  collects:105,108 (runs:105,108) those of these Runs (a study of data points: its attempts; batches: the same)
   versions:3-5,7                 those the study ran with these of its versions
   … where state=completed machine=beverin|daint current="files missing"
                                  of those the runs with these values (a column of the results, or a value of the study;
@@ -17,9 +17,9 @@ from __future__ import annotations
 import re
 
 USES = ("current", "latest", "all", "batches", "collects", "versions")
-NUMBERED = ("batches", "collects")  # (of batches: Tries, Runs, Collects)
+NUMBERED = ("batches", "collects")  # (of batches: Tries, Runs, Runs)
 HELP = 'current, latest, all, batches:12,14, collects:105 or versions:3-5,7, each also with where NAME=VALUE|VALUE …, "…" around a value with spaces'
-SPEC = re.compile(r"(current|latest|all)(\s+where(?!\S)|$)|(batches|collects|versions)\s*:", re.I)
+SPEC = re.compile(r"(current|latest|all)(\s+where(?!\S)|$)|(batches|collects|runs|versions)\s*:", re.I)
 COND = re.compile(r"""\s*([A-Za-z_]\w*)=((?:"(?:[^"\\]|\\.)*"|[^\s|"])*(?:\|(?:"(?:[^"\\]|\\.)*"|[^\s|"])*)*)(?=\s|$)""")
 PART = re.compile(r'("(?:[^"\\]|\\.)*"|[^|"])*')
 CURRENT = {"use": "current"}
@@ -39,14 +39,14 @@ def parse_selection(text) -> dict:
     raise ValueError(f"{text}: not a selection of runs ({HELP})")
   head, where, tail = re.match(r"(.*?)(?:\s+(where)(?:\s+(.*))?)?$", text, re.S | re.I).groups()
   use, _, rest = head.partition(":")
-  out = {"use": use.strip().lower()}
+  out = {"use": {"runs": "collects"}.get(use.strip().lower(), use.strip().lower())}  # (runs:105: the Runs of a study of data points)
   bad = lambda why: ValueError(f"{text}: {why} ({HELP})")  # noqa: E731
   xs = [x.strip() for x in rest.split(",") if x.strip()]
   if out["use"] in (*NUMBERED, "versions") and not xs:
     raise bad(f"which {out['use']}?")
   if out["use"] in NUMBERED:
     if odd := [x for x in xs if not re.fullmatch(r"#?\d+", x)]:
-      raise bad(f"{odd[0]} is no number of a {'Collect' if out['use'] == 'collects' else 'Try or Run'}")
+      raise bad(f"{odd[0]} is no number of a {'Run' if out['use'] == 'collects' else 'Try or Run'}")
     out[out["use"]] = [int(x.lstrip("#")) for x in xs]
   elif out["use"] == "versions":
     ms = [re.fullmatch(r"v?(\d+)(?:\s*-\s*v?(\d+))?", x) for x in xs]
@@ -85,7 +85,7 @@ def clean(sel) -> dict:
   xs = sel.get(sel["use"])
   if sel["use"] in NUMBERED:
     if not isinstance(xs, list) or not xs or not all(map(num, xs)):
-      raise ValueError(f"{sel['use']}: [the numbers of {'Collects' if sel['use'] == 'collects' else 'Tries and Runs'}]")
+      raise ValueError(f"{sel['use']}: [the numbers of {'Runs' if sel['use'] == 'collects' else 'Tries and Runs'}]")
     out[sel["use"]] = sorted(set(xs))
   elif sel["use"] == "versions":
     if not isinstance(xs, list) or not xs or not all(isinstance(x, (list, tuple)) and len(x) == 2 and all(map(num, x)) for x in xs):

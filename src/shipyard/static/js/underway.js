@@ -1,4 +1,4 @@
-// Activity's Under way now (GET /api/active): the builds; each Try, Run and Collect with a run (attempt) under way, by its
+// Activity's Under way now (GET /api/active): the builds; each Try, Run and Run with a run (attempt) under way, by its
 // study (its title), how far it is (n of m runs, by state), its machines, Slurm's estimated start of those pending, and under
 // it its runs (attempts) running, each with its point, machine, since when and at which job step. Pure HTML of the answer
 import {progText} from './builds/detail.js';
@@ -38,9 +38,9 @@ function estText(t) {
   const today = d.toDateString() === new Date().toDateString();
   return d.toLocaleString(undefined, today ? {hour: '2-digit', minute: '2-digit'} : {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 }
-// a Try, Run or Collect: its study, #id, how far ('12 of 32 runs: 3 running, 17 pending, 10 ✓, 2 failed'; a Collect's
+// a Try, Run or Run: its study, #id, how far ('12 of 32 runs: 3 running, 17 pending, 10 ✓, 2 failed'; a Run's
 // attempts), its machines; its runs running under it
-const BATCH_KIND = {try: 'Try', run: 'Run', collect: 'Collect'};
+const BATCH_KIND = {try: 'Try', run: 'Run', collect: 'Run'};
 function batchLine(d, b) {
   const ended = b.done + b.failed + b.cancelled;
   const parts = [b.running && `${b.running} running`, b.pending && `${b.pending} pending`, b.waiting && `${b.waiting} waiting`,

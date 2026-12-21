@@ -1,4 +1,4 @@
-"""Snapshots of builds (what an attempt's job runs) and the clean-up of a machine, through the server: a Collect makes
+"""Snapshots of builds (what an attempt's job runs) and the clean-up of a machine, through the server: a Run makes
 <root>/snapshots/b<id> once and later ones use it; one missing a program the build has is made again; a program the
 build does not have fails the attempt (its studies of runs converted at the start: data points). Clean up lists what is left (snapshots cut short or replaced, ones no study used for
 days), removes what is chosen; the CLI's prune and the page Clean up do the same."""
@@ -81,7 +81,7 @@ class CleanupMixin:
 
 
 class SnapshotTest(CleanupMixin, ServerTest):
-  """One Collect of n=1 in the class's setup (the build of demo, its snapshot); later Collects of other data points."""
+  """One Run of n=1 in the class's setup (the build of demo, its snapshot); later Runs of other data points."""
   name = "snap"
 
   @classmethod
@@ -108,7 +108,7 @@ class SnapshotTest(CleanupMixin, ServerTest):
     return next(p for p in pts if p["target"] == TARGET and str(p["values"].get("n")) == str(n))
 
   def submit_try(self, n, study=None):
-    """Collect… of the next repeat of n's data point."""
+    """Run… of the next repeat of n's data point."""
     return self.sb.post(f"/api/study/{study or self.name}/collect", {"sel": {"points": [self.point(n, study)["slug"]]}, "next": True})
 
   def wait_state(self, n, study=None, timeout=120):
@@ -152,7 +152,7 @@ class SnapshotTest(CleanupMixin, ServerTest):
 
   # the snapshot of a build
   def test_snapshot_made(self):
-    """The first Collect snapshots its build: a manifest of what it is of, a copy of the build's install, its env.sh."""
+    """The first Run snapshots its build: a manifest of what it is of, a copy of the build's install, its env.sh."""
     self.assertEqual(self.first["state"], "completed", (self.first, self.sb.server_log()[-3000:]))
     self.assertTrue(self.snap.is_dir())
     m = self.manifest()
@@ -182,7 +182,7 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertNotIn(self.manifest()["prefix_of"] + "/bin/demo", texts)
 
   def test_second_try_reuses_snapshot(self):
-    """A Collect of another data point of the same build uses the snapshot there: not made again (its manifest as it was)."""
+    """A Run of another data point of the same build uses the snapshot there: not made again (its manifest as it was)."""
     before = (self.snap / "manifest.json").read_bytes()
     x = self.try_point(2)
     self.assertEqual(x["state"], "completed", (x, self.sb.server_log()[-3000:]))

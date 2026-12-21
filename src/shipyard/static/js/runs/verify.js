@@ -134,7 +134,7 @@ export function verifyHtml(d) {
   return `<div class="row" style="padding:10px 12px"><span class="meta">${steps ? "Each machine's step scripts, each as an attempt runs it (its setup first), with what is built:" : "Each machine's job script, with what is built:"} on a login node (in the run's uenv, if it has one), the build's env.sh and the run environment are loaded,
       the variables it must set checked, the launcher (<code>srun</code>, <code>mpirun</code> …) and every program of a line with <code>{launcher}</code> (what it goes through, e.g. <code>numactl</code>, a profiler, a wrapper script, and the program; as each point's runs get it), or of one that begins with <code>{prefix}/…</code>, found and <code>ldd</code> run on it;
       Slurm asked whether it accepts the job array (<code>sbatch --test-only</code>), and each build's environment compared with the one it was built with (a change: a warning).
-      Remembered until the ${steps ? 'step script' : 'job script'}, the environment or the build changes; ${steps ? 'Collect…' : 'Run… and Try…'} ask${steps ? 's' : ''} first while a machine is not verified. Click a state for all of it.</span>
+      Remembered until the ${steps ? 'step script' : 'job script'}, the environment or the build changes; ${steps ? 'Run…' : 'Run… and Try…'} ask${steps ? 's' : ''} first while a machine is not verified. Click a state for all of it.</span>
     <button data-verify="all" class="primary${busyAll ? ' busy' : ''}" style="margin-left:auto" ${busyAll ? 'disabled' : ''} title="Verify on every machine (with what is built there)">Verify${us.length > 1 ? ` all ${us.length}` : ''}</button></div>
     <table class="runs"><tr><th>target</th>${multi ? '<th>code</th>' : ''}<th>build</th>${steps ? '<th>step</th>' : ''}<th>programs</th><th>state</th><th>checked</th><th></th></tr>
     ${us.map((u, i) => {
@@ -160,7 +160,7 @@ export async function verifyGate(on, name = app.runSel) {
     const dl = openDialog(`<form method="dialog"><h4>Not verified</h4>
       <p>The ${bad.some(u => u.step) ? 'step scripts are' : 'job script is'} not verified on ${bad.length === 1 ? 'this machine' : `these ${bad.length}`} (tab Verify: the run environment loads, the programs are there, <code>ldd</code> finds their libraries):</p>
       <ul>${bad.map(u => `<li><b>${targetHtml(u.target)}</b> <span class="mono">${esc(new Set(st.units.map(x => x.code)).size > 1 ? whatT(u) : instT(u.instance))}${u.step ? ` · step ${esc(u.step)}` : ''}</span>: <span class="badge ${cls(u.state)}">${esc(u.state)}</span>${u.not_built.length ? ' <span class="meta">(not built yet: it is built first; verify once it is)</span>' : ''}</li>`).join('')}</ul>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">${bad.some(u => u.step) ? 'Collect' : 'Run'} anyway</button><button value="verify" class="primary">Verify first</button></div></form>`);
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="anyway">${bad.some(u => u.step) ? 'Run' : 'Run'} anyway</button><button value="verify" class="primary">Verify first</button></div></form>`);
     dl.addEventListener('close', () => res(dl.returnValue));
   });
   if (!still()) return false;

@@ -194,11 +194,11 @@ class AssumeTest(PointCase):
     code, out, _ = self.cli()
     self.assertEqual(code, 0)
     self.assertRegex(out, rf"(?s)#{a} .*q: not known.*#{b} .*2 attempts from before the study varied a value, 2 given none")
-    self.assertIn("1 attempt: q = 2 (now: 1 current)", self.cli("q=2", "--run", str(a))[1])
+    self.assertIn("1 attempt: q = 2 (now: 1 current)", self.cli("q=2", "--attempt", str(a))[1])
     self.assertIn("1 attempt: q = 1 (now: 1 current)", self.cli("q=1")[1])
     self.assertEqual(self.had(a, b), [{"q": 2}, {"q": 1}])
     self.assertIn("q = 2 (given)", self.cli()[1])
-    out = self.cli("q=", "--run", str(a))[1]
+    out = self.cli("q=", "--attempt", str(a))[1]
     self.assertIn("1 attempt: q not known", out)
     self.assertIn("1 not in the study: no data point of the study has its values", out)
     code, out, err = self.cli("q=")

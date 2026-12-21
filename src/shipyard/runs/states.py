@@ -7,6 +7,7 @@ import time
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from ..common import batch_kind
 from ..params import split_instance, value_text
 from ..studies import (ALWAYS_COLLECT, FINAL, PROFILERS, STD_FILES, build_id, collect_globs, dirs_stamp, file_pattern, glob_re, listing_cache,
                        path_matches, point_dir_of, point_rows, run_files, split_multi)
@@ -94,7 +95,7 @@ class States:
     if rows is None:
       rows = self.q("SELECT * FROM runs WHERE study=?", (s.name,))
     points, out, accepted = Points(s, runs), {}, self.accepted_changes(s.name)
-    aside = {b["id"]: f"of a {b['kind'].capitalize()} that is not to count" for b in self.q("SELECT id, kind FROM batches WHERE study=? AND counts=0", (s.name,))}
+    aside = {b["id"]: f"of a {batch_kind(b['kind'])} that is not to count" for b in self.q("SELECT id, kind FROM batches WHERE study=? AND counts=0", (s.name,))}
     stay = self.files_stay(s)
     places = defaultdict(list)  # ((target, point): the runs that count, in their order)
     for r in sorted(rows, key=run_order):

@@ -2,10 +2,10 @@
 target: values × step script, its build, never run or not), each with its repeats (slots: the first `warmup` the warm-ups,
 r1 … after them; one more for each slot an attempt was asked for beyond them: N more), each repeat by its attempts:
 collected, failed, not run (why), queued, running, to do, outdated, files missing, never run. One place for all who ask: the
-plan of a Collect, the Overview, the grid, the results, the command line, Needs attention.
+plan of a Run, the Overview, the grid, the results, the command line, Needs attention.
 
 Which attempt counts: of a slot the newest that completed and is as it would run now (or its change accepted), unless not to
-count (its own Don't count; its Collect not to count and not set to count by itself). A Rerun's attempt so replaces the one
+count (its own Don't count; its Run not to count and not set to count by itself). A Rerun's attempt so replaces the one
 that counted once it succeeds; failed, the old one still counts. The others stay, each with why it does not count."""
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ FAILED = ("failed", "timeout", "oom", "node_fail", "preempted", "lost", SUBMIT_F
 NOT_RUN = ("not run", "cancelled")  # (its step never started: warm-up failed, the job's time ran out, cancelled by you …)
 # a repeat's state, and the order the page and the counts give them in
 STATES = ("collected", "files missing", "outdated", "failed", "not run", "running", "queued", "to do", "never run")
-TO_COLLECT = ("to do", "failed", "not run")  # (what Collect… takes by default)
+TO_COLLECT = ("to do", "failed", "not run")  # (what Run… takes by default)
 
 
 def attempt_order(a) -> tuple:
@@ -124,7 +124,7 @@ class Repeats:
       points, _ = self.data_points(s)
     if rows is None:
       rows = self.q("SELECT t.*, j.batch FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?", (s.name,))
-    aside = {b["id"]: "of a Collect that is not to count" for b in self.q("SELECT id FROM batches WHERE study=? AND counts=0", (s.name,))}
+    aside = {b["id"]: "of a Run that is not to count" for b in self.q("SELECT id FROM batches WHERE study=? AND counts=0", (s.name,))}
     if missing is None:  # (an output of a completed attempt's step not here: attcopy.py)
       missing = self.attempts_missing(s, rows)
     return slot_states(s, points, rows, self.accepted_prints(s), missing, aside, self.attempts_rebuilt(s, rows))

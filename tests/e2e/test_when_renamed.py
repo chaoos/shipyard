@@ -1,6 +1,6 @@
 """An output file's condition naming a code that is not there (its title changed in the configuration): the study loads with
 its attempts (converted at the start), its head says to put it right (a link to the field), the field red with why, the
-Summary too, Collect… refused;
+Summary too, Run… refused;
 the field put right and saved: all clear, nothing outdated."""
 import re
 import unittest
@@ -42,7 +42,7 @@ class WhenRenamedTest(PageTest):
     pg = self.open("#/runs/wr/points", wait="#run-view")
     ban = pg.locator("#run-view .banner.err").first
     expect(ban).to_contain_text("output file res: when = \"code == 'Demo app' and n == 2\": code 'Demo app' is not one of the study's (demo): renamed?")
-    expect(ban).to_contain_text("Put it right in the settings (Collect… refuses until then).")
+    expect(ban).to_contain_text("Put it right in the settings (Run… refuses until then).")
     self.assertEqual(self.counts(), {"collected": 2})
     status, body = self.sb.post("/api/study/wr/collect", {}, ok=False)
     self.assertEqual(status, 400)

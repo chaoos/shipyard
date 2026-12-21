@@ -1,8 +1,8 @@
 // Which runs of a study its results, plots and Post-process take: a selection as text (the URL's ?data=, the command
 // line, a plot's data in study.toml) and as {use, batches | collects | versions, where}: read (parseSel) and written (selText) as
 // the server does (studies/selection.py, which says what each is). Pure: no imports, no DOM.
-const SPEC = /^(current|latest|all)(\s+where(?!\S)|$)|^(batches|collects|versions)\s*:/i;
-export const NUMBERED = ['batches', 'collects'];  // (of batches: Tries, Runs, Collects)
+const SPEC = /^(current|latest|all)(\s+where(?!\S)|$)|^(batches|collects|runs|versions)\s*:/i;
+export const NUMBERED = ['batches', 'collects'];  // (of batches: Tries, Runs, Runs)
 const COND = /\s*([A-Za-z_]\w*)=((?:"(?:[^"\\]|\\[^])*"|[^\s|"])*(?:\|(?:"(?:[^"\\]|\\[^])*"|[^\s|"])*)*)(?=\s|$)/y;
 const PART = /("(?:[^"\\]|\\[^])*"|[^|"])*/y;
 // whether a text is a selection itself, not the name of a saved one
@@ -13,12 +13,12 @@ export function parseSel(text) {
   if (!text) return {use: 'current'};
   if (!isSpec(text)) throw new Error(`${text}: not a selection of runs`);
   const [, head, where, rest = ''] = /^([^]*?)(?:\s+(where)(?:\s+([^]*))?)?$/i.exec(text), i = head.indexOf(':');
-  const use = (i < 0 ? head : head.slice(0, i)).trim().toLowerCase(), xs = (i < 0 ? '' : head.slice(i + 1)).split(',').map(x => x.trim()).filter(Boolean), out = {use};
+  const use = ((u => u === 'runs' ? 'collects' : u)((i < 0 ? head : head.slice(0, i)).trim().toLowerCase())), xs = (i < 0 ? '' : head.slice(i + 1)).split(',').map(x => x.trim()).filter(Boolean), out = {use};
   const bad = why => new Error(`${text}: ${why}`);
   if ((NUMBERED.includes(use) || use === 'versions') && !xs.length) throw bad(`which ${use}?`);
   if (NUMBERED.includes(use)) {
     const odd = xs.find(x => !/^#?\d+$/.test(x));
-    if (odd) throw bad(`${odd} is no number of a ${use === 'collects' ? 'Collect' : 'Try or Run'}`);
+    if (odd) throw bad(`${odd} is no number of a ${use === 'collects' ? 'Run' : 'Try or Run'}`);
     out[use] = [...new Set(xs.map(x => +x.replace('#', '')))].sort((a, b) => a - b);
   } else if (use === 'versions') {
     const rs = xs.map(x => {

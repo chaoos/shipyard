@@ -188,14 +188,19 @@ CREATE TABLE IF NOT EXISTS event_seen (key TEXT PRIMARY KEY, at REAL, event INTE
 CREATE TABLE IF NOT EXISTS dismissed (item TEXT PRIMARY KEY, sig TEXT, at REAL);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
-# A study of data points (../docs/plan/40-data-points.md): its Collects are batches (kind collect: their numbers go on);
+def batch_kind(kind) -> str:
+  """A batch's kind as said: Try, Run (of before), Run (of a study of data points: kind collect)."""
+  return "Run" if kind == "collect" else str(kind or "run").capitalize()
+
+
+# A study of data points (../docs/plan/40-data-points.md): its Runs are batches (kind collect: their numbers go on);
 # each job (a Slurm job, an array task of repeats, a shell job) carries attempts, one job step each; an attempt is one
 # execution of a repeat of a data point (its slot rep: the first `warmup` the warm-ups). Ids of attempts go on from those of
 # runs (POINT_SEQ): #ID names one or the other.
 POINT_TABLES = [
   """CREATE TABLE IF NOT EXISTS jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, study TEXT NOT NULL, target TEXT NOT NULL,
-  batch INTEGER,           -- its Collect
+  batch INTEGER,           -- its Run
   kind TEXT,               -- warm: the warm-ups (each with its r1 after it); repeat: a repeat of each data point; run: a run of before
   shape TEXT,              -- JSON [the sbatch options of its allocation, as filled]
   after INTEGER,           -- the job it waits for (afterany): its warm-up job
@@ -222,7 +227,7 @@ POINT_TABLES = [
   run_env TEXT,            -- JSON: what it ran (its step script, setup, run environment, sbatch options, build) as submitted
   settings INTEGER,        -- the study's version it ran with
   computed TEXT, metrics TEXT, problems TEXT, error TEXT,
-  dont_count INTEGER, do_count INTEGER,  -- not to count; to count though its Collect does not
+  dont_count INTEGER, do_count INTEGER,  -- not to count; to count though its Run does not
   assumed TEXT, asked TEXT, fetched TEXT, dir_gone INTEGER,  -- as of runs
   copying REAL, fetching REAL, copied TEXT, copied_at REAL, times TEXT)""",
   "CREATE INDEX IF NOT EXISTS attempts_point ON attempts (study, target, pkey)",
@@ -236,7 +241,7 @@ POINT_TABLES = [
   id INTEGER PRIMARY KEY, attempt INTEGER NOT NULL, at REAL NOT NULL, seen REAL NOT NULL, what TEXT NOT NULL, text TEXT)""",
   "CREATE INDEX IF NOT EXISTS attempt_events_attempt ON attempt_events (attempt)"]
 SCHEMA += "".join(f"{x}\n;\n" for x in POINT_TABLES)
-# what a batch holds, as the log and Needs attention read it (events.py, attention.py): its runs, and a Collect's attempts as runs (their
+# what a batch holds, as the log and Needs attention read it (events.py, attention.py): its runs, and a Run's attempts as runs (their
 # batch, submit and queue times their job's; queued: pending while their job is, else running: behind steps of their job); slot: an
 # attempt's repeat (NULL: a run, of no slot); slug, started, steps (a run's job steps). A run of before that became a job (a study
 # converted): its attempts only
@@ -380,7 +385,7 @@ POINT_TRIGGERS = [
   f"""CREATE TRIGGER IF NOT EXISTS attempt_counts AFTER UPDATE OF dont_count, do_count ON attempts
   WHEN NEW.dont_count IS NOT OLD.dont_count OR NEW.do_count IS NOT OLD.do_count BEGIN
   {_AEV} VALUES (NEW.id, {_NOW}, {_NOW}, CASE WHEN NEW.do_count IS NOT NULL THEN 'to count' WHEN NEW.dont_count IS NOT NULL
-    THEN 'not to count' ELSE 'as its Collect' END, NULL); END""",
+    THEN 'not to count' ELSE 'as its Run' END, NULL); END""",
   f"""CREATE TRIGGER IF NOT EXISTS attempt_assumed AFTER UPDATE OF assumed ON attempts WHEN NEW.assumed IS NOT OLD.assumed BEGIN
   {_AEV} VALUES (NEW.id, {_NOW}, {_NOW}, 'assumed', NEW.assumed); END""",
   f"""CREATE TRIGGER IF NOT EXISTS attempt_replaced AFTER UPDATE OF replaces ON attempts WHEN NEW.replaces IS NOT OLD.replaces BEGIN

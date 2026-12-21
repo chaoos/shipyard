@@ -163,7 +163,7 @@ class FetchTest(FetchCase):
     self.assertEqual(json.loads(self.row(a)["fetched"])["o"]["kept"], ["d/1.txt"])
 
   def test_which_attempts(self):
-    """Of a Collect, of points, on a machine; outdated ones too; none under way or failed."""
+    """Of a Run, of points, on a machine; outdated ones too; none under way or failed."""
     self.study()
     b = self.collect()
     a, c, d = self.ran(files={"out.json": "1"}, batch=b), self.ran("n=2", 2, files={"out.json": "2"}), self.ran("n=2", 3, rep=2, files={"out.json": "3"})
@@ -517,7 +517,7 @@ class CliTest(FetchCase):
     self.study(tail=OUT.format("out.json"))
     out = self.sb.cli("study", "fetch", self.name, "--batch", b).stdout
     self.assertRegex(out, rf"#{a} .*step=a_n=1  1 copied\n1 of 1 attempt with files missing has them all now")
-    r = self.sb.cli("study", "fetch", self.name, "--run", c, "--point", "step=a_n=2", "--on", "local", check=False)
+    r = self.sb.cli("study", "fetch", self.name, "--attempt", c, "--point", "step=a_n=2", "--on", "local", check=False)
     self.assertEqual(r.returncode, 1)
     self.assertRegex(r.stdout, rf"#{c} .*step=a_n=2  1 missing \(o: not there\)\n0 of 1 attempt with")
     self.assertIn("No files missing.", self.sb.cli("study", "fetch", self.name, "--batch", b).stdout)

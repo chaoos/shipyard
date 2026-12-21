@@ -1,6 +1,6 @@
 """Preview of the form of a study of data points (../../docs/plan/40-data-points.md §5): one attempt of a data point as it
 would be, before the form is saved: its step.sh (the environment, setup and step script of its machine, filled in), its
-input files and shipyard.env.sh, and the job it would be in (shipyard's job script; a Collect puts the other data points
+input files and shipyard.env.sh, and the job it would be in (shipyard's job script; a Run puts the other data points
 of its shape into the same job)."""
 
 from __future__ import annotations

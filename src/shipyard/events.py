@@ -34,7 +34,7 @@ def size_said(kb) -> str:
 
 
 def runs_said(n, kind=None) -> str:
-  """'1 run', '3 runs'; of a Collect (kind collect): '3 attempts'."""
+  """'1 run', '3 runs'; of a Run (kind collect): '3 attempts'."""
   w = "attempt" if kind == "collect" else "run"
   return f"{n} {w}{'s' if n != 1 else ''}"
 
@@ -92,7 +92,7 @@ def batch_said(n, states: list[str], why=(), took=None, hours=None, ended=None) 
   submit to its last end, hours: its node-hours, ended: when that was, said if long before it was noticed ('03:12')."""
   ok = sum(s == "completed" for s in states)
   cancelled = sum(s == "cancelled" for s in states)
-  not_run = sum(s == "not run" for s in states)  # (a Collect's: its warm-up failed, its job ended before it)
+  not_run = sum(s == "not run" for s in states)  # (a Run's: its warm-up failed, its job ended before it)
   failed = len(states) - ok - cancelled - not_run
   parts = [f"{ok} ✓"] if ok or not states else []
   parts += [f"{k} {w}" + (f" ({listed(why)})" if w == "failed" and why else "") for k, w in ((failed, "failed"), (not_run, "not run"), (cancelled, "cancelled")) if k]

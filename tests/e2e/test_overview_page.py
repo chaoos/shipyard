@@ -1,5 +1,5 @@
 """A study's Overview: what needs you of it (its settings' problems; the rest: test_points_page's PointsOverviewTest, with its
-repeats, by machine and Collects), its builds and Verify a line each; since you last looked: its events, the new ones bold
+repeats, by machine and Runs), its builds and Verify a line each; since you last looked: its events, the new ones bold
 above the line where you left off, seen once the Overview is left (or Mark as seen)."""
 
 import re
@@ -27,10 +27,10 @@ class OverviewTest(PageTest):
     return pg
 
   def test_settings_problems(self):
-    """A study whose settings have a problem: said first, Settings there; Collect… refuses."""
+    """A study whose settings have a problem: said first, Settings there; Run… refuses."""
     pg = self.open("#/runs/bad", wait="#ov ul.att")
     first = pg.locator("#ov ul.att li").first
-    expect(first).to_contain_text(re.compile(r"^✕\d+ problems? in its settings \(said above, each a link to its field\): Collect… refuses until (they are|it is) put right"))
+    expect(first).to_contain_text(re.compile(r"^✕\d+ problems? in its settings \(said above, each a link to its field\): Run… refuses until (they are|it is) put right"))
     first.get_by_role("button", name="Settings").click()
     expect(pg.locator('#run-view [data-rtab="settings"]')).to_have_class(ON)
 

@@ -1,7 +1,7 @@
 """Activity, the start page (events.py, runs/catalog.py, web.py): what is unread of each study, machine and code (the log
 over where you left off and over its own mark, not your own actions), the marks (Mark all as seen, a study's Runs view or
 an editor shown), never back, along with a rename; the attempts finished since a study was looked at by the server's marks
-(a page of before: by its own); what is under way by Collect; /api/state's counts and POST /api/activity/seen."""
+(a page of before: by its own); what is under way by Run; /api/state's counts and POST /api/activity/seen."""
 
 import contextlib
 import json
@@ -117,7 +117,7 @@ class SeenRunsTest(Base):
 
 
 class BatchesTest(unittest.TestCase):
-  """Under way now: each Collect (Try, Run of before) with an attempt under way, its attempts by state (queued: pending
+  """Under way now: each Run (Try, Run of before) with an attempt under way, its attempts by state (queued: pending
   while its job is), its machines, Slurm's earliest start."""
 
   def setUp(self):

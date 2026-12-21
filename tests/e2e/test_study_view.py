@@ -24,7 +24,7 @@ ON = re.compile(r"\bon\b")
 
 class StudyViewTest(PageTest):
   """sv: 8 points of 2 repeats, a run of n=1 completed and one of n=2 failed, in a Run (converted at the start: attempts of a
-  Collect)."""
+  Run)."""
   viewport = {"width": 1280, "height": 700}
 
   @classmethod

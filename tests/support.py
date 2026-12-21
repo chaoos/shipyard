@@ -182,8 +182,8 @@ class Sandbox:
   @staticmethod
   def add_attempt(y, study: str, slug: str, rep=1, state="completed", target=None, batch=None, job=None, **cols) -> int:
     """An attempt of the data point slug (on target; default its first) in the slot rep, in the Yard y's state, as it would run
-    now (its fingerprint the one now): its id. batch: its Collect (none: a new one); job: its job (none: a new one of that
-    Collect, Slurm's id 9000+its id). cols: further columns of its row. What it ran kept as a submitted one keeps it (keep_what)."""
+    now (its fingerprint the one now): its id. batch: its Run (none: a new one); job: its job (none: a new one of that
+    Run, Slurm's id 9000+its id). cols: further columns of its row. What it ran kept as a submitted one keeps it (keep_what)."""
     s = y.study(study)
     p = next(x for x in y.data_points(s)[0] if x["slug"] == slug and target in (None, x["target"]))
     if batch is None:

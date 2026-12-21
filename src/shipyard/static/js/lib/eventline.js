@@ -5,7 +5,7 @@ const HIST = {study: 'studies', machine: 'machines', code: 'codes'};
 // the study an event is of: its subject, or the first it names
 const studyOf = e => e.kind === 'study' && e.subject ? e.subject : ((e.of || {}).study || [])[0] || null;
 const runsHash = (s, more = '') => `#/runs/${encodeURIComponent(s)}${more}`;
-// [href, label]: its batch (a Collect: the study's Data points), its one build (its log), its one run, its version (the History
+// [href, label]: its batch (a Run: the study's Data points), its one build (its log), its one run, its version (the History
 // of what it is a version of), else what it is about; a batch, build or run deleted since (gone): its study. None: ['', '']
 export function eventLink(e) {
   const r = e.refs || {}, g = e.gone || {}, s = studyOf(e), builds = r.builds || [], runs = r.runs || [];

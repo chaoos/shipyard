@@ -1,6 +1,6 @@
 """Curation of a study of data points (../../docs/plan/40-data-points.md §4), on any selection of repeats (sel: attempts,
 points, on, values, states, collect): Rerun (a new attempt each, replacing the counted one once it succeeds), N more (more
-slots), Count / Don't count (attempts, a Collect), Accept as current, Fetch, Cancel (steps skipped; a job left with none,
+slots), Count / Don't count (attempts, a Run), Accept as current, Fetch, Cancel (steps skipped; a job left with none,
 scancel; a running step, scancel of the step), Delete (files here, on the machine if asked), Never run (rules)."""
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class Curating:
       ks = list(sel["collect"])
       ids |= {r["id"] for r in self.q(f"SELECT t.id FROM attempts t JOIN jobs j ON j.id = t.job WHERE t.study=? AND j.batch IN ({','.join('?' * len(ks))})", (s.name, *ks))}
       if not ids:
-        raise ValueError(f"{s.name}: no attempt of Collect {', '.join(f'#{k}' for k in ks)}")
+        raise ValueError(f"{s.name}: no attempt of Run {', '.join(f'#{k}' for k in ks)}")
     out, found = [], set()
     for k, o in rs["points"].items():
       p = o["point"]
@@ -103,7 +103,7 @@ class Curating:
     return self.collect_study(name, note=note, chosen=chosen, as_="rerun")
 
   def more(self, name, sel: dict, n=1, note=None) -> dict:
-    """N more… of the data points chosen: n more slots each, collected at once."""
+    """N more… of the data points chosen: n more slots each, run at once."""
     if not isinstance(n, int) or n < 1:
       raise ValueError("more: how many (1 or more)")
     s = self.points_study(name)
@@ -116,7 +116,7 @@ class Curating:
 
   # what counts
   def count_attempts(self, name, ids, off=False) -> int:
-    """Count / Don't count these attempts (count: also of a Collect not to count): how many changed (those so already: not)."""
+    """Count / Don't count these attempts (count: also of a Run not to count): how many changed (those so already: not)."""
     s = self.points_study(name)
     ids = [int(i) for i in ids]
     rows = self.q(f"SELECT id, dont_count, do_count FROM attempts WHERE study=? AND id IN ({','.join('?' * len(ids))})", (s.name, *ids)) if ids else []
@@ -137,10 +137,10 @@ class Curating:
     return len(ids)
 
   def count_collect(self, name, bid, off=False) -> None:
-    """A Collect's attempts to count, or not (those of it set to count by themselves: as it, once it counts again)."""
+    """A Run's attempts to count, or not (those of it set to count by themselves: as it, once it counts again)."""
     s = self.points_study(name)
     if not self.q("SELECT 1 FROM batches WHERE id=? AND study=? AND kind='collect'", (bid, s.name)):
-      raise ValueError(f"{name}: no Collect #{bid}")
+      raise ValueError(f"{name}: no Run #{bid}")
     if self.x("UPDATE batches SET counts=? WHERE id=? AND counts!=?", (0 if off else 1, bid, 0 if off else 1))[1]:
       if not off:  # (its attempts set to count by themselves say nothing then: a later Don't count of it is for all of them)
         self.x("UPDATE attempts SET do_count=NULL WHERE do_count IS NOT NULL AND job IN (SELECT id FROM jobs WHERE batch=?)", (bid,))

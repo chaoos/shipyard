@@ -151,15 +151,15 @@ class Attention:
         continue
       bad = [r for r in rows if r["state"] not in ok and run_counts(r, b["counts"]) and last.get((r["study"], r["target"], r["pkey"], r["slot"]), 0) <= r["id"]]
       at = max((r["finished"] or 0 for r in rows), default=0) or b["ended"]
-      kind = {"try": "Try", "collect": "Collect"}.get(b["kind"], "Run")
+      kind = {"try": "Try", "collect": "Run"}.get(b["kind"], "Run")
       name = b["study"]
-      try:  # (a Try or Run of before, its study converted: its attempts on Data points, as a Collect's)
+      try:  # (a Try or Run of before, its study converted: its attempts on Data points, as a Run's)
         pts = b["kind"] == "collect" or bool(self.study(name).data_points)
       except Exception:
         pts = False
       base = {"title": self.title_now("study", name), "at": at, "study": name, "href": study_href(name, "points" if pts else "settings")}
       if bad:
-        failed = [r for r in bad if r["state"] != "not run"]  # (not run: a Collect's, its warm-up failed or its job ended first)
+        failed = [r for r in bad if r["state"] != "not run"]  # (not run: a Run's, its warm-up failed or its job ended first)
         why = [w for r in failed if (w := failed_why(r["state"], r["exit_code"], r["error"]))]  # (sbatch refused it: submission failed)
         said = [(runs_said(len(failed), b["kind"]) if len(failed) == len(rows) else f"{len(failed)} of {runs_said(len(rows), b['kind'])}") + " failed"
                 + (f" ({listed(why)})" if why else "")] if failed else []
@@ -253,7 +253,7 @@ class Attention:
                     "acts": [{"act": "connect", "label": "Connect"}], "machine": name, "cmd": f"shipyard connect {word(name)}"})
 
   def attn_stuck(self, items):
-    """stuck:N: runs of a Try or Run, attempts of a Collect (their job's), pending for over a day."""
+    """stuck:N: runs of a Try or Run, attempts of a Run (their job's), pending for over a day."""
     for r in self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est, "
                     "(SELECT kind FROM batches WHERE id = batch) AS bkind FROM batch_items WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,)):
       est = r["est"] if r["est"] and r["est"] not in ("N/A", "Unknown") else None

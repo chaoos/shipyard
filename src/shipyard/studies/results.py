@@ -80,7 +80,7 @@ def summary_csv(study, runs: list[dict], how: str) -> str:
 # (submitted_as), the study's version it ran with, when it was submitted, what it is now (current: yes, accepted, files
 # missing, outdated, not in the study; none: it never ran)
 RUN_COLUMNS = ("run", "batch", "submitted_as", "version", "at", "current")
-# of a study of data points: which attempt, its Collect (its step, its job's id: columns of their own before)
+# of a study of data points: which attempt, its Run (its step, its job's id: columns of their own before)
 ATTEMPT_COLUMNS = ("attempt", "collect", "version", "at", "current")
 
 

@@ -1,6 +1,6 @@
 // Choosing on the grid of data points (app.ptChosen: the squares chosen, sqKey each): a square (a click), a cell (a click
 // beside its squares: all its repeats), a row's, a column's or all those shown (their ticks), by state (a chip above the grid),
-// by Collect (its select); Shift: from the last one clicked a rectangle (rows × machines × repeats). What is chosen stays when
+// by Run (its select); Shift: from the last one clicked a rectangle (rows × machines × repeats). What is chosen stays when
 // the filter hides it (said in the bar). Kept for the browser tab (as Runs' choice: thousands of squares do not fit a URL);
 // those no longer the study's dropped, said once
 import {app} from '../app.js';

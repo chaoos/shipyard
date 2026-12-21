@@ -1,5 +1,5 @@
 // An attempt's view (../../docs/plan/40-data-points.md §5), in its data point's tab below the repeats: a run's view one level
-// down. Its Collect and job (the step it is: sy<ID>), the version of the study it ran with, its state and why, whether it
+// down. Its Run and job (the step it is: sy<ID>), the version of the study it ran with, its state and why, whether it
 // counts and why not, its errors and history; its stdout, stderr and files, copied back or in its directory on the machine
 // (runs/attview.py); Count, Don't count, Accept, Fetch, Cancel of it alone
 import {app} from '../app.js';
@@ -52,7 +52,7 @@ async function loadLs(id, again = false) {
   A.lsBusy = false;
 }
 
-// The view (warmup: its study's, its repeat named as the tab's table names it): its head (state, counts, its commands), what it is (Collect, job, version, times, directory), its errors, then the
+// The view (warmup: its study's, its repeat named as the tab's table names it): its head (state, counts, its commands), what it is (Run, job, version, times, directory), its errors, then the
 // panes stdout, stderr, Files (a file opened from there: a pane of its own), History
 export function attemptHtml(id, warmup) {
   const A = attOf(id), a = A.data;
@@ -63,7 +63,7 @@ export function attemptHtml(id, warmup) {
   const head = `<div class="row atthead"><b id="att-head" tabindex="-1">Attempt #${a.id}</b><span class="meta">${esc(rep)} of ${esc(a.slug)} on ${esc(tT(a.target))}</span>${badge(a.state)}${counts}
     <span style="margin-left:auto" class="row">${attActs(a)}</span></div>`;
   const job = a.job ? `job ${a.job.job ? `<span class="mono">${esc(a.job.job)}</span>` : '(not submitted)'}${a.job.state ? ` ${esc(a.job.state)}` : ''}, step <span class="mono">${esc(a.step)}</span>` : 'no job';
-  const facts = [a.collect ? `Collect #${a.collect.id}${a.collect.note ? ` “${esc(a.collect.note)}”` : ''} of ${esc(fmtWhen(a.collect.created))}` : '', job,
+  const facts = [a.collect ? `Run #${a.collect.id}${a.collect.note ? ` “${esc(a.collect.note)}”` : ''} of ${esc(fmtWhen(a.collect.created))}` : '', job,
     a.settings ? `the study's version ${a.settings}` : '', a.replaces ? `a rerun of #${a.replaces}` : '',
     a.started ? `started ${esc(fmtWhen(a.started))}` : '', a.finished ? `ended ${esc(fmtWhen(a.finished))}` : '', a.elapsed ? `took ${fmtSecs(a.elapsed)}` : '',
     a.node_hours ? `${fmtH(a.node_hours)} node-hours` : ''].filter(Boolean);
@@ -77,7 +77,7 @@ export function attemptHtml(id, warmup) {
 // its commands: those that do something to it
 function attActs(a) {
   const b = (act, label, title, on) => on ? `<button class="small" data-attact="${act}" title="${esc(title)}">${label}</button>` : '';
-  return [b('count', 'Count', 'Count this attempt: its repeat\'s result (also of a Collect not to count)', a.state === 'completed' && !a.counts && a.current !== 'outdated'),
+  return [b('count', 'Count', 'Count this attempt: its repeat\'s result (also of a Run not to count)', a.state === 'completed' && !a.counts && a.current !== 'outdated'),
     b('dont_count', "Don't count", 'Not to count this attempt: its repeat is to do again (or another attempt of it counts)', a.counts),
     b('accept', 'Accept…', 'What changed since it ran, to accept it: it counts as current', a.current === 'outdated'),
     b('fetch', 'Fetch…', 'Copy its files back again from the machine (what it misses looked at there first)', a.missing.length > 0),

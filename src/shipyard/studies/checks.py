@@ -204,8 +204,8 @@ class StudyChecks:
     return out
 
   def when_problems(self) -> list[str]:
-    """The conditions naming a code or machine the study has not, as its head and Collect… say them."""
-    return [f"{x} Put it right in the settings (Collect… refuses until then)." for x in self.when_gone]
+    """The conditions naming a code or machine the study has not, as its head and Run… say them."""
+    return [f"{x} Put it right in the settings (Run… refuses until then)." for x in self.when_gone]
 
   def make_when(self, text, where="when", lax=False) -> When:
     """A condition of an output file (When) of the names of the study's runs (lax: When's)."""

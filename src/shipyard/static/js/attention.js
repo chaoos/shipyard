@@ -29,7 +29,7 @@ function itemHtml(x) {
     + `<span class="evs">${about}${esc(x.text)} <span class="meta">${agoT(x.at)}</span> ${fold}</span><span class="attnacts">${acts}${off}</span>${list}</li>`;
 }
 function actTip(x, act) {
-  return {open: 'Its data points (looked at then)', rerun: 'The attempts that did not run once more: a new Collect (asks first)', log: 'Its log', plan: "The study's data points: the outdated ones say what changed",
+  return {open: 'Its data points (looked at then)', rerun: 'The attempts that did not run once more: a new Run (asks first)', log: 'Its log', plan: "The study's data points: the outdated ones say what changed",
     fetch: 'What is missing and whether it is on the machine, then Fetch', verify: "The study's tab Verify", connect: `Connect ${x.title} (one that asks for a password or MFA: shipyard connect in a terminal)`,
     test: "The machine's tab Test", looked: 'All of them looked at: out of this list'}[act] || '';
 }

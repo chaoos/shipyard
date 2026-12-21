@@ -1,4 +1,4 @@
-"""Submitting a Collect (../../docs/plan/40-data-points.md §3): its plan written down as jobs and attempts (waiting), the
+"""Submitting a Run (../../docs/plan/40-data-points.md §3): its plan written down as jobs and attempts (waiting), the
 builds they need asked for; once a job's builds are done (and the job it waits for went in), the builds are snapshotted,
 each attempt resolved (its directory, step.sh, shipyard.env.sh), the job script written and submitted: a first job alone,
 an array of repeats as one sbatch (afterany the job it waits for). Refused by sbatch: its attempts failed (submission
@@ -26,7 +26,7 @@ from .pack import hms, step_study
 from .repeats import own_key, point_key
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"
-AS_SAID = {"collect": "Collect…", "rerun": "Rerun…", "more": "N more…"}  # (what a Collect was asked as: its event says it)
+AS_SAID = {"collect": "Run…", "rerun": "Rerun…", "more": "N more…"}  # (what a Run was asked as: its event says it)
 JOB_FINAL = (*FINAL, SUBMIT_FAILED, "cancelled", "completed", "failed")
 
 
@@ -49,11 +49,11 @@ def attempt_dir(root: str, study: str, target: str, slug: str, aid) -> str:
 
 
 class JobSubmitting:
-  """Yard: submitting a Collect's jobs."""
+  """Yard: submitting a Run's jobs."""
 
   def collect_study(self, name, note=None, only_next=False, repin=False, as_="collect", **sel) -> dict:
-    """Collect…: the plan of the repeats chosen (collect_plan's selection) written down as a Collect (a batch, kind collect),
-    its jobs and attempts, waiting for their builds (asked for). {batch (None: nothing to collect), attempts, jobs,
+    """Run…: the plan of the repeats chosen (collect_plan's selection) written down as a Run (a batch, kind collect),
+    its jobs and attempts, waiting for their builds (asked for). {batch (None: nothing to run), attempts, jobs,
     builds: ids asked for, left, problems, plan}."""
     s = self.study(name)
     if not s.data_points:
@@ -108,7 +108,7 @@ class JobSubmitting:
         builds = self.request(todo) if todo else []
     machines = sorted({base_of(sh["target"]) for sh in plan["shapes"]})
     n = len(ids)
-    head = (f"{AS_SAID.get(as_, 'Collect…')} → #{bid}: {n} repeat{'s' if n != 1 else ''} of {plan['points']} data point{'s' if plan['points'] != 1 else ''}"
+    head = (f"{AS_SAID.get(as_, 'Run…')} → #{bid}: {n} repeat{'s' if n != 1 else ''} of {plan['points']} data point{'s' if plan['points'] != 1 else ''}"
             + (f" on {self.title_of('machines', machines[0])}" if len(machines) == 1 else f" on {len(machines)} machines")
             + f", {len(jobs)} job{'s' if len(jobs) != 1 else ''}" + (f": {note}" if note else ""))
     self.event("collect", "study", s.name, head, {"batch": bid, **({"builds": sorted(set(builds))} if builds else {})},
@@ -150,7 +150,7 @@ class JobSubmitting:
     return self.__dict__.setdefault("_submitting_jobs", set())
 
   def advance_collects(self):
-    """(scheduler) The jobs of Collects waiting: once their builds are done (and the job they wait for went in), submitted
+    """(scheduler) The jobs of Runs waiting: once their builds are done (and the job they wait for went in), submitted
     (an array's tasks together); one whose build failed: its attempts fail. Those of a submission cut off: found again."""
     self.submitting_ids  # noqa: B018 (when this process began: cut_off)
     self.recover_jobs()
@@ -215,7 +215,7 @@ class JobSubmitting:
         self.submitting_jobs.difference_update(jids)
 
   def submit_unit(self, s: Study, uid, jids, began):
-    """A job (or an array's tasks: one sbatch) of a Collect: snapshots, its attempts resolved, their directories and the
+    """A job (or an array's tasks: one sbatch) of a Run: snapshots, its attempts resolved, their directories and the
     job script written, submitted."""
     qs = ",".join("?" * len(jids))
     js = self.q(f"SELECT * FROM jobs WHERE id IN ({qs}) AND submitted=? ORDER BY COALESCE(task, 0), id", (*jids, began))

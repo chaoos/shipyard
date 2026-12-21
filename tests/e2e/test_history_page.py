@@ -66,7 +66,7 @@ class HistoryPageTest(PageTest):
     expect(pg.locator("#run-view [data-hname]")).to_have_count(0)
     pg.locator('#run-view tr[data-hv="1"]').click()  # (a version again: its diff)
     expect(pg.locator("#run-view [data-hname]")).to_have_attribute("aria-label", "name of version 1")
-    row.locator('a[href="#/runs/demo/points"]').click()  # (its batch, a Collect now: the study's Data points)
+    row.locator('a[href="#/runs/demo/points"]').click()  # (its batch, a Run now: the study's Data points)
     pg.wait_for_function("() => location.hash === '#/runs/demo/points'")
     self.assertNoPageErrors(pg)
 

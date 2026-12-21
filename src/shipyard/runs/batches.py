@@ -6,6 +6,7 @@ import json
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from ..common import batch_kind
 from ..events import runs_said
 from ..hub import NotFound
 from ..names import base_of, env_of
@@ -124,7 +125,7 @@ class Batches:
     results; at once, the results anew); None: as it is. The batch."""
     s = self.study(name)
     self.batch_of(s, bid)
-    if s.data_points and counts is not None:  # (a Collect: its attempts)
+    if s.data_points and counts is not None:  # (a Run: its attempts)
       self.count_collect(name, int(bid), off=not counts)
       counts = None
     if note is not None:
@@ -157,7 +158,7 @@ class Batches:
     # (cancelled: it says nothing of how the one before it went; it never counts)
     newest = {k: shown_run([r for r in rs if r["state"] != "cancelled"] or rs, lambda r: states[r["id"]]["counts"], lambda r: states[r["id"]]["warm"])
               for k, rs in at.items()}
-    kinds = {b["id"]: b["kind"].capitalize() for b in self.q("SELECT id, kind FROM batches WHERE study=?", (s.name,))}
+    kinds = {b["id"]: batch_kind(b["kind"]) for b in self.q("SELECT id, kind FROM batches WHERE study=?", (s.name,))}
     gone = {r["target"] for r in rows}
     out = {}
     for t, keys in points.items():

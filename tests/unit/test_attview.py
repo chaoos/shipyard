@@ -1,5 +1,5 @@
 """A data point's tab and an attempt's view (runs/attview.py): its repeats, each with its attempts (the one that counts first,
-then the newest), and of an attempt: its Collect and job, the step it is, its history, errors, and its files here and on the
+then the newest), and of an attempt: its Run and job, the step it is, its history, errors, and its files here and on the
 machine (browse.py's listing and slices)."""
 
 from unittest import mock
@@ -60,7 +60,7 @@ class AttemptViewTest(AttemptCase):
 
 
 class JobsViewTest(AttemptCase):
-  """The tab Jobs (runs/jobsview.py): the study's jobs by Collect, the newest first, each with its shape, state and attempts;
+  """The tab Jobs (runs/jobsview.py): the study's jobs by Run, the newest first, each with its shape, state and attempts;
   a job's own files on the machine; what is last known of those of a machine not connected."""
 
   def test_jobs_by_collect_and_their_attempts(self):

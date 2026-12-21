@@ -27,7 +27,7 @@ class AttemptSelectTest(AttemptCase):
     bid = self.y.q("SELECT id FROM batches WHERE study=?", (self.name,))[0]["id"]
     self.assertEqual(self.rows(f"collects:{bid}")[1], every)
     r, none = self.rows(f"collects:{bid + 5}")
-    self.assertEqual((none, r["said"]), ([], [f"no Collect #{bid + 5} (deleted?)"]))
+    self.assertEqual((none, r["said"]), ([], [f"no Run #{bid + 5} (deleted?)"]))
     self.assertEqual(self.rows("all where state=failed step=a")[1], [("step=a_n=2", 1, "failed", atts[("step=a_n=2", 1)]["id"])])
     self.assertEqual(self.rows("all where batch=#%d n=1" % bid)[1], cur)
 

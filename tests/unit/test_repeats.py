@@ -129,7 +129,7 @@ class RepeatsTest(unittest.TestCase):
     bid = self.y.x("INSERT INTO batches (study, kind, created, counts) VALUES ('dp', 'collect', 0, 0)")[0]
     jid = self.y.x("INSERT INTO jobs (study, target, batch, kind) VALUES ('dp', ?, ?, 'warm')", (T, bid))[0]
     b = self.attempt("step=a_n=2", 1, job=jid)
-    self.assertEqual(self.slots("step=a_n=2")[0][0], ("to do", f"#{b} of a Collect that is not to count"))
+    self.assertEqual(self.slots("step=a_n=2")[0][0], ("to do", f"#{b} of a Run that is not to count"))
     self.y.x("UPDATE attempts SET do_count=1 WHERE id=?", (b,))
     self.assertEqual(self.slots("step=a_n=2")[0][0], ("collected", None))
 

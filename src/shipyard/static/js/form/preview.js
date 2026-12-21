@@ -101,7 +101,7 @@ export function previewHtml() {
     ${p.res.aside ? `<div class="meta" style="color:var(--warn)">${esc(p.res.aside.replace(/^; /, ''))}</div>` : ''}
     ${p.dropped && p.dropped.length ? `<div class="meta" style="color:var(--warn)">left out (shipyard sets them): ${p.dropped.map(x => `<code>${esc(x)}</code>`).join(' ')}</div>` : ''}
     ${probs.length ? `<div class="banner err" style="margin:6px 0 0">${itemsHtml(probs, errHtml, 5)}</div>` : ''}
-    ${p.points ? `<div class="meta" style="margin-top:4px">an attempt of ${esc(p.pick.slug)} (step ${esc(p.pick.step || '')}), run in its own directory as <code>bash step.sh</code>; its job here alone (a Collect puts the other data points of its machine and options into the same job)</div>` : ''}
+    ${p.points ? `<div class="meta" style="margin-top:4px">an attempt of ${esc(p.pick.slug)} (step ${esc(p.pick.step || '')}), run in its own directory as <code>bash step.sh</code>; its job here alone (a Run puts the other data points of its machine and options into the same job)</div>` : ''}
     ${tabsHtml(tabs.map(([k, l]) => [k, esc(l)]), app.runPrevTab, 'sptab', {label: 'What the run gets'})}
     ${app.runPrevTab === 'script' && p.job ? jobHtml(p) : app.runPrevTab === 'script' && pvMachines(p).length > 1 ? pvMachinesHtml(p) : app.runPrevTab === 'source' ? `<div id="sf-srcprev">${srcPrevHtml()}</div>` : `<pre class="log" data-lang="${app.runPrevTab.startsWith('file:') ? langOf(app.runPrevTab.slice(5)) : 'sh'}" style="max-height:50vh">${esc(text || '')}</pre>`}`;
 }

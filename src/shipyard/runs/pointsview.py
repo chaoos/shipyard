@@ -1,5 +1,5 @@
 """What the page shows of a study of data points (../../docs/plan/40-data-points.md §5): its data points by target, each with
-its repeats (a square each on the grid) and why each is as it is, the attempts behind them in brief, its Collects, and the
+its repeats (a square each on the grid) and why each is as it is, the attempts behind them in brief, its Runs, and the
 machines not connected that have repeats under way (what is last known of those is said as such)."""
 
 from __future__ import annotations
@@ -97,16 +97,16 @@ class PointsView:
     chosen = [(*k, x["rep"]) for k, x in slots if x["state"] in TO_COLLECT]
     if not chosen:
       said = ", ".join(f"{n} {st}" for st, n in sorted(count_of(x["state"] for _, x in slots).items())) or "none"
-      raise ValueError(f"{name}: none of the repeats chosen is to collect (to do, failed or not run): {said}")
+      raise ValueError(f"{name}: none of the repeats chosen is to run (to do, failed or not run): {said}")
     return {"chosen": chosen}
 
   def points_plan(self, name, sel: dict | None = None, only_next=False) -> dict:
-    """Collect…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it."""
+    """Run…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it."""
     p = self.collect_plan(name, only_next=only_next, **self.collect_sel(name, sel))
     return {**p, "text": plan_text(p, self.title_of)}
 
   def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False) -> dict:
-    """Collect… of the repeats chosen (collect_study)."""
+    """Run… of the repeats chosen (collect_study)."""
     return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, **self.collect_sel(name, sel))
 
   def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="", look=False) -> dict:

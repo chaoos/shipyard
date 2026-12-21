@@ -1,4 +1,4 @@
-"""The plan of a Collect (../../docs/plan/40-data-points.md §3): the repeats chosen, as jobs. Per shape (a target with one
+"""The plan of a Run (../../docs/plan/40-data-points.md §3): the repeats chosen, as jobs. Per shape (a target with one
 set of filled sbatch options, --time not of it) its data points in chunks that fit the longest job (job_time): each chunk a
 first job (the warm-ups of its data points, each followed by its r1 if it exited 0; data points whose warm-up is collected:
 their r1 alone) and a Slurm array of the other repeats (task k: one repeat of each data point), after the first job
@@ -76,15 +76,15 @@ def chunked(units: list[dict], limit: float | None) -> list[list[dict]]:
 
 
 def left_why(x) -> str:
-  """Why a repeat is left out of a Collect not asked for it."""
+  """Why a repeat is left out of a Run not asked for it."""
   if x["state"] == "never run":
     return f"never run ({x['why']})" if x["why"] else "never run"
   return {"collected": "collected already", "files missing": "collected already (files missing: Fetch)",
-          "outdated": "outdated (Rerun… collects it again)"}.get(x["state"], x["state"])
+          "outdated": "outdated (Rerun… runs it again)"}.get(x["state"], x["state"])
 
 
 class Packing:
-  """Yard: the plan of a Collect."""
+  """Yard: the plan of a Run."""
 
   def resolve_point(self, s: Study, p: dict, root: str, snap=None, aid=None, rep=1, build=None, explain=False) -> dict:
     """How an attempt of data point p runs (resolve_run of step_study): its directory, environment, options, files, the
@@ -103,7 +103,7 @@ class Packing:
     return out
 
   def collect_plan(self, name, chosen=None, only_next=False, on=None, points=None, states=None, values=None, attempts=None) -> dict:
-    """What Collect… of these repeats would do (submits nothing). chosen: [(target, key, rep)] (default: those of the
+    """What Run… of these repeats would do (submits nothing). chosen: [(target, key, rep)] (default: those of the
     states, TO_COLLECT, of the data points named: points (slugs), on (targets or machines), values ({name: [values]}); a
     rep beyond a data point's slots: a slot more, N more…);
     attempts: [ids]: the repeats of these attempts (a collected one: again, a Rerun); only_next: of each data point the
@@ -241,9 +241,9 @@ def plan_text(p: dict, title=lambda kind, x: x) -> list[str]:
   """The plan as §3 shows it, a line each."""
   n = p["repeats"] + p["warmups"]
   if not n:
-    out = [f"Collect: nothing to collect of {p['name']}"]
+    out = [f"Run: nothing to run of {p['name']}"]
   else:
-    out = [f"Collect {n:,} repeat{'s' if n != 1 else ''} of {p['points']:,} data point{'s' if p['points'] != 1 else ''} on "
+    out = [f"Run {n:,} repeat{'s' if n != 1 else ''} of {p['points']:,} data point{'s' if p['points'] != 1 else ''} on "
            f"{len(p['machines'])} machine{'s' if len(p['machines']) != 1 else ''}: {p['warmups']:,} warm-up{'s' if p['warmups'] != 1 else ''}, "
            f"{p['repeats']:,} repeat{'s' if p['repeats'] != 1 else ''}; {p['jobs']} job{'s' if p['jobs'] != 1 else ''}; ~{p['node_hours']:.1f} node-hours"
            + (f"; {len(p['builds'])} build{'s' if len(p['builds']) != 1 else ''}" if p["builds"] else "")]

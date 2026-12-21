@@ -1,4 +1,4 @@
-"""The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Collect, the newest first, each
+"""The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Run, the newest first, each
 with its shape (the sbatch options of its allocation), state, times, node-hours and its attempts (their states); a job's own
 files (job.sh, stdout, stderr: in its directory on the machine, never copied back). Of a machine not connected now, what is
 last known of its jobs under way is said as such, with since when."""
@@ -35,7 +35,7 @@ class JobsView:
     for b in batches:
       js = by.pop(b["id"], [])
       out.append({"id": b["id"], "note": b["note"], "created": b["created"], "counts": bool(b["counts"]), "jobs": js, "states": states_of(js)})
-    for bid, js in by.items():  # (jobs of no Collect of the study's: a run of before converted)
+    for bid, js in by.items():  # (jobs of no Run of the study's: a run of before converted)
       out.append({"id": bid, "note": None, "created": None, "counts": True, "jobs": js, "states": states_of(js)})
     return {"name": s.name, "collects": out, "offline": self.machines_offline(going) if going else {},
             "under_way": sum(1 for j in jobs if j["state"] in UNDER_WAY)}

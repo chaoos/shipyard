@@ -1,4 +1,4 @@
-"""The plan of a Collect (runs/pack.py, docs/plan/40-data-points.md §3): shapes, chunks by job_time, the first job (warm-ups,
+"""The plan of a Run (runs/pack.py, docs/plan/40-data-points.md §3): shapes, chunks by job_time, the first job (warm-ups,
 each with its r1 after it), the array of the other repeats after it, warm-ups there already or waited for, left out and why;
 `shipyard study plan` of a study of data points. The rules over random studies: no repeat before its warm-up exited 0,
 never two slots of a data point in one job but its warm-ups and r1, job_time respected."""
@@ -86,7 +86,7 @@ class PackTest(unittest.TestCase):
     self.assertEqual(ch["array"]["time"], 4 * 600)
     self.assertEqual([b["state"] for b in p["builds"]], ["never built"])
     text = plan_text(p)
-    self.assertIn("Collect 12 repeats of 4 data points on 1 machine: 4 warm-ups, 8 repeats; 2 jobs", text[0])
+    self.assertIn("Run 12 repeats of 4 data points on 1 machine: 4 warm-ups, 8 repeats; 2 jobs", text[0])
     self.assertIn("warm-up + r1", text[2])
     self.assertIn("after the job above", text[3])
 
@@ -230,9 +230,9 @@ class PackTest(unittest.TestCase):
 
   def test_cli_plan_of_data_points(self):
     r = self.sb.cli("study", "plan", "dp", "--next")
-    self.assertIn("Collect 4 repeats of 4 data points", r.stdout)
+    self.assertIn("Run 4 repeats of 4 data points", r.stdout)
     r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=1", "--state", "to do")
-    self.assertIn("Collect 3 repeats of 1 data point on 1 machine: 1 warm-up, 2 repeats; 2 jobs", r.stdout)
+    self.assertIn("Run 3 repeats of 1 data point on 1 machine: 1 warm-up, 2 repeats; 2 jobs", r.stdout)
     r = self.sb.cli("study", "plan", "dp", "--point", "step=a_n=9", check=False)  # (not one of the study: said, as the old submit did)
     self.assertNotEqual(r.returncode, 0)
     self.assertIn("dp: no data point step=a_n=9", r.stdout + r.stderr)

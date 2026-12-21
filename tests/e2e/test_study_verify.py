@@ -84,7 +84,7 @@ class VerifyTest(ServerTest):
 
 
 class VerifyPageTest(PageTest):
-  """The tab Verify between Builds and Post-process; a row's Verify, its check shown (Collect… while not verified asks first:
+  """The tab Verify between Builds and Post-process; a row's Verify, its check shown (Run… while not verified asks first:
   test_points_verify)."""
 
   @classmethod

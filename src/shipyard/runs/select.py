@@ -66,7 +66,7 @@ class Selecting:
       return {"sel": dict(CURRENT), "data": CURRENT["use"], "name": None, "said": [f"{e}: the current runs instead"]}
     if sel["use"] in ("batches", "collects"):
       there = {b["id"] for b in self.q("SELECT id FROM batches WHERE study=?", (s.name,))}
-      said += [f"no {'Collect' if s.data_points else 'Try or Run'} #{b} (deleted?)" for b in sel[sel["use"]] if b not in there]
+      said += [f"no {'Run' if s.data_points else 'Try or Run'} #{b} (deleted?)" for b in sel[sel["use"]] if b not in there]
     if sel["use"] == "versions":
       ns = self.history_ids("studies", s.name)["ids"].values()
       said += [f"no version {a if a == b else f'{a}-{b}'}" for a, b in sel["versions"] if not any(a <= n <= b for n in ns)]

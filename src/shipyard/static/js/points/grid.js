@@ -47,7 +47,7 @@ export function pointsTabHtml() {
   for (const r of g.rows) for (const t of g.targets) for (const x of (r.by[t] || {slots: []}).slots) counts[x.state] = (counts[x.state] || 0) + 1;
   const n = g.rows.reduce((a, r) => a + g.targets.filter(t => r.by[t]).length, 0);
   const said = g.same.length ? `<span class="meta tnote">${g.same.map(([k, v]) => `<span class="mono">${esc(valueTitle(k))}</span> ${esc(v)}`).join(' · ')} in every data point</span>` : '';
-  const pick = P.collects.length ? `<select data-ptcollect class="tfilter" aria-label="choose by Collect" title="Choose the repeats a Collect made attempts of"><option value="">choose by Collect…</option>${[...P.collects].reverse().map(c => `<option value="${c.id}">#${c.id}${c.note ? ` “${esc(c.note)}”` : ''}${c.created > 1 ? ` · ${esc(fmtWhen(c.created))}` : ''}</option>`).join('')}</select>` : '';
+  const pick = P.collects.length ? `<select data-ptcollect class="tfilter" aria-label="choose by Run" title="Choose the repeats a Run made attempts of"><option value="">choose by Run…</option>${[...P.collects].reverse().map(c => `<option value="${c.id}">#${c.id}${c.note ? ` “${esc(c.note)}”` : ''}${c.created > 1 ? ` · ${esc(fmtWhen(c.created))}` : ''}</option>`).join('')}</select>` : '';
   const line = `<div class="ptline row"><input type="search" id="pt-q" value="${esc(app.ptQ)}" placeholder="filter: NAME=VALUE …" aria-label="filter the data points by their values" title="Only the data points of these values: each word a value (NAME=VALUE: of that name, beginning so), all of them">
     ${P.targets.length > 1 ? onFilter(P.points, 'data points') : ''}<span class="meta">${n.toLocaleString('en-US')} data point${n === 1 ? '' : 's'}${g.rows.length < g.all.length ? ` (of ${g.all.length} rows: the filter)` : ''}</span>${stateChips(counts, {pick: true})}${pick}${said}</div>`;
   const bar = pointsBarHtml(P, g);
@@ -181,5 +181,5 @@ function ptClick(ev) {
   }
   return true;
 }
-// the repeats of a Collect: those with an attempt of it
+// the repeats of a Run: those with an attempt of it
 const keysOfCollect = (P, id) => P.points.flatMap(p => p.slots.filter(x => [x.attempt, x.newest, ...(x.attempts || [])].some(a => a && (P.attempts[a] || {}).collect === id)).map(x => sqKey(p.target, p.slug, x.rep)));

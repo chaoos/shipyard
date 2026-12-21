@@ -1,6 +1,6 @@
-"""A Collect in the log and Needs attention (docs/plan/40-data-points.md §5) with the fake Slurm: batch_done once its attempts
+"""A Run in the log and Needs attention (docs/plan/40-data-points.md §5) with the fake Slurm: batch_done once its attempts
 all ended ('#3 done: 3 ✓, 1 failed (exit 3), 2 not run'), its failed attempts an item (Rerun… deals with it), one done and not
-looked at an item, its attempts pending long stuck; the events of Collect…, Rerun…, N more…, the curation's."""
+looked at an item, its attempts pending long stuck; the events of Run…, Rerun…, N more…, the curation's."""
 
 import json
 import time
@@ -29,7 +29,7 @@ class CollectEventsTest(CurateCase):
     self.assertEqual(len(self.events("batch_done")), 1)  # (once)
     (x,) = self.items()
     self.assertEqual((x["item"], x["kind"]), (f"batch:{bid}", "failed"))
-    self.assertEqual(x["text"], f"Collect #{bid}: 1 of 6 attempts failed (exit 3), 2 not run")
+    self.assertEqual(x["text"], f"Run #{bid}: 1 of 6 attempts failed (exit 3), 2 not run")
     self.assertEqual([a["act"] for a in x["acts"]], ["open", "rerun"])
     self.assertEqual(sorted(x["runs"]), sorted(a["id"] for a in self.attempts() if a["slug"] == N2))
     (self.sb.root / "studies" / self.name / "bad").unlink()
@@ -62,11 +62,11 @@ class CollectEventsTest(CurateCase):
 
   def test_events_of_collect_rerun_more_and_the_curation(self):
     self.run_all()
-    self.assertTrue(self.events("collect")[0]["summary"].startswith("Collect… → #"))
+    self.assertTrue(self.events("collect")[0]["summary"].startswith("Run… → #"))
     a = self.att(N1, 2)
     self.y.rerun(self.name, {"attempts": [a["id"]]}, note="again")
     self.y.more(self.name, {"points": [N2]}, 1)
-    self.assertEqual([e["summary"].split(" → ")[0] for e in self.events("collect")], ["Collect…", "Rerun…", "N more…"])
+    self.assertEqual([e["summary"].split(" → ")[0] for e in self.events("collect")], ["Run…", "Rerun…", "N more…"])
     self.assertIn(": again", self.events("collect")[1]["summary"])
     self.y.cancel_attempts(self.name, {"states": ["to do"]})  # (states: not of cancel)
     self.assertTrue(self.events("cancel")[-1]["summary"].startswith("cancelled 2 attempts"), self.events("cancel")[-1]["summary"])

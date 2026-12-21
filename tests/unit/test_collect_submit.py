@@ -1,8 +1,8 @@
-"""Submitting a Collect (runs/jobsubmit.py, docs/plan/40-data-points.md §3) with the fake Slurm and the shell launcher, in
-this process: the plan written down (a Collect, its jobs, its attempts waiting), submitted once the builds are there (the
+"""Submitting a Run (runs/jobsubmit.py, docs/plan/40-data-points.md §3) with the fake Slurm and the shell launcher, in
+this process: the plan written down (a Run, its jobs, its attempts waiting), submitted once the builds are there (the
 first job, then its array afterany), the directories and job script on the machine, a warm-up that fails skipping its
 repeats, sbatch refusing (submission failed), a submission cut off (its job adopted, or submitted anew in another
-directory), the shell launcher's jobs one after another; `shipyard study collect`."""
+directory), the shell launcher's jobs one after another; `shipyard study run`."""
 
 import json
 import unittest
@@ -218,10 +218,10 @@ class SubmitCollectTest(CollectCase):
       self.assertEqual(points.cmd_points_collect(self.y, args), 0)
     bg.assert_called_once()
     self.assertIn("not verified: local%default (not verified)", err.getvalue())  # (its step scripts: verify first, it went in anyway)
-    self.assertIn("Collect 2 repeats of 2 data points", out.getvalue())
+    self.assertIn("Run 2 repeats of 2 data points", out.getvalue())
     self.assertIn("→ #", out.getvalue())
     self.assertEqual(len(self.attempts()), 2)
-    r = self.sb.cli("study", "collect", self.name, "--point", "nope", "-d", check=False)
+    r = self.sb.cli("study", "run", self.name, "--point", "nope", "-d", check=False)
     self.assertIn(f"{self.name}: no data point nope", r.stderr)  # (not one of the study: said, not nothing collected)
     self.assertEqual(r.returncode, 2)
 

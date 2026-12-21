@@ -146,7 +146,7 @@ def guide_print(res: dict):
 
 
 def cmd_study_build(y: Yard, args):
-  """Build what the study's data points need, without collecting them (then: study collect)."""
+  """Build what the study's data points need, without running them (then: study run)."""
   r, titles = y.build_runs(args.study, repin=args.repin, only=args.point or None, on=ons(y, args.on)), y.config().titles()
   for x in r["problems"]:
     print(paint(f"problem: {said(titles, x)}", "failed"))
@@ -177,7 +177,7 @@ def cmd_study_status(y: Yard, args):
 
 
 def cmd_study_batches(y: Yard, args):
-  """The study's Collects, the newest first; their notes, whether they count."""
+  """The study's Runs, the newest first; their notes, whether they count."""
   need_points(y, args.study)
   return cmd_points_collects(y, args)
 
@@ -261,7 +261,7 @@ def cmd_study_accept(y: Yard, args):
 
 
 def cmd_study_count(y: Yard, args):
-  """Attempts to count again, also those of a Collect that does not (they by themselves), or (dont-count) not any more: at once, the results anew."""
+  """Attempts to count again, also those of a Run that does not (they by themselves), or (dont-count) not any more: at once, the results anew."""
   need_points(y, args.study)
   return cmd_points_count(y, args)
 
@@ -397,11 +397,11 @@ def cmd_study_convert(y: Yard, args):
 
 
 def add_study_parser(sub):
-  p = sub.add_parser("study", help="Studies: data points of a code over values, each repeated, collected in jobs (shipyard study -h).")
+  p = sub.add_parser("study", help="Studies: data points of a code over values, each repeated, run in jobs (shipyard study -h).")
   ss = p.add_subparsers(dest="scmd", required=True)
   q = ss.add_parser("list", help="The studies the configuration registers (studies = [globs]), with their repeats by state.")
   q.set_defaults(fn=cmd_study_list)
-  q = ss.add_parser("plan", help="What Collect… of the repeats chosen would do (default: those to do, failed or not run): shapes, "
+  q = ss.add_parser("plan", help="What Run… of the repeats chosen would do (default: those to do, failed or not run): shapes, "
                     "jobs, times, the builds they need, problems (submits nothing).")
   q.add_argument("study")
   sel_args(q)
@@ -410,7 +410,7 @@ def add_study_parser(sub):
   add_points_parsers(ss)
   q = ss.add_parser("verify", help="Verify its step scripts on the machines (with what is built): on a login node, in "
                     "the run's uenv, the run environment is loaded, the programs launched found and ldd run on them (every "
-                    "library found?). collect notices machines not verified (or changed since).")
+                    "library found?). run notices machines not verified (or changed since).")
   q.add_argument("study")
   q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (its id or title; several: repeat; "
                  "default: all).")
@@ -418,8 +418,8 @@ def add_study_parser(sub):
   q.add_argument("--commands", action="store_true", help="What to type in a shell on the machine to do the check by hand, for each "
                  "(without: for those that failed).")
   q.set_defaults(fn=cmd_study_verify)
-  q = ss.add_parser("build", help="Build what its data points need (not up to date), without collecting them: check the "
-                    "builds, then study collect (which uses them).")
+  q = ss.add_parser("build", help="Build what its data points need (not up to date), without running them: check the "
+                    "builds, then study run (which uses them).")
   q.add_argument("study")
   q.add_argument("--repin", action="store_true", help="Pin the commit the variant builds now (commit = \"pin\").")
   q.add_argument("--point", action="append", help="Only what this data point needs (its name; several: repeat).")
@@ -430,22 +430,22 @@ def add_study_parser(sub):
   q = ss.add_parser("status", help="Its repeats (asks the machines now) by state, of each data point its repeats: the attempt that "
                     "counts, why one is to do again.")
   q.add_argument("study")
-  q.add_argument("--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="Those with attempts of Collect #K only.")
+  q.add_argument("--run", "--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="Those with attempts of Run #K only.")
   q.add_argument("--all", action="store_true", help="The attempts no longer of a data point of the study too.")
   q.set_defaults(fn=cmd_study_status)
-  q = ss.add_parser("collects", aliases=["batches"], help="Its Collects, the newest first: their attempts by state, when, their note, "
+  q = ss.add_parser("runs", aliases=["collects", "batches"], help="Its Runs, the newest first: their attempts by state, when, their note, "
                     "whether they count.")
   q.add_argument("study")
-  q.add_argument("--note", nargs=2, metavar=("K", "TEXT"), help="A note on Collect #K ('': none).")
+  q.add_argument("--note", nargs=2, metavar=("K", "TEXT"), help="A note on Run #K ('': none).")
   q.add_argument("--dont-count", type=int, action="append", metavar="K", help="The attempts of #K do not count (several: repeat).")
   q.add_argument("--count", type=int, action="append", metavar="K", help="They count again.")
-  q.add_argument("--delete", type=int, metavar="K", help=argparse.SUPPRESS)  # (study delete --collect K)
+  q.add_argument("--delete", type=int, metavar="K", help=argparse.SUPPRESS)  # (study delete --run K)
   q.set_defaults(fn=cmd_study_batches)
   q = ss.add_parser("fetch", help="Copy back the files its completed attempts miss (e.g. an output added since they "
                     "ran), from their directories on the machines, and take their values anew. Nothing here is replaced.")
   q.add_argument("study")
-  q.add_argument("--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only of the attempts of Collect #K.")
-  q.add_argument("--attempt", "--run", dest="run", type=lambda x: int(x.lstrip("#")), action="append", metavar="ID", help="Only of this attempt (#ID; several: repeat).")
+  q.add_argument("--run", "--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only of the attempts of Run #K.")
+  q.add_argument("--attempt", dest="run", type=lambda x: int(x.lstrip("#")), action="append", metavar="ID", help="Only of this attempt (#ID; several: repeat).")
   q.add_argument("--point", action="append", help="Only of this data point (its name; several: repeat).")
   q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (its id or title; several: repeat; "
                  "default: all).")
@@ -455,15 +455,15 @@ def add_study_parser(sub):
   q = ss.add_parser("accept", help="Accept as current: outdated attempts taken as current for the change since they ran (one that "
                     "does not matter, e.g. a comment). A further change makes them outdated again.")
   q.add_argument("study")
-  q.add_argument("--attempt", "--run", dest="run", type=lambda x: int(x.lstrip("#")), action="append", metavar="ID", help="This attempt (#ID; several: repeat).")
-  q.add_argument("--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="The outdated attempts of Collect #K.")
+  q.add_argument("--attempt", dest="run", type=lambda x: int(x.lstrip("#")), action="append", metavar="ID", help="This attempt (#ID; several: repeat).")
+  q.add_argument("--run", "--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="The outdated attempts of Run #K.")
   q.add_argument("--undo", action="store_true", help="Not any more: outdated again.")
   q.add_argument("-y", "--yes", action="store_true", help="Without asking (what changed is shown first; not at a terminal: nothing accepted without it).")
   q.set_defaults(fn=cmd_study_accept)
-  for cmd, off, say in (("count", False, "Count these attempts again (their repeat's result), also those of a Collect that does not "
+  for cmd, off, say in (("count", False, "Count these attempts again (their repeat's result), also those of a Run that does not "
                         "count (an outdated one once it is accepted)."),
                        ("dont-count", True, "These attempts do not count: their repeats are to do again (they stay). For all those of a "
-                        "Collect: study collects --dont-count.")):
+                        "Run: study runs --dont-count.")):
     q = ss.add_parser(cmd, help=say)
     q.add_argument("study")
     q.add_argument("runs", nargs="+", metavar="ATTEMPT", help="Its id (#ID, in study points).")
@@ -472,9 +472,9 @@ def add_study_parser(sub):
                     "attempts of its data points with it, current or outdated; their own values stay as they ran. No value: those that lack one.")
   q.add_argument("study")
   q.add_argument("values", nargs="*", metavar="NAME=VALUE", help="One value each (NAME=: not known again).")
-  q.add_argument("--attempt", "--run", dest="run", type=lambda x: int(x.lstrip("#")), action="append", metavar="ID", help="Only this attempt, also if it was "
+  q.add_argument("--attempt", dest="run", type=lambda x: int(x.lstrip("#")), action="append", metavar="ID", help="Only this attempt, also if it was "
                  "given one before (several: repeat; default: all that lack the name and were given none).")
-  q.add_argument("--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only the attempts of Collect #K, also if given one before.")
+  q.add_argument("--run", "--collect", "--batch", dest="batch", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only the attempts of Run #K, also if given one before.")
   q.set_defaults(fn=cmd_study_assume)
   q = ss.add_parser("results", help="Write its results table, of the attempts that count (if it changed), and print it; --data: print that of others.")
   q.add_argument("study")
@@ -510,7 +510,7 @@ def add_study_parser(sub):
       q.add_argument("--bytes", type=int, default=20000, help="How much of the end (default 20000).")
     q.set_defaults(fn={"log": cmd_study_log, "history": cmd_study_history, "errors": cmd_study_errors, "reset": cmd_study_reset}[cmd])
   q = ss.add_parser("copy", help="A new study of its settings as saved (study.toml, its title changed, and the files it names) and "
-                    "its pinned commits, nothing else: no attempts, Collects, results, selections; its history starts anew (copied from "
+                    "its pinned commits, nothing else: no attempts, Runs, results, selections; its history starts anew (copied from "
                     "it). Prints the new id and the commits it took.")
   q.add_argument("study", help="The study to copy, its id or title.")
   q.add_argument("--id", help="The new study's id (default: the next number).")

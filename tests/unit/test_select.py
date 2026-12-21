@@ -29,7 +29,7 @@ class TextTest(unittest.TestCase):
         ("  ", {"use": "current"}, "current"),
         ("Latest", {"use": "latest"}, "latest"),
         ("batches: #14, 12,12", {"use": "batches", "batches": [12, 14]}, "batches:12,14"),
-        ("Collects:#108,105 where step=a", {"use": "collects", "collects": [105, 108], "where": {"step": ["a"]}}, "collects:105,108 where step=a"),
+        ("Runs:#108,105 where step=a", {"use": "collects", "collects": [105, 108], "where": {"step": ["a"]}}, "collects:105,108 where step=a"),
         ("versions:7,v5-3", {"use": "versions", "versions": [[3, 5], [7, 7]]}, "versions:3-5,7"),
         ("all where state=completed machine=beverin|daint", {"use": "all", "where": {"state": ["completed"], "machine": ["beverin", "daint"]}},
          "all where state=completed machine=beverin|daint"),
@@ -44,7 +44,7 @@ class TextTest(unittest.TestCase):
         self.assertEqual(clean_selection(json.loads(json.dumps(sel))), sel)
 
   def test_refused(self):
-    for text, why in (("batches:", "which batches"), ("batches:12,x", "x is no number"), ("collects:", "which collects"), ("collects:x", "x is no number of a Collect"), ("versions:3-", "3- is no version"), ("all where", "where what"),
+    for text, why in (("batches:", "which batches"), ("batches:12,x", "x is no number"), ("collects:", "which collects"), ("collects:x", "x is no number of a Run"), ("versions:3-", "3- is no version"), ("all where", "where what"),
                       ("all where state", "state is no NAME=VALUE"), ('all where state="a', "is no NAME=VALUE"), ("old ones", "not a selection")):
       with self.subTest(text), self.assertRaisesRegex(ValueError, why):
         parse_selection(text)
@@ -73,7 +73,7 @@ class SelectTest(PointCase):
     return i
 
   def mixed(self, **kw):
-    """n=1: outdated, current, failed later; n=2: one of a Collect that does not count; n=1 queued. 1 repeat."""
+    """n=1: outdated, current, failed later; n=2: one of a Run that does not count; n=1 queued. 1 repeat."""
     self.study(tail=VALUES, **kw)
     run, off = self.collect(), self.collect(counts=0)
     old = self.ended("step=a_n=1", 1, DAY, batch=run)
@@ -83,13 +83,13 @@ class SelectTest(PointCase):
     return old, cur, aside, bad, wait, run, off
 
   def test_which_attempts(self):
-    """Current: the attempt that counts of each repeat; latest: the newest completed of each; a Collect's (batches: the same)."""
+    """Current: the attempt that counts of each repeat; latest: the newest completed of each; a Run's (batches: the same)."""
     old, cur, aside, bad, wait, run, off = self.mixed()
     for data, want in ((None, [cur]), ("current", [cur]), ("latest", [cur, aside]), ("all", [old, cur, bad, aside]), (f"collects:{run}", [old, cur]),
                        (f"batches:{run}", [old, cur]), (f"collects:{run},{off}", [old, cur, aside]), ({"use": "collects", "collects": [off]}, [aside])):
       with self.subTest(data):
         self.assertEqual(self.rows(data), want)
-    self.assertEqual(self.y.selection_results(self.name, f"collects:{run},999")["said"], ["no Collect #999 (deleted?)"])
+    self.assertEqual(self.y.selection_results(self.name, f"collects:{run},999")["said"], ["no Run #999 (deleted?)"])
 
   def test_where(self):
     """Any of a name's values, all of the names; a column, or a value of the study; numbers as numbers."""
@@ -329,7 +329,7 @@ class OtherTest(PointCase):
       self.local(i, stdout=f"t {i}\n")
     out, err = self.cli("results", self.name, "--data", f"collects:{b},99")
     self.assertEqual([(r["attempt"], float(r["t"])) for r in csv.DictReader(io.StringIO(out))], [(str(a), a)])
-    self.assertIn("no Collect #99", err)
+    self.assertIn("no Run #99", err)
     self.assertFalse(self.y.study(self.name).results.exists())
     self.assertIn("no selections saved", self.cli("select", self.name)[0])
     self.assertEqual(self.cli("select", self.name, "--save", "aside", f"collects:{b}")[0], f"aside: collects:{b}  (1 attempt)\n")

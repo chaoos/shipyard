@@ -38,7 +38,7 @@ class PointsLogicTest(unittest.TestCase):
     p = pt("m%a", 2, "x")
     x = {"rep": 3, "state": "failed", "why": "exit 3", "newest": 7, "attempts": [5, 7]}
     tip = run_js("points/facts.js", f"m.slotTip({json.dumps(P)}, {json.dumps(p)}, {json.dumps(x)}, 1)")
-    self.assertEqual(tip, "step=x_n=2 on m%a: r2\nfailed: exit 3\n#7 of Collect #3, job 1234_1\n2 attempts")
+    self.assertEqual(tip, "step=x_n=2 on m%a: r2\nfailed: exit 3\n#7 of Run #3, job 1234_1\n2 attempts")
     chips = run_js("points/facts.js", "m.stateChips({'to do': 5, collected: 1200, failed: 0})")
     self.assertRegex(chips, r"1,200 collected.*5 to do")
     self.assertNotIn("failed", chips)
@@ -52,13 +52,13 @@ class PointsLogicTest(unittest.TestCase):
               [b, {"rep": 2, "state": "to do"}], [b, {"rep": 3, "state": "files missing", "attempt": 5, "newest": 5}]]
     got = run_js("points/facts.js", f"m.cmdCounts({json.dumps(q)}, {json.dumps(chosen)})")
     self.assertEqual(got["collect"], {"n": 3, "of": "repeats", "left": {"collected: Rerun… them": 1, "under way": 1, "files missing: Rerun… them": 1}})
-    self.assertEqual(got["rerun"], {"n": 4, "of": "repeats", "left": {"under way": 1, "to do, never tried: Collect… them": 1}})
+    self.assertEqual(got["rerun"], {"n": 4, "of": "repeats", "left": {"under way": 1, "to do, never tried: Run… them": 1}})
     self.assertEqual((got["more"]["n"], got["never"]["n"]), (2, 2))
     self.assertEqual((got["dont_count"]["n"], got["count"]["n"], got["cancel"]["n"], got["fetch"]["n"], got["accept"]["n"]), (2, 1, 1, 1, 0))
     self.assertEqual(got["delete"], {"n": 4, "of": "attempts", "left": {"under way: Cancel them first": 1, "no attempt": 1}})
 
 
-# a study of two data points on two machines: a (m%a, Collect 3: collected, failed; Collect 4 queued), b (n%b, Collect 3: not run)
+# a study of two data points on two machines: a (m%a, Run 3: collected, failed; Run 4 queued), b (n%b, Run 3: not run)
 Q = {"axes": ["n", "step"], "targets": ["m%a", "n%b"],
      "attempts": {"1": {"collect": 3, "state": "completed", "counts": True}, "2": {"collect": 3, "state": "failed"}, "3": {"collect": 4, "state": "queued"},
                   "4": {"collect": 3, "state": "not run"}},
@@ -69,7 +69,7 @@ Q = {"axes": ["n", "step"], "targets": ["m%a", "n%b"],
 
 
 class OverviewLogicTest(unittest.TestCase):
-  """The Overview's counts that choose (ovKeys), a Collect by its attempts (collectCounts), the repeats Needs attention asks for
+  """The Overview's counts that choose (ovKeys), a Run by its attempts (collectCounts), the repeats Needs attention asks for
   (askKeys), the arrows on the grid (sqMove)."""
 
   def setUp(self):
@@ -108,10 +108,10 @@ class ResultsLogicTest(unittest.TestCase):
     need_node(self)
 
   def test_collects_in_a_selection(self):
-    got = run_js("lib/selection.js", "[m.parseSel('Collects: #108,105 where step=a'), m.selText({use: 'collects', collects: [105, 108]}), m.isSpec('collects:3'),"
+    got = run_js("lib/selection.js", "[m.parseSel('Runs: #108,105 where step=a'), m.selText({use: 'collects', collects: [105, 108]}), m.isSpec('collects:3'),"
                  " (() => { try { m.parseSel('collects:x'); } catch (e) { return e.message; } })()]")
     self.assertEqual(got, [{"use": "collects", "collects": [105, 108], "where": {"step": ["a"]}}, "collects:105,108", True,
-                           "collects:x: x is no number of a Collect"])
+                           "collects:x: x is no number of a Run"])
 
   def test_a_value_of_one_step(self):
     runs = [{"values": {"step": "a", "n": 1}, "metrics": {"t": 1}, "elapsed": 3}, {"values": {"step": "a", "n": 2}, "metrics": {"t": 2}, "elapsed": 4},

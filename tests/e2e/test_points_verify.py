@@ -1,6 +1,6 @@
 """Verify of a study of data points (runs/verify.py verify_point_units, static/js/runs/verify.js; docs/plan/40-data-points.md
-§5): a row per machine, build and step script; Collect… asks first while its machines are not verified (the step scripts,
-Collect anyway, Verify first), Cancel collects nothing."""
+§5): a row per machine, build and step script; Run… asks first while its machines are not verified (the step scripts,
+Run anyway, Verify first), Cancel collects nothing."""
 
 from tests.e2e.base import PageTest, expect
 
@@ -58,7 +58,7 @@ class PointsVerifyTest(PageTest):
     dl = pg.locator("dialog[open]")
     expect(dl).to_contain_text("The step scripts are not verified")
     expect(dl).to_contain_text("step a")
-    expect(dl.locator('button[value="anyway"]')).to_have_text("Collect anyway")
+    expect(dl.locator('button[value="anyway"]')).to_have_text("Run anyway")
     dl.locator('button[value="no"]').click()
     expect(pg.locator("dialog[open]")).to_have_count(0)
     with self.sb.patched_env():

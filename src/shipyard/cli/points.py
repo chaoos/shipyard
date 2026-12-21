@@ -1,5 +1,5 @@
-"""shipyard study … of a study of data points (../../docs/plan/40-data-points.md §6): plan, collect, points, jobs, the
-curation commands, history, errors; SEL: --attempt, --point, --on, --collect, --state, --values."""
+"""shipyard study … of a study of data points (../../docs/plan/40-data-points.md §6): plan, run, points, jobs, the
+curation commands, history, errors; SEL: --attempt, --point, --on, --run, --state, --values."""
 
 from __future__ import annotations
 import re
@@ -8,6 +8,7 @@ import time
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from ..common import batch_kind
 from ..names import base_of, sh_path
 from ..runs.pack import plan_text
 from ..runs.repeats import STATES, exit_text
@@ -22,7 +23,7 @@ def sel_args(q, state=True):
   q.add_argument("--attempt", action="append", type=lambda x: int(x.lstrip("#")), metavar="ID", help="The repeat of this attempt (#ID; several: repeat).")
   q.add_argument("--point", action="append", help="Only this data point (its name; several: repeat).")
   q.add_argument("--on", action="append", metavar="MACHINE", help="Only on this machine or MACHINE%%ENV (several: repeat).")
-  q.add_argument("--collect", action="append", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only the attempts of Collect #K (several: repeat).")
+  q.add_argument("--run", "--collect", dest="collect", action="append", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only the attempts of Run #K (several: repeat).")
   if state:
     q.add_argument("--state", action="append", choices=STATES, help="Only repeats in this state (several: repeat).")
   q.add_argument("--values", action="append", metavar="NAME=V,V", help="Only data points with these values of NAME (several: repeat).")
@@ -48,7 +49,7 @@ def sel_of(y: Yard, args) -> dict:
     ids = [r["id"] for r in y.q(f"SELECT t.id FROM attempts t JOIN jobs j ON j.id = t.job WHERE t.study=? AND j.batch IN ({','.join('?' * len(args.collect))})",
                                 (args.study, *args.collect))]
     if not ids:
-      raise SystemExit(f"{args.study}: no attempt of Collect {', '.join(f'#{k}' for k in args.collect)}")
+      raise SystemExit(f"{args.study}: no attempt of Run {', '.join(f'#{k}' for k in args.collect)}")
     out["attempts"] = sorted({*out.get("attempts", []), *ids})
   return out
 
@@ -62,7 +63,7 @@ def cmd_points_plan(y: Yard, args):
 
 
 def cmd_points_collect(y: Yard, args):
-  """Collect…: the plan, then its jobs submitted as their builds finish."""
+  """Run…: the plan, then its jobs submitted as their builds finish."""
   r = y.collect_study(args.study, note=args.note, only_next=args.next, **sel_of(y, args))
   titles = y.config().titles()
   for line in plan_text(r["plan"], lambda kind, x: label(titles, kind, x)):
@@ -71,7 +72,7 @@ def cmd_points_collect(y: Yard, args):
 
 
 def collect_submitted(y: Yard, args, r) -> int:
-  """(Collect…, Rerun…, N more…) A Collect written down: its builds followed, until its jobs went in (-d: on in the
+  """(Run…, Rerun…, N more…) A Run written down: its builds followed, until its jobs went in (-d: on in the
   background)."""
   from ..common import POLL_SECONDS
   from .builds import follow, start_engine, waits_for
@@ -133,7 +134,7 @@ def ons_of(y: Yard, args):
 
 
 def cmd_points_status(y: Yard, args):
-  """Of each data point its repeats; --batch K: those with attempts of Collect #K; --all: the attempts of no data point too."""
+  """Of each data point its repeats; --batch K: those with attempts of Run #K; --all: the attempts of no data point too."""
   s = y.study(args.study)
   y.poll_runs(force_study=args.study)
   for t in y.starting:
@@ -182,7 +183,7 @@ def cmd_points_points(y: Yard, args):
 
 
 def cmd_points_jobs(y: Yard, args):
-  """The study's jobs (of Collect #K), the newest last: their Slurm job, state, why, attempts."""
+  """The study's jobs (of Run #K), the newest last: their Slurm job, state, why, attempts."""
   s = y.study(args.study)
   ks = getattr(args, "collect", None) or []
   rows = y.q("SELECT j.*, (SELECT COUNT(*) FROM attempts t WHERE t.job = j.id) AS n FROM jobs j WHERE j.study=?"
@@ -198,14 +199,14 @@ def cmd_points_jobs(y: Yard, args):
 
 
 def cmd_points_collects(y: Yard, args):
-  """batches of a study of data points: its Collects, the newest first; a note, to count or not."""
+  """batches of a study of data points: its Runs, the newest first; a note, to count or not."""
   s = y.study(args.study)
   if args.delete is not None:
-    raise SystemExit(f"{args.study}: a Collect's attempts: shipyard study delete {args.study} --collect {args.delete}")
+    raise SystemExit(f"{args.study}: a Run's attempts: shipyard study delete {args.study} --run {args.delete}")
   for bid, kw in [*([(args.note[0], {"note": args.note[1]})] if args.note else []), *((i, {"counts": False}) for i in args.dont_count or []),
                   *((i, {"counts": True}) for i in args.count or [])]:
     if not str(bid).isdigit():
-      raise ValueError(f"--note {bid}: the number of a Collect, then its note")
+      raise ValueError(f"--note {bid}: the number of a Run, then its note")
     y.set_batch(args.study, bid, **kw)
   for b in y.q("SELECT * FROM batches WHERE study=? ORDER BY id DESC", (s.name,)):
     n, by_self = defaultdict(int), 0
@@ -214,7 +215,7 @@ def cmd_points_collects(y: Yard, args):
       by_self += bool(a["do_count"])
     k = sum(n.values())
     off = " · does not count" + (f" ({by_self} of its attempts count{'s' if by_self == 1 else ''})" if by_self else "") if not b["counts"] else ""
-    print(f"#{b['id']} · {b['kind'].capitalize()} · {k} attempt{'s' if k != 1 else ''}" + (": " + ", ".join(rpaint(f"{v} {st}", st) for st, v in n.items()) if n else "")
+    print(f"#{b['id']} · {batch_kind(b['kind'])} · {k} attempt{'s' if k != 1 else ''}" + (": " + ", ".join(rpaint(f"{v} {st}", st) for st, v in n.items()) if n else "")
           + f" · {day_time(b['created'])}" + (f' · "{b["note"]}"' if b["note"] else "") + off)
   return 0
 
@@ -364,7 +365,7 @@ def cmd_points_accept(y: Yard, args):
   them; --undo: those accepted, outdated again."""
   sel = {"attempts": args.run or None, **({"collect": [args.batch]} if args.batch is not None else {})}
   if not sel["attempts"] and "collect" not in sel:
-    raise ValueError("which attempts? --attempt ID or --collect K")
+    raise ValueError("which attempts? --attempt ID or --run K")
   sel = {k: v for k, v in sel.items() if v}
   titles = y.config().titles()
   if args.undo:
@@ -398,7 +399,7 @@ def cmd_points_accept(y: Yard, args):
 
 def cmd_points_fetch(y: Yard, args):
   """study fetch of a study of data points: the files its completed attempts miss copied back, now (--look: what Fetch would
-  copy); what came of each. Of the attempts that count (--run: of those), of points, a Collect, on machines."""
+  copy); what came of each. Of the attempts that count (--run: of those), of points, a Run, on machines."""
   from .study import cmd_study_fetch_look, fetched_end, fetched_line
   s = y.study(args.study)
   sel = {"attempts": args.run or None, "points": args.point or None, "on": ons_of(y, args), **({"collect": [args.batch]} if args.batch is not None else {})}
@@ -455,12 +456,12 @@ def cmd_points_never(y: Yard, args):
 
 def add_points_parsers(ss):
   """The commands of a study of data points (§6)."""
-  q = ss.add_parser("collect", help="Collect… of a study of data points: the repeats chosen (default: those to do, failed or "
+  q = ss.add_parser("run", aliases=["collect"], help="Run… of a study of data points: the repeats chosen (default: those to do, failed or "
                     "not run) as jobs (study plan shows them), submitted as their builds finish.")
   q.add_argument("study")
   sel_args(q)
   q.add_argument("--next", action="store_true", help="Of each data point only the next repeat (its warm-up first).")
-  q.add_argument("--note", help="A note of this Collect (shown with it).")
+  q.add_argument("--note", help="A note of this Run (shown with it).")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_points_collect)
   q = ss.add_parser("points", help="Of a study of data points: each repeat chosen in a line (machine, data point, w1 r1 …, its state and why, "
@@ -470,19 +471,19 @@ def add_points_parsers(ss):
   q.set_defaults(fn=cmd_points_points)
   q = ss.add_parser("jobs", help="Of a study of data points: its jobs (their Slurm job, state, why, how many attempts).")
   q.add_argument("study")
-  q.add_argument("--collect", action="append", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only those of Collect #K (several: repeat).")
+  q.add_argument("--run", "--collect", dest="collect", action="append", type=lambda x: int(x.lstrip("#")), metavar="K", help="Only those of Run #K (several: repeat).")
   q.set_defaults(fn=cmd_points_jobs)
   q = ss.add_parser("rerun", help="Rerun… the repeats chosen (not those under way): a new attempt each, replacing the one that counts once it succeeds.")
   q.add_argument("study")
   sel_args(q)
-  q.add_argument("--note", help="A note of this Collect.")
+  q.add_argument("--note", help="A note of this Run.")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_points_rerun)
-  q = ss.add_parser("more", help="N more…: more repeats of the data points chosen, collected at once.")
+  q = ss.add_parser("more", help="N more…: more repeats of the data points chosen, run at once.")
   q.add_argument("study")
   sel_args(q, state=False)
   q.add_argument("-n", type=int, default=1, help="How many more of each (default 1).")
-  q.add_argument("--note", help="A note of this Collect.")
+  q.add_argument("--note", help="A note of this Run.")
   q.add_argument("-d", "--detach", action="store_true", help="Return at once (the builds and the submission go on).")
   q.set_defaults(fn=cmd_points_more)
   q = ss.add_parser("delete", help="Delete… the attempts of the repeats chosen that ended: their files here (--there: on the machines too), their rows and history.")

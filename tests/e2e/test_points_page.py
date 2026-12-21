@@ -69,7 +69,7 @@ class PointsGridTest(PageTest):
     tip = pg.locator(f"table.pgrid .q.s-failed[data-sq$=':3']").get_attribute("title")
     self.assertIn("step=a_n=1 on local%default: r2", tip)
     self.assertIn("failed: exit 3", tip)
-    self.assertIn(f"#{self.failed} of Collect #{self.batch}", tip)
+    self.assertIn(f"#{self.failed} of Run #{self.batch}", tip)
     nr = pg.locator("table.pgrid .q.s-not-run").first.get_attribute("title")
     self.assertIn("not run: the warm-up failed (exit 1)", nr)
     # rows: n, then step; the values' columns
@@ -104,7 +104,7 @@ class PointsGridTest(PageTest):
     tabs = pg.locator(".svhead .tabbar").inner_text()
     self.assertIn("Data points", tabs)
     self.assertNotIn("Runs", tabs)
-    self.assertEqual(pg.locator(".svhead [data-run='try'], .svhead [data-run='run']").count(), 0)  # (Collect…, not Try and Run)
+    self.assertEqual(pg.locator(".svhead [data-run='try'], .svhead [data-run='run']").count(), 0)  # (Run…, not Try and Run)
 
   def test_a_link_to_runs_of_before_lands_on_data_points(self):
     pg = self.grid(f"#/runs/{NAME}/runs")
@@ -135,8 +135,8 @@ class PointsGridTest(PageTest):
 
 class PointsChooseTest(PageTest):
   """Choosing on the grid and the command bar (static/js/points/choose.js, cmdbar.js): a square, a cell, a row's and a
-  machine's tick, a state's chip, a Collect, Shift's rectangle; each command with how many it does and what it leaves out;
-  Collect… with its plan, kept through a reload; Don't count and Count done."""
+  machine's tick, a state's chip, a Run, Shift's rectangle; each command with how many it does and what it leaves out;
+  Run… with its plan, kept through a reload; Don't count and Count done."""
   viewport = {"width": 1500, "height": 1000}
 
   @classmethod
@@ -161,7 +161,7 @@ class PointsChooseTest(PageTest):
     self.sq(pg, "step=a_n=1", 3).click()  # (failed)
     expect(self.bar(pg)).to_contain_text("1 repeat chosen of 1 data point")
     expect(self.sq(pg, "step=a_n=1", 3)).to_have_class(re.compile(r"\bon\b"))
-    expect(pg.locator(".ptbar [data-ptact='collect']")).to_have_text("Collect 1…")
+    expect(pg.locator(".ptbar [data-ptact='collect']")).to_have_text("Run 1…")
     expect(pg.locator(".ptbar [data-ptact='rerun']")).to_have_text("Rerun 1…")
     expect(pg.locator(".ptbar [data-ptact='cancel']")).to_be_disabled()
     self.assertIn("left out: 1 not under way", pg.locator(".ptbar [data-ptact='cancel']").get_attribute("title"))
@@ -170,10 +170,10 @@ class PointsChooseTest(PageTest):
     expect(pg.locator(".ptbar [data-ptact='dont_count']")).to_have_text("Don't count 2")
     pg.locator(".ptline [data-ptstate='not run']").click()
     expect(self.bar(pg)).to_contain_text("5 repeats chosen of 2 data points")
-    expect(pg.locator(".svhead [data-ptact='collect']")).to_have_text("Collect 3…")  # (the head's: of the chosen)
+    expect(pg.locator(".svhead [data-ptact='collect']")).to_have_text("Run 3…")  # (the head's: of the chosen)
     pg.locator(".ptbar [data-ptact='clear']").click()
     expect(self.bar(pg)).to_contain_text("Choose repeats")
-    expect(pg.locator(".svhead [data-ptact='collect']")).to_have_text("Collect 88…")  # (all to collect: 84 to do, 2 failed, 2 not run)
+    expect(pg.locator(".svhead [data-ptact='collect']")).to_have_text("Run 88…")  # (all to run: 84 to do, 2 failed, 2 not run)
 
   def test_ticks_a_collect_and_shift(self):
     pg = self.grid()
@@ -200,10 +200,10 @@ class PointsChooseTest(PageTest):
     self.sq(pg, "step=b_n=3", 2, "e5").click()
     pg.locator(".ptbar [data-ptact='collect']").click()
     dl = pg.locator("dialog")
-    expect(dl.locator("pre.ptplan")).to_contain_text("Collect 2 repeats of 1 data point on 1 machine: 1 warm-up, 1 repeat; 1 job")
-    expect(dl.locator("[data-pcgo]")).to_have_text("Collect 2")
+    expect(dl.locator("pre.ptplan")).to_contain_text("Run 2 repeats of 1 data point on 1 machine: 1 warm-up, 1 repeat; 1 job")
+    expect(dl.locator("[data-pcgo]")).to_have_text("Run 2")
     dl.locator("[data-pcnext]").check()  # (only the next: its warm-up)
-    expect(dl.locator("pre.ptplan")).to_contain_text("Collect 1 repeat of 1 data point")
+    expect(dl.locator("pre.ptplan")).to_contain_text("Run 1 repeat of 1 data point")
     dl.locator("button[value='no']").click()
 
   def test_dont_count_then_count(self):
@@ -260,7 +260,7 @@ class PointTabTest(PageTest):
     v = pg.locator(".attview")
     expect(v.locator("#att-head")).to_have_text(f"Attempt #{self.failed}")
     expect(v).to_contain_text("exit 3")
-    expect(v).to_contain_text(f"Collect #{self.batch}")
+    expect(v).to_contain_text(f"Run #{self.batch}")
     expect(v.locator(".atterrs [data-attopen='stderr']")).to_have_text("stderr:2")  # (its errors found, each with its file and line)
     expect(v.locator(".atterrs").last).to_contain_text("error: the solver diverged")
     expect(v.locator(".logview, pre").first).to_contain_text("hello out")  # (stdout first)
@@ -416,7 +416,7 @@ class PointsAcceptTest(PageTest):
 
 
 class JobsTabTest(PageTest):
-  """The tab Jobs (static/js/points/jobs.js): the study's jobs by Collect, the newest unfolded, each with its state and its
+  """The tab Jobs (static/js/points/jobs.js): the study's jobs by Run, the newest unfolded, each with its state and its
   attempts by state; the attempts listed, one opening its data point's tab; a job's own files; of a machine not connected
   its jobs under way as last known, since when; Cancel of a job's attempts under way."""
   viewport = {"width": 1500, "height": 1000}
@@ -454,7 +454,7 @@ class JobsTabTest(PageTest):
     pg = self.jobs()
     cs = pg.locator("details.jcollect")
     expect(cs).to_have_count(2)
-    expect(cs.nth(0).locator("summary")).to_contain_text(f"Collect #{self.second}")
+    expect(cs.nth(0).locator("summary")).to_contain_text(f"Run #{self.second}")
     expect(cs.nth(0)).to_have_attribute("open", "")
     expect(cs.nth(1)).not_to_have_attribute("open", "")  # (older, nothing under way)
     row = pg.locator(f"tr[data-job='{self.job}']")
@@ -492,7 +492,7 @@ class JobsTabTest(PageTest):
 
 class PointsOverviewTest(PageTest):
   """The Overview of a study of data points (static/js/points/overview.js): its repeats as a bar and counts, by machine, its
-  Collects by their attempts; each count chooses those repeats on Data points; Needs attention's Open and Rerun… there; the
+  Runs by their attempts; each count chooses those repeats on Data points; Needs attention's Open and Rerun… there; the
   keyboard on the grid (arrows, Space, Shift, Enter)."""
   viewport = {"width": 1500, "height": 1000}
 
@@ -530,7 +530,7 @@ class PointsOverviewTest(PageTest):
   def test_needs_attention_opens_data_points_and_reruns(self):
     pg = self.overview()
     item = pg.locator("#ov li[data-ovitem^='batch:']")
-    expect(item).to_contain_text(f"Collect #{self.batch}")
+    expect(item).to_contain_text(f"Run #{self.batch}")
     item.locator("[data-ovattn='open']").click()
     expect(self.bar(pg)).to_contain_text("4 repeats chosen of 2 data points")  # (those that failed or did not run)
     pg.go_back()
@@ -565,8 +565,8 @@ RES = "dpr"
 
 class PointsResultsTest(PageTest):
   """Results, Post-process and Plot of a study of data points (runs/attsel.py, runs/data.js, plot/data.js): its attempts are
-  the rows (Current too the server's: of each repeat the one that counts), each with its Collect and a link to its attempt;
-  Data's Collects… (collects:N); Post-process names attempts (#ID, its file); Plot: y a value of one step's extract fixes step
+  the rows (Current too the server's: of each repeat the one that counts), each with its Run and a link to its attempt;
+  Data's Runs… (collects:N); Post-process names attempts (#ID, its file); Plot: y a value of one step's extract fixes step
   to it, with step fixed only that step's values are offered as y."""
   viewport = {"width": 1500, "height": 1000}
 
@@ -627,7 +627,7 @@ step = "b"
     pg.locator(f'#data-d-collects [data-dv="collects"][value="{self.first}"]').check()
     expect(pg).to_have_url(re.compile(rf"data=collects(:|%3A){self.first}(,|%2C){self.second}$"))
     rows = pg.locator("#run-view table.runs tr")
-    expect(rows.filter(has_text="failed")).to_have_count(1)  # (of every attempt of these Collects: the failed one too)
+    expect(rows.filter(has_text="failed")).to_have_count(1)  # (of every attempt of these Runs: the failed one too)
     expect(rows.filter(has=pg.locator(f'a[href*="att={self.ids[("step=a_n=1", 3)]}"]'))).to_contain_text(f"#{self.second}")
 
   def test_post_process_and_plot_with_step(self):

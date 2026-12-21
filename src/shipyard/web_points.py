@@ -1,4 +1,4 @@
-"""The web server: the routes of a study of data points, its attempts, jobs and Collects (a part of Handler;
+"""The web server: the routes of a study of data points, its attempts, jobs and Runs (a part of Handler;
 ../../docs/plan/40-data-points.md §5)."""
 
 from __future__ import annotations
@@ -10,11 +10,11 @@ class PointsRoutes:
   def get_study_points(self, arg, name):  # (its data points by target, their repeats and why: runs/pointsview.py)
     self.send_kept(arg, f"points:{name}", lambda: self.hub.points_view(name))
 
-  def post_study_plan(self, arg, name):  # (Collect…'s plan of the repeats chosen: sel; none: all to collect)
+  def post_study_plan(self, arg, name):  # (Run…'s plan of the repeats chosen: sel; none: all to run)
     self.send_asked(arg, "the plan", None, lambda: self.hub.points_plan(name, arg.get("sel") or None, bool(arg.get("next"))))
 
-  def post_study_collect(self, arg, name):  # (Collect… submitted: its attempts and jobs written down, the builds asked for)
-    self.send_asked(arg, "Collect", None, lambda: self.hub.points_collect(name, arg.get("sel") or None, arg.get("note"), bool(arg.get("next")),
+  def post_study_collect(self, arg, name):  # (Run… submitted: its attempts and jobs written down, the builds asked for)
+    self.send_asked(arg, "Run", None, lambda: self.hub.points_collect(name, arg.get("sel") or None, arg.get("note"), bool(arg.get("next")),
                                                                           bool(arg.get("repin"))))
 
   def post_study_attempts(self, arg, name):  # (a command of the bar on the repeats chosen: {act, sel, n, note, there, why, look})
@@ -26,7 +26,7 @@ class PointsRoutes:
     target, slug = arg.get("target") or "", arg.get("slug") or ""
     self.send_kept(arg, f"point:{name}:{target}:{slug}", lambda: self.hub.point_detail(name, target, slug))
 
-  def get_attempt(self, arg, aid):  # (an attempt's view: its Collect and job, history, errors, where its files are)
+  def get_attempt(self, arg, aid):  # (an attempt's view: its Run and job, history, errors, where its files are)
     self.send_kept(arg, f"attempt:{aid}", lambda: self.hub.attempt_info(int(aid)))
 
   def get_attempt_ls(self, arg, aid):
@@ -39,7 +39,7 @@ class PointsRoutes:
     self.send_attempt(arg, aid, "the file", where, lambda: self.hub.attempt_file(int(aid), where, arg.get("path") or "", arg.get("from") == "start",
                                                                             int(arg.get("bytes", 20000))))
 
-  def get_study_jobs(self, arg, name):  # (the tab Jobs: its jobs by Collect, their attempts: runs/jobsview.py)
+  def get_study_jobs(self, arg, name):  # (the tab Jobs: its jobs by Run, their attempts: runs/jobsview.py)
     self.send_kept(arg, f"jobs:{name}", lambda: self.hub.points_jobs(name))
 
   def get_job_file(self, arg, jid):  # (a job's own job.sh, stdout, stderr: on its machine)

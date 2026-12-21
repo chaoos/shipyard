@@ -67,7 +67,7 @@ export function prereqHtml(meta, head = '') {
   return `<div class="detail firstrun">${head}<p>A study runs a code configured here, on a machine. First:</p><ol>`
     + step(ms, 'machines', 'a machine: where it runs (this computer, or a host over ssh)', '+ machine')
     + step(cs, 'codes', 'a code: a git clone and how to build it', '+ code')
-    + '</ol><p class="meta">then <b>+ New</b>. Collect… builds what its data points need.</p></div>';
+    + '</ol><p class="meta">then <b>+ New</b>. Run… builds what its data points need.</p></div>';
 }
 const prereqNow = () => Array.isArray(runList) ? prereqHtml(runMeta) : '';  // (the studies in: runMeta is the configuration's)
 export function renderRunList({poll = false} = {}) {
@@ -212,7 +212,7 @@ export function targetFilter(attr, counts, cur, label) {
 // the results: the ended runs with their metrics (what the results table holds): completed, and those that did not
 // complete with what they have (their state beside the repeat); a value missing: -. The current ones of the study's plan, as
 // results.csv has them; of other data chosen (runs/data.js): as the server gives them, each with its Try or Run and version.
-// A study of data points: always the server's (its attempts), each with its Collect and a link to its attempt
+// A study of data points: always the server's (its attempts), each with its Run and a link to its attempt
 function resultsTable(d) {
   const pts = isPoints(d), cur = isCurrent(), own = !cur || pts, R = app.runRes, unit = pts ? 'attempt' : 'run';
   if (own && (!R || R.name !== d.name || !(R.out || R.failed))) return loadingHtml();
@@ -238,9 +238,9 @@ function resultsTable(d) {
       ${!own ? '' : `<td data-sort="${r.run.batch ?? ''}" style="white-space:nowrap">${pts ? collectLink(d, r.run.batch) : batchLink(d, batchOf(d, r.run))}</td><td data-sort="${r.version ?? ''}">${r.version ? `v${r.version}${(n => n ? ` <span class="meta">“${esc(n)}”</span>` : '')(((d.versions || {}).names || {})[r.version])}` : ''}</td>`}<td class="num">${fmtSecs(r.run.elapsed) || '-'}</td><td class="num">${r.run.node_hours == null ? '-' : fmtH(r.run.node_hours)}</td>${metrics.map(m => `${(v => v === undefined || v === null || v === '' ? `<td class="num meta" title="${esc(missingWhy(r, m))}">-</td>` : `<td class="num mono">${esc(v)}</td>`)(r.run.metrics[m])}`).join('')}</tr>`).join('')}</table>
     <p class="meta" style="padding:6px 8px">${cur ? `The results are in ${esc(shPath(d.results))}/: <code>results.csv</code> (rewritten as runs finish) and <code>files/</code> (the files kept whole).` : `Of the runs chosen (Data above): worked out when asked for, nothing is written; <code>results.csv</code> in ${esc(shPath(d.results))}/ has the current ones.`}</p>`;
 }
-// of a study of data points: a row's attempt (its repeat; a click: its data point's tab, it shown), its Collect (Jobs), what it is now
+// of a study of data points: a row's attempt (its repeat; a click: its data point's tab, it shown), its Run (Jobs), what it is now
 const attLink = (d, r) => `<a href="${esc(formatRoute({view: 'runs', study: d.name, tab: 'point', point: ptTabKey(r.target, r.slug), att: r.run.id}))}" title="attempt #${r.run.id}: its data point's tab">${repText(r)}</a>`;
-const collectLink = (d, id) => id == null ? '' : `<a href="${esc(formatRoute({view: 'runs', study: d.name, tab: 'jobs'}))}" title="Collect #${id}: its jobs">#${id}</a>`;
+const collectLink = (d, id) => id == null ? '' : `<a href="${esc(formatRoute({view: 'runs', study: d.name, tab: 'jobs'}))}" title="Run #${id}: its jobs">#${id}</a>`;
 const ptNow = r => (c => ['outdated', 'files missing'].includes(c) ? ' ' + pBadge(c) : c === 'not in the study' ? ` <span class="badge gone">${c}</span>` : c === 'accepted' ? ' <span class="badge" title="as current, though it differs from what it would run now">accepted</span>' : '')(r.run.current);
 // what a row of the results is now: not in the study, outdated or accepted; and whether it is not to count
 function nowBadges(r) {

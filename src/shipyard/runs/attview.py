@@ -1,5 +1,5 @@
 """A data point's tab and an attempt's view (../../docs/plan/40-data-points.md §5): a data point's repeats, each with its
-attempts (the one that counts first), and of an attempt: its Collect and job (the step it is: sy<ID>), the version it ran
+attempts (the one that counts first), and of an attempt: its Run and job (the step it is: sy<ID>), the version it ran
 with, its history, state and why, its errors, stdout, stderr and files, here and on the machine (as a run's: browse.py)."""
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ class AttemptView:
             "variant": p["variant"], "never": p["never"], "problem": p["problem"], "counts": o["counts"], "slots": slots, "collects": collects}
 
   def attempt_row(self, aid):
-    """An attempt with its job's Collect, scheduler's id and state (NotFound: none)."""
+    """An attempt with its job's Run, scheduler's id and state (NotFound: none)."""
     rows = self.q("SELECT t.*, j.batch, j.job AS jobid, j.state AS job_state, j.kind AS job_kind, j.dir AS job_dir FROM attempts t "
                   "LEFT JOIN jobs j ON j.id = t.job WHERE t.id=?", (aid,))
     if not rows:

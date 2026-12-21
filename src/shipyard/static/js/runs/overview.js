@@ -1,5 +1,5 @@
 // A study's Overview, the tab it opens on: its description; what needs you of it (Needs attention's items, its settings'
-// problems), its repeats and what is under way; its builds and Verify, how it went on each machine, its Collects, its
+// problems), its repeats and what is under way; its builds and Verify, how it went on each machine, its Runs, its
 // node-hours, what it is (folded); since you last looked: its events (points/overview.js: the parts of data points). Drawn at once from what is known (h: headNow), a grey bar
 // (.ph) where what needs its plan (d) comes
 import {WHO_SAID, eventAbout, eventIcon, eventLink} from '../lib/eventline.js';
@@ -50,7 +50,7 @@ export async function loadOvAttn(force = false) {
 export const ovAttnTag = () => ovAttn && (ovAttn.failed ? 'failed' : ovAttn.stamp);  // (drawn anew when it changes)
 export const ovAttnItem = key => ovShown.get(key);  // (as drawn: the builds done, those of the study)
 const ATTN_MARK = {failed: ['✕', 'err'], build: ['✕', 'err'], machine: ['✕', 'err'], done: ['✓', 'ok'], builds: ['✓', 'ok'], stuck: ['◷', 'info'], outdated: ['⚠', 'warn'], fetch: ['↓', 'info']};
-const ACT_TIP = {open: 'Data points with it chosen (looked at then)', rerun: 'The attempts that did not run once more: a new Collect (asks first)', log: 'Its log',
+const ACT_TIP = {open: 'Data points with it chosen (looked at then)', rerun: 'The attempts that did not run once more: a new Run (asks first)', log: 'Its log',
   plan: 'Data points: the outdated ones say what changed', fetch: 'What is missing and whether it is on the machine, then Fetch', verify: 'The tab Verify',
   connect: 'Connect the machine (one that asks for a password or MFA: shipyard connect in a terminal)', looked: 'All of them looked at: out of this list'};
 function attnHtmlOf(h, d) {
@@ -126,7 +126,7 @@ function buildsLine(h, d, failed) {
   const s = buildsSaid(d.builds || []), b = (c, t, tip = '') => `<span class="badge ${c}"${tip ? ` title="${esc(tip)}"` : ''}>${t}</span>`;
   const why = [...new Set((d.builds || []).filter(x => x.state !== 'up to date').flatMap(x => x.reasons || []))].slice(0, 3);
   const parts = [s.building && b('s-running', `building ${s.building}`), s.failed && b('s-failed', `${s.failed} failed`), s.error && b('s-failed', `${s.error} with a config error`),
-    s.stale && b('s-stale', `${s.stale} not up to date`, 'Build builds them (in the tab Builds), Collect… builds what it needs first'), !s.n ? '<span class="meta">none yet</span>'
+    s.stale && b('s-stale', `${s.stale} not up to date`, 'Build builds them (in the tab Builds), Run… builds what it needs first'), !s.n ? '<span class="meta">none yet</span>'
       : s.ok === s.n && b('s-up-to-date', `✓ ${s.n} built`, 'Everything the runs need is built')].filter(Boolean);
   return `<div class="bv">${head}<span>${parts.join(' ')}${why.length && (s.stale || s.failed) ? ` <span class="meta">${esc(why.map(String).join(', '))}</span>` : ''}</span></div>`;
 }
@@ -145,4 +145,4 @@ const ptHours = h => ((Array.isArray(runList) && runList.find(s => s.name === h.
 const whatHtml = h => `${(h.codes || [h.code]).length > 1 ? `codes ${esc(h.codes.map(cT).join(', '))} · targets ${esc([...new Set(Object.values(h.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(h.code))} · targets ${esc(Object.entries(h.targets).map(([v, ts]) => (Object.keys(h.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}`}`;
 const pathsHtml = h => `${pathCopy(h.dir, 'the study\'s directory', 60)} → ${h.results === h.dir + '/results' ? `<span class="mono" title="the results directory: ${esc(shPath(h.results))}">results/</span>` : 'results ' + pathCopy(h.results, 'the results directory', 60)}`;
 // the commits it builds: pinned, or what it follows
-const pinsHtml = d => Object.entries(d.pins).map(([k, p]) => `${(d.codes || []).length > 1 ? esc(buildT(k)) : esc(cT(d.code)) + ':' + esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned && p.now ? ` (pinned; <span title="${esc(`the clone is at ${p.now.slice(0, 12)} now${p.subject ? ': ' + p.subject : ''}; Collect… (or Build) can build that one instead`)}">the clone has moved on: <span class="mono">${esc(p.now.slice(0, 12))}</span></span>)` : p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Collect)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ') || esc(d.commit);
+const pinsHtml = d => Object.entries(d.pins).map(([k, p]) => `${(d.codes || []).length > 1 ? esc(buildT(k)) : esc(cT(d.code)) + ':' + esc(k)} ${p.error ? `<span class="cellerr">${esc(p.error)}</span>` : `<span class="mono">${esc((p.sha || '').slice(0, 12))}</span>${p.pinned && p.now ? ` (pinned; <span title="${esc(`the clone is at ${p.now.slice(0, 12)} now${p.subject ? ': ' + p.subject : ''}; Run… (or Build) can build that one instead`)}">the clone has moved on: <span class="mono">${esc(p.now.slice(0, 12))}</span></span>)` : p.pinned ? ' (pinned)' : d.commit === 'pin' ? ' (pinned on Build or Run)' : k.includes('@') ? ' (follows the branch)' : ' (follows the clone)'}`}`).join(', ') || esc(d.commit);

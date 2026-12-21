@@ -783,7 +783,7 @@ class NamesTest(PageTest):
       closed()
       expect(b).to_be_focused()
     pg.locator('#run-view [data-ptact="collect"]').first.click()
-    dl = self.dialog(pg, "Collect of the 2 chosen")
+    dl = self.dialog(pg, "Run of the 2 chosen")
     expect(dl.locator("[data-pcgo]")).to_be_enabled()
     dl.locator("[data-pcgo]").click()
     self.dialog(pg, "^Not verified")

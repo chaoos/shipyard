@@ -1,4 +1,4 @@
-"""Activity's Needs attention: a Try of before that failed (converted at the start: a Collect whose attempt failed), a Run done
+"""Activity's Needs attention: a Try of before that failed (converted at the start: a Run whose attempt failed), a Run done
 and not looked at (Open: its Data points, looked at, gone), the builds done in one item (folded out, All looked at), Dismiss and
 Show again, the number beside Activity, the red badge beside the study in the list. (Rerun…: test_points_page.)"""
 
@@ -38,8 +38,8 @@ class AttentionTest(PageTest):
     pg = self.open_start()
     attn = pg.locator("#act-attn-body")
     bad, ok, builds = (attn.locator(f'li[data-item="{k}"]') for k in (f"batch:{self.bad}", f"batch:{self.ok}", "builds"))
-    expect(bad).to_contain_text(f"Alpha study: Collect #{self.bad}: 1 attempt failed (exit 15)")
-    expect(ok).to_contain_text(f"Alpha study: Collect #{self.ok} done: 1 ✓")
+    expect(bad).to_contain_text(f"Alpha study: Run #{self.bad}: 1 attempt failed (exit 15)")
+    expect(ok).to_contain_text(f"Alpha study: Run #{self.ok} done: 1 ✓")
     expect(builds).to_contain_text("2 builds finished")
     expect(pg.locator("#nav-attn")).to_have_text("3")
     expect(pg.locator("#nav-activity")).to_have_attribute("aria-label", "Activity, 3 things need you: Needs attention")
@@ -53,7 +53,7 @@ class AttentionTest(PageTest):
     bad.locator("[data-attnoff]").click()
     expect(bad).to_have_count(0)
     attn.locator("[data-attngone]").click()
-    expect(attn.locator("li.gone")).to_contain_text(f"Collect #{self.bad}")
+    expect(attn.locator("li.gone")).to_contain_text(f"Run #{self.bad}")
     attn.locator("li.gone [data-attnback]").click()
     expect(bad).to_be_visible()
     expect(attn.locator("[data-attngone]")).to_have_count(0)

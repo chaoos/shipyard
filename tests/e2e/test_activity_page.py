@@ -1,5 +1,5 @@
 """Activity, the start page: the bare address opens it (links of before go where they went), the nav Activity · Builds ·
-Runs · Configuration; nothing configured yet: the first steps there. Under way now: each Collect by its study, how far,
+Runs · Configuration; nothing configured yet: the first steps there. Under way now: each Run by its study, how far,
 its attempts running under it, the builds; the numbers beside Builds and Runs lead there (its heading focused). Since you last
 looked: the log by day, the line where you left off the same in two browsers, Mark all as seen; the counts beside a study
 in the list, gone in the other browser too once its Overview was shown and left."""
@@ -47,7 +47,7 @@ class StartTest(PageTest):
 
 
 class UnderWayTest(PageTest):
-  """Under way now: the Collect of Alpha study with its attempt running (its data point, machine, how long), beta's Collect
+  """Under way now: the Run of Alpha study with its attempt running (its data point, machine, how long), beta's Run
   with 2 pending; the numbers beside Runs and Builds lead there, by keyboard too; one that ended leaves it."""
   study = False
 
@@ -78,10 +78,10 @@ class UnderWayTest(PageTest):
     now = pg.locator("#act-now-body")
     expect(now.locator("li.nowb")).to_have_count(2)
     alpha, beta = now.locator(f'li.nowb[data-nowb="{self.try_}"]'), now.locator(f'li.nowb[data-nowb="{self.run_b}"]')
-    expect(alpha).to_contain_text(re.compile(rf"^Alpha study #{self.try_} Collect · local · 1 of 2 attempts: 1 running, 1 ✓"))
+    expect(alpha).to_contain_text(re.compile(rf"^Alpha study #{self.try_} Run · local · 1 of 2 attempts: 1 running, 1 ✓"))
     expect(alpha.locator("ul li")).to_have_text([re.compile(r"^step=a_n=1 · local%default running \d+m \d+s$")])
     expect(alpha.locator("a").first).to_have_attribute("href", "#/runs/alpha/points")
-    expect(beta).to_contain_text(re.compile(rf"^beta #{self.run_b} Collect · local · 0 of 2 attempts: 2 pending$"))
+    expect(beta).to_contain_text(re.compile(rf"^beta #{self.run_b} Run · local · 0 of 2 attempts: 2 pending$"))
     expect(now).to_contain_text("No build under way.")
     # the attempt's link: its data point's tab, the attempt open
     alpha.locator("ul a").click()

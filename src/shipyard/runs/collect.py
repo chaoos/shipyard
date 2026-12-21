@@ -53,7 +53,7 @@ class Collecting:
     for name, ids in left.items():
       self.copy_apart(name, ids, copies)
     self.fetch_left()
-    polls = self.poll_jobs(force_study)  # (the jobs of Collects: follow.py)
+    polls = self.poll_jobs(force_study)  # (the jobs of Runs: follow.py)
     self.copy_attempts_left(force_study)
     by_machine = defaultdict(list)
     for r in self.q("SELECT runs.target, runs.state, arrays.launcher FROM runs JOIN arrays ON arrays.id = runs.array "

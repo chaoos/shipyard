@@ -1,7 +1,7 @@
-"""Following the jobs of Collects (runs/follow.py, docs/plan/40-data-points.md §3): a job's state from squeue and sacct, each
+"""Following the jobs of Runs (runs/follow.py, docs/plan/40-data-points.md §3): a job's state from squeue and sacct, each
 attempt's from its step in sacct (by its name sy<ID>) or its shipyard.step; not run with why (the warm-up failed, the job's
 time ran out, a node failed, cancelled); step n of N; repeat tasks with nothing left cancelled; the shell launcher; with the
-fake Slurm, a Collect followed to its end."""
+fake Slurm, a Run followed to its end."""
 
 import unittest
 

@@ -462,7 +462,7 @@ class PointActionsTest(PointCase):
     return [(e["what"], e["kind"], e["subject"], e["summary"]) for e in self.y.events_of(since=self.since, group="action")["events"]][::-1]
 
   def test_removed_copied(self):
-    """Removed: its attempts, jobs, Collects and what was said of its attempts go with it; not while one is under way."""
+    """Removed: its attempts, jobs, Runs and what was said of its attempts go with it; not while one is under way."""
     self.study(tail=OUT.format("out.txt"))
     a, b = self.att(), self.att("step=a_n=2", dir="/far/x")
     self.local(b, **{"out.txt": "x" * 2048})

@@ -1,6 +1,6 @@
 // The command bar of the grid of data points (docs/plan/40-data-points.md §4): what is chosen, and what each command does of
-// it (how many, what it leaves out and why): Collect…, Rerun…, N more…, Count, Don't count, Accept as current…, Fetch, Cancel,
-// Delete…, Never run…; Collect… also in the head (of the chosen, else of all to collect), with its plan before it submits
+// it (how many, what it leaves out and why): Run…, Rerun…, N more…, Count, Don't count, Accept as current…, Fetch, Cancel,
+// Delete…, Never run…; Run… also in the head (of the chosen, else of all to run), with its plan before it submits
 import {app} from '../app.js';
 import {toast, toastError} from '../lib/toast.js';
 import {api, esc, ico} from '../lib/util.js';
@@ -15,10 +15,10 @@ import {loadPoints, pointsNow} from './grid.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
 const CMDS = [
-  ['collect', 'Collect {n}…', 'Collect the repeats chosen that are to do, failed or not run: the plan first, then its jobs go in'],
+  ['collect', 'Run {n}…', 'Run the repeats chosen that are to do, failed or not run: the plan first, then its jobs go in'],
   ['rerun', 'Rerun {n}…', 'A new attempt of each repeat chosen that was tried: it replaces the one that counts once it succeeds (failed: the old one still counts)'],
-  ['more', 'More of {n}…', 'More repeats of each data point chosen (slots added), collected at once'],
-  ['count', 'Count {n}', 'Let their newest completed attempt count (one not to count by you or by its Collect)'],
+  ['more', 'More of {n}…', 'More repeats of each data point chosen (slots added), run at once'],
+  ['count', 'Count {n}', 'Let their newest completed attempt count (one not to count by you or by its Run)'],
   ['dont_count', 'Don\'t count {n}', 'The attempts that count of the repeats chosen: not to count (the repeat is to do again)'],
   ['accept', 'Accept {n}…', 'Accept as current: what changed since these outdated attempts ran does not matter to them'],
   ['fetch', 'Fetch {n}…', 'Copy back again the files these repeats\' attempts miss (what each misses looked at on the machine first)'],
@@ -31,7 +31,7 @@ const ptLeftText = left => Object.entries(left).map(([w, n]) => `${n} ${w}`).joi
 // The bar above the grid: P the points view, g what the grid shows (points/grid.js gridOf)
 export function pointsBarHtml(P, g) {
   const chosen = chosenOf(P), n = chosen.length;
-  if (!n) return `<div class="cmdbar ptbar"><span class="said meta">Choose repeats: a square, a cell, a row's or a machine's tick, a state above, a Collect; Shift: from the one clicked last. The commands then act on them.</span></div>`;
+  if (!n) return `<div class="cmdbar ptbar"><span class="said meta">Choose repeats: a square, a cell, a row's or a machine's tick, a state above, a Run; Shift: from the one clicked last. The commands then act on them.</span></div>`;
   const shown = new Set(g.rows.flatMap(r => g.targets.map(t => r.by[t]).filter(Boolean)));
   const hidden = chosen.filter(([p]) => !shown.has(p)).length, pts = new Set(chosen.map(([p]) => p)).size, c = cmdCounts(P, chosen);
   const btn = ([act, label, tip]) => {
@@ -41,24 +41,24 @@ export function pointsBarHtml(P, g) {
   return `<div class="cmdbar ptbar on"><span class="said"><b>${ofText(n, 'repeats')} chosen</b> of ${ofText(pts, 'data points')}${hidden ? ` <span class="meta">(${hidden} not shown: the filter or machine)</span>` : ''} · <a href="#" data-ptact="clear">clear</a></span>
     <span class="cmds">${CMDS.map(btn).join('')}</span></div>`;
 }
-// Collect… of the head: of the chosen (those to collect of them), else of all to collect; off until the data points are in
+// Run… of the head: of the chosen (those to run of them), else of all to run; off until the data points are in
 export function collectBtnHtml() {
   const P = pointsNow(), chosen = P ? chosenOf(P) : [], c = P ? chosen.length ? cmdCounts(P, chosen).collect.n : ['to do', 'failed', 'not run'].reduce((a, k) => a + (P.counts[k] || 0), 0) : 0;
-  const tip = !P ? 'Once the data points are in' : chosen.length ? `Collect the ${c} of the chosen that are to do, failed or not run: their plan first` : `Collect every repeat that is to do, failed or not run (${c}): the plan first. To collect some only, choose them on Data points`;
-  return `<button data-ptact="collect" class="primary${ptBusy.has('collect') ? ' busy' : ''}" ${!P ? 'disabled' : ''} title="${esc(tip)}">Collect${c ? ` ${c}` : ''}…</button>`;
+  const tip = !P ? 'Once the data points are in' : chosen.length ? `Run the ${c} of the chosen that are to do, failed or not run: their plan first` : `Run every repeat that is to do, failed or not run (${c}): the plan first. To run some only, choose them on Data points`;
+  return `<button data-ptact="collect" class="primary${ptBusy.has('collect') ? ' busy' : ''}" ${!P ? 'disabled' : ''} title="${esc(tip)}">Run${c ? ` ${c}` : ''}…</button>`;
 }
 // the selection the server takes of the chosen (curate.py chosen_slots: slots)
 const ptSelOf = chosen => ({slots: chosen.map(([p, x]) => [p.target, p.slug, x.rep])});
-// Collect… (the head's, of the chosen if any, else of all to collect): its plan asked for, shown, then submitted
+// Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted
 async function collectAsk() {
   const P = pointsNow(), chosen = P ? chosenOf(P) : [], sel = chosen.length ? ptSelOf(chosen) : null, name = app.runSel;
   let next = false, plan = null;
-  const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Collect${chosen.length ? ` of the ${chosen.length} chosen` : ''}</h4>
+  const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Run${chosen.length ? ` of the ${chosen.length} chosen` : ''}</h4>
     <p class="meta">${chosen.length ? 'Those of the chosen that are to do, failed or not run' : 'Every repeat of the study that is to do, failed or not run'}: the jobs shipyard would submit, a warm-up first where a data point needs one (its repeats wait for it). The builds they need are built first.</p>
     <label class="askopt"><input type="checkbox" data-pcnext><span>only the next of each data point <span class="meta">(its warm-up, else its next repeat)</span></span></label>
     <div data-pcplan><p class="meta pulse">working out the plan…</p></div>
     <label style="display:block;margin-top:10px">Note <input type="text" data-pcnote maxlength="200" placeholder="what it is for (shown with it)" style="width:100%"></label>
-    <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-pcgo disabled>Collect</button></div></form>`, {cls: 'ask wide'});
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-pcgo disabled>Run</button></div></form>`, {cls: 'ask wide'});
   const at = s => dl.querySelector(s);
   const draw = async () => {
     at('[data-pcgo]').disabled = true; at('[data-pcplan]').innerHTML = '<p class="meta pulse">working out the plan…</p>';
@@ -67,7 +67,7 @@ async function collectAsk() {
     if (!dl.open) return;
     const n = plan.repeats + plan.warmups;
     at('[data-pcplan]').innerHTML = `<pre class="ptplan">${plan.text.map(l => `<span class="${l.startsWith('problem:') ? 'e' : l.startsWith('longer than') ? 'w' : ''}">${esc(l)}</span>`).join('\n')}</pre>`;
-    at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Collect ${n}` : 'Collect';
+    at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
   dl.addEventListener('change', ev => { if (ev.target.matches('[data-pcnext]')) { next = ev.target.checked; draw(); } });
   dl.addEventListener('close', async () => {
@@ -75,8 +75,8 @@ async function collectAsk() {
     if (!(await verifyGate(plan.machines, name))) return;  // (a machine whose step scripts are not verified: asked first)
     try {
       const r = await api(`/api/study/${encodeURIComponent(name)}/collect`, {sel, next, note: at('[data-pcnote]').value.trim()});
-      toast(r.batch ? `Collect #${r.batch}: ${r.attempts} attempt${r.attempts === 1 ? '' : 's'} in ${r.jobs} job${r.jobs === 1 ? '' : 's'}${r.builds && r.builds.length ? `, ${r.builds.length} build${r.builds.length === 1 ? '' : 's'} first` : ''}` : 'Nothing to collect');
-    } catch (e) { toastError(e, 'Collect: '); }
+      toast(r.batch ? `Run #${r.batch}: ${r.attempts} attempt${r.attempts === 1 ? '' : 's'} in ${r.jobs} job${r.jobs === 1 ? '' : 's'}${r.builds && r.builds.length ? `, ${r.builds.length} build${r.builds.length === 1 ? '' : 's'} first` : ''}` : 'Nothing to run');
+    } catch (e) { toastError(e, 'Run: '); }
     await loadPoints(true); renderRun();
   });
   draw();
@@ -89,10 +89,10 @@ async function askFirst(act, x) {
       <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary${danger ? ' danger' : ''}">${esc(ok)}</button></div></form>`, {cls: 'ask'});
     dl.addEventListener('close', () => res(dl.returnValue === 'ok' ? Object.fromEntries([...dl.querySelectorAll('[data-pf]')].map(i => [i.dataset.pf, i.type === 'checkbox' ? i.checked : i.value])) : null));
   });
-  if (act === 'rerun') return q(`Rerun ${n}`, '<p class="meta">A new attempt of each, in a Collect of its own (its plan as Collect… makes it). It replaces the attempt that counts once it succeeds; failed, the old one still counts.</p><label style="display:block">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Rerun');
-  if (act === 'more') return q(`More repeats of ${n}`, '<p class="meta">Slots added to each data point, collected at once (a Collect of its own).</p><label>How many more of each <input type="number" data-pf="n" min="1" value="1" style="width:70px"></label> <label style="display:block;margin-top:8px">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Collect');
+  if (act === 'rerun') return q(`Rerun ${n}`, '<p class="meta">A new attempt of each, in a Run of its own (its plan as Run… makes it). It replaces the attempt that counts once it succeeds; failed, the old one still counts.</p><label style="display:block">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Rerun');
+  if (act === 'more') return q(`More repeats of ${n}`, '<p class="meta">Slots added to each data point, run at once (a Run of its own).</p><label>How many more of each <input type="number" data-pf="n" min="1" value="1" style="width:70px"></label> <label style="display:block;margin-top:8px">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Run');
   if (act === 'delete') return q(`Delete ${n}`, `<p class="meta">They go, and it cannot be undone: their files copied back, their rows and history. A repeat left without an attempt is to do again.</p><label class="askopt"><input type="checkbox" data-pf="there"><span>also their directories on the machines</span></label>`, 'Delete', true);
-  if (act === 'never') return q(`Never run ${n}`, '<p class="meta">A rule of the study (Settings → What runs where: Never run), a rule per machine, that catches them: Collect… leaves them out. Their attempts stay.</p><label style="display:block">Why <input type="text" data-pf="why" placeholder="e.g. too large for this machine" style="width:100%"></label>', 'Add the rule');
+  if (act === 'never') return q(`Never run ${n}`, '<p class="meta">A rule of the study (Settings → What runs where: Never run), a rule per machine, that catches them: Run… leaves them out. Their attempts stay.</p><label style="display:block">Why <input type="text" data-pf="why" placeholder="e.g. too large for this machine" style="width:100%"></label>', 'Add the rule');
   return {};
 }
 // Fetch of attempts (sel: the chosen, or {attempts: [id]}): what they miss, looked at on the machines first (runs' dialog), then

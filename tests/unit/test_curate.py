@@ -1,6 +1,6 @@
 """Curating a study of data points (runs/curate.py, docs/plan/40-data-points.md §4) with the fake Slurm: Rerun (a failed
 warm-up's data point collected after all; a collected repeat replaced once its new attempt is), N more, Count / Don't count
-(an attempt, a Collect), Accept as current, Cancel (waiting, queued, a whole job, a running step), Delete, Never run, an
+(an attempt, a Run), Accept as current, Cancel (waiting, queued, a whole job, a running step), Delete, Never run, an
 attempt's errors and history."""
 
 import csv
@@ -105,10 +105,10 @@ class CurateTest(CurateCase):
     self.assertEqual([k for k, v in self.states().items() if v == "collected"], [(N2, 3)])
     self.y.set_batch(self.name, bid, counts=True)  # (as study batches --count, the page)
     self.assertEqual(set(self.states().values()), {"collected"})
-    self.assertIsNone(self.att(N2, 3)["do_count"])  # (as its Collect now: a Don't count of it is for all of them)
+    self.assertIsNone(self.att(N2, 3)["do_count"])  # (as its Run now: a Don't count of it is for all of them)
     self.y.set_batch(self.name, bid, counts=False)
     self.assertEqual(set(self.states().values()), {"to do"})
-    with self.assertRaisesRegex(ValueError, "no Collect #99999"):
+    with self.assertRaisesRegex(ValueError, "no Run #99999"):
       self.y.count_collect(self.name, 99999)
 
   def test_accept_as_current_what_changed(self):
@@ -241,11 +241,11 @@ class CurateCliTest(CurateCase):
     self.assertEqual(len(out), 2)
     self.assertRegex(out[0], r"^j\d+  #\d+  .*  warm  \d+  completed  4 attempts$")
     bid = self.jobs_()[0]["batch"]
-    self.assertRegex(self.sh("batches", self.name).stdout, rf"^#{bid} · Collect · 6 attempts: ")
+    self.assertRegex(self.sh("batches", self.name).stdout, rf"^#{bid} · Run · 6 attempts: ")
     self.sh("batches", self.name, "--dont-count", str(bid))
     out = self.sh("status", self.name).stdout
     self.assertIn(": 1 failed, 2 not run, 3 to do", out)
-    self.assertRegex(out, rf"{N1}  w1 to do \(#\d+ of a Collect that is not to count\) · r1")
+    self.assertRegex(out, rf"{N1}  w1 to do \(#\d+ of a Run that is not to count\) · r1")
 
   def test_history_errors_log_of_an_attempt(self):
     self.run_all(bad=True)
@@ -267,7 +267,7 @@ class CurateCliTest(CurateCase):
     a = self.att(N1, 2)
     self.assertIn(f"#{a['id']}: not to count", self.sh("dont-count", self.name, str(a["id"])).stdout)
     self.assertIn(f"#{a['id']}: counts", self.sh("count", self.name, str(a["id"])).stdout)
-    self.assertIn("None of them is outdated: nothing to accept.", self.sh("accept", self.name, "--run", str(a["id"])).stdout)
+    self.assertIn("None of them is outdated: nothing to accept.", self.sh("accept", self.name, "--attempt", str(a["id"])).stdout)
     self.assertIn("No files missing.", self.sh("fetch", self.name, "--look").stdout)
     (self.y.attempt_local(self.y.study(self.name), a) / "out.txt").unlink()
     self.assertRegex(self.sh("fetch", self.name, "--look").stdout, rf"#{a['id']} .*step=a_n=1\n  data: removed here since → there: ")
