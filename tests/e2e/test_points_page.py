@@ -460,10 +460,22 @@ class PointsFetchTest(PageTest):
     expect(self.sq(pg, "step=a_n=1")).to_have_class(re.compile(r"s-collected"))
     self.sq(pg, "step=a_n=2").dblclick()
     v = pg.locator(".attview")
-    v.locator("[data-attact='fetch']").click()
+    v.locator("button.small[data-attact='fetch']").click()
+    expect(dl.locator("[data-fgo]")).to_have_text("Fetch 1 file (2 B) of 1 attempt")
+    dl.locator("button[value='no']").click()
+    m = v.locator("button.missb")  # (its badge opens it too)
+    expect(m).to_have_text("1 file missing")
+    expect(m).to_have_attribute("title", re.compile(r"o: not asked for then"))
+    m.click()
+    expect(dl.locator("[data-fgo]")).to_have_text("Fetch 1 file (2 B) of 1 attempt")
+    dl.locator("button[value='no']").click()
+    r = pg.locator("table.ptreps button[data-ptfetch]")  # (and its repeat's state)
+    expect(r).to_have_text("files missing")
+    r.click()
     expect(dl.locator("[data-fgo]")).to_have_text("Fetch 1 file (2 B) of 1 attempt")
     dl.locator("[data-fgo]").click()
     expect(pg.locator(".attview [data-attact='fetch']")).to_have_count(0)
+    expect(r).to_have_count(0)
 
 
 class PointsAcceptTest(PageTest):

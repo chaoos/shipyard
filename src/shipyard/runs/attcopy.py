@@ -16,6 +16,7 @@ from ..names import base_of
 from ..studies import CURRENT, extract_metrics, failure_reason, results_csv, run_dir_name, summary_csv, write_if_changed
 from ..studies.when import run_res, when_env
 from ..studies.keys import STEP_FILE, STEP_SCRIPT
+from .follow import ATT_OWN_END
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -47,7 +48,8 @@ class AttemptCopying:
     return s.runs_dir / run_dir_name(a["target"]) / a["slug"] / str(a["id"])
 
   def attempts_ended(self, name, job_ids) -> None:
-    """The attempts of jobs that ended: copied back on a thread of the machine's."""
+    """The attempts of jobs that ended: copied back on a thread of the machine's (those that ended by themselves before:
+    as they ended, runs/follow.py)."""
     if not job_ids:
       return
     ids = [r["id"] for r in self.q(f"SELECT id FROM attempts WHERE copying IS NOT NULL AND job IN ({','.join('?' * len(job_ids))}) ORDER BY id", job_ids)]
@@ -59,11 +61,12 @@ class AttemptCopying:
       self.apart(("acopies", name), partial(self.copy_attempts, name, ids), after=True)
 
   def copy_attempts_left(self, force_study=None) -> None:
-    """(poller) Attempts whose copy was cut short (shipyard stopped), or whose job ended unseen: copied now."""
+    """(poller) Attempts whose copy was cut short (shipyard stopped; also of one that ended by itself, its job under way), or
+    whose job ended unseen: copied now."""
     mine, args = (" AND t.study=?", (force_study,)) if force_study else ("", ())
     by = {}
     for r in self.q("SELECT t.id, t.target FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.copying IS NOT NULL "
-                    f"AND (j.state IS NULL OR j.state NOT IN ('queued', 'running', 'waiting', 'submitting')){mine} ORDER BY t.id", args):
+                    f"AND (j.state IS NULL OR j.state NOT IN ('queued', 'running', 'waiting', 'submitting') OR t.state IN {ATT_OWN_END}){mine} ORDER BY t.id", args):
       by.setdefault(base_of(r["target"]), []).append(r["id"])
     for name, ids in by.items():
       try:

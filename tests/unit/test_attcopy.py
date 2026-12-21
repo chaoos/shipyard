@@ -94,6 +94,33 @@ class AttemptCopyTest(AttemptCase):
     self.assertEqual(json.loads(self.y.one("SELECT fetched FROM attempts WHERE id=?", (a["id"],))["fetched"])["data"]["what"], "copied")
     self.assertEqual(self.y.repeat_states(s)["counts"], {"collected": 6})
 
+  def test_an_attempt_copied_once_it_ended_its_job_still_running(self):
+    self.name = self.id().rpartition(".")[2]
+    gate = self.sb.root / "studies" / self.name / "go"
+    self.sb.add_study(self.name, OUT.replace("case {{n}} in 2)", f"case {{{{n}}}} in 2) while [ ! -e {gate} ]; do sleep 0.1; done;", 1).format(name=self.name))
+    self.collect()
+    self.go(2)
+    first = lambda: [x for x in self.attempts() if x["slug"] == "step=a_n=1" and x["job"] == self.jobs_()[0]["id"]]  # noqa: E731
+
+    def look():  # (n=1's warm-up and r1 ended, the job on: n=2 waits)
+      for t in self.y.poll_jobs(force_study=self.name):
+        t.join(60)
+      for t in list(self.y._apart.values()):
+        t.join(30)
+      return first() and all(x["copied_at"] for x in first())
+    self.sb.wait_for(look, 30, every=0.2)
+    self.assertEqual(self.jobs_()[0]["state"], "running")
+    s = self.y.study(self.name)
+    for a in first():
+      self.assertEqual(a["state"], "completed")
+      self.assertEqual(json.loads(a["metrics"]), {"t": 17})
+      self.assertTrue((self.y.attempt_local(s, a) / "out.txt").exists())
+    self.assertFalse(any(self.y.repeat_states(s)["attempts"][a["id"]]["missing"] for a in first()))  # (not files missing)
+    gate.touch()
+    self.follow()
+    self.copied()
+    self.assertEqual(self.y.repeat_states(s)["counts"], {"collected": 6})
+
   def test_a_copy_cut_short_is_done_again(self):
     s = self.run_all()
     a = self.attempts()[0]

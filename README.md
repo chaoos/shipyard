@@ -914,7 +914,8 @@ examples:
    repeats of a point: `{repeat}` in the path and in the step script gives each its own) and of a step script
    that ends in `exec PROGRAM` (nothing runs after it). The copy is made by lines shipyard adds to the attempt's
    `step.sh` (`# shipyard: outputs` … `# shipyard: end`): what is copied back is not what runs, so adding, changing
-   or removing such an output does not outdate an attempt. Each is copied back after the attempt, with `stdout`, `stderr` (always)
+   or removing such an output does not outdate an attempt. Each is copied back once the attempt ended (completed, failed, timeout,
+   out of memory: at once, its job still running; cancelled, not run: once the job ended), with `stdout`, `stderr` (always)
    and the profiler's reports; one added later, from the attempts there are: *Fetch*, below. **Only if** a condition
    holds (*only if* under the file's row, `when = "code == kronos and nodes > 10"` in study.toml; empty: always;
    while it is typed, the names it can read below it, a click writes one; then *expected of 12 of 40 attempts* of the
@@ -1085,7 +1086,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   makes them outdated again. *Undo* (`--undo`) takes it back. Attempts submitted before shipyard kept what they ran (the
   converted ones): their why only.
 - **A file forgotten?** Add it under *Output*: the attempts that exited 0 say *files missing* and why (not asked for when
-  it ran, not written …), and **Fetch…** (of the attempts chosen, an attempt's; `shipyard study fetch NAME [--attempt ID] [--point P] [--on M] [--run K]`) copies
+  it ran, not written …), and **Fetch…** (of the attempts chosen, an attempt's, a click on its badge *N files missing* or its
+  repeat's *files missing*; `shipyard study fetch NAME [--attempt ID] [--point P] [--on M] [--run K]`) copies
   it from their directories on the machines and takes their values anew. It first shows what each attempt misses, then,
   looked at on each machine (side by side; one not connected is said, with *Connect*), whether it is there and the files
   it would copy (size, time); its button: *Fetch 12 files (34 MB) of 5 attempts* (`--look`: the same, nothing copied).

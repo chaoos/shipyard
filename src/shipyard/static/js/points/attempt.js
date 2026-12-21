@@ -99,7 +99,7 @@ export function attemptHtml(id, warmup) {
   const rep = `${slotName(a, warmup)}${a.warm ? ' (a warm-up)' : ''}`;
   const counts = a.counts ? '<span class="badge s-collected" title="this attempt counts: its repeat\'s result is its">counts</span>'
     : a.state === 'completed' ? `<span class="meta" title="${esc([...a.why, a.aside, a.dont_count ? 'you said not to count it' : ''].filter(Boolean).join('\n'))}">does not count${a.dont_count ? ' (Don\'t count)' : a.aside ? `: ${esc(a.aside)}` : a.current === 'outdated' ? ': outdated' : ''}</span>` : '';
-  const head = `<div class="row atthead"><b id="att-head" tabindex="-1">Attempt #${a.id}</b><span class="meta">${esc(rep)} of ${esc(a.slug)} on ${esc(tT(a.target))}</span>${badge(a.state)}${counts}
+  const head = `<div class="row atthead"><b id="att-head" tabindex="-1">Attempt #${a.id}</b><span class="meta">${esc(rep)} of ${esc(a.slug)} on ${esc(tT(a.target))}</span>${badge(a.state)}${missBadge(a)}${counts}
     <span style="margin-left:auto" class="row">${attActs(a)}</span></div>`;
   const job = a.job ? `job ${a.job.job ? `<span class="mono">${esc(a.job.job)}</span>` : '(not submitted)'}${a.job.state ? ` ${esc(a.job.state)}` : ''}, step <span class="mono">${esc(a.step)}</span>` : 'no job';
   const facts = [a.collect ? `Run #${a.collect.id}${a.collect.note ? ` “${esc(a.collect.note)}”` : ''} of ${esc(fmtWhen(a.collect.created))}` : '', job,
@@ -113,6 +113,8 @@ export function attemptHtml(id, warmup) {
   const missing = a.missing.length ? `<p class="meta">Files missing: ${a.missing.map(m => `<code>${esc(m.what)}</code> (${esc(m.why)})`).join(', ')} (Fetch copies them back)</p>` : '';
   return `<div class="attview" data-att="${a.id}">${head}<p class="meta attfacts">${facts.join(' · ')}</p>${a.dir ? `<p class="meta">${pathCopy(a.dir, 'its directory on the machine')}</p>` : ''}${errs}${foundHtml}${missing}${panesHtml(id)}</div>`;
 }
+// 'N files missing' (of one completed): a click, Fetch's dialog of it
+const missBadge = a => !a.missing.length ? '' : `<button type="button" class="badge s-stale missb" data-attact="fetch" title="${esc(`What the study copies back, and this attempt has not here:\n${a.missing.map(m => `${m.what}: ${m.why}`).join('\n')}\n(a click: whether it is on the machine, and Fetch)`)}">${a.missing.length} file${a.missing.length > 1 ? 's' : ''} missing</button>`;
 // its commands: those that do something to it
 function attActs(a) {
   const b = (act, label, title, on) => on ? `<button class="small" data-attact="${act}" title="${esc(title)}">${label}</button>` : '';

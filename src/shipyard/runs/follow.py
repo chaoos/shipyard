@@ -20,6 +20,9 @@ from .jobscript import DONE_FILE, read_step
 PENDING = ("PENDING", "CONFIGURING", "REQUEUED", "SUSPENDED", "REQUEUE_HOLD", "REQUEUE_FED", "RESV_DEL_HOLD")
 ATT_FINAL = ("completed", "failed", "timeout", "oom", "node_fail", "preempted", "lost", "cancelled", "not run", "submission failed")
 JOB_DONE = ("completed", "failed", "timeout", "oom", "node_fail", "preempted", "lost", "cancelled")
+# an attempt that ended by itself (its step's record written): copied back at once, its job still under way (the others: once
+# it ended)
+ATT_OWN_END = ("completed", "failed", "timeout", "oom")
 
 
 def job_ended_why(st: str | None) -> str:
@@ -214,13 +217,18 @@ class JobFollowing:
       elif line.startswith("R "):
         uid, st, canc = (line[2:].split("|") + ["", ""])[:3]
         runners[int(uid)] = {"state": st.strip(), "cancel": bool(canc.strip())}
-    now, ended = time.time(), []
+    now, ended, early = time.time(), [], []
     for j in js:
       seen["runner"] = runners.get(j["id"])
       ju, aus = follow_job(dict(j), [dict(a) for a in by_job[j["id"]]], seen, now, "shell" if j["id"] in shell else "slurm")
+      done = [a["id"] for a in by_job[j["id"]] if ju.get("state") not in JOB_DONE and a["dir"] and a["copying"] is None and a["copied_at"] is None
+              and (aus.get(a["id"]) or {}).get("state", a["state"]) in ATT_OWN_END and (a["state"] in ATT_FINAL or (seen["files"].get(a["id"]) or {}).get("step"))]
       with self.lock:
         for aid, u in aus.items():
           self.db.execute(f"UPDATE attempts SET {', '.join(f'{k}=?' for k in u)} WHERE id=?", (*u.values(), aid))
+        for aid in done:  # (ended, its job not: copied back now)
+          if self.db.execute("UPDATE attempts SET copying=? WHERE id=? AND copying IS NULL AND copied_at IS NULL", (now, aid)).rowcount:
+            early.append(aid)
         if ju:
           if ju.get("state") in JOB_DONE:
             self.db.execute("UPDATE attempts SET copying=? WHERE job=? AND dir IS NOT NULL AND copying IS NULL AND copied_at IS NULL", (now, j["id"]))
@@ -237,6 +245,9 @@ class JobFollowing:
       self.changed()
       self.nothing_to_run(m, ended)
       self.attempts_ended(name, ended)
+    if early:
+      self.changed()
+      self.copy_attempts_apart(name, early)
 
   def nothing_to_run(self, m, ended) -> None:
     """The warm-up jobs that ended: the repeat tasks waiting for them with nothing left to run are cancelled (their attempts

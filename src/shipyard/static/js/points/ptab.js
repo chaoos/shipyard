@@ -6,6 +6,7 @@ import {app} from '../app.js';
 import {inEditor, shortcut, tabBack, typing} from '../lib/keys.js';
 import {mT, tT} from '../lib/names.js';
 import {apiKept, cls, esc, q, tagOf, valText} from '../lib/util.js';
+import {toastError} from '../lib/toast.js';
 import {syncRoute, view} from '../nav.js';
 import {showRunTab} from '../runs/events.js';
 import {leaveTab} from '../runs/runtabs.js';
@@ -13,6 +14,7 @@ import {machineOf, targetShort} from '../runs/glance.js';
 import {tabsAfter} from '../runs/tabfacts.js';
 import {renderRun} from '../runs/view.js';
 import {attClick, attTag, attemptHtml, loadAttempt} from './attempt.js';
+import {ptFetch} from './cmdbar.js';
 import {loadPoints, pointsNow} from './grid.js';
 import {pBadge, pointState, slotName, stateChips} from './facts.js';
 export const ptTabKey = (t, slug) => `${t}/${slug}`;
@@ -85,13 +87,17 @@ export function pointTabHtml() {
   if (!D) return S && S.failed ? `<div class="banner err" id="pt-head" tabindex="-1">${esc(S.failed.message)}</div>` : `<p class="meta pulse">loading ${esc(keyParts(k || '/').slug)}…</p>`;
   const warmup = D.slots.filter(x => x.warm).length;
   const vals = Object.entries(D.values).map(([n, v]) => `<span class="mono">${esc(n)}=${esc(valText(v))}</span>`).join(' · ');
-  const rows = D.slots.map(x => `<tr class="${x.warm ? 'warm' : ''}"><td class="mono" title="${x.warm ? 'a warm-up: runs before the other repeats' : 'a repeat'}">${slotName(x, warmup)}</td><td>${pBadge(x.state)}</td>
+  const rows = D.slots.map(x => `<tr class="${x.warm ? 'warm' : ''}"><td class="mono" title="${x.warm ? 'a warm-up: runs before the other repeats' : 'a repeat'}">${slotName(x, warmup)}</td><td>${stateCell(x)}</td>
     <td class="meta">${esc(x.why || '')}</td><td class="atts">${x.attempts.map(a => attBtn(a, S.att)).join('') || '<span class="meta">no attempt yet</span>'}</td></tr>`).join('');
   return `<div class="ptdetail"><div class="row pthead"><b id="pt-head" tabindex="-1">Data point ${esc(D.slug)}</b><span class="meta">on ${esc(tT(D.target))}</span>${stateChips(D.counts)}</div>
     <p class="meta">${vals}${D.never ? ` · <b>never run</b>: ${esc(D.never)}` : ''}</p>${D.problem ? `<div class="banner warn">${esc(D.problem)}</div>` : ''}
     <table class="ptreps"><tr><th>repeat</th><th>state</th><th>why</th><th>attempts (the one that counts first, then the newest)</th></tr>${rows}</table>
     <div id="ptatt">${S.att ? attemptHtml(S.att, warmup) : '<p class="meta">An attempt: its history, errors, output and files.</p>'}</div></div>`;
 }
+// a repeat's state; files missing: a click, Fetch's dialog of the attempt that counts (what it misses, whether it is on the machine)
+const stateCell = x => x.state === 'files missing' && x.attempt
+  ? `<button type="button" class="badge s-stale missb" data-ptfetch="${x.attempt}" title="${esc(`files missing: an output of its step is not here (#${x.attempt})\n(a click: what it misses, whether it is on the machine, and Fetch)`)}">files missing</button>`
+  : pBadge(x.state);
 const attBtn = (a, on) => `<button type="button" class="small attbtn${a.id === on ? ' on' : ''}" data-ptatt="${a.id}" aria-pressed="${a.id === on}" title="${esc(attTip(a))}"><span class="rdot ${cls(a.state)}" aria-hidden="true"></span>#${a.id} ${esc(a.state)}${a.counts ? ' ✓' : ''}</button>`;
 const attTip = a => [`#${a.id} ${a.state}${a.exit ? ` (${a.exit})` : ''}${a.counts ? ': it counts' : ''}`, a.collect ? `Run #${a.collect}${a.job ? `, job ${a.job}` : ''}, step ${a.step}` : '',
   ...a.why, a.aside || '', a.error || ''].filter(Boolean).join('\n');
@@ -104,6 +110,13 @@ export function wirePointTabs() {
     const c = ev.target.closest('[data-ptclose]');
     if (c) { ev.preventDefault(); return closePoints([c.dataset.ptclose]); }
     if (view !== 'run' || app.runTab !== 'point' || !app.ptPick) return;
+    const f = ev.target.closest('[data-ptfetch]');
+    if (f) {  // (once at a time: until its dialog closed)
+      if (f.dataset.busy) return;
+      f.dataset.busy = '1';
+      try { await ptFetch(app.runSel, {attempts: [+f.dataset.ptfetch]}); } catch (e) { toastError(e); } finally { delete f.dataset.busy; }
+      return reloadShown();
+    }
     const b = ev.target.closest('[data-ptatt]');
     if (b) {
       const S = ptOf(app.ptPick), id = +b.dataset.ptatt;
