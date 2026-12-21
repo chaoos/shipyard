@@ -45,12 +45,18 @@ class HistoryPageTest(PageTest):
   def rows(self, pg):
     return pg.locator(ROWS).evaluate_all("rs => rs.map(r => r.dataset.hv ? 'v' + r.dataset.hv : r.dataset.he)")
 
+  def conv(self, pg):
+    """The study converted to data points at the start: its event and version (v3) the newest."""
+    rows = self.rows(pg)
+    expect(pg.locator(f'#run-view tr[data-he="{rows[0]}"]')).to_contain_text("converted to step scripts")
+    return rows[0]
+
   def test_the_log_between_the_versions(self):
     pg = self.history()
     e = {k: str(v) for k, v in self.ev.items()}
-    self.assertEqual(self.rows(pg), [e["run"], "v2", e["done"], e["try"], "v1"])  # (each Run under the version it ran with)
-    expect(pg.locator('#run-view tr[data-hv="1"] .vhran')).to_have_text("1 batch · 2 runs")
-    expect(pg.locator('#run-view tr[data-hv="2"] .vhran')).to_have_text("1 batch · 1 run")
+    self.assertEqual(self.rows(pg), [self.conv(pg), "v3", e["run"], "v2", e["done"], e["try"], "v1"])  # (each Run under the version it ran with)
+    expect(pg.locator('#run-view tr[data-hv="1"] .vhran')).to_have_text("1 batch · 2 attempts")  # (its runs converted: attempts)
+    expect(pg.locator('#run-view tr[data-hv="2"] .vhran')).to_have_text("1 batch · 1 attempt")
     row = pg.locator(f'#run-view tr[data-he="{e["try"]}"]')
     expect(row).to_contain_text("Try… → #5: 2 runs on local (with v1)")
     row.click()  # (its detail, not a version's)
@@ -60,8 +66,8 @@ class HistoryPageTest(PageTest):
     expect(pg.locator("#run-view [data-hname]")).to_have_count(0)
     pg.locator('#run-view tr[data-hv="1"]').click()  # (a version again: its diff)
     expect(pg.locator("#run-view [data-hname]")).to_have_attribute("aria-label", "name of version 1")
-    row.locator('a[href="#/runs/demo/runs?batch=5"]').click()  # (its batch: the study's runs of it)
-    pg.wait_for_function("() => location.hash === '#/runs/demo/runs?batch=5'")
+    row.locator('a[href="#/runs/demo/points"]').click()  # (its batch, a Collect now: the study's Data points)
+    pg.wait_for_function("() => location.hash === '#/runs/demo/points'")
     self.assertNoPageErrors(pg)
 
   def test_toggles_kept_in_the_browser(self):
@@ -71,21 +77,22 @@ class HistoryPageTest(PageTest):
     expect(shows).to_have_text(["Changes", "Actions", "Outcomes"])
     for s in shows.all():
       expect(s).to_have_attribute("aria-pressed", "true")
+    conv = self.conv(pg)
     pg.locator('#run-view [data-hshow="action"]').click()
-    self.assertEqual(self.rows(pg), ["v2", e["done"], "v1"])
+    self.assertEqual(self.rows(pg), ["v3", "v2", e["done"], "v1"])  # (the conversion: an action too)
     pg.locator('#run-view [data-hshow="outcome"]').click()
-    self.assertEqual(self.rows(pg), ["v2", "v1"])  # (only Changes: as before)
+    self.assertEqual(self.rows(pg), ["v3", "v2", "v1"])  # (only Changes: as before)
     pg.locator('#run-view [data-hshow="change"]').click()
     expect(pg.locator("#run-view .vhist")).to_contain_text("Nothing shown: turn on Changes, Actions or Outcomes.")
     pg.locator('#run-view [data-hshow="action"]').click()
     pg.reload()
     pg.locator("#run-view [data-stoml=history]").click()
     expect(pg.locator(f'#run-view tr[data-he="{e["run"]}"]')).to_be_visible()
-    self.assertEqual(self.rows(pg), [e["run"], e["try"]])
+    self.assertEqual(self.rows(pg), [conv, e["run"], e["try"]])
     expect(pg.locator('#run-view [data-hshow="change"]')).to_have_attribute("aria-pressed", "false")
     for k in ("change", "outcome"):
       pg.locator(f'#run-view [data-hshow="{k}"]').click()
-    self.assertEqual(len(self.rows(pg)), 5)
+    self.assertEqual(len(self.rows(pg)), 7)
     self.assertNoPageErrors(pg)
 
   def test_back_from_a_machines_history(self):
@@ -110,7 +117,7 @@ class HistoryPageTest(PageTest):
     pg = self.open("#/config/machines/local/history", wait="#cfg-editor .vhist tr[data-hv]")
     row = pg.locator(f'#cfg-editor tr[data-he="{self.ev["try"]}"]')
     expect(row).to_contain_text("study demo: Try… → #5: 2 runs on local (with v1)")
-    expect(row.locator('a[href="#/runs/demo/runs?batch=5"]')).to_have_text("#5 →")
+    expect(row.locator('a[href="#/runs/demo/points"]')).to_have_text("#5 →")
     pg.locator("#cfg-editor tr[data-hv]").last.focus()  # (Up and Down: over versions and events alike)
     for k in ("ArrowUp", "ArrowUp", "ArrowDown"):
       pg.keyboard.press(k)

@@ -9,7 +9,6 @@ import re
 import shutil
 import tempfile
 import threading
-import time
 import tomllib
 from collections import defaultdict
 from pathlib import Path
@@ -511,7 +510,7 @@ class Catalog:
         out.append({"name": name, "title": name, "path": s["path"], "error": s["error"], "mtime": study_mtime(s)})
         continue
       out.append({"name": name, "title": s.title, "path": str(s.path), "dir": str(s.dir), "description": s.description, "code": s.code, "codes": s.codes, "error": None, "mtime": study_mtime(s),
-                  **({} if brief else self.study_summary(s)), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts})})
+                  "data_points": s.data_points, **({} if brief else self.study_summary(s)), "targets": sorted({t for c in s.codes for ts in s.targets_of[c].values() for t in ts})})
     return out
 
   def study_runs(self, name) -> list[dict]:

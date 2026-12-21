@@ -438,7 +438,7 @@ class History:
     out, prev, prev_name, named = [], {}, None, self.version_names(name) if kind == "studies" else {}
     ran = {r["v"]: {"batches": r["b"], **{k: r[k] for k in ("runs", "attempts") if r[k]}} for r in self.q(  # (by the version's id: not another study's of that name)
       """SELECT v, SUM(a = 0) AS runs, SUM(a) AS attempts, COUNT(DISTINCT b) AS b FROM (
-           SELECT settings AS v, batch AS b, 0 AS a FROM runs WHERE study=?
+           SELECT settings AS v, batch AS b, 0 AS a FROM runs WHERE study=? AND id NOT IN (SELECT old_run FROM jobs WHERE old_run IS NOT NULL)
            UNION ALL SELECT t.settings, j.batch, 1 FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?)
          GROUP BY v""", (name.split("~")[0],) * 2)} if kind == "studies" else {}
     for v in rows:

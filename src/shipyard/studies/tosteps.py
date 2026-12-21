@@ -151,7 +151,7 @@ def parse_script(text: str, codes: list[str]) -> dict:
     many = len({c for names in stack for c in (code_of(x, codes) for x in names) if c} | ({code} if code else set()))
     if many > 1:
       notes.append(f"line {n}: in the blocks of several codes: of {code} only")
-    if LAUNCHER in joined:
+    if LAUNCHER in joined and not first.lstrip().startswith("#"):  # (one in a comment: an example, no launch)
       if code:
         lead = pending.pop(code, [])
       else:

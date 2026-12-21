@@ -287,6 +287,24 @@ class ConvertCommandTest(Base):
     self.assertNotIn("study old:", again.stderr)  # (once)
     shutil.rmtree(bad)
 
+  def test_at_start_one_that_does_not_convert(self):
+    """A study that does not convert (a job script per code): its runs under way stay as they are; why said once, not at
+    each command (until it is another reason)."""
+    self.sb.add_study("percode", 'name = "percode"\ncode = "demo"\ntargets = ["local%default"]\nscript = { demo = "job.sh" }\n[axes]\nn = [1]\n')
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      busy = self.sb.add_run(y, "percode", "n=1", state="running", started=2)
+      y.db.close()
+    first = self.sb.cli("study", "list")
+    self.assertIn("shipyard: study percode: not converted to data points: a job script per code", first.stderr)
+    self.assertNotIn("study percode:", self.sb.cli("study", "list").stderr)  # (said once)
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      self.assertFalse(y.study("percode").data_points)
+      self.assertEqual(y.one("SELECT state, error FROM runs WHERE id=?", (busy,)), {"state": "running", "error": None})
+      y.db.close()
+    shutil.rmtree(self.sb.studies / "percode")
+
   def test_cut_short_after_the_database(self):
     y, d = self.convert("old", OLD, JOB)
     with self.sb.patched_env():

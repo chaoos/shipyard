@@ -319,7 +319,7 @@ class ToPoints:
     busy = self.q(f"SELECT count(*) n FROM runs WHERE study=? AND (state IN ({','.join('?' * len(UNDER_WAY))}) OR copying IS NOT NULL "
                   "OR fetching IS NOT NULL)", (name, *UNDER_WAY))[0]["n"]
     if busy and not converted:
-      out["refused"] = f"{busy} of its runs under way (or being copied back): when they ended (or are cancelled)"
+      out["refused"], out["busy"] = f"{busy} of its runs under way (or being copied back): when they ended (or are cancelled)", busy
     if not write or out["refused"]:
       return out
     if not converted:
@@ -349,6 +349,10 @@ class ToPoints:
     out["linked"] = self.link_attempts(new, plan, ids)
     out["done"], out["again"] = True, converted
     self.changed()
+    try:  # (results.csv as a study of data points' now: its attempts' columns)
+      self.write_results(new)
+    except Exception as e:
+      log.warning(f"study {name}: its results: {e}")
     if not converted and not said:  # (no version written: an event of its own)
       self.event("convert", "study", name, summary, detail=detail)
     return out
@@ -356,8 +360,9 @@ class ToPoints:
   def convert_left(self) -> list[dict]:
     """At start (serve, the command line): every study of the old kind (a job script) converted, as Convert… does (backups
     first); its runs still under way failed ("under way when it was converted": they are not followed any more). [{study,
-    done, refused, attempts}] of each one there was; one that cannot be (its study.toml does not convert): said, it stays
-    as it is (to put right in its file, then converted at the next start)."""
+    done, refused, attempts, stopped, new: its refusal not said before}] of each one there was; one that cannot be (its study.toml does not convert): said, it stays
+    as it is (to put right in its file, then converted at the next start), its runs untouched; why: a warning when it
+    is new (else at debug only: the page's banner says it)."""
     out = []
     try:
       studies = self.studies()
@@ -367,7 +372,11 @@ class ToPoints:
     for name, s in studies.items():
       if not hasattr(s, "data_points") or s.data_points:
         continue
+      n = 0
       try:
+        r = self.convert_to_points(name)  # (would it: else its runs stay as they are)
+        if r.get("refused") and not r.get("busy"):
+          raise ValueError(r["refused"])
         now = time.time()
         with self.lock:
           n = self.db.execute(f"UPDATE runs SET state='failed', error='under way when it was converted', finished=COALESCE(finished, ?) "
@@ -381,8 +390,15 @@ class ToPoints:
       if r.get("done"):
         log.info(f"study {name}: converted to data points ({r.get('attempts', 0)} attempts; {n} runs under way failed)" if n else
                  f"study {name}: converted to data points ({r.get('attempts', 0)} attempts)")
+        self.x("DELETE FROM settings WHERE key=?", (f"unconverted:{name}",))
       else:
-        log.warning(f"study {name}: not converted to data points: {r.get('refused')}")
+        said = f"study {name}: not converted to data points: {r.get('refused')}"
+        if self.setting(f"unconverted:{name}") != r.get("refused"):  # (said once: not again at each command)
+          log.warning(said)
+          self.set_setting(f"unconverted:{name}", r.get("refused"))
+          out[-1]["new"] = True
+        else:
+          log.debug(said)
     if out:
       self.changed()
     return out

@@ -214,6 +214,12 @@ class ScriptTest(unittest.TestCase):
     self.assertEqual(p["launches"][0]["writes"], ["WilsonDirac.{kind}.log"])
     self.assertEqual({x["code"] for x in p["launches"]}, {None})
 
+  def test_a_launch_in_a_comment_is_none(self):
+    """An example launch in a comment (# e.g. {launcher} …/PROGRAM): no step of its own, the comment kept in the setup."""
+    p = parse_script("#!/bin/bash\n#SBATCH --nodes=1\n{env}\n# e.g. {launcher} {prefix}/bin/PROGRAM\n{launcher} {prefix}/bin/demo --n {n}\n", ["demo"])
+    self.assertEqual([x["program"] for x in p["launches"]], ["demo"])
+    self.assertEqual(p["launches"][0]["text"], "# e.g. {launcher} {prefix}/bin/PROGRAM\n{launcher} {prefix}/bin/demo --n {n}\n")
+
   def test_code_blocks_subshells_and_what_goes(self):
     p = parse_script(codes("", ""), ["demo", "mini"])
     self.assertEqual([(x["program"], x["code"]) for x in p["launches"]], [("demo", "demo"), ("mini", "mini")])

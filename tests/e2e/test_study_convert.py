@@ -1,4 +1,5 @@
-"""Convert… on the page (runs/convert.js): in the head of a study of runs only; its dialog says what the study would be as a
+"""Convert… on the page (runs/convert.js): in the head of a study of runs only (one added after the start: those there then
+are converted at the start); its dialog says what the study would be as a
 study of data points, nothing written (study.toml as a diff, its runs as attempts by state); Convert writes it (as `study
 convert`) and the page shows a study of data points; refused while runs are under way, and while Settings has changes not
 saved; Cancel writes nothing."""
@@ -17,10 +18,23 @@ class StudyConvertPageTest(PageTest):
 
   @classmethod
   def prepare(cls, sb):
+    sb.add_study("dp", POINTS)
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    try:
+      cls.late(cls.sb)
+    except BaseException:
+      cls.tearDownClass()
+      raise
+
+  @classmethod
+  def late(cls, sb):
+    """Studies of runs added after the server started (those there at its start are converted then)."""
     sb.add_study("old", OLD.replace('name = "old"', 'name = "old"\ntitle = "Old kind"'), script=JOB)
     sb.add_study("busy", OLD.replace('name = "old"', 'name = "busy"'), script=JOB)
     sb.add_study("ed", OLD.replace('name = "old"', 'name = "ed"'), script=JOB)
-    sb.add_study("dp", POINTS)
     y = sb.yard()
     try:
       for n, state in ((1, "completed"), (2, "failed")):  # (its state each attempt's: what Slurm said of its job steps not kept here)
@@ -37,7 +51,7 @@ class StudyConvertPageTest(PageTest):
     return dl
 
   def test_shown_then_converted(self):
-    pg = self.open("#/runs/old/runs", wait="#run-view .svhead [data-sconvert]")
+    pg = self.open("#/runs/old", wait="#run-view .svhead [data-sconvert]")
     dl = self.dialog(pg)
     expect(dl.locator("h4")).to_have_text("Convert “Old kind” (old) to data points")
     expect(dl.locator("[data-vcounts]")).to_contain_text("2 runs → 8 attempts: 4 completed 4 failed")
@@ -76,8 +90,7 @@ class StudyConvertPageTest(PageTest):
     pg = self.open("#/runs/ed/settings", wait="#study-form")
     pg.locator('#study-form [data-s="title"]').fill("Typed")
     expect(pg.locator("#study-form [data-sfdirty]")).to_have_text("• not saved")
-    pg.locator('#run-view .tabbar [data-rtab="overview"]').click()
-    dl = self.dialog(pg)
+    dl = self.dialog(pg)  # (a study not converted: its Settings only, Convert… in its head)
     expect(dl.locator("[data-vdirty]")).to_contain_text("Settings has changes not saved: save or revert them first")
     expect(dl.locator("[data-vcounts]")).to_have_count(0)
     expect(dl.locator("[data-vsaid]")).to_contain_text("It has no runs: nothing but study.toml changes.")

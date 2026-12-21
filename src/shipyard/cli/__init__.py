@@ -52,9 +52,9 @@ from .builds import (cmd_status, cmd_remote, cmd_show, cmd_explain, follow, star
                      cmd_builds, cmd_cancel, cmd_check, cmd_test, cmd_warnings, cmd_build_type, cmd_prune, cmd_renamed,
                      cmd_connect, cmd_machine_test)
 from .activity import cmd_activity, cmd_attention, add_activity_parser
-from .study import (cmd_study_list, cmd_study_plan, cmd_study_submit, cmd_study_try, wait_submitted, cmd_study_build,
+from .study import (cmd_study_list, cmd_study_plan, cmd_study_build,
                     study_in_background, cmd_study_drive, cmd_study_status, cmd_study_results,
-                    cmd_study_cancel, find_run, cmd_study_log, cmd_study_reset, cmd_study_moved, add_study_parser)
+                    cmd_study_cancel, cmd_study_log, cmd_study_reset, add_study_parser)
 
 
 def cmd_serve(y: Yard, args):
@@ -213,7 +213,7 @@ def main() -> int:
       y.config()
     if args.cmd != "drive":  # (every study of the old kind: converted to data points, once; serve: logged)
       for c in y.convert_left():
-        if args.cmd != "serve":
+        if args.cmd != "serve" and (c["done"] or c.get("new")):  # (one not converted: said once)
           print(f"shipyard: study {c['study']}: " + (f"converted to data points ({c['attempts']} attempts"
                 + (f"; {c['stopped']} runs under way are not followed any more: failed" if c["stopped"] else "") + ")" if c["done"]
                 else f"not converted to data points: {c['refused']} (put it right in its study.toml)"), file=sys.stderr)
