@@ -277,6 +277,17 @@ class PointTabTest(PageTest):
   def sq(self, pg, slug, rep, env="default"):
     return PointsChooseTest.sq(self, pg, slug, rep, env)
 
+  def test_a_double_click_elsewhere_opens_nothing(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=1", 3).click()  # (the one clicked last: not opened by a double click beside the grid)
+    pg.locator("#run-view .ptbar [data-ptact='clear']").click()
+    expect(pg.locator("#run-view .ptbar")).to_contain_text("Choose repeats")
+    pg.locator("#run-view .ptbar .said").dblclick()
+    pg.locator("table.pgrid thead th.mh").first.dblclick()
+    pg.locator("#pt-q").dblclick()
+    expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(0)
+    self.assertIn(f"#/runs/{NAME}/points", pg.url)
+
   def test_a_square_opens_its_data_point_with_its_attempt(self):
     pg = self.grid()
     self.sq(pg, "step=a_n=1", 3).dblclick()

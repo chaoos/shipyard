@@ -116,11 +116,11 @@ export function wirePointGrid() {
   const v = document.querySelector('#run-view');
   if (v) new ResizeObserver(refit).observe(v);
   window.addEventListener('resize', refit);
-  let before = new Set();  // (the choice before a first click)
+  let before = new Set(), onSq = false;  // (the choice before a first click; whether that click was on a square or a cell)
   v.addEventListener('click', ev => {
     if (view !== 'run' || app.runTab !== 'points') return;
-    if (ev.detail === 2 && !ev.shiftKey && openPoint(before)) return;  // (a double click: its data point's tab; the grid is drawn anew between the clicks, no dblclick)
-    if (ev.detail === 1) before = new Set(app.ptChosen);
+    if (ev.detail === 2 && !ev.shiftKey && onSq && openPoint(before)) return;  // (a double click on a square or a cell: its data point's tab; the grid is drawn anew between the clicks, no dblclick; elsewhere: nothing)
+    if (ev.detail === 1) { before = new Set(app.ptChosen); onSq = !!ev.target.closest('table.pgrid .q[data-sq], table.pgrid td.pc[data-pc]'); }
     const rm = ev.target.closest('[data-pwrm]');
     if (rm) {  // (a condition gone: any value of it again)
       app.ptWhere = {...app.ptWhere}; delete app.ptWhere[rm.dataset.pwrm]; adding = null;
