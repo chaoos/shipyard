@@ -10,13 +10,16 @@ import time
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
+from ..capture import MANIFEST as CAPTURES, parse_captures
 from ..common import log
 from ..events import batches_said
 from ..names import base_of
 from ..studies import never_when_of
+from ..studies.errors import run_errors
 from .follow import ATT_FINAL
 from .helpers import on_target
 from .repeats import UNDER_WAY
+from .steps import last_round
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -276,7 +279,9 @@ class Curating:
     return self.q("SELECT at, what, text FROM attempt_events WHERE attempt=? ORDER BY id", (aid,))
 
   def attempt_errors(self, name, aid, most=4000) -> dict:
-    """An attempt's state, why, and the end of its stderr (and stdout) here: {state, error, reason, stderr, stdout}."""
+    """An attempt's state, why, and the end of its stderr (and stdout) here: {state, error, reason, stderr, stdout,
+    problems; found: its errors of its files here as a run's (studies/errors.py run_errors: each once, its file and line,
+    under each failed shipyard_capture of its step script those of its file) | None: its files are not here}."""
     s = self.points_study(name)
     a = self.one("SELECT * FROM attempts WHERE id=? AND study=?", (aid, s.name))
     if not a:
@@ -289,4 +294,12 @@ class Curating:
       except OSError:
         out[f] = None
     out["problems"] = json.loads(a["problems"] or "[]")
+    out["found"] = None
+    if local.is_dir():
+      try:
+        caps = last_round(parse_captures((local / CAPTURES).read_text(errors="replace")))
+      except OSError:
+        caps = []
+      found = run_errors(local, a["exit_code"], [], caps)
+      out["found"] = {k: found[k] for k in ("steps", "errors", "more")}
     return out

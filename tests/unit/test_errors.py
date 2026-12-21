@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit.test_steps import HEAD, JOB3
+from tests.pointcase import PointCase
 from tests.unit.test_submitting import SubmitCase
 
 from shipyard.runs.browse import Browsing
@@ -253,50 +254,7 @@ class SliceTest(unittest.TestCase):
 
 
 class RunErrorsTest(SubmitCase):
-  """Through the Yard: a run's errors of its files here, the slice of one around an error's line, Ask Slurm, the CLI."""
-
-  def test_a_runs_errors_and_its_line(self):
-    self.study("repeats = 1", axes="n = [1]", script=JOB3)
-    a = self.sb.add_run(self.y, self.name, "n=1", "failed", started=1000)
-    self.y.x("UPDATE runs SET exit_code='1:0' WHERE id=?", (a,))
-    d = self.y.local_run_dir(self.y.study(self.name), self.row(a))
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "job.sh").write_text(HEAD + "shipyard_capture -f o.txt -- srun ./x\n")
-    (d / "shipyard.capture").write_text(cap(1, "o.txt", 0.5, 3.0, 2))
-    (d / "o.txt").write_text("".join(f"1.0 out| step {i}\n" for i in range(3000)) + "2.0 err| error: the solver diverged\n" + "2.1 out| x\n" * 2000)
-    self.y.write_steps(a)
-    x = self.y.run_failures(a)
-    self.assertEqual([(s["n"], s["file"], s["how"]) for s in x["steps"]], [(1, "o.txt", "exit 2")])
-    e = x["errors"][0]
-    self.assertEqual((e["text"], e["line"], x["ask_slurm"]), ("error: the solver diverged", 3001, False))
-    f = self.y.run_file(a, "local", "o.txt", at=e["at"])
-    self.assertEqual(f["text"].splitlines()[f["at_line"] - f["from_line"]], "2.0 err| error: the solver diverged")
-    self.assertEqual(f["at_line"], 3000)
-    out = self.sb.cli("study", "errors", self.name, str(a)).stdout
-    self.assertIn("step 1 · ", out)
-    self.assertIn("error: the solver diverged", out)
-    self.assertIn("o.txt:3001", out)
-    shutil.rmtree(d)
-    x = self.y.run_failures(a)
-    self.assertEqual((x["errors"], x["there"]), ([], False))  # (no directory on the machine either)
-
-  def test_the_cli_numbers_steps_as_slurm(self):
-    """study errors: its failed steps by Slurm's ids (as the page), the batch apart (435 said step 4 for Slurm's 3)."""
-    self.study("repeats = 1", axes="n = [1]", script=JOB3)
-    a = self.sb.add_run(self.y, self.name, "n=1", "failed", started=1000)
-    self.y.x("UPDATE runs SET exit_code='134:0' WHERE id=?", (a,))
-    d = self.y.local_run_dir(self.y.study(self.name), self.row(a))
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "job.sh").write_text(HEAD + "shipyard_capture -f o.txt -- srun ./x\nshipyard_capture -f p.txt -- srun ./y\n")
-    (d / "shipyard.capture").write_text(cap(1, "o.txt", 0.5, 3.0, 0) + cap(2, "p.txt", 3.1, 5.0, 134))
-    (d / "p.txt").write_text("2.0 err| error: the solver diverged\n")
-    st = lambda k, s, ex, a, b, name: {"job_step": k, "state": s, "exit": ex, "started": 1000 + a, "finished": 1000 + b, "nodes": 1, "tasks": 1, "name": name, "submit": None}  # noqa: E731
-    self.y.write_steps(a, [st("0", "COMPLETED", "0:0", 20, 23, "x"), st("1", "FAILED", "255:0", 23, 25, "y"), st("batch", "FAILED", "134:0", 0, 25, "batch")])
-    out = self.sb.cli("study", "errors", self.name, str(a)).stdout
-    self.assertIn("step 1 · ", out)
-    self.assertIn("batch · the job script itself · exit 134 (aborted)", out)
-    self.assertNotIn("step 2", out)
-    self.assertNotIn("step 3", out)
+  """Through the Yard: a run's errors of its files here, Ask Slurm (an attempt's: AttemptErrorsTest)."""
 
   def test_launches_that_did_not_run(self):
     """Of its job script's launches, those that did not run (set -e): said by its captures where each launch has one (else
@@ -328,6 +286,36 @@ class RunErrorsTest(SubmitCase):
     out = self.y.ask_run_steps(a)
     self.assertEqual((out["found"], out["steps"]["failed"], out["steps"]["from"]), (3, 1, "slurm+captures"))
     self.assertFalse(self.y.run_failures(a)["ask_slurm"])
+
+
+class AttemptErrorsTest(PointCase):
+  """An attempt's errors of its files here as a run's (each once, its file and line, under its failed shipyard_capture
+  those of its file), the slice of one around an error's line, the CLI (study errors)."""
+
+  def test_an_attempts_errors_and_its_line(self):
+    self.study(axes="n = [1]")
+    a = self.att(state="failed", exit_code="1")
+    d = self.local(a, **{"shipyard.capture": cap(1, "o.txt", 0.5, 3.0, 2), "stderr": "",
+                         "o.txt": "".join(f"1.0 out| step {i}\n" for i in range(3000)) + "2.0 err| error: the solver diverged\n" + "2.1 out| x\n" * 2000})
+    x = self.y.attempt_errors(self.name, a)["found"]
+    self.assertEqual([(s["n"], s["file"], s["how"]) for s in x["steps"]], [(1, "o.txt", "exit 2")])
+    e = x["errors"][0]
+    self.assertEqual((e["text"], e["line"]), ("error: the solver diverged", 3001))
+    out = self.sb.cli("study", "errors", self.name, f"#{a}").stdout
+    self.assertIn("step 1 · o.txt · exit 2", out)
+    self.assertIn("error: the solver diverged", out)
+    self.assertIn("o.txt:3001", out)
+    self.assertNotIn("--- stderr", out)  # (its errors found: not the end of its stderr)
+    shutil.rmtree(d)
+    self.assertIsNone(self.y.attempt_errors(self.name, a)["found"])  # (its files not here)
+
+  def test_without_a_capture_the_errors_of_its_files(self):
+    self.study(axes="n = [1]")
+    a = self.att(state="failed", exit_code="134")
+    self.local(a, stderr="srun: error: nid001: task 0: Aborted\nmore\n", stdout="fine\n")
+    out = self.sb.cli("study", "errors", self.name, f"#{a}").stdout
+    self.assertIn("errors\n", out)
+    self.assertIn("stderr:1", out)
 
 
 if __name__ == "__main__":

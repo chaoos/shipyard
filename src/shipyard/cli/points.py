@@ -256,6 +256,36 @@ def cmd_points_history(y: Yard, args):
   return 0
 
 
+def errors_found(x: dict):
+  """(study errors) The errors found in the files of a run or attempt (run_errors): under each failed step those of its
+  file, then the others, each with its file:line."""
+  from ..runs.steps import step_no
+  where = lambda f, line: sh_path(f) + (f":{line}" if line else " (near its end)")  # noqa: E731
+
+  def entry(e, f, line, ind="  "):
+    lines = e["text"].splitlines()
+    print(ind + rpaint(lines[0], "failed"))
+    for t in lines[1:]:
+      print(ind + "  " + t)
+    print(ind + "    " + where(f, line) + (f" (and in {e['files'] - 1} other file{'s' if e['files'] > 2 else ''})" if e["files"] > 1 else ""))
+  shown = set()
+  for s in x["steps"]:
+    if s["job_step"] == "batch":  # (as Slurm numbers them, as the page: the batch, a capture in no step of Slurm's apart)
+      print(f"batch · the job script itself · {s['how']}")
+    else:
+      print(("no step" if s.get("counts") is False else f"step {step_no(s)}") + (f" · {s['what']}" if s["what"] else "") + f" · {s['how']}")
+    for i, line, _ in s["errors"]:
+      shown.add(i)
+      entry(x["errors"][i], s["file"], line)
+  rest = [(i, e) for i, e in enumerate(x["errors"]) if i not in shown]
+  if rest:
+    print("other errors" if x["steps"] else "errors")
+    for _, e in rest:
+      entry(e, e["file"], e["line"])
+  if x["more"]:
+    print(f"and {x['more']} more")
+
+
 def cmd_points_errors(y: Yard, args):
   s = y.study(args.study)
   a = find_attempt(y, s, args.point, args.target, args.rep)
@@ -266,7 +296,9 @@ def cmd_points_errors(y: Yard, args):
       print(f"  {e[k]}")
   for x in e["problems"]:
     print(paint(f"  {x}", "stale"))
-  if e["stderr"]:
+  if e["found"] and e["found"]["errors"]:  # (each once, with its file and line)
+    errors_found(e["found"])
+  elif e["stderr"]:
     print("--- stderr (its end)\n" + e["stderr"].rstrip("\n"))
   elif e["stderr"] is None:
     print(f"  its files are not here: {sh_path(str(y.attempt_local(s, a)))}" + (f" (on the machine: {a['dir']})" if a["dir"] else ""))

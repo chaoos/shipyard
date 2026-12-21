@@ -15,11 +15,11 @@ from ..common import POLL_SECONDS
 from ..names import base_of, sh_path
 from ..params import value_text
 from ..runs.helpers import shown_run
-from ..runs.steps import mixed_steps, step_no
+from ..runs.steps import mixed_steps
 from ..studies import FINAL, split_multi
 from ..studies.selection import HELP as SPEC_HELP
 from .text import MIXED, batch_text, change_lines, counts_text, day_time, first_line, gb, mpaint, paint, rpaint, rep_text, run_text, said, plan_factors, plan_targets, print_runs, label, spec_text, spec_word
-from .points import (add_points_parsers, cmd_points_accept, cmd_points_cancel, cmd_points_collects, cmd_points_count, cmd_points_errors,
+from .points import (add_points_parsers, cmd_points_accept, cmd_points_cancel, cmd_points_collects, cmd_points_count, cmd_points_errors, errors_found,
                      cmd_points_fetch, cmd_points_history, cmd_points_log, cmd_points_plan, cmd_points_reset, cmd_points_status, is_points, sel_args)
 from .builds import follow, start_engine, run_jobs, waits_for
 
@@ -644,36 +644,13 @@ def cmd_study_errors(y: Yard, args):
     return cmd_points_errors(y, args)
   r = find_run(y, args.study, args.point, args.target, args.rep)
   x = y.run_failures(r["id"])
-  where = lambda f, line: sh_path(f) + (f":{line}" if line else " (near its end)")  # noqa: E731
   print(f"{args.study}: {label(y.config().titles(), 'targets', r['target'])} {r['slug']} {rep_text(r)} (run {r['id']}): "
         + run_text(y.run_brief(y.one("SELECT * FROM runs WHERE id=?", (r["id"],)))))
   if x.get("there"):
     print("  its files are not here: in its directory on the machine (shipyard study fetch copies back what it misses)")
   if x["not_launched"]:
     print(f"  {x['not_launched']} of its job script's launches did not run")
-
-  def entry(e, f, line, ind="  "):
-    lines = e["text"].splitlines()
-    print(ind + rpaint(lines[0], "failed"))
-    for t in lines[1:]:
-      print(ind + "  " + t)
-    print(ind + "    " + where(f, line) + (f" (and in {e['files'] - 1} other file{'s' if e['files'] > 2 else ''})" if e["files"] > 1 else ""))
-  shown = set()
-  for s in x["steps"]:
-    if s["job_step"] == "batch":  # (as Slurm numbers them, as the page: the batch, a capture in no step of Slurm's apart)
-      print(f"batch · the job script itself · {s['how']}")
-    else:
-      print(("no step" if s.get("counts") is False else f"step {step_no(s)}") + (f" · {s['what']}" if s["what"] else "") + f" · {s['how']}")
-    for i, line, _ in s["errors"]:
-      shown.add(i)
-      entry(x["errors"][i], s["file"], line)
-  rest = [(i, e) for i, e in enumerate(x["errors"]) if i not in shown]
-  if rest:
-    print("other errors" if x["steps"] else "errors")
-    for _, e in rest:
-      entry(e, e["file"], e["line"])
-  if x["more"]:
-    print(f"and {x['more']} more")
+  errors_found(x)
   if not x["errors"] and not x.get("there"):
     print("  no error message in its files here" + (f": {r['error']}" if r.get("error") else ""))
 

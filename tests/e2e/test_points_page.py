@@ -217,8 +217,8 @@ class PointsChooseTest(PageTest):
 
 class PointTabTest(PageTest):
   """A data point's tab (static/js/points/ptab.js, attempt.js): opened by a double click on a square (its attempt shown) or a
-  cell; its repeats, each with its attempts; an attempt's view: what it is, why it failed, stdout, stderr, its files, its
-  history; several tabs in the URL, kept through a reload, each closed by its ✕ or Escape; Don't count and Count of one."""
+  cell; its repeats, each with its attempts; an attempt's view: what it is, why it failed, its errors found (file:line), stdout,
+  stderr, its files, its history; several tabs in the URL, kept through a reload, each closed by its ✕ or Escape; Don't count and Count of one."""
   viewport = {"width": 1500, "height": 1000}
 
   @classmethod
@@ -231,7 +231,7 @@ class PointTabTest(PageTest):
         d = y.attempt_local(y.study(NAME), a)
         d.mkdir(parents=True, exist_ok=True)
         (d / "stdout").write_text("hello out\n")
-        (d / "stderr").write_text("boom: it broke\n")
+        (d / "stderr").write_text("boom: it broke\nerror: the solver diverged\n")
         (d / "out.txt").write_text("result 42\n")
         y.x("INSERT INTO attempt_events (attempt, at, seen, what, text) VALUES (?, 2, 2, 'failed', 'exit 3')", (cls.failed,))
       finally:
@@ -259,6 +259,8 @@ class PointTabTest(PageTest):
     expect(v.locator("#att-head")).to_have_text(f"Attempt #{self.failed}")
     expect(v).to_contain_text("exit 3")
     expect(v).to_contain_text(f"Collect #{self.batch}")
+    expect(v.locator(".atterrs [data-attopen='stderr']")).to_have_text("stderr:2")  # (its errors found, each with its file and line)
+    expect(v.locator(".atterrs").last).to_contain_text("error: the solver diverged")
     expect(v.locator(".logview, pre").first).to_contain_text("hello out")  # (stdout first)
     v.locator("[data-attpane='stderr']").click()
     expect(pg.locator(".attview")).to_contain_text("boom: it broke")
