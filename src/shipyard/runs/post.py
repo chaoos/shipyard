@@ -189,15 +189,20 @@ class PostProcessing:
 
   def output_matches(self, name, outputs, remote=False, run_id=None) -> dict:
     """What the output files' paths (as typed: [{name, path}]) match in a run of the study (run_id; default: the last
-    finished): in its files copied back, or (remote) in its directory on the machine (what a path copies back once it
+    finished; of a study of data points: an attempt): in its files copied back, or (remote) in its directory on the machine (what a path copies back once it
     is saved; a running run's too). {run: {id, name, state}, runs: those that can be picked (the last 200), where,
     matches: {name: [{name, size}]}, errors: {name: why}, big: the size warned about}."""
     s = self.study(name)
     states = ("completed", "failed", "timeout", "cancelled") + (("running",) if remote else ())
-    rows = [r for r in self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(states))}) "
-                              "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (s.name, *states))]
+    if s.data_points:  # (its attempts, as runs)
+      rows, places = self.att_as_runs(s)
+      rows = sorted((r for r in rows if r["state"] in states), key=lambda r: (-(r["finished"] or r["started"] or 0), -r["id"]))[:200]
+    else:
+      rows = [r for r in self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(states))}) "
+                                "ORDER BY COALESCE(finished, started, 0) DESC, id DESC LIMIT 200", (s.name, *states))]
     rows = [r for r in rows if remote and r["run_dir"] and not r["dir_gone"] or not remote and self.local_run_dir(s, r).is_dir()]
-    places = self.run_states(s) if rows else {}
+    if not s.data_points:
+      places = self.run_states(s) if rows else {}
     nm = lambda r: (run_name(r["target"], r["slug"], places[r["id"]]["rep"]) if places[r["id"]]["rep"]  # noqa: E731
                     else f"{r['target']}/{r['slug']}/#{r['id']}")
     out = {"run": None, "runs": [{"id": r["id"], "name": nm(r), "state": r["state"]} for r in rows],
@@ -245,10 +250,13 @@ class PostProcessing:
 
   def captured_files(self, name) -> dict:
     """The files each output file's path captured in the study's finished runs (copied back): {files: {output: [{name,
-    runs: in how many}]}, runs: how many runs were looked at}. For Post-process: a value is read from one of them."""
+    runs: in how many}]}, runs: how many runs (attempts) were looked at}. For Post-process: a value is read from one of them."""
     s = self.study(name)
-    rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY COALESCE(queued, 0) DESC, id DESC LIMIT 1000",
-                  (s.name, *FINAL))
+    if s.data_points:  # (its attempts, as runs)
+      rows = sorted((r for r in self.att_as_runs(s)[0] if r["state"] in FINAL), key=lambda r: (-(r["queued"] or 0), -r["id"]))[:1000]
+    else:
+      rows = self.q(f"SELECT * FROM runs WHERE study=? AND state IN ({','.join('?' * len(FINAL))}) ORDER BY COALESCE(queued, 0) DESC, id DESC LIMIT 1000",
+                    (s.name, *FINAL))
     seen = {o["name"]: {} for o in s.outputs}
     n = 0
     for r in rows:

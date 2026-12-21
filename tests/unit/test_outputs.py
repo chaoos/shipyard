@@ -11,6 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.pointcase import PointCase
 from tests.support import Sandbox
 
 from shipyard.outputs import add_outputs, ends_in_exec, strip_outputs
@@ -392,3 +393,22 @@ class RunTest(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class AttemptsTest(PointCase):
+  """Of a study of data points: what the output files' paths match (the outputs form) and capture (Post-process) is
+  looked for in its attempts' files copied back."""
+
+  def test_matches_and_captured(self):
+    self.study(tail='[[output]]\nname = "res"\npath = "$SCRATCH/out_{n}.json"\n')
+    a, b = self.att("step=a_n=1", finished=10.0), self.att("step=a_n=2", finished=20.0)
+    self.att("step=a_n=2", rep=2, state="running")  # (not finished: not looked at)
+    self.local(a, **{"out_1.json": "{}", "stdout": "a\n"})
+    self.local(b, **{"out_2.json": "{}", "out_1.json": "{}"})
+    m = self.y.output_matches(self.name, [{"name": "res", "path": "$SCRATCH/out_{n}.json"}])
+    self.assertEqual([r["id"] for r in m["runs"]], [b, a])
+    self.assertEqual((m["run"]["id"], m["run"]["name"]), (b, "local%default/step=a_n=2/r1"))
+    self.assertEqual(m["matches"], {"res": [{"name": "out_2.json", "size": 2}]})
+    m = self.y.output_matches(self.name, [{"name": "res", "path": "$SCRATCH/out_{n}.json"}], run_id=a)
+    self.assertEqual(m["matches"], {"res": [{"name": "out_1.json", "size": 2}]})
+    self.assertEqual(self.y.captured_files(self.name), {"runs": 2, "files": {"res": [{"name": "out_1.json", "runs": 1}, {"name": "out_2.json", "runs": 1}]}})
