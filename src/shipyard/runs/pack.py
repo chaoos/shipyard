@@ -80,19 +80,26 @@ def chunked(units: list[dict], limit: float | None) -> list[list[dict]]:
   return out
 
 
-def job_time_of(s: Study, t, job_time=None) -> str | None:
-  """A target's longest job: job_time as given for this Run (a str: of every target; {target: str}; "": no limit), else
-  its study's (its [[machine]]'s, else the study's job_time; None: no limit). Not a time: ValueError."""
-  given = job_time.get(t) if isinstance(job_time, dict) else job_time
-  if given is None:
-    return s.target_settings(t)["job_time"]
-  given = str(given).strip()
+def time_limit_of(s: Study, given) -> str | None:
+  """The time limit of each job of this Run as given (one of every machine: each job and array task gets it as its --time;
+  empty: None, the study's longest job of each machine). Not a time: ValueError."""
+  given = str(given or "").strip()
+  if not given:
+    return None
   try:
-    if given and not time_hours(given):
+    if not time_hours(given):
       raise ValueError
   except (ValueError, TypeError):
-    raise ValueError(f"{s.name}: longest job on {t}: {given!r} is not a time (e.g. 4:00:00, 1-00:00:00)") from None
-  return given or None
+    raise ValueError(f"{s.name}: time limit {given!r} is not a time (e.g. 4:00:00, 1-00:00:00)") from None
+  return given
+
+
+def limits_said(study: dict) -> str:
+  """The study's longest job of the machines of a plan ({target: job_time | None}), said once: one, or of each."""
+  vals = set(study.values())
+  if len(vals) <= 1:
+    return next(iter(vals), None) or "no limit"
+  return ", ".join(f"{t} {v or 'no limit'}" for t, v in sorted(study.items()))
 
 
 def left_why(x) -> str:
@@ -128,18 +135,21 @@ class Packing:
     rep beyond a data point's slots: a slot more, N more…);
     attempts: [ids]: the repeats of these attempts (a collected one: again, a Rerun); only_next: of each data point the
     first one (a warm-up first); up_to: of each data point its first up_to repeats only (warm-ups included, as the study's
-    repeats count them: 1 … repeats); job_time: the longest job of this Run (job_time_of; default: the study's). {name, shapes: [{target, sbatch, nodes, points, chunks: [{first: {steps, time} | None,
+    repeats count them: 1 … repeats); job_time: the time limit of each job of this Run (time_limit_of: every job its --time,
+    filled up to it; none: the study's longest job of each machine, each job its steps' sum). {name, shapes: [{target, sbatch, nodes, points, chunks: [{first: {steps, time} | None,
     array: {tasks: [[steps]], time} | None, after: the job waited for (its warm-ups under way; -ID: an attempt of no job) | None, warm: whether the array waits for
     the first job}]}] (a job, an array: also its limit (s: its --time, each task's), hours_max (its node-hours at most: the
     --time × nodes), hours (about: each step as measured before, else its limit)), repeats, warmups, jobs (single + the
     arrays' tasks), single, arrays, per_job ([fewest, most] steps of a job), longest (s), steps, measured (of them),
     node_hours (about), node_hours_max, left: {why: n}, builds: [cells to build], problems, long:
-    [data points longer than job_time alone], job_times: [{target, study: its study's job_time, used: this Run's (None: no
-    limit), alone: (s) the longest a data point of it needs alone, fewest: (s) the job_time from which it has fewest jobs}]}. A step: {target, key, slug, rep, warm, exp (s), limit (s), point,
+    [data points longer alone than a job may take: left out], time_limit: {given: this Run's (None: the study's), study:
+    {target: its longest job}, need: (s) the time limit leaving none out, fewest: (s) the one from which there are fewest
+    jobs}}. A data point's warm-ups and r1 longer than a job together, each not: its r1 in the array after them. A step: {target, key, slug, rep, warm, exp (s), limit (s), point,
     replaces (a Rerun: the attempt it replaces), measured (s: its data point's last there, at most limit; None)}."""
     s = self.study(name)
     if not s.data_points:
       raise ValueError(f"{name}: not a study of data points (Run… and Try… submit its runs; shipyard study convert {name} makes it one)")
+    given = time_limit_of(s, job_time)
     if up_to is not None and (not isinstance(up_to, int) or isinstance(up_to, bool) or not 1 <= up_to <= s.repeats):
       raise ValueError(f"{name}: up to {up_to!r} repeats: 1 to the study's repeats ({s.repeats}, warm-ups included)")
     pts, problems = self.data_points(s)
@@ -235,19 +245,30 @@ class Packing:
       rest = [step(x) for x in (reps[1:] if after is None else reps)]
       shape = (t, shape_options(rr["sbatch"]))
       groups[(*shape, (wait_job or -after) if after else None)].append({"point": p, "first": first, "rest": rest, "rr": rr})
-    out_shapes, n_jobs, hours, most, long, jts = [], 0, 0.0, 0.0, [], {}
+    out_shapes, n_jobs, hours, most, long = [], 0, 0.0, 0.0, []
+    tl = {"given": given, "study": {t: s.target_settings(t)["job_time"] for t in sorted({g[0] for g in groups})}, "need": 0, "fewest": 0}
     for (t, sbatch, after), units in groups.items():
-      used = job_time_of(s, t, job_time)
+      used = given or s.target_settings(t)["job_time"]
       jt = time_hours(used) * 3600 if used else None
-      cap = lambda x: max(1, math.ceil((min(x, jt) if jt else x) / 60)) * 60  # noqa: E731  (a job's --time: as submit gives it, hms)
+      mins = lambda x: max(1, math.ceil(x / 60)) * 60  # noqa: E731  (a job's --time: as submit gives it, hms)
+      cap = (lambda x: mins(jt)) if given else (lambda x: mins(min(x, jt) if jt else x))  # noqa: E731  (given: each job that)
+      tl["fewest"] = max(tl["fewest"], sum(sum(x["exp"] for x in u["first"]) for u in units), sum(max([x["exp"] for x in u["rest"]] or [0]) for u in units))
+      kept = []
       for u in units:
+        need = max([sum(x["exp"] for x in u["first"] if x["warm"]), *(x["exp"] for x in u["first"] + u["rest"] if not x["warm"])])
+        tl["need"] = max(tl["need"], need)
+        if jt and need > jt:  # (it would run out of time: left out, said)
+          left[f"longer alone than a job may take ({used})"] += len(u["first"]) + len(u["rest"])
+          long.append(f"{u['point']['slug']} on {t}: {brief_time(need)} alone, longer than {'the time limit' if given else 'job_time'} ({used})")
+          continue
+        if jt and sum(x["exp"] for x in u["first"]) > jt and u["first"] and not u["first"][-1]["warm"]:
+          u["rest"].insert(0, u["first"].pop())  # (its warm-ups and r1 too long together: r1 in the array after them)
         u["first_s"] = sum(x["exp"] for x in u["first"])
         u["task_s"] = max([x["exp"] for x in u["rest"]] or [0])
-        if jt and max(u["first_s"], u["task_s"]) > jt:
-          long.append(f"{u['point']['slug']} on {t}: {brief_time(max(u['first_s'], u['task_s']))} alone, longer than job_time ({used})")
-      o = jts.setdefault(t, {"target": t, "study": s.target_settings(t)["job_time"], "used": used, "alone": 0, "fewest": 0})
-      o["alone"] = max([o["alone"], *(max(u["first_s"], u["task_s"]) for u in units)])  # (with no limit: one chunk of each shape)
-      o["fewest"] = max(o["fewest"], sum(u["first_s"] for u in units), sum(u["task_s"] for u in units))
+        kept.append(u)
+      units = kept
+      if not units:
+        continue
       nodes = units[0]["rr"]["res"].get("nodes")
       try:
         nodes = int(nodes)
@@ -280,7 +301,7 @@ class Packing:
             "longest": max([j["limit"] for sh in out_shapes for ch in sh["chunks"] for j in (ch["first"], ch["array"]) if j] or [0]),
             "measured": sum(x["measured"] is not None for x in steps), "steps": len(steps),
             "node_hours": hours, "node_hours_max": most, "left": dict(left), "long": long, "problems": problems,
-            "job_times": [jts[t] for t in sorted(jts)],
+            "time_limit": tl,
             "builds": [{"code": c, "target": t, "variant": v, "state": st} for (c, t, v), st in builds.items() if st != "up to date"]}
 
 
@@ -298,9 +319,9 @@ def plan_text(p: dict, title=lambda kind, x: x) -> list[str]:
            f"{lo if lo == hi else f'{lo}–{hi}'} step{'s' if hi != 1 else ''} each; the longest --time {hms(p['longest'])}",
            f"node-hours: at most {p['node_hours_max']:.1f} (each job's --time × its nodes), about {p['node_hours']:.1f} "
            f"({p['measured']:,} of {pl(p['steps'], 'step')} as measured before, the others at their step's time limit)"]
-  for o in p.get("job_times", ()):
-    if o["used"] != o["study"]:
-      out.append(f"longest job on {title('targets', o['target'])}: {o['used'] or 'no limit'} for this Run (the study's: {o['study'] or 'no limit'})")
+  tl = p.get("time_limit") or {}
+  if tl.get("given"):
+    out.append(f"time limit of each job: {tl['given']} for this Run (the study's longest job: {limits_said(tl['study'])})")
   for sh in p["shapes"]:
     opts = " ".join(sh["sbatch"])
     out.append(f"{title('targets', sh['target'])} · {opts or '(no options)'} ({pl(sh['nodes'], 'node')}): "
@@ -322,7 +343,7 @@ def plan_text(p: dict, title=lambda kind, x: x) -> list[str]:
   for b in p["builds"]:
     out.append(f"build: {b['code']}@{b['target']}:{b['variant']} ({b['state']})")
   for x in p["long"]:
-    out.append(f"longer than a job: {x}")
+    out.append(f"left out, longer than a job: {x}")
   for x in p["problems"]:
     out.append(f"problem: {x}")
   return out

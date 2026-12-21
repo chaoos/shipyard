@@ -161,7 +161,7 @@ class PackTest(unittest.TestCase):
     for sh in p["shapes"]:  # (steps a and b of one n share their jobs)
       self.assertEqual({x["point"]["step"] for x in sh["chunks"][0]["first"]["steps"]}, {"a", "b"})
 
-  def test_chunks_by_job_time_one_longer_alone_said(self):
+  def test_chunks_by_job_time_one_longer_alone_left_out(self):
     self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\njob_time = "00:25:00"\n'))
     p = self.plan()
     [sh] = p["shapes"]
@@ -169,28 +169,40 @@ class PackTest(unittest.TestCase):
     for ch in sh["chunks"]:
       self.assertLessEqual(ch["first"]["time"], 25 * 60)
       self.assertLessEqual(ch["array"]["time"], 25 * 60)
+      self.assertEqual(ch["first"]["limit"], 20 * 60)  # (the study's: each job its steps' sum)
     self.assertEqual(p["long"], [])
     self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\njob_time = "00:15:00"\n'))
-    p = self.plan()
-    self.assertEqual(len(p["long"]), 4)
-    self.assertIn("longer than job_time (00:15:00)", p["long"][0])
+    p = self.plan()  # (warm-up and r1 together longer, each not: r1 in the array after its warm-up)
+    self.assertEqual(p["long"], [])
+    for ch in p["shapes"][0]["chunks"]:
+      self.assertEqual([x["warm"] for x in ch["first"]["steps"]], [True])
+      self.assertEqual(len(ch["array"]["tasks"]), 2)
+      self.assertTrue(ch["warm"])
+    self.assertEqual((p["warmups"], p["repeats"]), (4, 8))
+    self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\njob_time = "00:05:00"\n'))
+    p = self.plan()  # (a step longer than a job: left out, said; it would run out of time)
+    self.assertEqual((p["steps"], p["jobs"], len(p["long"])), (0, 0, 4))
+    self.assertIn("longer than job_time (00:05:00)", p["long"][0])
+    self.assertEqual(p["left"], {"longer alone than a job may take (00:05:00)": 12})
+    self.assertEqual(p["time_limit"]["need"], 10 * 60)
 
-  def test_the_longest_job_of_a_run_instead_of_the_studys(self):
+  def test_the_time_limit_of_each_job_of_a_run(self):
     self.use(STUDY.replace('warmup = 1\n', 'warmup = 1\njob_time = "00:25:00"\n'))
     p = self.plan()
-    self.assertEqual(len(p["shapes"][0]["chunks"]), 4)
-    [o] = p["job_times"]
-    self.assertEqual((o["target"], o["study"], o["used"], o["alone"]), (T, "00:25:00", "00:25:00", 20 * 60))
-    self.assertGreaterEqual(o["fewest"], 4 * 20 * 60)
-    more = self.plan(job_time="01:00:00")  # (longer: more data points in a job, fewer jobs)
+    self.assertEqual((p["jobs"], p["time_limit"]["given"], p["time_limit"]["study"]), (8, None, {T: "00:25:00"}))
+    self.assertEqual((p["time_limit"]["need"], p["time_limit"]["fewest"]), (10 * 60, 80 * 60))
+    more = self.plan(job_time="01:00:00")  # (longer: more data points in a job, fewer jobs; each its --time)
     self.assertEqual(len(more["shapes"][0]["chunks"]), 2)
-    self.assertLess(more["jobs"], p["jobs"])
-    self.assertEqual(more["job_times"][0]["used"], "01:00:00")
-    self.assertIn(f"longest job on {T}: 01:00:00 for this Run (the study's: 00:25:00)", plan_text(more))
-    self.assertEqual(len(self.plan(job_time={T: ""})["shapes"][0]["chunks"]), 1)  # (no limit: one chunk)
-    self.assertEqual(len(self.plan(job_time={"other": "01:00:00"})["shapes"][0]["chunks"]), 4)  # (another machine's: the study's here)
-    self.assertEqual(len(self.plan(job_time=hms(o["fewest"]))["shapes"][0]["chunks"]), 1)  # (fewest from there)
-    self.assertNotIn("longest job on", " ".join(plan_text(p)))
+    self.assertEqual(more["jobs"], 4)
+    self.assertEqual({j["limit"] for ch in more["shapes"][0]["chunks"] for j in (ch["first"], ch["array"])}, {3600})
+    self.assertEqual(more["longest"], 3600)
+    self.assertIn("time limit of each job: 01:00:00 for this Run (the study's longest job: 00:25:00)", plan_text(more))
+    self.assertNotIn("time limit of each job", " ".join(plan_text(p)))
+    self.assertEqual(self.plan(job_time="")["jobs"], 8)  # (empty: the study's)
+    self.assertEqual(len(self.plan(job_time=hms(80 * 60))["shapes"][0]["chunks"]), 1)  # (fewest from there)
+    short = self.plan(job_time="00:15:00")
+    self.assertEqual((short["jobs"], short["long"]), (12, []))
+    self.assertEqual(self.plan(job_time="00:05:00")["steps"], 0)
     for bad in ("4h", "0", "x:y"):
       with self.assertRaises(ValueError) as e, self.sb.patched_env():
         self.y.collect_plan("dp", job_time=bad)
@@ -289,7 +301,7 @@ class PackTest(unittest.TestCase):
     self.assertIn("Run 8 repeats of 4 data points on 1 machine: 4 warm-ups, 4 repeats", r.stdout)
     self.assertIn("4 past the first 2 of its data point (up to 2)", r.stdout)
     r = self.sb.cli("study", "plan", "dp", "--job-time", "00:25:00")
-    self.assertIn(f"longest job on {T}: 00:25:00 for this Run (the study's: no limit)", r.stdout)
+    self.assertIn("time limit of each job: 00:25:00 for this Run (the study's longest job: no limit)", r.stdout)
 
 if __name__ == "__main__":
   unittest.main()

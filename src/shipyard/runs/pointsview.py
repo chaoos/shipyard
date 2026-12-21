@@ -102,8 +102,8 @@ class PointsView:
 
   def points_plan(self, name, sel: dict | None = None, only_next=False, job_time=None, up_to=None) -> dict:
     """Run…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it.
-    job_time: {target: the longest job of this Run ("": no limit)}, those not given the study's; up_to: of each data point
-    its first N repeats only."""
+    job_time: the time limit of each job of this Run ("": the study's longest job of each machine); up_to: of each data
+    point its first N repeats only."""
     p = self.collect_plan(name, only_next=only_next, job_time=job_times_of(job_time), up_to=up_to, **self.collect_sel(name, sel))
     return {**p, "text": plan_text(p, self.title_of)}
 
@@ -184,13 +184,11 @@ def axes_of(s, points: list[dict]) -> list[str]:
   return [*first, *(k for k in names if k not in first and k != "step"), *(["step"] if "step" in names else [])]
 
 
-def job_times_of(given) -> dict | None:
-  """Run…'s longest job per target as the page sends it ({target: "4:00:00" | "": no limit}; None: the study's)."""
-  if given is None:
-    return None
-  if not isinstance(given, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in given.items()):
-    raise ValueError("job_time: {machine: a time, or \"\": no limit}")
-  return given
+def job_times_of(given) -> str | None:
+  """Run…'s time limit of each job as the page sends it ("4:00:00"; "" or None: the study's longest job of each machine)."""
+  if given is not None and not isinstance(given, str):
+    raise ValueError("job_time: the time limit of each job (e.g. \"4:00:00\"), or \"\": the study's")
+  return given or None
 
 
 def count_of(xs) -> dict:

@@ -32,8 +32,9 @@ def sel_args(q, state=True):
 def job_time_arg(q):
   q.add_argument("--up-to", type=int, metavar="N", help="Of each data point only its first N repeats (warm-ups included, as the "
                  "study's repeats count them; 1 to its repeats).")
-  q.add_argument("--job-time", metavar="TIME", help="The longest job of this Run on every machine (e.g. 4:00:00; \"\": no limit), "
-                 "instead of the study's (Settings → Job: longest job): more data points fit in a job, fewer jobs.")
+  q.add_argument("--job-time", metavar="TIME", help="The time limit of each job of this Run (e.g. 4:00:00): every job and array "
+                 "task gets it as its --time, as many data points in each as fit; a data point longer alone is left out. "
+                 "Default: the study's longest job of each machine (Settings → Job), each job its steps' sum.")
 
 
 def values_of(args) -> dict | None:

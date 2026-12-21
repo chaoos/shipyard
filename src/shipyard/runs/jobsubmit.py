@@ -22,7 +22,7 @@ from ..names import base_of
 from ..studies import OWNER_FILE, SUBMIT_FAILED, FINAL, Study, run_dir_name
 from .helpers import cells_of, refused
 from .jobscript import DONE_FILE, STEP_SCRIPT, attempt_files, job_text, step_label
-from .pack import hms, job_time_of, step_study
+from .pack import hms, step_study
 from .repeats import own_key, point_key
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"
@@ -70,13 +70,11 @@ class JobSubmitting:
       try:
         bid = self.db.execute("INSERT INTO batches (study, kind, created, note) VALUES (?, 'collect', ?, ?)", (s.name, now, note)).lastrowid
         for sh in plan["shapes"]:
-          jt = job_time_of(s, sh["target"], sel.get("job_time"))
-          cap = (lambda t: min(t, time_seconds(jt))) if jt else (lambda t: t)
           wait_job = sh["after"] if (sh["after"] or 0) > 0 else None  # (the job of the warm-ups its data points wait for)
           for ch in sh["chunks"]:
             warm_of, first = {}, None
             if ch["first"]:
-              first = self.add_job(s.name, bid, sh, "warm" if ch["warm"] else "first", None, hms(cap(ch["first"]["time"])), now)
+              first = self.add_job(s.name, bid, sh, "warm" if ch["warm"] else "first", None, hms(ch["first"]["limit"]), now)
               jobs.append(first)
               for i, x in enumerate(ch["first"]["steps"]):
                 aid = self.add_attempt(s, x, first, i, warm_of.get(x["key"]), settings)
@@ -87,7 +85,7 @@ class JobSubmitting:
             if ch["array"]:
               arr = None
               for k, tk in enumerate(ch["array"]["tasks"]):
-                jid = self.add_job(s.name, bid, sh, "repeat", first if ch["warm"] else wait_job, hms(cap(ch["array"]["time"])), now, arr, k)
+                jid = self.add_job(s.name, bid, sh, "repeat", first if ch["warm"] else wait_job, hms(ch["array"]["limit"]), now, arr, k)
                 arr = arr or jid
                 jobs.append(jid)
                 for i, x in enumerate(tk):

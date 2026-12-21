@@ -799,7 +799,8 @@ examples:
    directory has instead (a path with a shell variable, `$EXE`, is not checked); the others go in.
 7. **Job:** what the jobs ask for. *Longest job* (`job_time = "04:00:00"`): shipyard puts as many data points of a shape (a
    machine and one set of filled-in sbatch options) into a job as fit (each step's time, or 1.5 × what it last took), more
-   into further jobs (each with its warm-ups and repeats); empty: no limit (the machine's is yours to know). *Tasks per
+   into further jobs (each with its warm-ups and repeats); empty: no limit (the machine's is yours to know). A data point
+   longer alone is left out of a Run, said; *Run…* can give a Run a time limit of its own. *Tasks per
    data point* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`, `min({n}, prod({grid}))`): the
    tasks (MPI ranks) of a data point's step, `{ntasks}` (`srun --ntasks`). Empty: from the sbatch options (the study's and
    the configuration's: machine, environment, codes), as Slurm counts them: `--ntasks`, `--nodes × --ntasks-per-node`,
@@ -996,10 +997,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   left out: 12 never run · 40 collected already
   ```
   each shape's jobs, steps, time and node-hours, what is left out and why, the builds still to make, the problems, and
-  the machines not verified (*Verify first* / *Run anyway*). Above the plan, the *longest job* of each machine for this
-  Run, the study's proposed (Settings → Job; empty: no limit); changed, the plan is made again: longer, more data points
-  in a job and fewer jobs. Beside it, what a data point needs alone and the time from which there are fewest jobs, a link
-  each (`--job-time TIME`: of every machine, for `study plan` and `study run`). The study keeps its own. Data points of different codes, variants, builds and step
+  the machines not verified (*Verify first* / *Run anyway*). Above the plan, the *time limit of each job* of this Run
+  (`--job-time TIME` for `study plan` and `study run`): every job and array task gets it as its `--time`, as many data
+  points in each as fit; changed, the plan is made again (longer: fewer jobs). Empty: the study's longest job of each
+  machine (Settings → Job), each job its steps' sum. A data point that alone needs more than a job may take is left out,
+  said, with *raise to …* (what it needs); a warm-up and its r1 longer together, each not, run apart (r1 in the array
+  after it). Beside it the time from which there are fewest jobs, a link. The study keeps its own. Data points of different codes, variants, builds and step
   scripts share a job when their shape is the same; a warm-up collected and current is not run again, and one queued or
   running in another Run's job is waited for. Then it requests the builds the data points need (with the codes they
   need), and, once a build is done, freezes it into a snapshot (`<root>/snapshots/b<id>`, with an `env.sh` pointing at

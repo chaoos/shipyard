@@ -2,7 +2,7 @@
 // and their tasks, the steps in each, the longest --time), what they cost in node-hours (at most: each job's --time × its
 // nodes; about: each step as it took before, else its step's limit), then per machine and options each job; what it leaves
 // out and why, the builds first, what does not fit, its problems; the plan as text (shipyard study plan) folded. Above it the
-// longest job of each machine for this Run (the study's proposed; changed: the plan again, fewer jobs when longer)
+// time limit of each job of this Run (empty: the study's longest job of each machine; changed: the plan again)
 import {tT} from '../lib/names.js';
 import {esc, fmtH, itemsHtml} from '../lib/util.js';
 const pl = (n, w, ws = w + 's') => `${n.toLocaleString('en-US')} ${n === 1 ? w : ws}`;
@@ -32,20 +32,20 @@ export function planHtml(p) {
   const jobs = p.shapes.length ? `<table class="pjobs"><thead><tr><th>job</th><th class="num" title="jobs (an array: its tasks)">jobs</th><th class="num" title="steps in each job (an array: in each task)">steps each</th><th class="num" title="the --time of each">--time each</th><th class="num" title="node-hours at most: the --time × the nodes, all of them">≤ node-h</th><th class="num" title="node-hours about: each step as it took before, else its limit">~ node-h</th><th></th></tr></thead><tbody>${shapes}</tbody></table>` : '';
   const left = Object.entries(p.left).sort((a, b) => b[1] - a[1]);
   const notes = [left.length ? `<p class="meta">Left out: ${left.map(([why, k]) => `${k.toLocaleString('en-US')} ${esc(why)}`).join(' · ')}</p>` : '',
-    p.long.length ? `<div class="banner warn">Longer than a job (job_time) alone, each a job of its own: ${itemsHtml(p.long, x => esc(x))}</div>` : '',
+    p.long.length ? `<div class="banner warn">Left out, each longer alone than a job may take (raise the time limit to run them): ${itemsHtml(p.long, x => esc(x))}</div>` : '',
     p.problems.length ? `<div class="banner err">${itemsHtml(p.problems, x => esc(x))}</div>` : ''].join('');
   return `${facts}${jobs}${notes}<details class="ptext"><summary class="meta">as text (shipyard study plan)</summary><pre class="ptplan">${esc(p.text.join('\n'))}</pre></details>`;
 }
-// the longest job of each machine of the plan (p.job_times), a field each: what this Run uses, the study's, what fits
-export function jobTimesHtml(p) {
-  if (!p.job_times.length) return '';
-  return `<div class="pjt"><b>Longest job</b> <span class="meta">for this Run: as many data points go in a job as fit (each step at 1.5 × what it took before, else its time limit); longer, fewer jobs</span>
-    ${p.job_times.map(o => `<label class="pjtrow"><span>${esc(tT(o.target))}</span><input type="text" class="mono" data-pcjt="${esc(o.target)}" value="${esc(o.used || '')}" placeholder="no limit" spellcheck="false"><span class="meta" data-pcjth="${esc(o.target)}">${jobTimeHint(o)}</span></label>`).join('')}</div>`;
+// the study's longest job of the machines of a plan, said once (as runs/pack.py limits_said)
+export function studyLimits(p) {
+  const e = Object.entries(p.time_limit.study), vals = new Set(e.map(([, v]) => v || ''));
+  return vals.size <= 1 ? [...vals][0] || 'no limit' : e.map(([t, v]) => `${tT(t)} ${v || 'no limit'}`).join(', ');
 }
-// what a machine's field says beside it: the study's, a data point alone, the fewest jobs from (each a link setting it)
-export function jobTimeHint(o) {
-  const set = (v, text) => `<a href="#" data-pcjtset="${esc(v)}">${text}</a>`;
-  return [o.used === o.study ? `the study's` : set(o.study || '', `the study's: ${o.study ? esc(o.study) : 'no limit'}`),
-    o.alone ? `a data point alone ${limitText(o.alone)}` : '',
-    o.fewest && o.used ? set(slurmTime(o.fewest), `fewest jobs from ${limitText(o.fewest)}`) : ''].filter(Boolean).join(' · ');
+// what the time limit's field says beside it: data points left out (a link raising it to what they need), the fewest jobs
+// from (a link), the study's again (a link)
+export function timeLimitHint(p) {
+  const L = p.time_limit, set = (v, text, c = '') => `<a href="#" data-pcjtset="${esc(v)}"${c ? ` class="${c}"` : ''}>${text}</a>`, out = p.long.length ? p.long.length : 0;
+  return [out ? `<span class="warn">${out} data point${out === 1 ? '' : 's'} left out, longer alone:</span> ${set(slurmTime(L.need), `raise to ${limitText(L.need)}`)}` : '',
+    L.fewest ? set(slurmTime(L.fewest), `fewest jobs from ${limitText(L.fewest)}`) : '',
+    L.given ? set('', `the study's (${esc(studyLimits(p))})`) : ''].filter(Boolean).join(' · ');
 }

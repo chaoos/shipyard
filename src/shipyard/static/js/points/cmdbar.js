@@ -12,7 +12,7 @@ import {ptAccept} from './accept.js';
 import {chosenOf, ptChosenSave} from './choose.js';
 import {askKeys, cmdCounts, slotName} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
-import {jobTimeHint, jobTimesHtml, planHtml} from './plan.js';
+import {planHtml, studyLimits, timeLimitHint} from './plan.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
 const CMDS = [
@@ -60,16 +60,16 @@ function whichHtml(R, w, n) {
     + (R > 1 ? opt('upto', `up to <input type="number" data-pcupto min="1" max="${R}" value="${n}" style="width:56px" aria-label="how many repeats of each data point"> repeats of each data point <span class="meta">(of the study's ${R}${w ? ', its warm-ups among them' : ''}: <span class="mono" data-pcuptoof>${upToSlots(n, w)}</span>)</span>`) : '');
 }
 // Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted; which of each data
-// point (whichHtml); the longest job of each machine as the study has it, changed for this Run: the plan again (jt: {target:
-// time, '': no limit})
+// point (whichHtml); the time limit of each job (jt; empty: the study's longest job of each machine), changed: the plan again
 async function collectAsk() {
-  const P = pointsNow(), chosen = P ? chosenOf(P) : [], sel = chosen.length ? ptSelOf(chosen) : null, name = app.runSel, jt = {};
+  const P = pointsNow(), chosen = P ? chosenOf(P) : [], sel = chosen.length ? ptSelOf(chosen) : null, name = app.runSel;
   const H = app.runData || app.runHead || {}, R = +H.repeats || 1, W = +H.warmup || 0;
-  let which = 'all', upTo = Math.min(R, W + 1), plan = null, seq = 0, jtOf = '';
+  let which = 'all', upTo = Math.min(R, W + 1), plan = null, seq = 0, jt = '';
   const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Run${chosen.length ? ` of the ${chosen.length} chosen` : ''}</h4>
     <p class="meta">${chosen.length ? 'Those of the chosen that are to do, failed or not run' : 'Every repeat of the study that is to do, failed or not run'}: the jobs shipyard would submit, a warm-up first where a data point needs one (its repeats wait for it). The builds they need are built first.</p>
     <div class="pcwhich">${whichHtml(R, W, upTo)}</div>
-    <div data-pcjts></div>
+    <div class="pjt"><label class="pjtrow"><b>Time limit of each job</b><input type="text" class="mono" data-pcjt placeholder="the study's" spellcheck="false" aria-describedby="pcjt-what"></label><span class="meta" data-pcjth></span>
+      <span class="meta" id="pcjt-what">every job and array task gets it as its --time, as many data points in each as fit (each step at 1.5 × what it took before, else its time limit). Empty: the study's longest job of each machine, each job its steps' sum.</span></div>
     <div data-pcplan><p class="meta pulse">working out the plan…</p></div>
     <label style="display:block;margin-top:10px">Note <input type="text" data-pcnote maxlength="200" placeholder="what it is for (shown with it)" style="width:100%"></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-pcgo disabled>Run</button></div></form>`, {cls: 'ask wide'});
@@ -82,9 +82,8 @@ async function collectAsk() {
     catch (e) { if (mine === seq) plan = null; if (dl.open && mine === seq) at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
     if (!dl.open || mine !== seq) return;  // (an older plan, a field changed since)
     plan = p;
-    const n = plan.repeats + plan.warmups, of = plan.job_times.map(o => o.target).join('\n');
-    if (of !== jtOf) { jtOf = of; at('[data-pcjts]').innerHTML = jobTimesHtml(plan); }  // (the fields kept as they are typed in)
-    else for (const o of plan.job_times) { const h = [...dl.querySelectorAll('[data-pcjth]')].find(x => x.dataset.pcjth === o.target); if (h) h.innerHTML = jobTimeHint(o); }
+    const n = plan.repeats + plan.warmups;
+    at('[data-pcjt]').placeholder = `the study's: ${studyLimits(plan)}`; at('[data-pcjth]').innerHTML = timeLimitHint(plan);
     at('[data-pcplan]').innerHTML = planHtml(plan);
     at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
@@ -94,22 +93,22 @@ async function collectAsk() {
     i.value = n; upTo = n; which = 'upto'; at('[data-pcwhich="upto"]').checked = true; at('[data-pcuptoof]').textContent = upToSlots(n, W);
     if (!was) draw();
   };
-  const setJt = (i, v) => { if (v != null) i.value = v; const t = i.dataset.pcjt, now = i.value.trim(); if (jt[t] === now || (!(t in jt) && plan && (plan.job_times.find(o => o.target === t) || {}).used === (now || null))) return; jt[t] = now; draw(); };
+  const setJt = v => { const i = at('[data-pcjt]'); if (v != null) i.value = v; const now = i.value.trim(); if (now === jt) return; jt = now; draw(); };
   dl.addEventListener('change', ev => {
     if (ev.target.matches('[data-pcwhich]')) { which = ev.target.dataset.pcwhich; draw(); }
     else if (ev.target.matches('[data-pcupto]')) setUpTo(ev.target);
-    else if (ev.target.matches('[data-pcjt]')) setJt(ev.target);
+    else if (ev.target.matches('[data-pcjt]')) setJt();
   });
   dl.addEventListener('keydown', ev => {  // (Enter: the field taken, not the form's Cancel)
     if (ev.key !== 'Enter') return;
-    if (ev.target.matches('[data-pcjt]')) { ev.preventDefault(); setJt(ev.target); }
+    if (ev.target.matches('[data-pcjt]')) { ev.preventDefault(); setJt(); }
     else if (ev.target.matches('[data-pcupto]')) { ev.preventDefault(); setUpTo(ev.target); }
   });
   dl.addEventListener('click', ev => {
     const a = ev.target.closest('[data-pcjtset]');
     if (!a) return;
     ev.preventDefault();
-    setJt(a.closest('.pjtrow').querySelector('[data-pcjt]'), a.dataset.pcjtset);
+    setJt(a.dataset.pcjtset);
   });
   dl.addEventListener('close', async () => {
     if (dl.returnValue !== 'ok' || !plan) return;
