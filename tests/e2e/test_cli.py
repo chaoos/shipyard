@@ -136,7 +136,7 @@ class CliErrorsTest(unittest.TestCase):
 
   def test_unknown_study(self):
     for args in (("study", "plan", "nope"), ("study", "status", "nope"), ("study", "results", "nope"),
-                 ("study", "try", "nope", "--point", "n=1", "--on", "local")):
+                 ("study", "collect", "nope", "--point", "step=demo_n=1", "--on", "local")):
       with self.subTest(args=args):
         err = self.fails(*args)
         self.assertIn("'nope'", err)
@@ -157,24 +157,17 @@ class CliErrorsTest(unittest.TestCase):
     self.assertRegex(out, r"(?m)^badtarget: .*no machine 'nowhere'")
     self.assertRegex(out, r"(?m)^demo\s+demo on local%default")
 
-  def test_try_needs_valid_values(self):
-    base = ("study", "try", "demo", "--point", "n=1", "--on", "local%default")
+  def test_collect_needs_valid_values(self):
+    base = ("study", "collect", "demo", "--on", "local%default")
     r = self.sb.cli(*base, "--values", "bad", check=False)
     self.assertNotEqual(r.returncode, 0)  # (exit 1 today, its own message: not pinned)
     self.assertIn("NAME=VALUE", r.stderr)
-    self.assertIn("--point", self.fails(*base[:3], "--on", "local", own=False))  # (argparse: it is required)
+    self.assertIn("no data point n=1", self.fails(*base, "--point", "n=1"))  # (its name: step=demo_n=1)
     self.assertEqual(builds_of(self.sb), {})
 
-  def test_of_before_one_pool_of_runs(self):
-    """--trial and study trials: an error that says what is so now."""
-    for cmd in ("status", "results", "cancel"):
-      self.assertIn("--trial is no more", self.fails("study", cmd, "demo", "--trial", own=False))
-    self.assertIn("study trials is no more", self.fails("study", "trials", "demo"))
-
-  def test_unknown_run(self):
-    err = self.fails("study", "log", "demo", "n=9")
-    self.assertIn("no run n=9", err)
-    self.assertIn("no run n=1", self.fails("study", "reset", "demo", "n=1"))
+  def test_unknown_attempt(self):
+    self.assertIn("no attempt of step=demo_n=9", self.fails("study", "log", "demo", "step=demo_n=9"))
+    self.assertIn("no attempt of step=demo_n=1", self.fails("study", "reset", "demo", "step=demo_n=1"))
 
 
 class CliStudyCopyTest(unittest.TestCase):
@@ -188,7 +181,7 @@ class CliStudyCopyTest(unittest.TestCase):
     toml = self.sb.studies / "demo" / "study.toml"
     toml.write_text(toml.read_text().replace('code = "demo"', 'title = "Demo"\ncommit = "pin"\ncode = "demo"'))
     out = self.sb.cli("study", "copy", "demo").stdout
-    self.assertEqual(out.splitlines()[:2], [f"demo (Demo) copied to 1: {self.sb.studies / '1'}", "  settings of v1: study.toml and 1 file"])
+    self.assertEqual(out.splitlines()[:2], [f"demo (Demo) copied to 1: {self.sb.studies / '1'}", "  settings of v2: study.toml"])  # (v2: converted to data points at the start; its job script now its step's script)
     self.assertNotIn("pinned:", out)  # (not submitted yet: none)
     self.assertIn('title = "Demo (copy)"', (self.sb.studies / "1" / "study.toml").read_text())
     with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db, db:
@@ -397,7 +390,7 @@ class CliTitlesTest(unittest.TestCase):
   def test_show_by_id_or_title(self):
     for spec in ("demo@Box", "Demo app@local", "demo app@box%default", "demo@local"):
       with self.subTest(spec=spec):
-        self.assertTrue(self.sb.cli("show", spec).stdout.startswith("### demo@Box%default:default\n"), spec)
+        self.assertRegex(self.sb.cli("show", spec).stdout, r"^### demo@Box%default:default(  \(root not resolved yet[^)]*\))?\n", spec)
 
   def test_explain_by_title(self):
     out = self.sb.cli("explain", "demo@Box").stdout
@@ -439,7 +432,7 @@ class CliTitlesTest(unittest.TestCase):
     self.assertIn(f"update {bid}: {name}", self.sb.cli("warnings", name).stdout)
 
   def test_options_take_a_title(self):
-    self.assertIn("0 runs cancelled", self.sb.cli("study", "cancel", "demo", "--on", "Box").stdout)
+    self.assertIn("0 attempts cancelled", self.sb.cli("study", "cancel", "demo", "--on", "Box").stdout)
     r = self.sb.cli("study", "cancel", "demo", "--on", "nosuch", check=False)
     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
     self.assertIn("No machine 'nosuch' (known: Box (local)", r.stderr)
@@ -448,7 +441,7 @@ class CliTitlesTest(unittest.TestCase):
     for on in ("Box", "local", "box%default"):
       r = self.sb.cli("study", "verify", "demo", "--show", "--on", on, check=False)
       self.assertEqual((r.returncode, r.stderr), (1, ""), on)
-      self.assertRegex(r.stdout, r"^not verified\s+Box%default \[local%default\]  Demo app:default \[demo:default\]\n$")
+      self.assertRegex(r.stdout, r"^not verified\s+Box%default \[local%default\]  Demo app:default \[demo:default\]  step demo\n$")
     r = self.sb.cli("study", "verify", "demo", "--on", "nosuch", check=False)
     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
     self.assertIn("No machine 'nosuch' (known: Box (local)", r.stderr)
@@ -660,8 +653,10 @@ class CliRebuildTest(unittest.TestCase):
 
 
 class CliStudyTest(unittest.TestCase):
-  """The study demo (n = 1, 2 on local%default): plan, a Try of n=1 (it builds demo first), status, results,
-  log, list; a Try of n=2 held running: reset refused, study cancel, then reset."""
+  """The study demo (n = 1, 2 on local%default; converted to data points at the start): plan, a Collect of n=1 (it builds
+  demo first), status, points, results, log, history, list; a Collect of n=2 held: reset refused, cancel, then delete."""
+
+  P1, P2 = "step=demo_n=1", "step=demo_n=2"
 
   @classmethod
   def setUpClass(cls):
@@ -669,8 +664,8 @@ class CliStudyTest(unittest.TestCase):
     try:
       cls.plan = sb.cli("study", "plan", "demo")
       cls.status = sb.cli("study", "status", "demo").stdout
-      cls.tried = sb.cli("study", "try", "demo", "--point", "n=1", "--on", "local%default")
-      cls.completed("n=1")
+      cls.collected = sb.cli("study", "collect", "demo", "--point", cls.P1, "--next")
+      cls.done(cls.P1)
     except BaseException:
       sb.close()
       raise
@@ -684,49 +679,43 @@ class CliStudyTest(unittest.TestCase):
       cls.sb.close()
 
   @classmethod
-  def completed(cls, point):
-    return cls.sb.wait_for(lambda: re.search(rf"(?m)^\s+{re.escape(point)}\s+completed",
-                                             o := cls.sb.cli("study", "status", "demo").stdout) and o,
-                           120, msg=f"run {point} completed")
+  def done(cls, point):
+    return cls.sb.wait_for(lambda: re.search(rf"(?m)^local%default\s+{re.escape(point)}\s+✓ 1 of 1$",
+                                             o := cls.sb.cli("study", "status", "demo").stdout) and o,  # (status asks the machine)
+                           120, msg=f"{point} collected")
 
   def test_plan(self):
     out = self.plan.stdout
     self.assertEqual(self.plan.returncode, 0)
-    self.assertTrue(out.startswith("demo: demo:default on local%default, 2 runs (n 2)"), out)
-    self.assertRegex(out, r"(?m)^builds \(1\):\n\s+never built\s+demo@local%default")
-    self.assertRegex(out, r"(?m)^\s+n=1\s+new$")
-    self.assertRegex(out, r"(?m)^\s+n=2\s+new$")
-    self.assertIn(head(self.sb.code)[:12], out)  # (the commit it would pin)
-    after = self.sb.cli("study", "plan", "demo").stdout  # (the Try built it)
-    self.assertRegex(after, r"(?m)^builds \(1\):\n\s+up to date\s+demo@local%default")
+    self.assertTrue(out.startswith("Collect 2 repeats of 2 data points on 1 machine: 0 warm-ups, 2 repeats; 2 jobs; "), out)
+    self.assertRegex(out, r"(?m)^local%default · --nodes=1 \(1 node\): 2 data points$")
+    self.assertRegex(out, r"(?m)^build: demo@local%default:default \(never built\)$")
+    self.assertIn("converted to data points", self.plan.stderr)  # (at the start: a study of before)
+    after = self.sb.cli("study", "plan", "demo").stdout  # (the Collect built it)
+    self.assertNotIn("never built", after)
 
-  def test_status_before_anything_was_submitted(self):
-    self.assertIn("nothing submitted yet", self.status)
+  def test_status_before_anything_was_collected(self):
+    self.assertTrue(self.status.startswith("demo: 2 to do\n"), self.status)
+    self.assertRegex(self.status, rf"(?m)^local%default\s+{self.P1}\s+r1 to do$")
 
-  def test_try_builds_then_submits(self):
-    out = self.tried.stdout
-    self.assertRegex(out, r"(?m)^1 runs to submit; builds: \d+$")
+  def test_collect_builds_then_submits(self):
+    out = self.collected.stdout
+    self.assertRegex(out, r"(?m)^→ #\d+: 1 attempts in 1 jobs; builds: 1$")
     self.assertRegex(out, r"(?m)^--- update \d+: demo@local%default:default done$")
-    self.assertRegex(out, r"(?m)^submitted: 1 ")
+    self.assertRegex(out, r"(?m)^submitted: 1 queued ")
     self.assertIn("(shipyard study status demo;", out)
 
   def test_status(self):
-    out = self.completed("n=1")
-    self.assertRegex(out, r"^demo: \d+ completed")
-    self.assertRegex(out, r"(?m)^local%default$")
-    self.assertRegex(out, r"(?m)^\s+n=1\s+completed")
+    out = self.sb.cli("study", "status", "demo").stdout
+    self.assertRegex(out, r"^demo: 1 collected, ")
+    self.assertRegex(out, rf"(?m)^local%default\s+{self.P1}\s+✓ 1 of 1$")
 
-  def test_list_counts_in_order(self):
-    """As the page has them: under way, ended (completed first), then those to run; not by name."""
-    self.sb.add_study("lorder")
-    with self.sb.patched_env():
-      y = self.sb.yard()
-      try:
-        self.sb.add_run(y, "lorder", "n=1")
-        self.sb.add_run(y, "lorder", "n=2", state="cancelled")
-      finally:
-        y.db.close()
-    self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^lorder\s+demo on local%default: 1 completed, 1 cancelled, 1 to run\b")
+  def test_list(self):
+    self.assertRegex(self.sb.cli("study", "list").stdout, r"(?m)^demo\s+demo on local%default: 1 collected, 1 (to do|not run)$")
+
+  def test_collects_and_jobs(self):
+    self.assertRegex(self.sb.cli("study", "collects", "demo").stdout, r"(?m)^#\d+ · Collect · 1 attempt: 1 completed · ")
+    self.assertRegex(self.sb.cli("study", "jobs", "demo").stdout, r"(?m)^j\d+\s+#\d+\s+local%default\s.*\scompleted\s+1 attempt$")
 
   def test_results(self):
     r = self.sb.cli("study", "results", "demo")
@@ -737,60 +726,69 @@ class CliStudyTest(unittest.TestCase):
     rows = [x for x in csv.DictReader(io.StringIO(table)) if x["n"] == "1"]
     self.assertEqual(len(rows), 1, table)
     row = rows[0]
-    self.assertEqual((row["target"], row["repeat"], row["state"]), ("local%default", "1", "completed"))
+    self.assertEqual((row["target"], row["step"], row["repeat"], row["state"], row["current"]), ("local%default", "demo", "1", "completed", "yes"))
     self.assertEqual(row["commit"], head(self.sb.code))
-    self.assertTrue(row["stdout"])
-    self.assertIn("time: 0.500", (path.parent / row["stdout"]).read_text())  # (kept in the results folder)
+    self.assertTrue(row["attempt"] and row["collect"], row)
+    out = path.parent / "files/local@default" / self.P1 / row["attempt"] / "stdout"
+    self.assertIn("time: 0.500", out.read_text())  # (kept in the results folder)
 
-  def test_log_of_a_run(self):
-    r = self.sb.cli("study", "log", "demo", "n=1")
+  def test_log_of_an_attempt(self):
+    r = self.sb.cli("study", "log", "demo", self.P1)
     self.assertIn("--- stdout\ndemo n=1\ntime: 0.500", r.stdout)
-    self.assertEqual(r.stdout.strip().splitlines()[-1], "--- local%default n=1 r1: completed")
-    by_target = self.sb.cli("study", "log", "demo", "n=1", "--target", "local").stdout
+    self.assertRegex(r.stdout.strip().splitlines()[-1], rf"^--- demo: local%default {self.P1} r1 \(attempt #\d+\): completed$")
+    by_target = self.sb.cli("study", "log", "demo", self.P1, "--target", "local").stdout
     self.assertEqual(by_target, r.stdout)
 
-  def test_history_of_a_run(self):
-    out = self.sb.cli("study", "history", "demo", "n=1").stdout.splitlines()
-    self.assertRegex(out[0], r"^demo: local%default n=1 (r1|#\d+) \(run \d+\)$")
-    said = [re.sub(r"^ ?\d+ \S+ \d\d:\d\d:\d\d  ", "", x) for x in out[1:]]
-    self.assertRegex(said[0], r"^asked for by you: Try #\d+")
-    self.assertTrue(any(re.match(r"^build \d+ done \(", x) for x in said), out)  # (the one it waited for)
-    self.assertEqual([x.split(" (")[0] for x in said[1:] if not x.startswith("build ")][:2], ["waiting for its build", "submitting"], out)
-    self.assertTrue(any(x.startswith("completed") for x in said), out)
-    self.assertTrue(all(re.match(r"^ ?\d+ \S+ \d\d:\d\d:\d\d  \S", x) for x in out[1:]), out)
+  def test_history_of_an_attempt(self):
+    out = self.sb.cli("study", "history", "demo", self.P1).stdout.splitlines()
+    self.assertRegex(out[0], rf"^demo: local%default {self.P1} r1 \(attempt #\d+\): completed$")
+    said = [re.sub(r"^ ?\d+ \S+ \d\d:\d\d(:\d\d)?  ", "", x) for x in out[1:]]
+    self.assertEqual([x.split(" (")[0] for x in said], ["asked", "waiting", "submitting", "queued", "running", "completed", "copied back"], out)
 
-  def test_reset_refused_under_way_then_cancel_and_reset(self):
+  def test_accept_shows_the_change(self):
+    """An attempt's step script as it ran (kept when submitted) against now: the diff, before anything is accepted."""
+    aid = re.search(rf"(?m)^local%default\s+{self.P1}\s+r1 collected #(\d+)$", self.sb.cli("study", "points", "demo").stdout)[1]
+    toml = self.sb.studies / "demo/study.toml"
+    was = toml.read_text()
+    toml.write_text(was.replace("--n {n}\\n", "--n {n}  # again\\n"))
+    try:
+      out = self.sb.cli("study", "accept", "demo", "--attempt", aid).stdout
+      self.assertIn(f"#{aid} local%default {self.P1} r1", out)
+      self.assertIn("  its step script changed", out)
+      self.assertIn("    the step script of demo (changed)", out)
+      self.assertRegex(out, r"(?m)^\s+\+.*--n {n}  # again$")
+      self.assertIn("Nothing changed", out)
+    finally:
+      toml.write_text(was)
+
+  def test_reset_refused_under_way_then_cancel_and_delete(self):
     (self.sb.slurm / "hold").touch()
     try:
-      self.sb.cli("study", "try", "demo", "--point", "n=2", "--on", "local%default")
+      self.sb.cli("study", "collect", "demo", "--point", self.P2, "--next")
     finally:
       (self.sb.slurm / "hold").unlink()
-    self.addCleanup(self.sb.cli, "study", "cancel", "demo", "n=2", check=False)  # (should the test fail)
-    self.sb.wait_for(lambda: re.search(r"(?m)^\s+n=2\s+running", self.sb.cli("study", "status", "demo").stdout),
-                     60, msg="n=2 running")
-    r = self.sb.cli("study", "reset", "demo", "n=2", check=False)
-    self.assertEqual(r.returncode, 2)
-    self.assertIn("cancel it first", r.stderr)
-    out = self.sb.cli("study", "cancel", "demo", "n=2").stdout
-    self.assertTrue(out.startswith("1 runs cancelled"), out)
-    self.sb.wait_for(lambda: re.search(r"(?m)^\s+n=2\s+#\d+\s+cancelled", self.sb.cli("study", "status", "demo").stdout),
-                     60, msg="n=2 cancelled")
-    rid = next((self.sb.root / "studies/demo/runs/local@default/n=2").iterdir()).name
-    there = [d for d in (self.sb.root / "studies").rglob("n=2") if d.is_dir()]  # (its directory on the machine)
-    self.assertTrue(there, "no directory of the run n=2 on the machine")
-    out = self.sb.cli("study", "reset", "demo", "n=2").stdout
-    self.assertEqual(out.strip(), f"demo: local%default n=2 #{rid} deleted")  # (cancelled: no place among those that count)
-    self.assertEqual([d for d in there if d.exists()], [])
-    self.assertTrue([d for d in (self.sb.root / "studies").rglob("n=1") if d.is_dir()])  # (the other run's stays)
-    status = self.sb.cli("study", "status", "demo").stdout
-    self.assertNotRegex(status, r"(?m)^\s+n=2\s")
-    self.assertRegex(status, r"(?m)^\s+n=1\s+completed")  # (the other run stays)
-    self.assertFalse((self.sb.studies / "demo/runs/local@default/n=2").exists())
-    self.assertEqual(len(list((self.sb.studies / "demo/runs/local@default/n=1").iterdir())), 1)
+    self.addCleanup(self.sb.cli, "study", "cancel", "demo", self.P2, check=False)  # (should the test fail)
+    self.sb.wait_for(lambda: re.search(rf"(?m)^local%default\s+{self.P2}\s+r1 (queued|running)\b", self.sb.cli("study", "status", "demo").stdout),
+                     60, msg="n=2 under way")
+    r = self.sb.cli("study", "reset", "demo", self.P2, check=False)
+    self.assertNotEqual(r.returncode, 0)
+    self.assertIn("cancel it first", r.stdout + r.stderr)
+    out = self.sb.cli("study", "cancel", "demo", self.P2).stdout
+    self.assertTrue(out.startswith("1 attempts cancelled"), out)
+    self.assertRegex(self.sb.cli("study", "points", "demo").stdout, rf"(?m)^local%default\s+{self.P2}\s+r1 not run \(cancelled by you\) #\d+$")
+    there = [d for d in (self.sb.root / "studies").rglob(self.P2) if d.is_dir()]  # (its directory on the machine)
+    self.assertTrue(there, "no directory of n=2 on the machine")
+    self.sb.cli("study", "delete", "demo", "--point", self.P2, "--there", "-y")
+    self.assertEqual([d for d in there if any(d.iterdir())], [])
+    self.assertTrue([d for d in (self.sb.root / "studies").rglob(self.P1) if d.is_dir() and any(d.iterdir())])  # (the other's stays)
+    points = self.sb.cli("study", "points", "demo").stdout
+    self.assertRegex(points, rf"(?m)^local%default\s+{self.P2}\s+r1 to do$")
+    self.assertRegex(points, rf"(?m)^local%default\s+{self.P1}\s+r1 collected #\d+$")  # (the other stays)
 
 
 class CliBatchesTest(unittest.TestCase):
-  """study batches, status --batch and --all: a Run of both points, then a Try of n=1 (repeats = 2)."""
+  """study collects, status --collect, count, accept: runs of before (a Run of both points, then a Try of n=1; repeats = 2),
+  converted at the start of the first command: attempts of two Collects."""
 
   @classmethod
   def setUpClass(cls):
@@ -800,10 +798,12 @@ class CliBatchesTest(unittest.TestCase):
       y = sb.yard()
       try:
         cls.run_, cls.tri = (y.x("INSERT INTO batches (study, kind, created) VALUES ('bt', ?, ?)", (k, 1765800000 + i))[0] for i, k in enumerate(("run", "try")))
-        cls.ids = [sb.add_run(y, "bt", slug, state, queued=i + 1, batch=b)
-                   for i, (slug, state, b) in enumerate((("n=1", "completed", cls.run_), ("n=2", "failed", cls.run_), ("n=1", "completed", cls.tri)))]
+        for i, (slug, state, b) in enumerate((("n=1", "completed", cls.run_), ("n=2", "failed", cls.run_), ("n=1", "completed", cls.tri))):
+          sb.add_run(y, "bt", slug, state, queued=i + 1, started=1765800000 + i, batch=b)
       finally:
         y.db.close()
+    points = sb.cli("study", "points", "bt").stdout  # (converted now)
+    cls.ids = {f"{m[1]} {m[2]}": int(m[3]) for m in re.finditer(r"(?m)^local%default\s+step=demo_(n=\d) +(r\d) \S+.* #(\d+)$", points)}
 
   @classmethod
   def tearDownClass(cls):
@@ -812,87 +812,82 @@ class CliBatchesTest(unittest.TestCase):
   def out(self, *args):
     return self.sb.cli("study", *args).stdout
 
+  def test_a_converted(self):
+    self.assertEqual(sorted(self.ids), ["n=1 r1", "n=1 r2", "n=2 r1"])
+    self.assertEqual([x.split(" · ")[:3] for x in self.out("collects", "bt").splitlines()],
+                     [[f"#{self.tri}", "Collect", "1 attempt: 1 completed"], [f"#{self.run_}", "Collect", "2 attempts: 1 completed, 1 failed"]])
+
   def test_a_status(self):
-    """Of each point the run that counts (else the newest), how many count, how many others; --batch: one's runs; --all: each."""
+    """Of each point its repeats: the attempt that counts; --collect: the repeats with one of a Collect."""
     out = self.out("status", "bt")
-    self.assertTrue(out.startswith("bt: 2 completed, 1 failed, 2 to run\n"), out)
-    self.assertRegex(out, rf"(?m)^local%default: failed: n=2: failed \(Run #{self.run_}\)$")
-    self.assertRegex(out, r"(?m)^\s+n=1\s+completed\b.*  \(2/2, 1 other\)$")
-    self.assertRegex(out, r"(?m)^\s+n=2\s+#\d+ failed  \(0/2\)$")
-    out = self.out("status", "bt", "--batch", str(self.tri))
-    self.assertTrue(out.startswith(f"#{self.tri} · Try · n=1 · local default · 1 run ✓ · "), out)
-    self.assertNotIn("n=2 ", out)
-    self.assertRegex(self.out("status", "bt", "--all"), r"(?m)^\s+n=1\s+r1 completed.*  \|  r2 completed")
-    r = self.sb.cli("study", "status", "bt", "--batch", "99", check=False)
+    self.assertTrue(out.startswith("bt: 2 collected, 1 failed, 1 to do\n"), out)
+    self.assertRegex(out, r"(?m)^local%default\s+step=demo_n=1\s+✓ 2 of 2$")
+    self.assertRegex(out, rf"(?m)^local%default\s+step=demo_n=2\s+r1 failed\b.*#{self.ids['n=2 r1']} · r2 to do$")
+    out = self.out("status", "bt", "--collect", str(self.tri))
+    self.assertRegex(out, rf"(?m)^local%default\s+step=demo_n=1\s+r2 collected #{self.ids['n=1 r2']}$")
+    self.assertNotIn("demo_n=2", out)
+    r = self.sb.cli("study", "status", "bt", "--collect", "99", check=False)
     self.assertEqual(r.returncode, 2)
-    self.assertIn("no Try or Run #99", r.stderr)
+    self.assertIn("no attempt of Collect #99", r.stderr)
 
   def test_b_note_and_count(self):
-    out = self.out("batches", "bt", "--note", str(self.tri), "after the fix", "--dont-count", str(self.tri)).splitlines()
-    self.assertEqual([x.split(" · ")[:2] for x in out], [[f"#{self.tri}", "Try"], [f"#{self.run_}", "Run"]])
+    out = self.out("collects", "bt", "--note", str(self.tri), "after the fix", "--dont-count", str(self.tri)).splitlines()
+    self.assertTrue(out[0].startswith(f"#{self.tri} · Collect"), out)
     self.assertTrue(out[0].endswith('· "after the fix" · does not count'), out[0])
-    self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+completed\b.*\(1/2, 1 other\)$")  # (the Run's, that counts: not the newer Try's)
-    self.assertNotIn("does not count", self.out("batches", "bt", "--count", str(self.tri)))
+    self.assertRegex(self.out("status", "bt"), rf"(?m)^local%default\s+step=demo_n=1\s+r1 collected #{self.ids['n=1 r1']} · r2 to do \(#{self.ids['n=1 r2']} of a Collect that is not to count\)$")
+    self.assertNotIn("does not count", self.out("collects", "bt", "--count", str(self.tri)))
 
   def test_b_count_one(self):
-    """One run of a Try that does not count counts by itself; the Try says so; not any more; the Try ticked again: forgotten."""
-    one = str(self.ids[2])
-    self.out("batches", "bt", "--dont-count", str(self.tri))
+    """One attempt of a Collect that does not count counts by itself; the Collect says so; not any more; the Collect ticked again: forgotten."""
+    one = str(self.ids["n=1 r2"])
+    self.out("collects", "bt", "--dont-count", str(self.tri))
     try:
       self.assertEqual(self.out("count", "bt", one), f"#{one}: counts\n1 changed\n")
-      self.assertTrue(self.out("batches", "bt").splitlines()[0].endswith("· does not count (1 of its runs counts)"))
-      self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+completed\b.*\(2/2, 1 other\)$")
+      self.assertTrue(self.out("collects", "bt").splitlines()[0].endswith("· does not count (1 of its attempts counts)"))
+      self.assertRegex(self.out("status", "bt"), r"(?m)^local%default\s+step=demo_n=1\s+✓ 2 of 2$")
       self.assertEqual(self.out("count", "bt", one), f"#{one}: counts\nNothing changed: they were so already.\n")
       self.assertEqual(self.out("dont-count", "bt", one), f"#{one}: not to count\n1 changed\n")
-      self.assertTrue(self.out("batches", "bt").splitlines()[0].endswith("· does not count"))
+      self.assertTrue(self.out("collects", "bt").splitlines()[0].endswith("· does not count"))
       self.out("count", "bt", one)
     finally:
-      self.out("batches", "bt", "--count", str(self.tri))
-    self.assertTrue(self.out("batches", "bt", "--dont-count", str(self.tri)).splitlines()[0].endswith("· does not count"))  # (ticked again: its run's Count forgotten)
-    self.out("batches", "bt", "--count", str(self.tri))
+      self.out("collects", "bt", "--count", str(self.tri))
+    self.assertTrue(self.out("collects", "bt", "--dont-count", str(self.tri)).splitlines()[0].endswith("· does not count"))  # (ticked again: its attempt's Count forgotten)
+    self.out("collects", "bt", "--count", str(self.tri))
     r = self.sb.cli("study", "count", "bt", "99999", check=False)
-    self.assertEqual((r.returncode, "no run 99999" in r.stderr), (2, True))
+    self.assertEqual((r.returncode, "no attempt #99999" in r.stderr), (2, True))
 
   def test_b_count_in_the_log(self):
     """The CLI's actions are in the log as the page's: one event each."""
-    one = str(self.ids[0])
-    self.out("dont-count", "bt", one)
-    self.out("count", "bt", one)
-    self.out("count", "bt", one)  # (nothing changed: none)
+    one = self.ids["n=1 r1"]
+    self.out("dont-count", "bt", str(one))
+    self.out("count", "bt", str(one))
+    self.out("count", "bt", str(one))  # (nothing changed: none)
     y = self.sb.yard()
     try:
       got = [(e["who"], e["what"], e["summary"]) for e in y.events_of(kind="study", subject="bt", group="action", limit=2)["events"]][::-1]
     finally:
       y.db.close()
-    self.assertEqual(got, [("you", "dont_count", f"run {one} does not count"), ("you", "count", f"run {one} counts again")])
+    self.assertEqual(got, [("you", "dont_count", f"not to count: attempt #{one}"), ("you", "count", f"to count: attempt #{one}")])
 
   def test_b_accept(self):
-    """What changed shown first; not asked at a terminal, nor -y: nothing accepted; then, and undone; of which runs: to say."""
-    job = self.sb.studies / "bt" / "job.sh"
-    was = job.read_text()
-    job.write_text(was + "# done\n")
+    """What changed shown first; not asked at a terminal, nor -y: nothing accepted; then, and undone; of which attempts: to say."""
+    toml = self.sb.studies / "bt" / "study.toml"
+    was = toml.read_text()
+    self.assertIn("--n {n}\\n", was)  # (converted: the job script's line its step's script)
+    toml.write_text(was.replace("--n {n}\\n", "--n {n}  # done\\n"))
     try:
-      out = self.out("accept", "bt", "--batch", str(self.tri))
-      self.assertIn("the job script or its files changed", out)
+      out = self.out("accept", "bt", "--collect", str(self.tri))
+      self.assertIn(f"#{self.ids['n=1 r2']} local%default step=demo_n=1 r2", out)
+      self.assertIn("  it ran another step script", out)  # (converted from a run: what it ran not kept part by part, its why only)
       self.assertIn("Nothing changed", out)
-      self.assertIn("1 run accepted as current, 1 counts", self.out("accept", "bt", "--batch", str(self.tri), "-y"))
-      self.assertRegex(self.out("status", "bt", "--batch", str(self.tri)), r"(?m)^\s+n=1\s+completed.* \(accepted\)$")
-      self.assertIn("None of them is outdated", self.out("accept", "bt", "--batch", str(self.tri)))
-      self.assertIn("1 run outdated again", self.out("accept", "bt", "--batch", str(self.tri), "--undo", "-y"))
+      self.assertIn("1 attempt accepted as current", self.out("accept", "bt", "--collect", str(self.tri), "-y"))
+      self.assertRegex(self.out("status", "bt", "--collect", str(self.tri)), r"(?m)^local%default\s+step=demo_n=1\s+r2 collected\b")
+      self.assertIn("None of them is outdated", self.out("accept", "bt", "--collect", str(self.tri)))
+      self.assertIn("1 attempt outdated again", self.out("accept", "bt", "--collect", str(self.tri), "--undo", "-y"))
       r = self.sb.cli("study", "accept", "bt", check=False)
-      self.assertEqual((r.returncode, "which runs?" in r.stderr), (2, True))
+      self.assertEqual((r.returncode, "which attempts?" in r.stderr), (2, True))
     finally:
-      job.write_text(was)
-
-  def test_c_delete(self):
-    """What goes shown first; not asked at a terminal, nor -y: nothing goes."""
-    out = self.out("batches", "bt", "--delete", str(self.tri))
-    self.assertRegex(out, r"Deleted: its 1 run, .* here .*, .* on the machines")
-    self.assertIn("Nothing deleted.", out)
-    self.assertIn(f"#{self.tri} ", self.out("batches", "bt"))
-    self.assertIn("1 deleted", self.out("batches", "bt", "--delete", str(self.tri), "-y"))
-    self.assertNotIn(f"#{self.tri} ", self.out("batches", "bt"))
-    self.assertRegex(self.out("status", "bt"), r"(?m)^\s+n=1\s+completed.*\(1/2\)$")
+      toml.write_text(was)
 
 
 if __name__ == "__main__":

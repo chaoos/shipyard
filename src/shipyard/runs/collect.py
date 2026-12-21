@@ -75,6 +75,8 @@ class Collecting:
         t.join()
       for t in copies:
         t.join()
+      for t in self.apart_of("acopies"):  # (attempts' copies, started by the polls: the command line exits after)
+        t.join()
       if before:
         before.join()
 

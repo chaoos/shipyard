@@ -96,6 +96,11 @@ class Looks:
       t.start()
     return t
 
+  def apart_of(self, kind) -> list[threading.Thread]:
+    """The threads of apart under way of keys (kind, …): the last of each key (it waits for those before it)."""
+    with self._apart_lock:
+      return [t for k, t in self._apart.items() if k[0] == kind]
+
   # the machines' connections
   def hosts_open(self, hosts) -> dict:
     """{host: whether the shared connection to it is open (None: not looked at yet)}: as the thread saw it last; without it

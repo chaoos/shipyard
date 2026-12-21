@@ -356,35 +356,10 @@ def day_time(t) -> str:
   return f"{at.tm_mday} {time.strftime('%b %H:%M', at)}"
 
 
-def batch_text(b) -> str:
-  """A Try or Run in a line (batch_list): #12 · Try · P=2 · Beverin mi300 · 1 run ✓ · 15 Dec 14:02 · "its note" · does not count."""
-  return " · ".join(x for x in (f"#{b['id']}", b["kind"].capitalize(), b["what"], b["created"] and day_time(b["created"]),
-                                b["note"] and f'"{b["note"]}"', "" if b["counts"] else "does not count" + counting_text(b)) if x)
 
 
-def counting_text(b) -> str:
-  """Of a Try or Run that does not count, its runs set to count by themselves: ' (1 of its runs counts)'."""
-  n = b.get("counting") or 0
-  return f" ({n} of its runs count{'s' if n == 1 else ''})" if n else ""
 
 
-def change_lines(items) -> list[str]:
-  """What changed since a run ran (outdated_detail's items): each reason, its lines below it."""
-  out = []
-  for e in items:
-    out.append(e["why"])
-    if e["kind"] == "script":
-      for f in e.get("files") or []:
-        out += [f"  {f['name']} ({f['status']})", *(f"    {x}" for x in f["diff"])]
-      if e["as"] != "recorded":
-        out.append({"there": "  (as written into its directory on the machine)", "none": "  (how it ran was not kept)"}.get(e["as"], "  (the study's files of then: the job script it ran was not kept)"))
-    elif e["kind"] in ("env", "sbatch"):
-      out += [f"    {x}" for x in e["diff"]]
-    elif e["kind"] == "build":
-      out += [f"    {x}" for b in e["builds"] for x in (b["diff"] if b["diff"] is not None else ["(how their environments differ is not known)"])]
-    elif e["kind"] == "instance":
-      out += [f"  {b['code']}: {b['then']} → {b['now']}" for b in e["builds"]] + [f"    {x}" for b in e["builds"] for x in b.get("recipe") or []]
-  return out
 
 
 def rep_text(r) -> str:

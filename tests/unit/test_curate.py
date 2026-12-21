@@ -265,7 +265,7 @@ class CurateCliTest(CurateCase):
     a = self.att(N1, 2)
     self.assertIn(f"#{a['id']}: not to count", self.sh("dont-count", self.name, str(a["id"])).stdout)
     self.assertIn(f"#{a['id']}: counts", self.sh("count", self.name, str(a["id"])).stdout)
-    self.assertIn("0 attempts accepted as current", self.sh("accept", self.name, "--run", str(a["id"])).stdout)
+    self.assertIn("None of them is outdated: nothing to accept.", self.sh("accept", self.name, "--run", str(a["id"])).stdout)
     self.assertIn("No files missing.", self.sh("fetch", self.name, "--look").stdout)
     (self.y.attempt_local(self.y.study(self.name), a) / "out.txt").unlink()
     self.assertRegex(self.sh("fetch", self.name, "--look").stdout, rf"#{a['id']} .*step=a_n=1\n  data: removed here since → there: ")

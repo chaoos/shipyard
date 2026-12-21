@@ -6,8 +6,6 @@ last although the list changed since; the errors (exit 2)."""
 
 from __future__ import annotations
 import contextlib
-import re
-import sqlite3
 import time
 import unittest
 
@@ -44,6 +42,7 @@ class CliActivityTest(unittest.TestCase):
     return hits[0]
 
   def test_activity(self):
+    self.sb.cli("study", "list")  # (the study converted to data points at the start: in the log before these)
     with self.yard() as y:
       y.config(), y.studies()  # (their versions found: in the log before these)
       old = y.event("batch_done", "study", "demo", "#1 done: 1 ✓", {"batch": 1}, who="shipyard", of=[("machine", "local%default")],
@@ -109,35 +108,6 @@ class CliActivityTest(unittest.TestCase):
     self.assertEqual(self.lines("--since", "last"), ["Nothing in the log since then."])
     self.assertNotIn(old, (mine, conn))
 
-  def test_attention(self):
-    toml = self.sb.studies / "demo" / "study.toml"
-    toml.write_text(toml.read_text().replace("n = [1, 2]", "n = [1, 2, 3]"))
-    with self.yard() as y:
-      b = y.x("INSERT INTO batches (study, kind, created, counts) VALUES ('demo', 'run', 1, 1)")[0]
-      failed = self.sb.add_run(y, "demo", "n=1", "failed", batch=b, exit_code="15:0", finished=time.time())
-      done = y.x("INSERT INTO batches (study, kind, created, counts) VALUES ('demo', 'try', 2, 1)")[0]
-      self.sb.add_run(y, "demo", "n=2", "completed", batch=done, finished=time.time() - 60)
-    out = self.sb.cli("attention").stdout  # (no server: the batches ended are noted here)
-    self.assertEqual(out.splitlines(), [f" 1. demo: Run #{b}: 1 run failed (exit 15)", f"      shipyard study status demo --batch {b}",
-                                        f" 2. demo: Try #{done} done: 1 ✓", f"      shipyard study status demo --batch {done}"], out)
-    # the list changed since it was printed: another one failed, first now; --dismiss 1 is the one printed as 1
-    with self.yard() as y:
-      b2 = y.x("INSERT INTO batches (study, kind, created, counts) VALUES ('demo', 'run', 3, 1)")[0]
-      self.sb.add_run(y, "demo", "n=3", "failed", batch=b2, finished=time.time())  # (n=1 again would deal with #b)
-    out = self.sb.cli("attention", "--dismiss", "1").stdout.splitlines()
-    self.assertEqual(out[0], f"dismissed 1: demo: Run #{b}: 1 run failed (exit 15)")
-    self.assertFalse(any(f"Run #{b}:" in x for x in out[1:]))
-    self.assertIn(f" 1. demo: Run #{b2}: 1 run failed", out)
-    self.assertEqual(out[-1], "1 dismissed (the page's Needs attention shows them again)")
-    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db:
-      self.assertEqual(db.execute("SELECT item, sig FROM dismissed").fetchall(), [(f"batch:{b}", str(failed))])
-    self.assertIn("the list printed last has 1 to 2", self.fails("attention", "--dismiss", "3"))
-    # what only a study's summary finds, worked out here (no server, no worker): outdated
-    job = self.sb.studies / "demo" / "job.sh"
-    job.write_text(job.read_text() + "\necho changed\n")
-    out = self.sb.cli("attention").stdout
-    self.assertRegex(out, r"(?m)^ \d\. demo: 1 outdated data point: completed, but not as it would run now\n      shipyard study plan demo$")
-    self.assertTrue(re.search(rf"(?m)^ 1\. demo: Run #{b2}: ", out), out)
 
 
 if __name__ == "__main__":

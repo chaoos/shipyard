@@ -116,22 +116,25 @@ class Curating:
 
   # what counts
   def count_attempts(self, name, ids, off=False) -> int:
-    """Count / Don't count these attempts (count: also of a Collect not to count)."""
+    """Count / Don't count these attempts (count: also of a Collect not to count): how many changed (those so already: not)."""
     s = self.points_study(name)
     ids = [int(i) for i in ids]
-    rows = self.q(f"SELECT id FROM attempts WHERE study=? AND id IN ({','.join('?' * len(ids))})", (s.name, *ids)) if ids else []
+    rows = self.q(f"SELECT id, dont_count, do_count FROM attempts WHERE study=? AND id IN ({','.join('?' * len(ids))})", (s.name, *ids)) if ids else []
     if len(rows) < len(set(ids)):
       raise ValueError(f"{name}: no attempt {', '.join(f'#{i}' for i in sorted(set(ids) - {r['id'] for r in rows}))}")
+    to = (1 if off else None, None if off else 1)
+    ids = [r["id"] for r in rows if (r["dont_count"], r["do_count"]) != to]
+    if not ids:
+      return 0
     with self.lock:
-      for r in rows:
-        self.db.execute("UPDATE attempts SET dont_count=?, do_count=? WHERE id=?", (1 if off else None, None if off else 1, r["id"]))
+      for i in ids:
+        self.db.execute("UPDATE attempts SET dont_count=?, do_count=? WHERE id=?", (*to, i))
       self.db.commit()
     self.changed()
     self.write_results(s)
-    ids = [r["id"] for r in rows]
     self.event("dont_count" if off else "count", "study", s.name, ("not to count: " if off else "to count: ") + attempts_said(ids), {"runs": ids},
                of=self.runs_about(ids, s.code))
-    return len(rows)
+    return len(ids)
 
   def count_collect(self, name, bid, off=False) -> None:
     """A Collect's attempts to count, or not (those of it set to count by themselves: as it, once it counts again)."""

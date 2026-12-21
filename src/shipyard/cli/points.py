@@ -41,7 +41,7 @@ def values_of(args) -> dict | None:
 def sel_of(y: Yard, args) -> dict:
   """The selection as collect_plan (and the commands of §4) take it."""
   from .study import ons
-  out = {"on": ons(y, args.on), "points": args.point or None, "values": values_of(args), "states": getattr(args, "state", None) or None}
+  out = {"on": ons(y, args.on), "points": [*(args.point or []), *(getattr(args, "points", None) or [])] or None, "values": values_of(args), "states": getattr(args, "state", None) or None}
   if args.attempt:
     out["attempts"] = args.attempt
   if getattr(args, "collect", None):
@@ -105,9 +105,6 @@ def collect_submitted(y: Yard, args, r) -> int:
   return 0
 
 
-def is_points(y: Yard, args) -> bool:
-  """Whether the study of a command is one of data points (its commands of §6 then)."""
-  return bool(y.study(args.study).data_points)
 
 
 def slot_name(s, rep) -> str:
@@ -211,12 +208,14 @@ def cmd_points_collects(y: Yard, args):
       raise ValueError(f"--note {bid}: the number of a Collect, then its note")
     y.set_batch(args.study, bid, **kw)
   for b in y.q("SELECT * FROM batches WHERE study=? ORDER BY id DESC", (s.name,)):
-    n = defaultdict(int)
-    for a in y.q("SELECT t.state FROM attempts t JOIN jobs j ON j.id = t.job WHERE j.batch=?", (b["id"],)):
+    n, by_self = defaultdict(int), 0
+    for a in y.q("SELECT t.state, t.do_count FROM attempts t JOIN jobs j ON j.id = t.job WHERE j.batch=?", (b["id"],)):
       n[a["state"]] += 1
+      by_self += bool(a["do_count"])
     k = sum(n.values())
+    off = " · does not count" + (f" ({by_self} of its attempts count{'s' if by_self == 1 else ''})" if by_self else "") if not b["counts"] else ""
     print(f"#{b['id']} · {b['kind'].capitalize()} · {k} attempt{'s' if k != 1 else ''}" + (": " + ", ".join(rpaint(f"{v} {st}", st) for st, v in n.items()) if n else "")
-          + f" · {day_time(b['created'])}" + (f' · "{b["note"]}"' if b["note"] else "") + (" · does not count" if not b["counts"] else ""))
+          + f" · {day_time(b['created'])}" + (f' · "{b["note"]}"' if b["note"] else "") + off)
   return 0
 
 
@@ -338,16 +337,62 @@ def cmd_points_count(y: Yard, args):
     say = "not to count" if args.off else "counts" if e.get("counts") else \
       f"set to count, but it does not: {'outdated (study accept, if the change does not matter)' if e.get('current') == 'outdated' else e.get('aside') or 'it did not complete'}"
     print(f"#{i}: {say}")
-  print(f"{n} set")
+  print(f"{n} changed" if n else "Nothing changed: they were so already.")
   return 0
 
 
+def change_lines(items) -> list[str]:
+  """What changed since an attempt ran (attempt_changes' items): each reason, its lines below it."""
+  out = []
+  for e in items:
+    out.append(e["why"])
+    kind = e.get("kind")
+    if kind == "script":
+      for f in e.get("files") or []:
+        out += [f"  {f['name']} ({f['status']})", *(f"    {x}" for x in f["diff"])]
+    elif kind == "sbatch":
+      out += [f"    {x}" for x in e["diff"]]
+    elif kind == "build":
+      out += [f"    {x}" for b in e["builds"] for x in (b["diff"] if b["diff"] is not None else ["(how their environments differ is not known)"])]
+    elif kind == "instance":
+      out += [f"  {b['code']}: {b['then']} → {b['now']}" for b in e["builds"]] + [f"    {x}" for b in e["builds"] for x in b.get("recipe") or []]
+  return out
+
+
 def cmd_points_accept(y: Yard, args):
+  """What changed since the outdated attempts chosen ran, shown; then (asked at a terminal, or -y) accepted as current for
+  them; --undo: those accepted, outdated again."""
   sel = {"attempts": args.run or None, **({"collect": [args.batch]} if args.batch is not None else {})}
   if not sel["attempts"] and "collect" not in sel:
-    raise ValueError("which attempts? --run ID or --batch K (a Collect)")
-  n = y.accept_attempts(args.study, {k: v for k, v in sel.items() if v}, undo=args.undo)
-  print(f"{n} attempt{'s' if n != 1 else ''} " + ("outdated again" if args.undo else "accepted as current"))
+    raise ValueError("which attempts? --attempt ID or --collect K")
+  sel = {k: v for k, v in sel.items() if v}
+  titles = y.config().titles()
+  if args.undo:
+    s = y.points_study(args.study)
+    rs, slots = y.chosen_slots(s, sel)
+    ids = [aid for _, x in slots for aid in x["attempts"] if (not sel.get("attempts") or aid in sel["attempts"]) and rs["attempts"][aid].get("current") == "accepted"]
+    if not ids:
+      print("None of them is accepted as current.")
+      return 0
+    n = len(ids)
+    print(", ".join(f"#{i}" for i in ids))
+  else:
+    got = y.attempt_changes_of(args.study, sel)
+    n = sum(len(g["attempts"]) for g in got["groups"])
+    if not n:
+      print("None of them is outdated: nothing to accept.")
+      return 0
+    for g in got["groups"]:
+      print(", ".join(f"#{a['id']} {label(titles, 'targets', a['target'])} {a['slug']} r{a['rep']}" for a in g["attempts"]))
+      print("\n".join(f"  {x}" for x in change_lines(g["items"])))
+      if len(g["attempts"]) > 1:
+        print(f"  (of #{g['of']}; the others have the same change)")
+  of = f"{n} attempt{'s' if n > 1 else ''}"
+  if not args.yes and (not sys.stdin.isatty() or input(f"{of}: " + ("not accepted any more: outdated again? [y/N] " if args.undo else "accept as current: this change does not matter? [y/N] ")).strip().lower() not in ("y", "yes")):
+    print("Nothing changed (-y: without asking).")
+    return 0
+  k = y.accept_attempts(args.study, sel, undo=args.undo)
+  print(f"{k} attempt{'s' if k != 1 else ''} " + ("outdated again" if args.undo else "accepted as current"))
   return 0
 
 
