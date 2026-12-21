@@ -226,8 +226,8 @@ class SubmitCollectTest(CollectCase):
     self.assertIn("→ #", out.getvalue())
     self.assertEqual(len(self.attempts()), 2)
     r = self.sb.cli("study", "collect", self.name, "--point", "nope", "-d", check=False)
-    self.assertIn("nothing to collect", r.stdout)
-    self.assertEqual(r.returncode, 0)
+    self.assertIn(f"{self.name}: no data point nope", r.stderr)  # (not one of the study: said, not nothing collected)
+    self.assertEqual(r.returncode, 2)
 
 if __name__ == "__main__":
   unittest.main()

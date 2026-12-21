@@ -116,6 +116,8 @@ class Packing:
     if not s.data_points:
       raise ValueError(f"{name}: not a study of data points (Run… and Try… submit its runs; shipyard study convert {name} makes it one)")
     pts, problems = self.data_points(s)
+    if unknown := sorted(set(points or ()) - {p["slug"] for p in pts}):
+      raise ValueError(f"{name}: no data point {', '.join(unknown)} (shipyard study points {name} names them)")
     rs = self.repeat_states(s, points=pts)
     states = set(states or TO_COLLECT)
     want = {(t, k, int(r)) for t, k, r in chosen} if chosen is not None else None
