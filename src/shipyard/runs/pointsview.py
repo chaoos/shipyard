@@ -62,14 +62,10 @@ class PointsView:
     """study_summary of a study of data points: counts: its repeats by state (STATES' order), done: every repeat collected
     (but those never run); kept beside it for Needs attention: {outdated: [ids of outdated attempts that count but for that],
     fetchable: [completed ones with files missing that Fetch could copy back (fetchable), not being fetched], verify: summary_verify's of the
-    machines where attempts wait or are queued, kind: "points"}; node_hours: its attempts', node_hours_by: {target: theirs}."""
+    machines where attempts wait or are queued, kind: "points"}; node_hours: its jobs' (job_hours), node_hours_by: {target: theirs}."""
     rows = self.q("SELECT t.*, j.batch FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?", (s.name,))
-    hours, by = 0.0, {}
-    for a in rows:
-      if a["node_hours"]:
-        hours += a["node_hours"]
-        by[a["target"]] = by.get(a["target"], 0) + a["node_hours"]
-    by = dict(sorted(by.items()))
+    by = self.job_hours(s, rows)
+    hours = sum(by.values())
     try:
       rs = self.repeat_states(s, rows)
     except Exception as e:  # (not worked out: not done, its attempts by state)
@@ -91,6 +87,24 @@ class PointsView:
     cache[s.name] = (None, out, {"outdated": outdated, "fetchable": fetch, "verify": verify, "kind": "points"})
     return {**out, "node_hours": hours, "node_hours_by": by, "points": True}
 
+
+  def job_hours(self, s, rows) -> dict:
+    """{target: node-hours} of a study's jobs: each as Slurm has it (its elapsed × its nodes: what it was billed), a job
+    not ended (or of no record) its attempts' that ended; an attempt of no job its own. (A run converted to data points: its
+    steps' times were not kept, its job's were.)"""
+    of_job: dict = {}
+    by: dict = {}
+    for a in rows:
+      if a["node_hours"]:
+        if a["job"] is None:
+          by[a["target"]] = by.get(a["target"], 0) + a["node_hours"]
+        else:
+          of_job[a["job"]] = of_job.get(a["job"], 0) + a["node_hours"]
+    for j in self.q("SELECT id, target, node_hours FROM jobs WHERE study=?", (s.name,)):
+      h = j["node_hours"] or of_job.get(j["id"], 0)
+      if h:
+        by[j["target"]] = by.get(j["target"], 0) + h
+    return dict(sorted(by.items()))
 
   # the page's commands on what is chosen (sel: chosen_slots'; slots: the squares chosen)
   def collect_sel(self, name, sel: dict | None) -> dict:
