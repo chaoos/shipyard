@@ -1,6 +1,7 @@
 // The command bar of the grid of data points (docs/plan/40-data-points.md §4): what is chosen, and what each command does of
-// it (how many, what it leaves out and why): Run…, Rerun…, N more…, Count, Don't count, Accept as current…, Fetch, Cancel,
-// Delete…, Never run…; Run… also in the head (of the chosen, else of all to run), with its plan before it submits
+// it (how many, what it leaves out and why): Run…, N more…, Count, Don't count, Accept as current…, Fetch, Cancel, Delete…,
+// Never run…; Run… also in the head (of the chosen, else of all to run), with its plan before it submits; of the states ticked
+// (to do, failed, not run, outdated; of the chosen also collected, files missing: again)
 import {app} from '../app.js';
 import {toast, toastError} from '../lib/toast.js';
 import {hmHtml, hmPlaceholder, hmSet} from '../lib/hm.js';
@@ -11,14 +12,13 @@ import {verifyGate} from '../runs/verify.js';
 import {renderRun} from '../runs/view.js';
 import {ptAccept} from './accept.js';
 import {chosenOf, ptChosenSave} from './choose.js';
-import {askKeys, cmdCounts, slotName} from './facts.js';
+import {AGAIN, TO_COLLECT, askKeys, cmdCounts, pBadge, slotName} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
 import {planHtml, studyLimits, timeLimitHint} from './plan.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
 const CMDS = [
-  ['collect', 'Run {n}…', 'Run the repeats chosen that are to do, failed or not run: the plan first, then its jobs go in'],
-  ['rerun', 'Rerun {n}…', 'A new attempt of each repeat chosen that was tried: it replaces the one that counts once it succeeds (failed: the old one still counts)'],
+  ['collect', 'Run {n}…', 'Run the repeats chosen that are to do, failed, not run or outdated (collected ones too, if ticked: a new attempt replacing the one that counts once it succeeds): the plan first, then its jobs go in'],
   ['more', 'More of {n}…', 'More repeats of each data point chosen (slots added), run at once'],
   ['count', 'Count {n}', 'Let their newest completed attempt count (one not to count by you or by its Run)'],
   ['dont_count', 'Don\'t count {n}', 'The attempts that count of the repeats chosen: not to count (the repeat is to do again)'],
@@ -37,16 +37,17 @@ export function pointsBarHtml(P, g) {
   const shown = new Set(g.rows.flatMap(r => g.targets.map(t => r.by[t]).filter(Boolean)));
   const hidden = chosen.filter(([p]) => !shown.has(p)).length, pts = new Set(chosen.map(([p]) => p)).size, c = cmdCounts(P, chosen);
   const btn = ([act, label, tip]) => {
-    const x = c[act], dis = !x.n || ptBusy.has(act), left = ptLeftText(x.left);
-    return `<button data-ptact="${act}" class="${act === 'collect' ? 'primary' : act === 'delete' ? 'danger' : ''}${ptBusy.has(act) ? ' busy' : ''}" ${dis ? 'disabled' : ''} title="${esc(`${tip}.\n${x.n ? `Of the chosen: ${ofText(x.n, x.of)}` : `None of the chosen`}${left ? `; left out: ${left}` : ''}`)}">${esc(labelOf(label, x.n))}</button>`;
+    const x = c[act], n = x.n || x.again || 0, dis = !n || ptBusy.has(act), left = ptLeftText(x.left);  // (Run… of collected ones only: of them, again)
+    return `<button data-ptact="${act}" class="${act === 'collect' ? 'primary' : act === 'delete' ? 'danger' : ''}${ptBusy.has(act) ? ' busy' : ''}" ${dis ? 'disabled' : ''} title="${esc(`${tip}.\n${n ? `Of the chosen: ${ofText(n, x.of)}${x.n ? '' : ' (again)'}` : `None of the chosen`}${left ? `; left out: ${left}` : ''}`)}">${esc(labelOf(label, n))}</button>`;
   };
   return `<div class="cmdbar ptbar on"><span class="said"><b>${ofText(n, 'repeats')} chosen</b> of ${ofText(pts, 'data points')}${hidden ? ` <span class="meta">(${hidden} not shown: the filter)</span>` : ''} · <a href="#" data-ptact="clear">clear</a></span>
     <span class="cmds">${CMDS.map(btn).join('')}</span></div>`;
 }
 // Run… of the head: of the chosen (those to run of them), else of all to run; off until the data points are in
 export function collectBtnHtml() {
-  const P = pointsNow(), chosen = P ? chosenOf(P) : [], c = P ? chosen.length ? cmdCounts(P, chosen).collect.n : ['to do', 'failed', 'not run'].reduce((a, k) => a + (P.counts[k] || 0), 0) : 0;
-  const tip = !P ? 'Once the data points are in' : chosen.length ? `Run the ${c} of the chosen that are to do, failed or not run: their plan first` : `Run every repeat that is to do, failed or not run (${c}): the plan first. To run some only, choose them on Data points`;
+  const P = pointsNow(), chosen = P ? chosenOf(P) : [], x = P && chosen.length ? cmdCounts(P, chosen).collect : null;
+  const c = !P ? 0 : x ? x.n || x.again : TO_COLLECT.reduce((a, k) => a + (P.counts[k] || 0), 0);
+  const tip = !P ? 'Once the data points are in' : chosen.length ? `Run the ${c} of the chosen that are to do, failed, not run or outdated${x.n ? '' : ' (collected: again)'}: their plan first` : `Run every repeat that is to do, failed, not run or outdated (${c}): the plan first. To run some only, choose them on Data points`;
   return `<button data-ptact="collect" class="primary${ptBusy.has('collect') ? ' busy' : ''}" ${!P ? 'disabled' : ''} title="${esc(tip)}">Run${c ? ` ${c}` : ''}…</button>`;
 }
 // the selection the server takes of the chosen (curate.py chosen_slots: slots)
@@ -56,18 +57,31 @@ const ptSelOf = chosen => ({slots: chosen.map(([p, x]) => [p.target, p.slug, x.r
 const upToSlots = (n, w) => Array.from({length: n}, (_, i) => slotName({rep: i + 1}, w)).join(' ');
 function whichHtml(R, w, n) {
   const opt = (v, body, more = '') => `<label class="askopt"><input type="radio" name="pcwhich" data-pcwhich="${v}" ${v === 'all' ? 'checked' : ''} ${more}><span>${body}</span></label>`;
-  return opt('all', 'every one to run <span class="meta">(to do, failed or not run)</span>')
+  return opt('all', 'every one of them')
     + opt('next', 'only the next of each data point <span class="meta">(its warm-up, else its next repeat)</span>', 'data-pcnext')
     + (R > 1 ? opt('upto', `up to <input type="number" data-pcupto min="1" max="${R}" value="${n}" style="width:56px" aria-label="how many repeats of each data point"> repeats of each data point <span class="meta">(of the study's ${R}${w ? ', its warm-ups among them' : ''}: <span class="mono" data-pcuptoof>${upToSlots(n, w)}</span>)</span>`) : '');
 }
-// Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted; which of each data
-// point (whichHtml); the time limit of each job (jt; empty: the study's longest job of each machine), changed: the plan again
+// the states Run… takes, a tick each, how many there are (ks: those there are of them; of the chosen: collected, files missing
+// too: again; on: those ticked)
+function statesHtml(ks, counts, on) {
+  if (!ks.length) return '';
+  const again = ks.filter(k => AGAIN.includes(k)).length, old = ks.includes('outdated');
+  return `<div class="pcstates" role="group" aria-label="the states it runs"><b>Of the states</b>${ks.map(k => `<label><input type="checkbox" data-pcstate="${esc(k)}" ${on.includes(k) ? 'checked' : ''}> ${pBadge(k)} <span class="meta">${counts[k].toLocaleString('en-US')}</span></label>`).join('')}
+    ${old || again ? `<span class="meta">${[old ? 'outdated: a new attempt each (Accept… them instead, if what changed does not matter to them)' : '', again ? 'collected, files missing: again, the new attempt replacing the one that counts once it succeeds' : ''].filter(Boolean).join('; ')}</span>` : ''}</div>`;
+}
+// Run… (the head's, of the chosen if any, else of all to run): its plan asked for, shown, then submitted; of the states ticked
+// (statesHtml); which of each data point (whichHtml); the time limit of each job (jt; empty: the study's longest job of each
+// machine), changed: the plan again
 async function collectAsk() {
   const P = pointsNow(), chosen = P ? chosenOf(P) : [], sel = chosen.length ? ptSelOf(chosen) : null, name = app.runSel;
   const H = app.runData || app.runHead || {}, R = +H.repeats || 1, W = +H.warmup || 0;
-  let which = 'all', upTo = Math.min(R, W + 1), plan = null, seq = 0, jt = '';
+  const counts = chosen.length ? chosen.reduce((o, [, x]) => ({...o, [x.state]: (o[x.state] || 0) + 1}), {}) : (P && P.counts) || {};
+  const ks = [...TO_COLLECT, ...(chosen.length ? AGAIN : [])].filter(k => counts[k]);
+  let which = 'all', upTo = Math.min(R, W + 1), plan = null, seq = 0, jt = '', states = ks.filter(k => TO_COLLECT.includes(k));
+  if (!states.length) states = ks;  // (of the chosen only collected ones: those, again)
   const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Run${chosen.length ? ` of the ${chosen.length} chosen` : ''}</h4>
-    <p class="meta">${chosen.length ? 'Those of the chosen that are to do, failed or not run' : 'Every repeat of the study that is to do, failed or not run'}: the jobs shipyard would submit, a warm-up first where a data point needs one (its repeats wait for it). The builds they need are built first.</p>
+    <p class="meta">${chosen.length ? 'Those of the chosen' : 'Every repeat of the study'} of the states ticked: the jobs shipyard would submit, a warm-up first where a data point needs one (its repeats wait for it). The builds they need are built first.</p>
+    ${statesHtml(ks, counts, states)}
     <div class="pcwhich">${whichHtml(R, W, upTo)}</div>
     <div class="pjt"><span class="pjtrow"><b>Time limit of each job</b>${hmHtml('', 'data-pcjt', '', 'time limit of each job')}</span><span class="meta" data-pcjth></span>
       <span class="meta">every job and array task gets it as its --time, as many data points in each as fit (each step at 1.5 × what it took before, else its time limit). Empty: the study's longest job of each machine, each job its steps' sum.</span></div>
@@ -78,6 +92,7 @@ async function collectAsk() {
   const draw = async () => {
     const mine = ++seq;
     at('[data-pcgo]').disabled = true; at('[data-pcplan]').innerHTML = '<p class="meta pulse">working out the plan…</p>';
+    if (ks.length && !states.length) { plan = null; at('[data-pcplan]').innerHTML = '<p class="meta">No state ticked: nothing to run.</p>'; return; }
     let p;
     try { p = await api(`/api/study/${encodeURIComponent(name)}/plan`, {sel, ...whichArg(), job_time: jt}); }
     catch (e) { if (mine === seq) plan = null; if (dl.open && mine === seq) at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
@@ -89,7 +104,7 @@ async function collectAsk() {
     at('[data-pcplan]').innerHTML = planHtml(plan);
     at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
-  const whichArg = () => ({next: which === 'next', up_to: which === 'upto' ? upTo : null});
+  const whichArg = () => ({next: which === 'next', up_to: which === 'upto' ? upTo : null, states: ks.length ? states : null});
   const setUpTo = i => {
     const n = Math.max(1, Math.min(R, Math.round(+i.value) || 1)), was = which === 'upto' && n === upTo;
     i.value = n; upTo = n; which = 'upto'; at('[data-pcwhich="upto"]').checked = true; at('[data-pcuptoof]').textContent = upToSlots(n, W);
@@ -98,7 +113,8 @@ async function collectAsk() {
   let jtWait = null;
   const setJt = v => { clearTimeout(jtWait); if (v != null) hmSet(at('.pjt [data-hm]'), v); const now = at('[data-pcjt]').value; if (now === jt) return; jt = now; draw(); };
   dl.addEventListener('change', ev => {
-    if (ev.target.matches('[data-pcwhich]')) { which = ev.target.dataset.pcwhich; draw(); }
+    if (ev.target.matches('[data-pcstate]')) { states = [...dl.querySelectorAll('[data-pcstate]:checked')].map(i => i.dataset.pcstate); draw(); }
+    else if (ev.target.matches('[data-pcwhich]')) { which = ev.target.dataset.pcwhich; draw(); }
     else if (ev.target.matches('[data-pcupto]')) setUpTo(ev.target);
     else if (ev.target.matches('[data-pcjt]')) { clearTimeout(jtWait); jtWait = setTimeout(setJt, 450); }  // (the arrows held: once, after)
   });
@@ -131,7 +147,6 @@ async function askFirst(act, x) {
       <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary${danger ? ' danger' : ''}">${esc(ok)}</button></div></form>`, {cls: 'ask'});
     dl.addEventListener('close', () => res(dl.returnValue === 'ok' ? Object.fromEntries([...dl.querySelectorAll('[data-pf]')].map(i => [i.dataset.pf, i.type === 'checkbox' ? i.checked : i.value])) : null));
   });
-  if (act === 'rerun') return q(`Rerun ${n}`, '<p class="meta">A new attempt of each, in a Run of its own (its plan as Run… makes it). It replaces the attempt that counts once it succeeds; failed, the old one still counts.</p><label style="display:block">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Rerun');
   if (act === 'more') return q(`More repeats of ${n}`, '<p class="meta">Slots added to each data point, run at once (a Run of its own).</p><label>How many more of each <input type="number" data-pf="n" min="1" value="1" style="width:70px"></label> <label style="display:block;margin-top:8px">Note <input type="text" data-pf="note" style="width:100%"></label>', 'Run');
   if (act === 'delete') return q(`Delete ${n}`, `<p class="meta">They go, and it cannot be undone: their files copied back, their rows and history. A repeat left without an attempt is to do again.</p><label class="askopt"><input type="checkbox" data-pf="there"><span>also their directories on the machines</span></label>`, 'Delete', true);
   if (act === 'never') return q(`Never run ${n}`, '<p class="meta">A rule of the study (Settings → What runs where: Never run), a rule per machine, that catches them: Run… leaves them out. Their attempts stay.</p><label style="display:block">Why <input type="text" data-pf="why" placeholder="e.g. too large for this machine" style="width:100%"></label>', 'Add the rule');
@@ -175,7 +190,7 @@ async function ptAct(act, b) {
   await loadPoints(true); renderRun();
 }
 // What Needs attention asked of Data points (app.ptAsk: {study, attempts, collect, states, act}), once its data points are in:
-// those repeats chosen (in place of what was), its command then (Rerun…, Fetch)
+// those repeats chosen (in place of what was), its command then (Run…, Fetch)
 export function ptAsked() {
   const A = app.ptAsk, P = pointsNow();
   if (!A || !P || A.study !== app.runSel) return;

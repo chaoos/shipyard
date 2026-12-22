@@ -30,7 +30,7 @@ class CollectEventsTest(CurateCase):
     (x,) = self.items()
     self.assertEqual((x["item"], x["kind"]), (f"batch:{bid}", "failed"))
     self.assertEqual(x["text"], f"Run #{bid}: 1 of 6 attempts failed (exit 3), 2 not run")
-    self.assertEqual([a["act"] for a in x["acts"]], ["open", "rerun"])
+    self.assertEqual([a["act"] for a in x["acts"]], ["open", "run"])
     self.assertEqual(sorted(x["runs"]), sorted(a["id"] for a in self.attempts() if a["slug"] == N2))
     (self.sb.root / "studies" / self.name / "bad").unlink()
     r = self.y.rerun(self.name, {"points": [N2]})

@@ -5,7 +5,8 @@ a value no step script uses said so (not of the job script it has none of)."""
 
 from unittest import mock
 
-from tests.unit.test_attcopy import AttemptCase
+from tests.unit.test_attcopy import OUT, AttemptCase
+from tests.unit.test_pack import steps_of
 
 
 class PointsViewTest(AttemptCase):
@@ -36,6 +37,28 @@ class PointsViewTest(AttemptCase):
     slots = next(p for p in v["points"] if p["slug"] == "step=a_n=2")["slots"]
     self.assertEqual(len(slots[0]["attempts"]), 2)
     self.assertEqual(slots[0]["state"], "queued")
+
+  def test_run_of_outdated_failed_and_collected_again(self):
+    """Run… of the chosen: to do, failed, not run and outdated in one Run; of some states only; collected ones only if asked
+    (again: replacing the one that counts), of the chosen only."""
+    self.run_all(bad=True)
+    t, took = "local%default", lambda p: {(x["slug"], x["rep"]) for *_, x in steps_of(p)}
+    one = {"slots": [[t, "step=a_n=1", 3]]}  # (collected)
+    with self.assertRaisesRegex(ValueError, "none of the repeats chosen is to run .*: 1 collected"):
+      self.y.points_plan(self.name, one)
+    p = self.y.points_plan(self.name, one, states=["collected"])
+    self.assertEqual((took(p), {x["replaces"] for *_, x in steps_of(p)}), ({("step=a_n=1", 3)}, {next(a["id"] for a in self.attempts() if (a["slug"], a["rep"]) == ("step=a_n=1", 3))}))
+    for bad in (["collected"], [], ["running"]):  # (collected: of the chosen only)
+      with self.subTest(states=bad), self.assertRaisesRegex(ValueError, "Run… of the states"):
+        self.y.points_plan(self.name, None, states=bad)
+    self.sb.add_study(self.name, OUT.format(name=self.name).replace("echo data", "echo other"))  # (its step script other: n=1's outdated)
+    st = {(p["slug"], x["rep"]): x["state"] for p in self.y.points_view(self.name)["points"] for x in p["slots"]}
+    self.assertEqual([st[("step=a_n=1", r)] for r in (1, 2, 3)], ["outdated"] * 3)
+    sel = {"slots": [[t, "step=a_n=1", 2], [t, "step=a_n=2", 1]]}
+    self.assertLessEqual({("step=a_n=1", 2), ("step=a_n=2", 1)}, took(self.y.points_plan(self.name, sel)))  # (both: one Run)
+    self.assertEqual(took(self.y.points_plan(self.name, sel, states=["failed"])), {("step=a_n=2", 1)})
+    self.assertIn(("step=a_n=1", 3), took(self.y.points_plan(self.name)))  # (nothing chosen: the outdated too)
+    self.assertNotIn(("step=a_n=1", 3), took(self.y.points_plan(self.name, states=["failed", "not run"])))
 
   def test_not_connected_where_repeats_are_under_way(self):
     self.dp()

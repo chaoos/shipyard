@@ -467,8 +467,8 @@ def cmd_points_never(y: Yard, args):
 
 def add_points_parsers(ss):
   """The commands of a study of data points (§6)."""
-  q = ss.add_parser("run", aliases=["collect"], help="Run… of a study of data points: the repeats chosen (default: those to do, failed or "
-                    "not run) as jobs (study plan shows them), submitted as their builds finish.")
+  q = ss.add_parser("run", aliases=["collect"], help="Run… of a study of data points: the repeats chosen (default: those to do, failed, not run or "
+                    "outdated) as jobs (study plan shows them), submitted as their builds finish.")
   q.add_argument("study")
   sel_args(q)
   q.add_argument("--next", action="store_true", help="Of each data point only the next repeat (its warm-up first).")

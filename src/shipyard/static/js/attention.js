@@ -29,7 +29,7 @@ function itemHtml(x) {
     + `<span class="evs">${about}${esc(x.text)} <span class="meta">${agoT(x.at)}</span> ${fold}</span><span class="attnacts">${acts}${off}</span>${list}</li>`;
 }
 function actTip(x, act) {
-  return {open: 'Its data points (looked at then)', rerun: 'The attempts that did not run once more: a new Run (asks first)', log: 'Its log', plan: "The study's data points: the outdated ones say what changed",
+  return {open: 'Its data points (looked at then)', run: 'Run… of the attempts that did not run: their repeats chosen, its plan first', log: 'Its log', plan: "The study's data points: the outdated ones say what changed",
     fetch: 'What is missing and whether it is on the machine, then Fetch', verify: "The study's tab Verify", connect: `Connect ${x.title} (one that asks for a password or MFA: shipyard connect in a terminal)`,
     test: "The machine's tab Test", looked: 'All of them looked at: out of this list'}[act] || '';
 }
@@ -82,10 +82,10 @@ export function lookBuild(b) {
 
 export async function attnAct(x, what, b) {  // (the Overview's too: runs/events.js)
   const route = () => go(parseRoute(x.href));
-  if (x.points && ['open', 'rerun', 'plan', 'fetch'].includes(what)) {  // (a study of data points: Data points, those repeats chosen; Rerun…, Fetch then)
+  if (x.points && ['open', 'run', 'rerun', 'plan', 'fetch'].includes(what)) {  // (a study of data points: Data points, those repeats chosen; Run…, Fetch then; rerun: an item of before, as run)
     if (what === 'open' && x.batch != null) lookedAt([x.batch]);
     app.ptAsk = {study: x.study, attempts: what === 'plan' ? null : x.runs || null, collect: x.batch ?? null, states: what === 'plan' ? ['outdated'] : null,
-      act: what === 'rerun' ? 'rerun' : what === 'fetch' ? 'fetch' : null};
+      act: what === 'run' || what === 'rerun' ? 'collect' : what === 'fetch' ? 'fetch' : null};
     go({view: 'runs', study: x.study, tab: 'points'});
     return ptAsked();  // (its data points known already: at once)
   }

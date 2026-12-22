@@ -166,7 +166,7 @@ class Attention:
         said += [f"{len(bad) - len(failed)} not run" if failed else f"{len(bad)} of {runs_said(len(rows), b['kind'])} not run"] if len(bad) > len(failed) else []
         items.append({**base, "item": f"batch:{bid}", "sig": ",".join(str(r["id"]) for r in bad), "kind": "failed", "red": True,
                       "text": f"{kind} #{bid}: " + ", ".join(said), "of": self.attn_of(("study", name), *rows_about(bad, self.code_of_study(name))),
-                      "acts": [{"act": "open", "label": "Open"}, *([{"act": "rerun", "label": "Rerun…"}] if pts else [])],
+                      "acts": [{"act": "open", "label": "Open"}, *([{"act": "run", "label": "Run…"}] if pts else [])],
                       **({"points": True} if pts else {}),
                       "runs": [r["id"] for r in bad],
                       "on": sorted({r["target"] for r in bad}),

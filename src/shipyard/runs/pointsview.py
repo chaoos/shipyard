@@ -7,7 +7,7 @@ import json
 
 from ..names import base_of
 from .pack import plan_text
-from .repeats import STATES, TO_COLLECT, UNDER_WAY
+from .repeats import AGAIN, STATES, TO_COLLECT, UNDER_WAY
 from .states import fetchable
 
 ACTS = ("rerun", "more", "count", "dont_count", "accept", "unaccept", "fetch", "cancel", "delete", "never")  # (the command bar's)
@@ -107,29 +107,33 @@ class PointsView:
     return dict(sorted(by.items()))
 
   # the page's commands on what is chosen (sel: chosen_slots'; slots: the squares chosen)
-  def collect_sel(self, name, sel: dict | None) -> dict:
-    """collect_plan's selection of the repeats chosen (none: all the study's to collect): those to do, failed or not run."""
+  def collect_sel(self, name, sel: dict | None, states=None) -> dict:
+    """collect_plan's selection of the repeats chosen (none: all the study's to collect) of these states (none: to do,
+    failed, not run, outdated; of the chosen also collected, files missing: run again)."""
+    can = TO_COLLECT + (AGAIN if sel else ())
+    if states is not None and (not isinstance(states, list) or not states or set(states) - set(can)):
+      raise ValueError(f"{name}: Run… of the states {', '.join(map(str, states or [])) or 'none'}: some of {', '.join(can)}")
     if not sel:
-      return {}
+      return {"states": states} if states else {}
     s = self.points_study(name)
     _, slots = self.chosen_slots(s, sel)
-    chosen = [(*k, x["rep"]) for k, x in slots if x["state"] in TO_COLLECT]
+    chosen = [(*k, x["rep"]) for k, x in slots if x["state"] in (states or TO_COLLECT)]
     if not chosen:
       said = ", ".join(f"{n} {st}" for st, n in sorted(count_of(x["state"] for _, x in slots).items())) or "none"
-      raise ValueError(f"{name}: none of the repeats chosen is to run (to do, failed or not run): {said}")
+      raise ValueError(f"{name}: none of the repeats chosen is to run ({', '.join(states or TO_COLLECT)}): {said}")
     return {"chosen": chosen}
 
-  def points_plan(self, name, sel: dict | None = None, only_next=False, job_time=None, up_to=None) -> dict:
+  def points_plan(self, name, sel: dict | None = None, only_next=False, job_time=None, up_to=None, states=None) -> dict:
     """Run…'s plan of the repeats chosen (collect_plan): what it would submit, left out and why; text: as study plan says it.
     job_time: the time limit of each job of this Run ("": the study's longest job of each machine); up_to: of each data
-    point its first N repeats only."""
-    p = self.collect_plan(name, only_next=only_next, job_time=job_times_of(job_time), up_to=up_to, **self.collect_sel(name, sel))
+    point its first N repeats only; states: of which states (collect_sel)."""
+    p = self.collect_plan(name, only_next=only_next, job_time=job_times_of(job_time), up_to=up_to, **self.collect_sel(name, sel, states))
     return {**p, "text": plan_text(p, self.title_of)}
 
-  def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False, job_time=None, up_to=None) -> dict:
-    """Run… of the repeats chosen (collect_study), job_time and up_to as points_plan's."""
+  def points_collect(self, name, sel: dict | None = None, note=None, only_next=False, repin=False, job_time=None, up_to=None, states=None) -> dict:
+    """Run… of the repeats chosen (collect_study), job_time, up_to and states as points_plan's."""
     return self.collect_study(name, note=note or None, only_next=only_next, repin=repin, job_time=job_times_of(job_time), up_to=up_to,
-                              **self.collect_sel(name, sel))
+                              **self.collect_sel(name, sel, states))
 
   def points_act(self, name, act, sel: dict, n=1, note=None, there=False, why="", look=False) -> dict:
     """A command of the command bar on the repeats chosen: rerun, more (n), count, dont_count, accept, unaccept, fetch, cancel,

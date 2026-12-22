@@ -114,7 +114,7 @@ def left_why(x) -> str:
   if x["state"] == "never run":
     return f"never run ({x['why']})" if x["why"] else "never run"
   return {"collected": "collected already", "files missing": "collected already (files missing: Fetch)",
-          "outdated": "outdated (Rerun… runs it again)"}.get(x["state"], x["state"])
+          "outdated": "outdated (not ticked)"}.get(x["state"], x["state"])
 
 
 class Packing:

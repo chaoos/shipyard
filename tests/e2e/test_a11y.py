@@ -777,7 +777,7 @@ class NamesTest(PageTest):
       pg.keyboard.press("Escape")
       expect(pg.locator("dialog")).to_have_count(0)
     pg.locator("#run-view [data-ptall]").check()
-    for sel, says in (('[data-ptact="delete"]', "^Delete 1 attempt"), ('[data-ptact="rerun"]', "^Rerun 1 repeat")):
+    for sel, says in (('[data-ptact="delete"]', "^Delete 1 attempt"), ('[data-ptact="never"]', r"^Never run \d+ data point")):
       b = pg.locator(f"#run-view {sel}").first
       b.focus()
       pg.keyboard.press("Enter")

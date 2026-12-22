@@ -50,7 +50,7 @@ export async function loadOvAttn(force = false) {
 export const ovAttnTag = () => ovAttn && (ovAttn.failed ? 'failed' : ovAttn.stamp);  // (drawn anew when it changes)
 export const ovAttnItem = key => ovShown.get(key);  // (as drawn: the builds done, those of the study)
 const ATTN_MARK = {failed: ['✕', 'err'], build: ['✕', 'err'], machine: ['✕', 'err'], done: ['✓', 'ok'], builds: ['✓', 'ok'], stuck: ['◷', 'info'], outdated: ['⚠', 'warn'], fetch: ['↓', 'info']};
-const ACT_TIP = {open: 'Data points with it chosen (looked at then)', rerun: 'The attempts that did not run once more: a new Run (asks first)', log: 'Its log',
+const ACT_TIP = {open: 'Data points with it chosen (looked at then)', run: 'Run… of the attempts that did not run: their repeats chosen, its plan first', log: 'Its log',
   plan: 'Data points: the outdated ones say what changed', fetch: 'What is missing and whether it is on the machine, then Fetch', verify: 'The tab Verify',
   connect: 'Connect the machine (one that asks for a password or MFA: shipyard connect in a terminal)', looked: 'All of them looked at: out of this list'};
 function attnHtmlOf(h, d) {

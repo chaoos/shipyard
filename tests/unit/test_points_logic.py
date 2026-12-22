@@ -45,8 +45,11 @@ class PointsLogicTest(unittest.TestCase):
               [a, {"rep": 3, "state": "to do", "newest": 3, "why": "#3 not to count"}], [b, {"rep": 1, "state": "queued", "newest": 4}],
               [b, {"rep": 2, "state": "to do"}], [b, {"rep": 3, "state": "files missing", "attempt": 5, "newest": 5}]]
     got = run_js("points/facts.js", f"m.cmdCounts({json.dumps(q)}, {json.dumps(chosen)})")
-    self.assertEqual(got["collect"], {"n": 3, "of": "repeats", "left": {"collected: Rerun… them": 1, "under way": 1, "files missing: Rerun… them": 1}})
-    self.assertEqual(got["rerun"], {"n": 4, "of": "repeats", "left": {"under way": 1, "to do, never tried: Run… them": 1}})
+    self.assertEqual(got["collect"], {"n": 3, "of": "repeats", "again": 2,  # (collected, files missing: again, if ticked in Run…)
+                                      "left": {"collected: unless ticked in Run…": 1, "under way": 1, "files missing: unless ticked in Run…": 1}})
+    self.assertNotIn("rerun", got)  # (Run… does it)
+    chosen[1][1]["state"] = "outdated"
+    self.assertEqual(run_js("points/facts.js", f"m.cmdCounts({json.dumps(q)}, {json.dumps(chosen)})")["collect"]["n"], 3)  # (outdated: Run… takes it)
     self.assertEqual((got["more"]["n"], got["never"]["n"]), (2, 2))
     self.assertEqual((got["dont_count"]["n"], got["count"]["n"], got["cancel"]["n"], got["fetch"]["n"], got["accept"]["n"]), (2, 1, 1, 1, 0))
     self.assertEqual(got["delete"], {"n": 4, "of": "attempts", "left": {"under way: Cancel them first": 1, "no attempt": 1}})

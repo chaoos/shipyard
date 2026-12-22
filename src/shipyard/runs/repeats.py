@@ -28,7 +28,8 @@ FAILED = ("failed", "timeout", "oom", "node_fail", "preempted", "lost", SUBMIT_F
 NOT_RUN = ("not run", "cancelled")  # (its step never started: warm-up failed, the job's time ran out, cancelled by you …)
 # a repeat's state, and the order the page and the counts give them in
 STATES = ("collected", "files missing", "outdated", "failed", "not run", "running", "queued", "to do", "never run")
-TO_COLLECT = ("to do", "failed", "not run")  # (what Run… takes by default)
+TO_COLLECT = ("to do", "failed", "not run", "outdated")  # (what Run… takes by default)
+AGAIN = ("collected", "files missing")  # (what Run… takes of the repeats chosen if asked: run again, the new attempt replacing the one that counts once it succeeds)
 
 
 def attempt_order(a) -> tuple:

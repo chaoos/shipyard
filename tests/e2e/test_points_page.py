@@ -198,7 +198,7 @@ class PointsChooseTest(PageTest):
     expect(self.bar(pg)).to_contain_text("1 repeat chosen of 1 data point")
     expect(self.sq(pg, "step=a_n=1", 3)).to_have_class(re.compile(r"\bon\b"))
     expect(pg.locator(".ptbar [data-ptact='collect']")).to_have_text("Run 1…")
-    expect(pg.locator(".ptbar [data-ptact='rerun']")).to_have_text("Rerun 1…")
+    expect(pg.locator(".ptbar [data-ptact='rerun']")).to_have_count(0)  # (Run… does it)
     expect(pg.locator(".ptbar [data-ptact='cancel']")).to_be_disabled()
     self.assertIn("left out: 1 not under way", pg.locator(".ptbar [data-ptact='cancel']").get_attribute("title"))
     pg.locator("table.pgrid td.pc").first.click(position={"x": 70, "y": 6})  # (beside the squares: the cell, all its repeats)
@@ -210,6 +210,28 @@ class PointsChooseTest(PageTest):
     pg.locator(".ptbar [data-ptact='clear']").click()
     expect(self.bar(pg)).to_contain_text("Choose repeats")
     expect(pg.locator(".svhead [data-ptact='collect']")).to_have_text("Run 88…")  # (all to run: 84 to do, 2 failed, 2 not run)
+
+  def test_run_of_failed_and_collected_ones_ticked(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=1", 3).click()  # (failed)
+    self.sq(pg, "step=a_n=1", 2).click(modifiers=["Control"])  # (collected)
+    expect(self.bar(pg)).to_contain_text("2 repeats chosen")
+    b = pg.locator(".ptbar [data-ptact='collect']")
+    expect(b).to_have_text("Run 1…")
+    self.assertIn("left out: 1 collected: unless ticked in Run…", b.get_attribute("title"))
+    b.click()
+    dl = pg.locator("dialog")
+    expect(dl.locator("[data-pcstate='failed']")).to_be_checked()
+    expect(dl.locator("[data-pcstate='collected']")).not_to_be_checked()  # (again: only if ticked)
+    expect(dl.locator(".pcstates")).to_contain_text("again, the new attempt replacing the one that counts")
+    expect(dl.locator("[data-pcgo]")).to_have_text("Run 1")
+    dl.locator("[data-pcstate='collected']").check()
+    expect(dl.locator("[data-pcgo]")).to_have_text("Run 2")
+    dl.locator("[data-pcstate='failed']").uncheck()
+    dl.locator("[data-pcstate='collected']").uncheck()
+    expect(dl.locator("[data-pcplan]")).to_contain_text("No state ticked")
+    expect(dl.locator("[data-pcgo]")).to_be_disabled()
+    dl.locator("button[value='no']").click()
 
   def test_ticks_a_collect_and_shift(self):
     pg = self.grid()
@@ -759,7 +781,7 @@ class PointsOverviewTest(PageTest):
     pg.locator("#ov .bl a[data-ovc='%d']:not([data-ovst])" % self.batch).click()
     expect(self.bar(pg)).to_contain_text("6 repeats chosen of 2 data points")
 
-  def test_needs_attention_opens_data_points_and_reruns(self):
+  def test_needs_attention_opens_data_points_and_runs_them(self):
     pg = self.overview()
     item = pg.locator("#ov li[data-ovitem^='batch:']")
     expect(item).to_contain_text(f"Run #{self.batch}")
@@ -767,9 +789,10 @@ class PointsOverviewTest(PageTest):
     expect(self.bar(pg)).to_contain_text("4 repeats chosen of 2 data points")  # (those that failed or did not run)
     pg.go_back()
     pg.wait_for_selector("#ov li[data-ovitem^='batch:']")
-    pg.locator("#ov li[data-ovitem^='batch:'] [data-ovattn='rerun']").click()
+    pg.locator("#ov li[data-ovitem^='batch:'] [data-ovattn='run']").click()
     dl = pg.locator("dialog")
-    expect(dl).to_contain_text("Rerun 4 repeats")
+    expect(dl.get_by_role("heading")).to_contain_text("Run of the 4 chosen")  # (Run…, those chosen)
+    expect(dl.locator("[data-pcstate]:checked")).to_have_count(2)  # (failed, not run)
     dl.locator("button[value='no']").click()
 
   def test_the_keyboard_on_the_grid(self):

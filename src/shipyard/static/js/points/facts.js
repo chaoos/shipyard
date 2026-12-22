@@ -7,7 +7,7 @@ export const P_STATES = ['collected', 'files missing', 'outdated', 'failed', 'no
 const P_TIPS = {
   collected: 'its attempt that counts exited 0, its outputs are here and it is as it would run now',
   'files missing': 'its attempt exited 0, but an output of its step is not here (Fetch)',
-  outdated: 'collected, but the step script, setup, an input file, the sbatch options or the build changed since',
+  outdated: 'collected, but the step script, setup, an input file, the sbatch options or the build changed since: Run… runs it again (or Accept…)',
   failed: 'its newest attempt failed: exit ≠ 0, out of memory, its time ran out, cancelled not by you, or its job was refused',
   'not run': 'its newest attempt never started: its warm-up failed, the job\'s time ran out before it, a node failed, or you cancelled it',
   running: 'its attempt runs now', queued: 'its attempt waits: for its job to start, or for the steps before it in the job',
@@ -53,10 +53,12 @@ export function stateChips(counts, {href = '', small = false, old = false, pick 
 }
 // a square's key, as chosen: its target, data point (slug) and repeat
 export const sqKey = (t, slug, rep) => `${t}\t${slug}\t${rep}`;
-const UNDER = ['queued', 'running'], TO_COLLECT = ['to do', 'failed', 'not run'];
+const UNDER = ['queued', 'running'];
+export const TO_COLLECT = ['to do', 'failed', 'not run', 'outdated'], AGAIN = ['collected', 'files missing'];  // (what Run… takes; of the chosen, ticked: again)
 const idsOf = x => [...new Set([x.attempt, x.newest, ...(x.attempts || [])].filter(Boolean))];
 // What each command of the bar does of the repeats chosen ([[data point, slot]]): {act: {n: how many it does (repeats,
-// attempts or data points), of: what they are, left: {why: n} of those it leaves}}
+// attempts or data points), of: what they are, left: {why: n} of those it leaves}}; Run…: again, how many it can run again
+// (collected, files missing: ticked in its dialog)
 export function cmdCounts(P, chosen) {
   const out = {}, pts = new Set(chosen.map(([p]) => `${p.target}\t${p.key}`)).size;
   const of = (act, what, ok, why) => {
@@ -69,8 +71,8 @@ export function cmdCounts(P, chosen) {
     out[act] = {n, of: what, left};
   };
   const a = id => P.attempts[id] || {};
-  of('collect', 'repeats', x => TO_COLLECT.includes(x.state) || null, x => x.state === 'never run' ? 'never run: a rule leaves them out' : UNDER.includes(x.state) ? 'under way' : `${x.state}: Rerun… them`);
-  of('rerun', 'repeats', x => idsOf(x).length && !UNDER.includes(x.state) && x.state !== 'never run' || null, x => UNDER.includes(x.state) ? 'under way' : x.state === 'never run' ? 'never run: a rule leaves them out' : 'to do, never tried: Run… them');
+  of('collect', 'repeats', x => TO_COLLECT.includes(x.state) || null, x => x.state === 'never run' ? 'never run: a rule leaves them out' : UNDER.includes(x.state) ? 'under way' : `${x.state}: unless ticked in Run…`);
+  out.collect.again = chosen.filter(([, x]) => AGAIN.includes(x.state)).length;
   out.more = {n: pts, of: 'data points', left: {}};
   of('dont_count', 'attempts', x => !!x.attempt || null, () => 'none of their attempts counts');
   of('count', 'attempts', x => !x.attempt && idsOf(x).some(id => a(id).state === 'completed' && !a(id).counts) || null, x => x.attempt ? 'one of their attempts counts already' : 'none of their attempts completed');

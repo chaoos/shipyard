@@ -401,7 +401,7 @@ def add_study_parser(sub):
   ss = p.add_subparsers(dest="scmd", required=True)
   q = ss.add_parser("list", help="The studies the configuration registers (studies = [globs]), with their repeats by state.")
   q.set_defaults(fn=cmd_study_list)
-  q = ss.add_parser("plan", help="What Run… of the repeats chosen would do (default: those to do, failed or not run): shapes, "
+  q = ss.add_parser("plan", help="What Run… of the repeats chosen would do (default: those to do, failed, not run or outdated): shapes, "
                     "jobs, times, the builds they need, problems (submits nothing).")
   q.add_argument("study")
   sel_args(q)

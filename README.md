@@ -337,8 +337,8 @@ of the build. Without an install step, studies run the build directory (`{build}
 
 `shipyard serve`'s address opens **Activity**, the start page (the nav: *Activity · Builds · Runs · Configuration*;
 links of before, `#?q=…`, `#code@machine`, `#/build/ID`, go where they went). *Needs attention* first: a Run that
-ended with attempts that failed (that count: each until a later attempt of its repeat is there; *Open*, *Rerun…*: those
-repeats once more), one done and not looked at (*Open*), a build that failed or was lost (*Log*; until that cell is built
+ended with attempts that failed (that count: each until a later attempt of its repeat is there; *Open*, *Run…*: those
+repeats chosen, its dialog then), one done and not looked at (*Open*), a build that failed or was lost (*Log*; until that cell is built
 again), the builds done and not looked at in one line (each of them folded out, *All looked at*), a study's outdated data
 points (*Plan*), files *Fetch* could copy back (its dialog), Verify failed or outdated where attempts wait (*Verify*), a machine
 not connected with attempts or builds under way there (*Connect*), attempts pending for over a day, a machine whose last test of its
@@ -1037,9 +1037,12 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   A submission refused (sbatch's error) fails its attempts: *submission failed*, with sbatch's message. A submission goes
   in once: cut off (shipyard stopped, ssh broke), its job is looked for on the machine first, and only if it is not there
   are its attempts submitted anew. A directory there already that is another shipyard's is never written into: the
-  attempt fails and says so. Nothing goes in by itself: a failed or not run repeat is collected again by *Run…* of it.
-  **Rerun…** (`shipyard study rerun NAME SEL`): a new attempt of each repeat chosen, collected ones too; it replaces the
-  one that counts once it succeeds (if it fails, the old one still counts, *rerun failed* beside it). **N more…**
+  attempt fails and says so. Nothing goes in by itself: a failed, not run or outdated repeat is run again by *Run…* of it.
+  *Run…* takes the repeats **to do, failed, not run and outdated** (of the chosen, else of the study), in one Run; its
+  dialog has a tick per state, with how many (one unticked: left out, e.g. outdated ones you would rather *Accept…*). Of
+  the chosen it also offers **collected** and **files missing**, not ticked: ticked, a new attempt of each that replaces
+  the one that counts once it succeeds (if it fails, the old one still counts, *rerun failed* beside it; `shipyard study
+  rerun NAME SEL` the same in a terminal). **N more…**
   (`shipyard study more NAME SEL -n N`): N more repeats of each data point chosen, run at once.
   Each Run has a number, `#106` (going on from the Tries and Runs of before), and a note of yours (*after the OpenMP
   fix*); *Since you last looked* on the Overview has each, and `shipyard study runs NAME` lists them (`--note K TEXT`,
@@ -1093,7 +1096,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   | | an attempt that exited 0 | what to do |
   |---|---|---|
   | (nothing said) | is as it would run now | |
-  | **outdated** | what it ran changed since: its step script, setup, an input file, the run environment, the sbatch options, its build | *Rerun…*, or *Accept as current…* |
+  | **outdated** | what it ran changed since: its step script, setup, an input file, the run environment, the sbatch options, its build | *Run…*, or *Accept as current…* |
   | **files missing** | the study copies back a file the attempt has not here | *Fetch*; it counts all the same |
   | **accepted** | outdated, but you said this change does not matter | *Undo* |
   | **no longer in the study** | its data point or machine is gone | it stays; *Give them a value…* |
@@ -1148,7 +1151,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   warm-ups apart (`▪|▪▪▪▪▪`), coloured by state; hover: the repeat, its attempt, why. Click chooses (a square, a cell, a
   row, a column, Shift a range), or choose by state (the chips) or by Run; arrows, Space, Shift and Enter on the
   keyboard; the choice is kept per browser tab. A double click (or Enter) opens the data point's tab. The bar acts on
-  what is chosen, each command with how many it does and what it leaves out and why: *Run…*, *Rerun…*, *N more…*,
+  what is chosen, each command with how many it does and what it leaves out and why: *Run…*, *N more…*,
   *Count* / *Don't count*, *Accept as current…*, *Fetch…*, *Cancel*, *Delete…*, *Never run…* (a rule per machine that
   catches them; their attempts stay). **Jobs**: the study's jobs by Run: shape, Slurm job, state, once it started
   its progress (a bar of its steps: completed, failed, not run, the one running; *12 of 80 steps ended · step 13
@@ -1167,7 +1170,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   study it ran with, whether it counts and why not, what it misses, its **history** (each state it went
   through, with its time: asked for by its Run, waiting for its build, submitting, queued, running (its nodes), how it
   ended and why, copied back, fetched, accepted, to count or not …; `shipyard study history NAME POINT|#ID`), its errors
-  (below), *Cancel*, *Rerun…*, *Fetch…*, *Accept as current…*, *Count* / *Don't count*, *Delete…*. It has tabs for
+  (below), *Cancel*, *Fetch…*, *Accept as current…*, *Count* / *Don't count*, *Delete…*. It has tabs for
   stdout, stderr, the files opened and **Files**: a browser of the attempt's files, one directory at a time (its
   directories first, each with how many entries; each file with its size and when it was modified), marked: *output* (an
   output file of the study), *shared* (of its shared directory); a path to go back up, the directory's full path with
