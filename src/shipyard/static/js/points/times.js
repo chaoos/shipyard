@@ -1,26 +1,26 @@
 // What a step's data points took (Settings → Steps: Times… beside a step's time; a data point's tab: Times…), to choose a
 // step's time limit by: a dialog, a lane per machine and environment, each attempt that completed a dot at its time (warm-ups
 // and repeats apart, each a tick), one that ran out of its time a ✕, min to max a line, the middle half a box and its median
-// a line (of three at least), the step's limit a dashed line; a table of the same (n, min, median, mean, 95th percentile, max,
-// 1.5 × the longest: what Run… counts on; "use": that as the step's time, in Settings). Of a data point: its own, or every
-// data point of its step (a choice)
+// a line (of three at least), the step's limit a dashed line (its warm-ups' another, if theirs is not the same); a table of the
+// same (n, min, median, mean, 95th percentile, max, 1.5 × the longest: what Run… counts on; "use": that as the step's time of
+// the kinds ticked, in Settings). Of a data point: its own, or every data point of its step (a choice)
 import {tT} from '../lib/names.js';
 import {api, closeBtn, esc, q} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {PLOT_INK, PLOT_PAL, plotDark} from '../plot/data.js';
 
 const TM_GROWTH = 1.5;  // (as runs/pack.py: a step counted on to take 1.5 × what it took)
-let tmNow = null;  // {study, step, key, slug, target, limit, use, scope: 'point' | 'step', warm, reps, data, err}
+let tmNow = null;  // {study, step, key, slug, target, limit, warmLimit, use, scope: 'point' | 'step', warm, reps, data, err}
 
-// o: {study, step, limit (the time as the form has it now; none: the study's), use (v => …: Settings; none: no "use"), and of a
-// data point: key, slug, target}
+// o: {study, step, limit, warmLimit (the time of its repeats, of its warm-ups as the form has them now; none: the study's), use
+// ((v, kind) => …, kind: 'reps', 'warm' or 'both', the kinds ticked: Settings; none: no "use"), and of a data point: key, slug, target}
 export function openTimes(o) {
   tmNow = {warm: true, reps: true, scope: o.key ? 'point' : 'step', ...o, data: null, err: null};
   const dl = openDialog(`<div class="row"><h4 style="margin:0"></h4><span style="margin-left:auto">${closeBtn('data-tmclose', 'Close', '', 'Close (Esc)')}</span></div><div class="tmbody"></div>`, {id: 'times-dlg', cls: 'ask wide'});
   dl.addEventListener('click', ev => {
     if (ev.target.closest('[data-tmclose]')) return dl.close();
     const u = ev.target.closest('[data-tmuse]');
-    if (u && tmNow.use) { tmNow.use(u.dataset.tmuse); dl.close(); }
+    if (u && tmNow.use) { tmNow.use(u.dataset.tmuse, u.dataset.tmkind); dl.close(); }
   });
   dl.addEventListener('change', ev => {
     const t = ev.target;
@@ -71,18 +71,26 @@ function tmOf(o, t) {
     med: s.length ? tmAt(s, 0.5) : null, q1: s.length ? tmAt(s, 0.25) : null, q3: s.length ? tmAt(s, 0.75) : null, p95: s.length ? tmAt(s, 0.95) : null,
     longest: Math.max(0, ...shown.map(x => x.s))};
 }
+// the limits drawn, of the kinds ticked: [{s, label, warm}] (one, of both the same)
+function tmLimits(o, rep, warm) {
+  const out = [];
+  if (o.reps && rep) out.push({s: rep, label: 'limit', warm: false});
+  if (o.warm && warm && !(o.reps && warm === rep)) out.push({s: warm, label: o.reps ? 'warm-ups' : 'limit', warm: true});
+  return out;
+}
 function tmHtml(o) {
-  const d = o.data, limit = tmSecs(o.limit ?? d.limit) || 0, mode = plotDark() ? 'dark' : 'light', pal = PLOT_PAL[mode];
+  const d = o.data, rep = tmSecs(o.limit ?? d.limit) || 0, warm = tmSecs(o.warmLimit ?? d.warm_limit ?? o.limit ?? d.limit) || 0, mode = plotDark() ? 'dark' : 'light', pal = PLOT_PAL[mode];
+  const lim = s => s ? esc(tmDur(s)) : 'none of its own', said = rep === warm ? lim(rep) : `repeats ${lim(rep)}, warm-ups ${lim(warm)}`;
   const sw = (c, x = false) => `<svg width="12" height="12" aria-hidden="true">${x ? `<path d="M2 2L10 10M10 2L2 10" style="stroke:${c}" stroke-width="2"/>` : `<circle cx="6" cy="6" r="4.5" fill="${c}"/>`}</svg>`;
   const scope = o.key ? `<span class="tmscope" role="radiogroup" aria-label="whose times"><label><input type="radio" name="tmscope" data-tmscope value="point" ${o.scope === 'point' ? 'checked' : ''}> this data point</label>
     <label><input type="radio" name="tmscope" data-tmscope value="step" ${o.scope === 'step' ? 'checked' : ''}> every data point of step ${esc(o.step)}</label></span>` : '';
   const ctl = `<div class="tmctl">${scope}<label><input type="checkbox" data-tmwarm ${o.warm ? 'checked' : ''}> ${sw(pal[1])} warm-ups</label>
     <label><input type="checkbox" data-tmreps ${o.reps ? 'checked' : ''}> ${sw(pal[0])} repeats</label>
-    ${o.busy ? '<span class="meta pulse" role="status">loading…</span>' : ''}<span class="meta">${sw('var(--err)', true)} ran out of time · ┆ the step's limit${limit ? ` (${esc(tmDur(limit))})` : ': none of its own (00:00:00)'}</span></div>`;
+    ${o.busy ? '<span class="meta pulse" role="status">loading…</span>' : ''}<span class="meta">${sw('var(--err)', true)} ran out of time · ┆ the step's limit: ${said}</span></div>`;
   if (!d.targets.length) return ctl + `<p class="meta">No machine of the study runs ${o.scope === 'point' ? 'this data point' : `step ${esc(d.step)}`}.</p>`;
   const rows = d.targets.map(t => ({t, st: tmOf(o, t)}));
-  return ctl + tmSvg(o, rows, limit, mode) + tmTable(o, rows)
-    + `<p class="meta">Each attempt that completed, its time as Slurm measured it (of every version of the step); one that ran out of its time took at least that. Run… counts on a step taking ${TM_GROWTH} × what its data point took the last time${o.use ? '; <b>use</b> sets the step\'s time to that of a machine (one time for all of them: the largest you need)' : ''}.</p>`;
+  return ctl + tmSvg(o, rows, tmLimits(o, rep, warm), mode) + tmTable(o, rows)
+    + `<p class="meta">Each attempt that completed, its time as Slurm measured it (of every version of the step); one that ran out of its time took at least that. Run… counts on a step taking ${TM_GROWTH} × what its data point took the last time${o.use ? '; <b>use</b> sets the step\'s time of the kinds ticked to that of a machine (the repeats\', the warm-ups\' own, or both: one time for all machines, the largest you need)' : ''}.</p>`;
 }
 // nice ticks of 0 … top (s): ≤ 6, at 1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10, 15, 30 min, 1, 2, 3, 6, 12 h, days
 function tmTicks(top) {
@@ -91,9 +99,9 @@ function tmTicks(top) {
   return Array.from({length: Math.floor(top / st) + 1}, (_, i) => i * st);
 }
 const tmJit = id => ((id * 2654435761) % 1000) / 1000 - 0.5;  // (a dot's place across its lane: of its id, the same each time)
-function tmSvg(o, rows, limit, mode) {
-  const ink = PLOT_INK[mode], pal = PLOT_PAL[mode], W = 720, L = 170, R = 16, top = 22, lane = 34, H = top + rows.length * lane + 26;
-  const most = Math.max(limit, ...rows.map(r => r.st.longest)) || 60, ticks = tmTicks(most * 1.04), end = Math.max(most * 1.04, ticks[ticks.length - 1]);
+function tmSvg(o, rows, lims, mode) {
+  const ink = PLOT_INK[mode], pal = PLOT_PAL[mode], W = 720, L = 170, R = 16, top = lims.length > 1 ? 36 : 22, lane = 34, H = top + rows.length * lane + 26;
+  const most = Math.max(...lims.map(x => x.s), ...rows.map(r => r.st.longest)) || 60, ticks = tmTicks(most * 1.04), end = Math.max(most * 1.04, ticks[ticks.length - 1]);
   const X = s => L + (W - L - R) * s / end, n = x => Math.round(x * 10) / 10;
   const out = [`<svg class="tmplot" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(`${tmTitle(o)}: each attempt's time on each machine and environment (the table below has the same)`)}" style="background:${ink.bg}">`];
   for (const s of ticks) {
@@ -120,21 +128,23 @@ function tmSvg(o, rows, limit, mode) {
         : `<path d="M${cx - 4} ${cy - 4}L${cx + 4} ${cy + 4}M${cx + 4} ${cy - 4}L${cx - 4} ${cy + 4}" style="stroke:var(--err)" stroke-width="2"><title>${esc(tip)}</title></path>`);
     }
   });
-  if (limit) {
-    out.push(`<line x1="${n(X(limit))}" x2="${n(X(limit))}" y1="${top - 4}" y2="${H - 26}" stroke="${ink.ink}" stroke-width="1.5" stroke-dasharray="4 3"/>`,
-      `<text x="${n(X(limit))}" y="${top - 8}" text-anchor="${X(limit) > W - 90 ? 'end' : 'middle'}" font-size="11" fill="${ink.ink}">limit ${esc(tmDur(limit))}</text>`);
-  }
+  lims.forEach((x, k) => {  // (the warm-ups' their colour, its label a line above the other's)
+    const c = x.warm && o.reps ? pal[1] : ink.ink, ty = top - 8 - (lims.length - 1 - k) * 14;
+    out.push(`<line x1="${n(X(x.s))}" x2="${n(X(x.s))}" y1="${ty + 4}" y2="${H - 26}" stroke="${c}" stroke-width="1.5" stroke-dasharray="4 3"/>`,
+      `<text x="${n(X(x.s))}" y="${ty}" text-anchor="${X(x.s) > W - 90 ? 'end' : 'middle'}" font-size="11" fill="${c}">${x.label} ${esc(tmDur(x.s))}</text>`);
+  });
   return out.join('') + '</svg>';
 }
+const TM_KINDS = {reps: 'its repeats', warm: 'its warm-ups (their own)', both: 'its repeats and warm-ups'};
 function tmTable(o, rows) {
-  const c = v => `<td class="num">${v == null ? '–' : esc(tmDur(v))}</td>`;
+  const kind = o.warm && o.reps ? 'both' : o.warm ? 'warm' : 'reps', c = v => `<td class="num">${v == null ? '–' : esc(tmDur(v))}</td>`;
   const body = rows.map(({t, st}) => {
     const name = `<td${t.target === o.target ? ' class="on"' : ''}>${esc(tT(t.target))}</td><td class="num">${t.points}</td>`;
     if (!st.shown.length) return `<tr>${name}<td colspan="8" class="meta">${t.samples.length ? 'none of the ticked kinds' : 'never ran here: no times'}</td></tr>`;
     const warm = st.done.filter(x => x.warm).length, want = st.longest * TM_GROWTH;
     return `<tr>${name}<td class="num" title="${warm} warm-up${warm === 1 ? '' : 's'}, ${st.n - warm} repeat${st.n - warm === 1 ? '' : 's'}">${st.n}</td>${c(st.min)}${c(st.med)}${st.n ? c(st.mean) : c(null)}${c(st.p95)}${c(st.max)}
       <td class="num${st.out.length ? ' warnt' : ''}" title="${st.out.length ? `took at least: ${esc(st.out.map(x => tmDur(x.s)).join(', '))}` : ''}">${st.out.length || ''}</td>
-      <td class="num"><span title="${TM_GROWTH} × the longest (${esc(tmDur(st.longest))}), whole minutes">${tmSlurm(want)}</span>${o.use ? ` <button type="button" class="small" data-tmuse="${tmSlurm(want)}" title="The step's time: ${tmSlurm(want)}">use</button>` : ''}</td></tr>`;
+      <td class="num"><span title="${TM_GROWTH} × the longest (${esc(tmDur(st.longest))}), whole minutes">${tmSlurm(want)}</span>${o.use ? ` <button type="button" class="small" data-tmuse="${tmSlurm(want)}" data-tmkind="${kind}" title="The time of ${TM_KINDS[kind]}: ${tmSlurm(want)}">use</button>` : ''}</td></tr>`;
   }).join('');
   return `<table class="tmtable"><thead><tr><th>machine and environment</th><th class="num" title="its data points there">points</th><th class="num" title="attempts that completed">n</th><th class="num">min</th><th class="num">median</th><th class="num">mean</th>
     <th class="num" title="95th percentile">95%</th><th class="num">max</th><th class="num" title="attempts that ran out of their time">ran out</th><th class="num" title="${TM_GROWTH} × the longest: what Run… counts on">${TM_GROWTH} × max</th></tr></thead><tbody>${body}</tbody></table>`;

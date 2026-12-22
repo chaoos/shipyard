@@ -41,6 +41,14 @@ function stVerRow(f, v, k) {
     ${v.file ? `<div class="meta">in <code>${esc(v.file)}</code> (the study's directory)</div>` : ''}
     ${stArea('data-r="script"', v.script, '{launcher} {prefix}/bin/PROGRAM …')}</div>`;
 }
+// a step's time: of its repeats (Times… beside it), of its warm-ups (as the repeats, or their own)
+function stTimeHtml(s) {
+  const own = !!s.warm_time;
+  return `<div class="sttime"><span class="meta sttk">repeats</span>${hmHtml(s.time, 'data-st="time"', '', 'time of its repeats', {limit: true})}
+      <button type="button" class="small" data-sttimes title="What its data points took on each machine and environment it ran on: to choose its limit by">Times…</button></div>
+    <div class="sttime"><span class="meta sttk">warm-ups</span><label class="meta"><input type="checkbox" data-stwarmown ${own ? 'checked' : ''}> their own</label>
+      <span data-stwarmas class="meta" ${own ? 'hidden' : ''}>as the repeats</span><span data-stwarmbox ${own ? '' : 'hidden'}>${hmHtml(s.warm_time || s.time, 'data-st="warm_time"', '', 'time of its warm-ups', {limit: true})}</span></div>`;
+}
 function stPanel(f, s, i, cur) {
   const fc = formCodes(f);
   const code = fc.length > 1 || s.code ? `<select data-st="code" title="whose builds it runs (every code: each code's data points)">${[['', 'every code'], ...fc.map(c => [c, cT(c)]), ...(s.code && !fc.includes(s.code) ? [[s.code, s.code + ' (not a code of the study)']] : [])]
@@ -48,8 +56,7 @@ function stPanel(f, s, i, cur) {
   return `<div class="stpanel" data-step="${i}" ${i === cur ? '' : 'hidden'}>
     <div class="fields">
       ${sfld('name', '', '', {html: `<input type="text" data-st="name" value="${esc(s.name || '')}" placeholder="WilsonDirac" spellcheck="false" class="mono">`, hint: '<code>{step}</code> of its data points: a value of the results, a column of the Data points'})}
-      ${sfld('time', '', '', {html: `${hmHtml(s.time, 'data-st="time"', '', 'time', {zero: true})} <button type="button" class="small" data-sttimes title="What its data points took on each machine and environment it ran on: to choose its limit by">Times…</button>`,
-        hint: 'the limit of one of its data points (its job step: <code>srun --time</code>). <b>0 h 0 min 0 s</b> (00:00:00): <b>no limit of its own</b>: it runs as long as its job lets it (the job\'s <code>--time</code>, at most the longest job, tab Job); Run… then counts on it taking 1.5 × what it took the last time, else a job of its own'})}
+      ${sfld('time', '', '', {html: stTimeHtml(s), hint: 'the limit of one of its data points (its job step: <code>srun --time</code>); its warm-ups the same, unless they have their own (a first run can take longer). <b>limit</b> not ticked: <b>no limit of its own</b>: it runs as long as its job lets it (the job\'s <code>--time</code>, at most the longest job, tab Job); Run… then counts on it taking 1.5 × what it took the last time, else a job of its own'})}
       ${code ? sfld('code', '', '', {html: code}) : ''}
       ${sfld('tasks', '', '', {html: `<input type="text" data-st="tasks" value="${esc(s.tasks || '')}" placeholder="the study's (Job)" spellcheck="false" class="mono" style="max-width:240px">`, hint: 'the tasks of its data points, if not the study\'s: <code>{ntasks}</code>, e.g. <code>{gpus}</code>'})}
       ${sfld('only if', '', '', {html: `<input type="text" data-st="when" value="${esc(s.when || '')}" placeholder="every point" spellcheck="false" class="mono" style="max-width:320px">`, hint: 'optional: its data points only where this holds of the values, e.g. <code>L % 4 == 0</code>, <code>P in [1, 2] and L >= 8</code>: <code>and or not</code>, <code>== != &lt; &gt; &lt;= &gt;=</code>, <code>in [4, 8]</code>, arithmetic. The others are no data points of it'})}
@@ -104,7 +111,7 @@ export function readSteps(root, f) {
   const checked = (el, attr) => [...el.querySelectorAll(`[data-r="${attr}"]:checked`)].map(x => x.value);
   const panels = [...root.querySelectorAll('[data-step]')];
   if (panels.length || !(f.steps || []).length || root.querySelector('[data-stadd]')) {
-    f.steps = panels.map(p => ({name: val(p, '[data-st="name"]'), time: val(p, '[data-st="time"]'), code: val(p, '[data-st="code"]') || ((app.runForm.steps || [])[+p.dataset.step] || {}).code || '',
+    f.steps = panels.map(p => ({name: val(p, '[data-st="name"]'), time: val(p, '[data-st="time"]'), warm_time: val(p, '[data-stwarmown]') ? val(p, '[data-st="warm_time"]') : '', code: val(p, '[data-st="code"]') || ((app.runForm.steps || [])[+p.dataset.step] || {}).code || '',
       tasks: val(p, '[data-st="tasks"]'), when: val(p, '[data-st="when"]'), file: val(p, '[data-st="file"]'), script: val(p, '[data-st="script"]'),
       outputs: [...p.querySelectorAll('[data-stout]')].map(r => ({name: val(r, '[data-r="name"]'), path: val(r, '[data-r="path"]'), about: val(r, '[data-r="about"]'), when: val(r, '[data-r="when"]'), keep: val(r, '[data-r="keep"]')})),
       machines: [...p.querySelectorAll('[data-stver]')].map(r => ({machines: checked(r, 'vm'), file: r.dataset.file || '', tasks: val(r, '[data-r="tasks"]'), script: val(r, '[data-r="script"]')}))}));
@@ -152,14 +159,21 @@ function stChange(fn, focus) {
   if (focus) { const el = document.querySelector(focus); if (el) el.focus(); }
   schedulePreview(100);
 }
-// Times…: what the step's data points took, by machine; "use" sets its time (of a step renamed, not saved yet: its saved name's)
+// its warm-ups their own time (shown), or as the repeats
+function stWarmOwn(p, own) {
+  p.querySelector('[data-stwarmown]').checked = own;
+  p.querySelector('[data-stwarmbox]').hidden = !own;
+  p.querySelector('[data-stwarmas]').hidden = own;
+}
+// Times…: what the step's data points took, by machine; "use" sets its time, of the kinds ticked there: of its repeats, of its
+// warm-ups (their own), of both (the warm-ups as the repeats) (of a step renamed, not saved yet: its saved name's)
 function stTimes(p, i) {
-  const was = ((app.runFormOrig || {}).steps || []), name = p.querySelector('[data-st="name"]').value.trim();
-  const step = was.some(x => x.name === name) || !was[i] ? name : was[i].name, box = p.querySelector('[data-hm]:has([data-st="time"])');
-  openTimes({study: app.runSel, step, limit: p.querySelector('[data-st="time"]').value, use: v => {
-    hmSet(box, v);
-    const hid = box.querySelector('[data-st="time"]');
-    for (const e of ['input', 'change']) hid.dispatchEvent(new Event(e, {bubbles: true}));
+  const was = ((app.runFormOrig || {}).steps || []), name = p.querySelector('[data-st="name"]').value.trim(), at = k => p.querySelector(`[data-st="${k}"]`);
+  const step = was.some(x => x.name === name) || !was[i] ? name : was[i].name, own = p.querySelector('[data-stwarmown]').checked;
+  openTimes({study: app.runSel, step, limit: at('time').value, warmLimit: at(own ? 'warm_time' : 'time').value, use: (v, kind) => {
+    if (kind !== 'reps') stWarmOwn(p, kind === 'warm');
+    for (const k of kind === 'warm' ? ['warm_time'] : ['time']) hmSet(at(k).closest('[data-hm]'), v);
+    for (const e of ['input', 'change']) at(kind === 'warm' ? 'warm_time' : 'time').dispatchEvent(new Event(e, {bubbles: true}));
   }});
 }
 export function wireStepForm() {
@@ -170,7 +184,7 @@ export function wireStepForm() {
     if (tab) return stShow(+tab.dataset.sttab);
     const p = t.closest('[data-step]'), i = p ? +p.dataset.step : null;
     const idx = (el, sel) => [...p.querySelectorAll(sel)].indexOf(el.closest(sel));
-    if (t.closest('[data-stadd]')) return stChange(f => { f.steps = [...(f.steps || []), {name: freeName(f, 'step' + ((f.steps || []).length + 1)), time: '00:10:00', code: '', tasks: '', when: '', file: '', script: STEP_NEW, outputs: [], machines: []}]; app.sfStep = f.steps.length - 1; },
+    if (t.closest('[data-stadd]')) return stChange(f => { f.steps = [...(f.steps || []), {name: freeName(f, 'step' + ((f.steps || []).length + 1)), time: '00:10:00', warm_time: '', code: '', tasks: '', when: '', file: '', script: STEP_NEW, outputs: [], machines: []}]; app.sfStep = f.steps.length - 1; },
       '#study-form [data-step]:not([hidden]) [data-st="name"]');
     if (t.closest('[data-strm]') && p) {
       const s = (app.runForm.steps || [])[i] || {};
@@ -187,6 +201,9 @@ export function wireStepForm() {
     if (t.closest('[data-mrowrm]')) { const k = [...document.querySelectorAll('#study-form [data-mrow]')].indexOf(t.closest('[data-mrow]')); return stChange(f => { f.machine_rows.splice(k, 1); }); }
   });
   document.addEventListener('change', ev => {
+    const w = ev.target.matches && ev.target.matches('#study-form [data-stwarmown]') && ev.target.closest('[data-step]');
+    if (w && ev.target.checked) hmSet(w.querySelector('[data-stwarmbox] [data-hm]'), w.querySelector('[data-st="time"]').value);  // (their own: from the repeats' as it is now)
+    if (w) return stWarmOwn(w, ev.target.checked);
     const c = ev.target.closest && ev.target.closest('#study-form [data-stcopy]');
     if (!c || c.value === '') return;
     const k = +c.value;

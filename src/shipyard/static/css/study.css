@@ -348,6 +348,8 @@ tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
 .owhen input[data-r="when"] { flex: 0 1 420px; min-width: 0; } .owhen .fielderr { flex-basis: 100%; }
 .owhen .wnames { display: flex; flex-basis: 100%; gap: 4px; flex-wrap: wrap; max-height: 0; overflow: hidden; margin-top: -4px; }
 .owhen:focus-within .wnames { max-height: none; overflow: visible; margin-top: 0; }  /* (the names it can read: while it is typed; folded, not gone: a name focused by Tab is found again when the row is drawn anew) */
+.sttime { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 32px; } .sttime + .sttime { margin-top: 4px; } .sttime .sttk { min-width: 68px; }
+.sttime > label { display: inline-flex; gap: 4px; align-items: center; }
 .owhen [data-owhen] { flex-basis: 100%; } .owhen [data-owhen]:empty { display: none; } .owhen [data-owhen] .warn { color: var(--warn); }
 .omatch .warn, #sf-omhead .warn, .omatch code.warn { color: var(--warn); }
 .srow.outfile { display: grid; grid-template-columns: 160px minmax(0, 1.2fr) minmax(0, 1fr) 100px 80px; gap: 8px; align-items: center; }

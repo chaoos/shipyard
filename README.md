@@ -749,13 +749,16 @@ examples:
    script, another input file).
 6. **Steps:** the step scripts, a tab each (*+ Step*, *Copy from* another). A step script is what one data point runs:
    its program's launch, one job step. Its *name* is `{step}`, a value of the data points (a column of the results,
-   `step=NAME` in a data point's name), its *time* the limit of one data point (`srun --time`; required; hours, minutes and seconds, as every time limit in the
-   page: seconds and minutes past 59 carried over; **00:00:00: no limit of its own**, no `srun --time`: it runs as long
-   as its job lets it, and *Run…* counts on it taking 1.5 × what it took the last time, else as long as the longest job,
-   else a job without `--time`, the machine's limit). **Times…** beside it: what the step's data points took on each
+   `step=NAME` in a data point's name), its *time* the limit of one data point (`srun --time`; hours, minutes and seconds, as every time limit in the
+   page: seconds and minutes past 59 carried over), of its repeats and of its warm-ups (*as the repeats*, or *their own*:
+   `warm_time`; a first run can take longer). **limit** not ticked (`00:00:00` in study.toml): **no limit of its own**,
+   no `srun --time`: it runs as long as its job lets it, and *Run…* counts on it taking 1.5 × what it took the last time
+   (a warm-up: what a warm-up took, else a repeat; a repeat likewise), else as long as the longest job, else a job without
+   `--time`, the machine's limit. **Times…** beside it: what the step's data points took on each
    machine and environment it ran on, a lane each (each attempt that completed a dot, warm-ups and repeats each ticked or
-   not, one that ran out of its time a ✕, the middle half a box, the limit a dashed line) and a row each (n, min, median,
-   mean, 95th percentile, max, how many ran out of time, 1.5 × the longest with *use*: that as the step's time), its *code*
+   not, one that ran out of its time a ✕, the middle half a box, the limits dashed lines) and a row each (n, min, median,
+   mean, 95th percentile, max, how many ran out of time, 1.5 × the longest with *use*: that as the time of the kinds
+   ticked: the repeats', the warm-ups' own, or both), its *code*
    (optional: only that code's builds run it; none: every code's), its own *tasks* (else the study's, tab Job), *only if*
    (optional: `when = "L % 4 == 0"`, a condition of the point's values, its code and variant, as an output file's: the
    step's data points are only the points where it holds, the others are none of it; one it cannot be worked out for,

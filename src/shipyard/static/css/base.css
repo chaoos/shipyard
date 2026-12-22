@@ -266,3 +266,4 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 html[data-ready] #boot { display: none; }  /* (the page's script sets data-ready once it has run) */
 /* a time limit's hours, minutes and seconds (js/lib/hm.js) */
 .hm { display: inline-flex; gap: 4px; align-items: center; } .hm input[type="number"] { width: 64px; } .hm .meta { margin-right: 4px; }
+.hm .hmon { display: inline-flex; gap: 4px; align-items: center; margin-right: 6px; white-space: nowrap; } .hm.hmoff input[type="number"], .hm.hmoff > .meta { opacity: .45; }
