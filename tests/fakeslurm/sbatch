@@ -15,7 +15,8 @@ if [ -e "$D/refuse" ]; then sed 's/^/sbatch: error: /' "$D/refuse" >&2; exit 1; 
 script="${@: -1}"; kind=; on=
 for a in "$@"; do case "$a" in --dependency=*) a=${a#*=}; kind=${a%%:*}; on=${a#*:} ;; esac; done
 for j in ${on//:/ }; do compgen -G "$D/run_${j%_*}*" >/dev/null || compgen -G "$D/done_${j%_*}*" >/dev/null || { echo "sbatch: error: Batch job submission failed: Job dependency problem" >&2; exit 1; }; done
-id=$(( $(cat "$D/next" 2>/dev/null || echo 5000) + 1 )); echo $id > "$D/next"
+# (the next number, one at a time: sbatch run at once, as shipyard submits, never takes the same one twice)
+id=$( { flock 9; n=$(( $(cat "$D/next" 2>/dev/null || echo 5000) + 1 )); echo $n > "$D/next"; echo $n; } 9>"$D/next.lock" )
 [ -z "$kind" ] || echo "$kind:$on" > "$D/dep_$id"
 range=$(grep -m1 '^#SBATCH --array=' "$script" | sed 's/.*=//'); n=${range#*-}; n=${n%%%*}; n=${n:-0}
 out=$(grep -m1 '^#SBATCH --output=' "$script" | sed 's/.*=//'); out=${out:-slurm-%A_%a.out}; out=${out//%A/$id}
