@@ -52,7 +52,7 @@ def cmd_study_list(y: Yard, args):
     counts = counts_text(s["counts"]) if set(s["counts"]) - {"new", "problem"} else "not submitted"  # (only new ones, or problems)
     print(f"{s['name']:<20} " + (f"{s['title']}: " if s["title"] != s["name"] else "") + f"{label(titles, 'codes', s['code'])} on "
           f"{', '.join(label(titles, 'targets', t) for t in s['targets'])}: {counts}"
-          + (f", {s['node_hours']:.1f} node-hours" if s["node_hours"] else "") + (f"  — {first_line(s['description'])}" if s["description"] else ""))
+          + (f", {s['node_hours']:.1f} node-hours" if round(s["node_hours"] or 0, 1) else "") + (f"  — {first_line(s['description'])}" if s["description"] else ""))
 
 
 def cmd_study_plan(y: Yard, args):
