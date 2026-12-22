@@ -493,7 +493,8 @@ is kept while the page refreshes, and in the browser.
   `renamed @daint @daint%gnu`.
 - **Cleaning up:** directories a machine no longer builds stay until you remove them. *Configuration* →
   *Clean up* (beside Machines and Codes) is one page for all machines: a table grouped by machine of what
-  is there (codes and variants renamed, removed or not on it any more, study builds, snapshots), its paths,
+  is there (codes and variants renamed, removed or not on it any more, study builds, snapshots, the core dumps
+  of a study), its paths,
   size, files and last build, the totals per machine and overall. Opening it looks at every connected
   machine not looked at yet, side by side, on the server in the background (the page may show something
   else meanwhile); one not connected says *disconnected: Connect* and is not looked at; *Look again* per
@@ -1314,7 +1315,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   what Verify left there, `verify/`; not while attempts are under way). Every change is checked as a whole before it is saved.
 - **Cleaning up:** `shipyard prune M --days 30` (and *Clean up*) also lists the study builds and
   snapshots no study has used for that many days, and snapshots cut short or replaced
-  (`b<id>.tmp…`, `b<id>.old…`) that nothing is making now.
+  (`b<id>.tmp…`, `b<id>.old…`) that nothing is making now. And the core dumps of each study on the machine
+  (`beverin:cores:NAME`): the files under its `studies/` named `core`, `core.*` or `*.core` that are an ELF core file
+  (nothing else: an output named `core.dat` stays) and were not written to in the last 5 minutes; how many, their size,
+  when the last was written, the paths behind a click; removed as ticked, only those files.
 
 ## ssh
 

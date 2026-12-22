@@ -413,7 +413,9 @@ def cmd_build_type(y: Yard, args):
 
 def prune_name(machine, i) -> str:
   """What shipyard prune names an item it found by (--only takes it): MACHINE[%ENV]:CODE:VARIANT, MACHINE:CODE (the whole
-  code), MACHINE[%ENV]:CODE:VARIANT/p-HASH (a study build), MACHINE:bID (a snapshot)."""
+  code), MACHINE[%ENV]:CODE:VARIANT/p-HASH (a study build), MACHINE:bID (a snapshot), MACHINE:cores:STUDY (its core dumps)."""
+  if i.get("kind") == "cores":
+    return f"{machine}:cores:{i['study']}"
   if i.get("kind") == "snapshot":
     return f"{machine}:{i['dir'].rsplit('/', 1)[-1]}"
   at = machine + (f"%{i['env']}" if i["env"] else "")
@@ -425,11 +427,16 @@ def orphans_text(titles, machine, items, days) -> str:
   on = label(titles, "machines", machine)
   if not items:
     return (f"Nothing to clean up on {on}: every directory there belongs to a code and variant built there "
-            f"(and study builds and snapshots were used in the last {days} days).")
-  out = [f"On {on}, of codes and variants it no longer builds (renamed, removed, or not on it any more), and "
-         f"study builds and snapshots no study used for {days} days:"]
+            f"(and study builds and snapshots were used in the last {days} days; no core dumps of studies).")
+  out = [f"On {on}, of codes and variants it no longer builds (renamed, removed, or not on it any more), "
+         f"study builds and snapshots no study used for {days} days, and core dumps of studies:"]
   for i in items:
     kind = i.get("kind")
+    if kind == "cores":  # (only the files that are core dumps: never the outputs beside them)
+      out.append(f"  {prune_name(machine, i):28} {'core dumps of study ' + i['study']:32} {gb(i['kb']):>9}"
+                 + (f", the last {ago(i['newest'])}" if i.get("newest") else ""))
+      out.append(f"      {len(i['paths'])} core file{'s' if len(i['paths']) > 1 else ''} under {i['dir']}/")
+      continue
     what = (f"snapshot of build {i['build']}" if kind == "snapshot"
             else label(titles, "codes", i["code"], f":{i['variant'] or i['dir']}") + ("" if i["variant"] else " (unknown study build)")
             + (f" in {i['env']}" if i["env"] else "")

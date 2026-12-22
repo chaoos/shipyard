@@ -1,4 +1,5 @@
-"""Directories a machine no longer builds: the clean-up of a machine (orphans, prune), in the background for the page."""
+"""Directories a machine no longer builds, and core dumps of studies: the clean-up of a machine (orphans, prune), in the
+background for the page."""
 
 from __future__ import annotations
 import json
@@ -10,6 +11,19 @@ from .common import ACTIVE, log
 from .events import size_said
 from .names import base_of, dir_name, env_of, variant_dir
 from .params import base_variant, instance_dir
+
+# Core dumps under studies/ (an attempt's step that crashed, with core dumps on: Settings → Job): files named core, core.*
+# or *.core that are an ELF core file (magic 7f 45 4c 46, e_type 4 in either byte order), not written to in the last 5
+# minutes: "core KB MTIME PATH" each. Nothing else is ever one of them (an output named core.dat is not an ELF core).
+CORES_SH = r"""[ -d studies ] || exit 0
+find studies -type f \( -name core -o -name 'core.*' -o -name '*.core' \) -size +0 -mmin +5 -exec sh -c '
+for f; do
+  case $(od -An -tx1 -N18 "$f" 2>/dev/null | tr -d " \n") in
+    7f454c46????????????????????????0400|7f454c46????????????????????????0004)
+      echo "core $(du -k "$f" | cut -f1) $(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f") $f";;
+  esac
+done' sh {} +
+true"""
 
 
 class Cleanup:
@@ -146,12 +160,13 @@ class Cleanup:
     return self.cleanups()
 
   # directories on a machine of codes and variants it no longer builds
-  def orphans(self, name, days=30, sizes=True) -> list[dict]:
+  def orphans(self, name, days=30, sizes=True, cores=True) -> list[dict]:
     """What is left on machine name of codes and variants no longer built there (renamed, removed, no longer
     on it, or in an environment it no longer has): [{code, dir, variant, env, whole, paths, kb, files}]; whole: the
     code is not built there at all (its repository goes too, and its directories in every environment).
-    Also study builds (kind params) and snapshots (kind snapshot) no study has used for days. files: how many
-    files and directories (what removing them goes through). sizes: False: without kb, files (quick)."""
+    Also study builds (kind params) and snapshots (kind snapshot) no study has used for days, and the core dumps of each
+    study (kind cores: {study, newest (when the last was written)}, cores: False not looked for). files: how many files
+    and directories (what removing them goes through). sizes: False: without kb, files (quick; not of core dumps)."""
     cfg, m = self.config(), self.machine(name)
     root = self.root(m)
     keep = {(variant_dir(env_of(t) or ""), c, variant_dir(v)) for c in cfg.codes for v in cfg.variants(c)
@@ -220,6 +235,7 @@ true""", timeout=60).decode("utf-8", "replace")
         items.append({"code": None, "dir": path, "env": None, "variant": None, "whole": False, "kind": "snapshot",
                       "build": bid, "paths": [path]})
     paths = [p for i in items for p in i["paths"]]
+    items += self.core_dumps(m, root) if cores else []
     kbs, counts = {}, {}
     if paths and sizes:  # (the size; and how many files and directories, which removing goes through)
       qp = " ".join(shlex.quote(p) for p in paths)
@@ -232,6 +248,8 @@ true""", timeout=60).decode("utf-8", "replace")
         elif n.isdigit():
           kbs[p] = int(n)
     for i in items:
+      if i.get("kind") == "cores":
+        continue
       i["kb"] = sum(kbs.get(p, 0) for p in i["paths"])
       i["files"] = sum(counts.get(p, 0) for p in i["paths"])
       i.setdefault("kind", "code" if i["whole"] else "variant")
@@ -254,6 +272,23 @@ true""", timeout=60).decode("utf-8", "replace")
       last = self.q(f"SELECT id, finished, state FROM builds WHERE {sql} ORDER BY id DESC LIMIT 1", args)
       i["last"] = dict(last[0]) if last else None
     return items
+
+  @staticmethod
+  def core_dumps(m, root) -> list[dict]:
+    """The core dumps under root/studies on machine m, a clean-up item per study (CORES_SH): [{kind cores, study, dir
+    (studies/STUDY), paths, kb, files, newest}], by study."""
+    out = m.sh(f"cd {shlex.quote(root)} 2>/dev/null || exit 0\n{CORES_SH}", timeout=1800).decode("utf-8", "replace")
+    by: dict = {}
+    for line in out.splitlines():
+      f = line.split(" ", 3)
+      if len(f) == 4 and f[0] == "core" and f[1].isdigit() and f[3].startswith("studies/") and f[3].count("/") >= 2:
+        x = by.setdefault(f[3].split("/")[1], {"paths": [], "kb": 0, "newest": 0})
+        x["paths"].append(f[3])
+        x["kb"] += int(f[1])
+        x["newest"] = max(x["newest"], int(f[2]) if f[2].isdigit() else 0)
+    return [{"code": None, "dir": f"studies/{st}", "env": None, "variant": None, "whole": False, "kind": "cores", "study": st,
+             "paths": sorted(x["paths"]), "kb": x["kb"], "files": len(x["paths"]), "newest": x["newest"] or None, "last": None}
+            for st, x in sorted(by.items())]
 
   def builds_used(self) -> dict[int, tuple[bool, float]]:
     """{build: (whether a run or attempt under way uses its snapshot, when one last did)}: each build of a run (a run
@@ -286,7 +321,7 @@ true""", timeout=60).decode("utf-8", "replace")
     build runs there. Returns what was removed. progress(n, path): every so many files and directories removed
     (how many so far, the last); cancelled(): true: stopped (what is removed by then is gone; returns None)."""
     self.prune_check(name)
-    items = self.orphans(name, days, sizes=False)
+    items = self.orphans(name, days, sizes=False, cores=chosen is None or any(str(c.get("dir") or "").startswith("studies/") for c in chosen))
     kb = {}  # (the sizes chosen ones were found with: what is said of it)
     if chosen is not None:
       want = {(c.get("code"), c.get("dir"), c.get("env")) for c in chosen}
@@ -311,6 +346,8 @@ true""", timeout=60).decode("utf-8", "replace")
         return None
     lines = [f"cd {shlex.quote(root)} || exit 1"]
     for i in items:
+      if i.get("kind") == "cores":  # (its files, removed above: nothing else)
+        continue
       if i.get("kind") == "snapshot":
         lines.append(f"rm -rf {shlex.quote(i['dir'])}")
         continue
@@ -343,10 +380,12 @@ true""", timeout=60).decode("utf-8", "replace")
       if i.get("kind") == "params" and i["variant"]:
         self.x("UPDATE builds SET state='pruned' WHERE machine=? AND variant=? AND state='done'",
                (name + (f"%{i['env']}" if i["env"] else ""), i["variant"]))
-    what = [i["dir"] if i.get("kind") == "snapshot" else f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "") + (f" ({i['env']})" if i["env"] else "")
+    what = [f"core dumps of {i['study']}" if i.get("kind") == "cores" else i["dir"] if i.get("kind") == "snapshot" else f"{i['code']}" + (f":{i['variant']}" if i["dir"] else "") + (f" ({i['env']})" if i["env"] else "")
             for i in items]
     log.info(f"pruned on {name}: " + ", ".join(what))
     size = sum(kb.get((i["code"], i["dir"], i["env"]), 0) for i in items)
-    self.event("prune", "machine", name, f"cleaned up: {len(items)} director{'ies' if len(items) > 1 else 'y'}" + (f", {size_said(size)}" if size else ""),
+    dirs, cores = sum(i.get("kind") != "cores" for i in items), sum(len(i["paths"]) for i in items if i.get("kind") == "cores")
+    said = [f"{dirs} director{'ies' if dirs > 1 else 'y'}" if dirs else "", f"{cores} core dump{'s' if cores > 1 else ''}" if cores else ""]
+    self.event("prune", "machine", name, "cleaned up: " + ", ".join(x for x in said if x) + (f", {size_said(size)}" if size else ""),
                detail={"removed": what[:200], "kb": size}, of=[("code", i["code"]) for i in items if i.get("code")])
     return items

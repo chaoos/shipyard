@@ -1,5 +1,5 @@
 // Configuration: Clean up: what the machines no longer build (directories of codes and variants renamed, removed or not on
-// them any more; study builds and snapshots no study used for days), every machine on one page, grouped by machine
+// them any more; study builds and snapshots no study used for days) and the core dumps of studies, every machine on one page, grouped by machine
 // (#/config/cleanup?machine=M: that one only). Each one looked at on the server in the background, side by side (the page
 // may show something else meanwhile and come back); nothing ticked: only what is ticked and removed goes
 import {app} from '../app.js';
@@ -24,8 +24,8 @@ const keyOf = (m, i) => JSON.stringify([m, i.code, i.dir, i.env]);
 const shownMachines = () => cfgData && cfgData.machines ? machineIds().filter(m => !app.cleanFilter || m === app.cleanFilter) : [];  // (in the configuration's order)
 const sumKb = items => items.reduce((a, i) => a + (i.kb || 0), 0);
 // what an item is, by its kind (a new kind of storage: a new text here, nothing else)
-const cleanName = i => i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${cT(i.code)} (the whole code)` : `${cT(i.code)}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;  // (a code by title while configured)
-const cleanWhatHtml = i => `<b>${i.code ? nameHtml('codes', i.code) : 'snapshot'}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>`
+const cleanName = i => i.kind === 'cores' ? `core dumps of study ${i.study}` : i.kind === 'snapshot' ? `${i.partial ? 'incomplete ' : ''}snapshot of build ${i.build}` : i.whole ? `${cT(i.code)} (the whole code)` : `${cT(i.code)}:${i.variant || i.dir}${i.env ? ' in ' + i.env : ''}`;  // (a code by title while configured)
+const cleanWhatHtml = i => i.kind === 'cores' ? `<b>core dumps</b> <span class="meta">of study</span> <a href="#/runs/${encodeURIComponent(i.study)}">${esc(i.study)}</a>` : `<b>${i.code ? nameHtml('codes', i.code) : 'snapshot'}</b>${i.kind === 'snapshot' ? ` <span class="meta">of build ${esc(String(i.build))}${i.partial ? ' (incomplete: one cut short or replaced)' : ''}</span>`
   : i.whole ? ' <span class="meta">(the whole code)</span>' : ':' + esc(i.variant || i.dir) + (i.env ? ` <span class="meta">in ${esc(i.env)}</span>` : '') + (i.kind === 'params' ? ' <span class="meta">(a study build)</span>' : '')}`;
 
 // Each machine's clean-up as it is now (no machine asked), drawn; asked again every second while one shown looks or removes
@@ -70,11 +70,11 @@ function cleanHtml() {
   const look = ms.length ? `<button data-clook="${esc(ms.join(' '))}" ${ms.every(m => cleanBusy((cleanSt || {})[m])) ? 'disabled' : ''} title="Look again at ${f ? esc(mT(f)) : 'every machine connected'}: what is there now, the sizes now">Look again</button>` : '';
   const head = `<div class="ehead"><div class="row"><h3>${ico('clean')}Clean up</h3>${f ? `<span class="meta">only ${nameHtml('machines', f)} · <a href="#/config/cleanup">all machines</a></span>` : ''}
     <span style="margin-left:auto" class="row">${look}${sel}</span></div></div>`;
-  const help = `<p class="help">What the machines no longer build: directories of codes and variants renamed, removed or not on them any more, and study builds and snapshots no study used for 30 days. Nothing is ticked: only what you tick and remove goes. Their builds stay in the history. Shell: <code>shipyard prune --all</code>.</p>`;
+  const help = `<p class="help">What the machines no longer build: directories of codes and variants renamed, removed or not on them any more, and study builds and snapshots no study used for 30 days, and the core dumps of each study (the files a step that crashed wrote, with core dumps on: Settings → Job; only those, never an output beside them). Nothing is ticked: only what you tick and remove goes. Their builds stay in the history. Shell: <code>shipyard prune --all</code>.</p>`;
   const body = !cfgData || !cfgData.machines || !cleanSt ? loadingHtml('what there is to clean up')
     : f && !cfgData.machines[f] ? `<div class="banner warn">No machine ${esc(f)}: <a href="#/config/cleanup">all machines</a>.</div>`
     : !ms.length ? '<p class="meta">No machines yet.</p>'
-    : `<table class="orphans cleanup"><thead><tr><th></th><th>what, where</th><th class="num">size</th><th class="num">files</th><th>last build</th></tr></thead>
+    : `<table class="orphans cleanup"><thead><tr><th></th><th>what, where</th><th class="num">size</th><th class="num">files</th><th>last</th></tr></thead>
       ${ms.map(groupHtml).join('')}${ms.length > 1 ? totalHtml(ms) : ''}</table>`;
   return `<div class="editor" id="cfg-cleanup">${head}${help}${body}</div>`;
 }
@@ -82,6 +82,10 @@ function totalHtml(ms) {
   const items = ms.flatMap(m => (cleanSt[m] || {}).items || []);
   return !items.length ? '' : `<tfoot><tr><td></td><td class="meta">total on ${ms.length} machines</td><td class="num">${fmtMem(sumKb(items))}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr></tfoot>`;
 }
+// its paths: one per line; core dumps (a file each, hundreds of them): how many, the paths behind a click
+const cleanPathsHtml = i => i.kind === 'cores' ? `<details class="meta"><summary>${nfmt(i.paths.length)} core file${i.paths.length === 1 ? '' : 's'} under <span class="mono">${esc(i.dir)}/</span> (nothing else there goes)</summary><div class="mono">${i.paths.map(esc).join('<br>')}</div></details>`
+  : `<div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div>`;
+const cleanLastHtml = i => i.kind === 'cores' ? (i.newest ? `the last written ${agoT(i.newest)}` : '') : i.last ? `last build ${i.last.id}, ${agoT(i.last.finished)}` : '';
 const since = t => t ? `${Math.max(0, Math.round(Date.now() / 1000 - t))} s` : '';
 function groupHtml(m) {
   const st = cleanSt[m] || {state: 'none'}, items = st.items || [], b = cleanBusy(st), off = st.offline || (st.state === 'none' && st.skipped);
@@ -106,8 +110,8 @@ function groupHtml(m) {
   if (cleanErr[m]) more += `<div class="err-inline clean-err" style="margin:6px 0">${esc(cleanErr[m])}</div>`;
   const chosen = st.state === 'removing' ? new Set((st.chosen || []).map(([c, d, e]) => JSON.stringify([m, c, d, e]))) : null;
   const rows = items.map((i, n) => `<tr${chosen && chosen.has(keyOf(m, i)) ? ' class="cgoing"' : ''}><td><input type="checkbox" data-orphan="${esc(keyOf(m, i))}" data-cm="${esc(m)}" data-ci="${n}" aria-label="${esc(cleanName(i))}" ${ticked.has(keyOf(m, i)) ? 'checked' : ''} ${b ? 'disabled' : ''}></td>
-      <td>${cleanWhatHtml(i)}<div class="meta mono">${i.paths.map(esc).join('<br>') || '(only its ref in the repository)'}</div></td>
-      <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${i.last ? `last build ${i.last.id}, ${agoT(i.last.finished)}` : ''}</td></tr>`).join('');
+      <td>${cleanWhatHtml(i)}${cleanPathsHtml(i)}</td>
+      <td class="num">${fmtMem(i.kb)}</td><td class="num">${i.files ? nfmt(i.files) : ''}</td><td class="meta">${cleanLastHtml(i)}</td></tr>`).join('');
   const total = items.length > 1 ? `<tr class="ctotal"><td></td><td class="meta">total on ${esc(mT(m))}</td><td class="num">${fmtMem(sumKb(items))}</td><td class="num">${nfmt(items.reduce((a, i) => a + (i.files || 0), 0))}</td><td></td></tr>` : '';
   return `<tbody data-cgroup="${esc(m)}"><tr class="cgroup"><th colspan="5"><div class="row">${ico('machine')}<b>${nameHtml('machines', m)}</b><span class="meta">${said}</span>${connect}<span style="margin-left:auto" class="row">${btns}</span></div>${more}</th></tr>${rows}${total}</tbody>`;
 }
@@ -135,7 +139,7 @@ function askRemove(by) {
   const ms = Object.keys(by), items = Object.values(by).flat();
   return new Promise(res => {
     const d = openDialog(`<form method="dialog"><h4>Remove ${items.length === 1 ? 'this' : `these ${items.length}`} (${fmtMem(sumKb(items))}) on ${ms.length === 1 ? esc(mT(ms[0])) : `${ms.length} machines`}?</h4>
-      ${ms.map(m => `<p style="margin:10px 0 4px"><b>${esc(mT(m))}</b> <span class="meta">${fmtMem(sumKb(by[m]))}</span></p><ul class="cask">${by[m].map(i => `<li>${esc(cleanName(i))} <span class="meta mono">${i.paths.map(esc).join(' ')}</span></li>`).join('')}</ul>`).join('')}
+      ${ms.map(m => `<p style="margin:10px 0 4px"><b>${esc(mT(m))}</b> <span class="meta">${fmtMem(sumKb(by[m]))}</span></p><ul class="cask">${by[m].map(i => `<li>${esc(cleanName(i))} <span class="meta mono">${i.kind === 'cores' ? `${nfmt(i.paths.length)} core file${i.paths.length === 1 ? '' : 's'} under ${esc(i.dir)}/` : i.paths.map(esc).join(' ')}</span></li>`).join('')}</ul>`).join('')}
       <p class="meta">Gone for good; their builds stay in the history. A machine where builds are queued or running refuses it (the others go on).</p>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="no">Cancel</button><button value="ok" class="primary danger">Remove</button></div></form>`, {id: 'clean-dlg'});
     d.addEventListener('close', () => res(d.returnValue === 'ok'));

@@ -494,6 +494,40 @@ class CleanupPageTest(CleanupMixin, PageTest):
     expect(g.locator("[data-clean=cancel]")).to_be_disabled()
     self.assertEqual(len(asked), 1)
 
+  def test_core_dumps(self):
+    """The core dumps of a study: a row of their own (how many, their size, the paths behind a click), removed as ticked:
+    only the core files, an output beside them stays."""
+    d = self.sb.root / "studies" / "s9" / "runs" / "local" / "step=a"
+    old = time.time() - 600
+    for name, etype in (("1/core.node1.42", b"\x04\x00"), ("2/core", b"\x04\x00"), ("1/core.dat", b"\x02\x00")):
+      (d / name).parent.mkdir(parents=True, exist_ok=True)
+      (d / name).write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 9 + etype + b"\0" * 40000)
+      os.utime(d / name, (old, old))
+    self.addCleanup(shutil.rmtree, self.sb.root / "studies" / "s9", True)
+    self.addCleanup(self.close_all)
+    pg = self.open("#/config/cleanup?machine=local", wait="#cfg-cleanup")
+    self.group(pg, "local").locator("[data-clook]").click()
+    row = self.rows(pg, "local").filter(has_text="core dumps")
+    expect(row).to_have_count(1, timeout=30000)
+    expect(row.locator("td").nth(1)).to_contain_text("core dumps of study s9")
+    expect(row.locator("details summary")).to_have_text("2 core files under studies/s9/ (nothing else there goes)")
+    expect(row.locator("details > div.mono")).not_to_be_visible()
+    row.locator("details summary").click()
+    expect(row.locator("details > div.mono")).to_contain_text("studies/s9/runs/local/step=a/1/core.node1.42")
+    expect(row.locator("details > div.mono")).not_to_contain_text("core.dat")
+    expect(row.locator("td").nth(3)).to_have_text("2")
+    expect(row.locator("td").nth(4)).to_contain_text("the last written")
+    row.locator("[data-orphan]").check()
+    pg.locator("#cfg-cleanup [data-clean=remove]").click()
+    dlg = pg.locator("dialog#clean-dlg")
+    expect(dlg.locator("ul.cask li")).to_have_text("core dumps of study s9 2 core files under studies/s9/")
+    dlg.locator("button[value=ok]").click()
+    expect(self.group(pg, "local").locator(".banner.info")).to_contain_text("Removed core dumps of study s9", timeout=30000)
+    self.assertFalse((d / "1" / "core.node1.42").exists() or (d / "2" / "core").exists())
+    self.assertTrue((d / "1" / "core.dat").exists(), "not a core dump: stays")
+    expect(self.rows(pg, "local").filter(has_text="core dumps")).to_have_count(0)
+    self.assertNoPageErrors(pg)
+
 
 if __name__ == "__main__":
   unittest.main()

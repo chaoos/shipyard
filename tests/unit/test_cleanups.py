@@ -5,6 +5,7 @@ whether it is connected; cleanup_look_all looks at the connected ones side by si
 import argparse
 import contextlib
 import io
+import os
 import time
 from unittest import mock
 
@@ -152,3 +153,54 @@ class CleanupsTest(YardCase):
     self.assertIn("Removed 1.", out)
     self.assertFalse(self.a.exists())
     self.assertTrue(self.c.is_dir(), "not named")
+
+
+def elf(path, etype=b"\x04\x00", size=5000, old=True):
+  """A file at path: an ELF file of e_type etype (4: a core dump), size bytes, last written 10 minutes ago (old)."""
+  path.parent.mkdir(parents=True, exist_ok=True)
+  path.write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 9 + etype + b"\0" * (size - 18))
+  if old:
+    t = time.time() - 600
+    os.utime(path, (t, t))
+  return path
+
+
+class CoreDumpsTest(YardCase):
+  """Core dumps under studies/: listed a study each (only ELF core files, not written to in the last 5 minutes), removed
+  as chosen: only those files, never an output beside them."""
+
+  def prepare(self, sb):
+    runs = sb.root / "studies" / "s1" / "runs" / "local" / "step=a"
+    self.cores = [elf(runs / "11" / "core.node1.123"), elf(runs / "12" / "core"), elf(sb.root / "studies" / "s2" / "runs" / "x" / "7" / "a.core")]
+    self.keep = [elf(runs / "11" / "core.dat", etype=b"\x02\x00"),  # (an ELF executable named like one)
+                 runs / "11" / "core.txt", elf(runs / "13" / "core.9", old=False)]  # (not an ELF; one still being written)
+    self.keep[1].write_text("results\n")
+    t = time.time() - 600
+    os.utime(self.keep[1], (t, t))
+
+  def test_listed_by_study(self):
+    items = [i for i in self.y.orphans("local") if i["kind"] == "cores"]
+    self.assertEqual([(i["study"], i["dir"], i["files"]) for i in items], [("s1", "studies/s1", 2), ("s2", "studies/s2", 1)])
+    self.assertEqual(items[0]["paths"], ["studies/s1/runs/local/step=a/11/core.node1.123", "studies/s1/runs/local/step=a/12/core"])
+    self.assertGreater(items[0]["kb"], 0)
+    self.assertAlmostEqual(items[0]["newest"], time.time() - 600, delta=60)
+    self.assertEqual(prune_name("local", items[0]), "local:cores:s1")
+    self.assertEqual([i for i in self.y.orphans("local", cores=False) if i["kind"] == "cores"], [])
+
+  def test_removed_only_the_cores_of_the_one_chosen(self):
+    got = self.y.prune("local", [{"code": None, "dir": "studies/s1", "env": None, "kb": 10}])
+    self.assertEqual([i["study"] for i in got], ["s1"])
+    self.assertFalse(self.cores[0].exists() or self.cores[1].exists())
+    self.assertTrue(self.cores[2].exists(), "of another study: not chosen")
+    self.assertTrue(all(p.exists() for p in self.keep), "never anything but a core dump")
+    ev = self.y.q("SELECT summary FROM events WHERE what='prune' ORDER BY id DESC LIMIT 1")[0]["summary"]
+    self.assertEqual(ev, "cleaned up: 2 core dumps, 10 kB")
+
+  def test_cli_lists_them_compactly(self):
+    code, out, _ = CleanupsTest.prune(self, "local", only=["local:cores:s2"], yes=True)
+    self.assertRegex(out, r"(?m)^  local:cores:s1 +core dumps of study s1 .*the last")
+    self.assertIn("      2 core files under studies/s1/", out)
+    self.assertNotIn("core.node1.123", out)
+    self.assertIn("Removed 1.", out)
+    self.assertFalse(self.cores[2].exists())
+    self.assertTrue(self.cores[0].exists())
