@@ -692,6 +692,16 @@ class PointsOverviewTest(PageTest):
   @classmethod
   def prepare(cls, sb):
     PointsGridTest.prepare.__func__(cls, sb)
+    with sb.patched_env():
+      y = sb.yard()
+      try:  # (node-hours on two machines and environments: an attempt there is; one of a data point gone, counted nowhere)
+        a = y.q("SELECT id, target FROM attempts WHERE study=? ORDER BY id", (NAME,))[0]
+        y.x("UPDATE attempts SET node_hours=1.5 WHERE id=?", (a["id"],))
+        other = next(f"local%{e}" for e in ENVS if f"local%{e}" != a["target"])
+        y.x("INSERT INTO attempts (study, target, pkey, slug, point, rep, warm, state, node_hours, finished) VALUES (?, ?, 'gone', 'step=z', '{}', 1, 0, 'completed', 0.25, 1)", (NAME, other))
+        cls.hours_on = sorted([a["target"], other])
+      finally:
+        y.db.close()
 
   def overview(self):
     pg = self.open(f"#/runs/{NAME}", wait="#ov .ptov-bar")
@@ -708,6 +718,9 @@ class PointsOverviewTest(PageTest):
       expect(ov.locator(".chips.counts").first).to_contain_text(said)
     expect(ov.locator("table.ptbym")).to_contain_text("local")
     expect(ov).to_contain_text("30 data points × 3 repeats (1 warm-up) · 2 steps: a, b")
+    hours = ov.locator("table.ptbyh tr")  # (node-hours of each machine and environment, then in all)
+    a, b = self.hours_on
+    expect(hours).to_have_text([re.compile(rf"{a}\s*(1\.5|0\.25)"), re.compile(rf"{b}\s*(1\.5|0\.25)"), re.compile(r"in all\s*1\.75")])
     line = ov.locator(".bl").first
     expect(line).to_contain_text("#1")
     expect(line).to_contain_text("2 failed")

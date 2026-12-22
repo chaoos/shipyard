@@ -18,7 +18,7 @@ const ph = w => `<span class="ph" style="width:${w}"></span>`;
 const targetsIn = h => Array.isArray(h.targets) ? h.targets : [...new Set(Object.values(h.targets_of || {}).flatMap(o => Object.values(o).flat()))];  // (the list's entry; the head)
 const route = (h, more) => formatRoute({view: 'runs', study: h.name, ...more});
 export function studyOverviewHtml(h, d, failed = false) {
-  const codes = (h.codes || [h.code]).filter(Boolean), what = ovPointsText(h), hours = ptHours(h);
+  const codes = (h.codes || [h.code]).filter(Boolean), what = ovPointsText(h), hours = ptHours(h), hoursBy = Object.entries(ptSummary(h).node_hours_by || {});
   return `${h.description ? `<div class="sdesc">${mdBlock(h.description)}</div>` : ''}
     <div class="ov"><div>
     ${attnHtmlOf(h, d)}
@@ -28,7 +28,7 @@ export function studyOverviewHtml(h, d, failed = false) {
     <h4>Builds and Verify</h4>${buildsLine(h, d, failed)}${verifyLine(h)}
     <h4>By machine</h4>${ovMachinesHtml()}
     ${ovCollectsHtml(ovLog && ovLog.study === h.name && !ovLog.failed ? ovLog.seen_at : null)}
-    ${hours ? `<h4>Node-hours</h4><div class="meta">${esc(fmtH(hours))} used</div>` : ''}
+    ${hours ? `<h4>Node-hours</h4>${hoursBy.length ? `<table class="bym ptbyh">${hoursBy.map(([t, x]) => `<tr><td>${esc(tT(t))}</td><td class="num">${esc(fmtH(x))}</td></tr>`).join('')}${hoursBy.length > 1 ? `<tr class="sum"><td>in all</td><td class="num">${esc(fmtH(hours))}</td></tr>` : ''}</table>` : `<div class="meta">${esc(fmtH(hours))} used</div>`}` : ''}
     <h4>The study</h4>
     <details class="about" data-k="about"><summary><b>${esc(codes.map(cT).join(', '))}</b> · ${targetsIn(h).length} target${targetsIn(h).length !== 1 ? 's' : ''}${what ? ` · ${what}` : ''}</summary>
       <div class="meta">${h.targets_of ? whatHtml(h) : ph('30%')} · ${what || (failed ? 'its data points could not be loaded' : ph('22em'))}${h.launcher ? ' · launcher ' + esc(h.launcher) : ''}</div>
@@ -140,8 +140,10 @@ function verifyLine(h) {
   return `<div class="bv">${head}<span>${parts.join(' ')}</span></div>`;
 }
 
-// (a study of data points: the node-hours its attempts used, of its summary in the list of studies)
-const ptHours = h => ((Array.isArray(runList) && runList.find(s => s.name === h.name)) || {}).node_hours || 0;
+// (a study of data points: the node-hours its attempts used, of its summary in the list of studies; node_hours_by: of each
+// machine and environment)
+const ptSummary = h => (Array.isArray(runList) && runList.find(s => s.name === h.name)) || {};
+const ptHours = h => ptSummary(h).node_hours || 0;
 const whatHtml = h => `${(h.codes || [h.code]).length > 1 ? `codes ${esc(h.codes.map(cT).join(', '))} · targets ${esc([...new Set(Object.values(h.targets_of).flatMap(o => Object.values(o).flat()))].map(tT).join(', '))}` : `${esc(cT(h.code))} · targets ${esc(Object.entries(h.targets).map(([v, ts]) => (Object.keys(h.targets).length > 1 || v !== 'default' ? v + ': ' : '') + ts.map(tT).join(', ')).join(' · '))}`}`;
 const pathsHtml = h => `${pathCopy(h.dir, 'the study\'s directory', 60)} → ${h.results === h.dir + '/results' ? `<span class="mono" title="the results directory: ${esc(shPath(h.results))}">results/</span>` : 'results ' + pathCopy(h.results, 'the results directory', 60)}`;
 // the commits it builds: pinned, or what it follows

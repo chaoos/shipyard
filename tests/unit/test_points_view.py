@@ -48,6 +48,11 @@ class PointsViewTest(AttemptCase):
     s = self.run_all(bad=True)
     out = self.y.study_summary(s)
     self.assertEqual((out["counts"], out["done"], out["points"]), ({"collected": 3, "failed": 1, "not run": 2}, False, True))
+    ids = [a["id"] for a in self.y.q("SELECT id FROM attempts WHERE study=? ORDER BY id", (self.name,))]
+    self.y.x("UPDATE attempts SET node_hours=0.5 WHERE id=?", (ids[0],))
+    self.y.x("UPDATE attempts SET node_hours=0.25, target='local%other' WHERE id=?", (ids[1],))
+    out = self.y.points_summary(s)  # (of each machine and environment)
+    self.assertEqual((out["node_hours_by"], out["node_hours"]), ({"local%default": 0.5, "local%other": 0.25}, 0.75))
     good = self.y.q("SELECT * FROM attempts WHERE study=? AND state='completed' ORDER BY id", (self.name,))[0]
     (self.y.attempt_local(s, good) / "out.txt").unlink()  # (an output gone: files missing, Fetch)
     self.y.study_summary(s)

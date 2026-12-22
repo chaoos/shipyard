@@ -62,9 +62,14 @@ class PointsView:
     """study_summary of a study of data points: counts: its repeats by state (STATES' order), done: every repeat collected
     (but those never run); kept beside it for Needs attention: {outdated: [ids of outdated attempts that count but for that],
     fetchable: [completed ones with files missing that Fetch could copy back (fetchable), not being fetched], verify: summary_verify's of the
-    machines where attempts wait or are queued, kind: "points"}."""
+    machines where attempts wait or are queued, kind: "points"}; node_hours: its attempts', node_hours_by: {target: theirs}."""
     rows = self.q("SELECT t.*, j.batch FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?", (s.name,))
-    hours = sum(a["node_hours"] or 0 for a in rows)
+    hours, by = 0.0, {}
+    for a in rows:
+      if a["node_hours"]:
+        hours += a["node_hours"]
+        by[a["target"]] = by.get(a["target"], 0) + a["node_hours"]
+    by = dict(sorted(by.items()))
     try:
       rs = self.repeat_states(s, rows)
     except Exception as e:  # (not worked out: not done, its attempts by state)
@@ -72,7 +77,7 @@ class PointsView:
       for a in rows:
         counts[a["state"]] = counts.get(a["state"], 0) + 1
       self.__dict__.setdefault("_summary", {})[s.name] = (None, {"done": False, "counts": counts}, None)
-      return {"done": False, "counts": counts, "node_hours": hours, "error": str(e)}
+      return {"done": False, "counts": counts, "node_hours": hours, "node_hours_by": by, "error": str(e)}
     cfg = self.config()  # (outdated by a build that ended since: an event; not by a change of the study, its files, the configuration, its pins)
     self.outdated_seen(s, rows, rs["attempts"], (s.mtime, tuple(t for _, t in getattr(s, "read_mtimes", [])), cfg.mtime,
                                                  json.dumps(self.pins(s.name), sort_keys=True) if getattr(s, "commit", None) == "pin" else None))
@@ -84,7 +89,7 @@ class PointsView:
     out, cache = {"done": done, "counts": counts}, self.__dict__.setdefault("_summary", {})
     verify = self.summary_verify(s, {a["target"] for a in rows if a["state"] in ("waiting", "queued")}, (cache.get(s.name) or (None, None, None))[2])
     cache[s.name] = (None, out, {"outdated": outdated, "fetchable": fetch, "verify": verify, "kind": "points"})
-    return {**out, "node_hours": hours, "points": True}
+    return {**out, "node_hours": hours, "node_hours_by": by, "points": True}
 
 
   # the page's commands on what is chosen (sel: chosen_slots'; slots: the squares chosen)
