@@ -106,7 +106,7 @@ class FetchTest(FetchCase):
     self.assertEqual(sorted(times), ["out.json", "stdout", "w.json"])
     self.assertEqual(times["stdout"], had["stdout"])
     for n, f, ns in (("out.json", d / "out.json", 123456789), ("w.json", p, 987654321)):
-      self.assertEqual((here / n).stat().st_mtime_ns % 10**9, ns, n)
+      self.assertEqual(f.stat().st_mtime_ns % 10**9 // 1000, ns // 1000, n)  # (to the ns where its file system keeps them: some to 100 ns, the CI's)
       self.assertEqual((here / n).stat().st_mtime_ns, f.stat().st_mtime_ns, n)
       self.assertAlmostEqual(times[n][0], f.stat().st_mtime, places=5)
       self.assertAlmostEqual(times[n][1], f.stat().st_ctime, places=5)

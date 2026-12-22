@@ -1606,9 +1606,11 @@ class StudyFormTest(PageTest):
       pg.wait_for_timeout(3000)
       r.fulfill(response=got)
     pg.route("**/api/study/gone/delete", late)
+    poll = pg.locator('#run-view [data-run="poll"]').first
+    expect(poll).to_be_enabled(timeout=30000)  # (the study loaded: its first plan not held below, on a slow machine)
     plans = []
     pg.route("**/api/study/gone?**", lambda r: plans.append(r) if r.request.method == "GET" else r.fallback())
-    pg.locator('#run-view [data-run="poll"]').first.click()
+    poll.click()
     while not plans:  # (its plan asked anew)
       pg.wait_for_timeout(20)
     pg.once("dialog", lambda dl: dl.accept())
