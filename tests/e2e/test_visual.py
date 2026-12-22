@@ -375,9 +375,10 @@ class StudyListMarksTest(PageTest):
       const c = getComputedStyle(e).color; e.remove(); return c; }""", var)
 
   def test_counts_whole(self):
-    """Many states: every count to be read in the list, on no more than four lines; two on one."""
+    """Many states: every count to be read in the list, on no more than five lines (nine of them; four in narrower fonts
+    than DejaVu Sans, the CI's); two on one."""
     many = {"collected": 17, "files missing": 12, "outdated": 17, "failed": 9, "not run": 4, "running": 5, "queued": 35, "to do": 233, "never run": 12}
-    for counts, lines in ((many, 4), ({"collected": 10, "never run": 12}, 1)):
+    for counts, lines in ((many, 5), ({"collected": 10, "never run": 12}, 1)):
       with self.subTest(counts=counts):
         pg = self.at("#/runs", False, counts=counts)
         chips = pg.locator(f"{self.item} .chips.counts .badge")

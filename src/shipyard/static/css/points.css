@@ -83,6 +83,7 @@ table.jobs .err { color: var(--err); }
 .jprog > span { height: 100%; } .jprog .jp-ok { background: var(--ok); } .jprog .jp-err { background: var(--err); }
 .jprog .jp-none { background: color-mix(in srgb, var(--err) 30%, var(--none-bg)); } .jprog .jp-run { background: var(--run); min-width: 3px; }
 table.jobs td.jacts { display: flex; flex-wrap: wrap; gap: 4px; }
+table.jobs td.jacts button { white-space: normal; text-align: left; }  /* (a narrow page: "Script and log" on two lines, the table in its box) */
 table.jobs td:first-child { font-size: 12px; }
 /* the Overview of a study of data points: its repeats as a bar by state (a part each, a link choosing them), by machine, its
    Collects (those since you last looked marked) (js/points/overview.js) */
