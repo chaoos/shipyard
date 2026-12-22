@@ -7,8 +7,9 @@ import {askingHtml, failedHtml, loadingHtml} from '../lib/load.js';
 import {logView} from '../lib/log.js';
 import {mT, tT} from '../lib/names.js';
 import {toast, toastError} from '../lib/toast.js';
-import {api, apiKept, badge, cls, esc, fmtH, fmtSecs, fmtWhen, q, tagOf} from '../lib/util.js';
+import {$, api, apiKept, badge, cls, esc, fmtH, fmtSecs, fmtWhen, q, tagOf} from '../lib/util.js';
 import {view} from '../nav.js';
+import {showRunTab} from '../runs/events.js';
 import {machineOf} from '../runs/glance.js';
 import {renderRun} from '../runs/view.js';
 import {loadPoints} from './grid.js';
@@ -29,6 +30,18 @@ const jobsNow = () => app.jobsData && app.jobsData.name === app.runSel && !app.j
 export const jobsTag = () => app.runTab === 'jobs' && app.jobsData && app.jobsData.name === app.runSel ? [app.jobsData.failed ? String(app.jobsData.failed.message) : tagOf(app.jobsData.data), app.jobFile && app.jobFile.data] : null;
 // (a Run unfolded: the one the user chose so, else the newest and those with jobs under way)
 const collectOpen = (c, i) => app.jobsOpen.has(c.id) ? app.jobsOpen.get(c.id) : i === 0 || c.jobs.some(j => JOB_UNDER_WAY.includes(j.state));
+
+// A job (none: its Run) shown, from an attempt's view: the tab Jobs, its Run unfolded, the job's attempts listed (att, the
+// attempt, marked), it marked and scrolled to
+export async function showJob({collect, job = null, att = null}) {
+  app.jobFocus = {study: app.runSel, collect, job, att};
+  app.jobsOpen.set(collect, true);
+  if (job) app.jobAtts.add(job);
+  if (!await showRunTab('jobs', {push: true})) return;  // (Back: the attempt again)
+  const el = $(job ? `#run-view tr[data-job="${job}"]` : `#run-view summary[data-jcfold="${collect ?? ''}"]`);
+  if (el) { el.scrollIntoView({block: 'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+}
+const focusOf = () => app.jobFocus && app.jobFocus.study === app.runSel ? app.jobFocus : {};
 
 export function jobsTabHtml() {
   if (app.jobsData && app.jobsData.name === app.runSel && app.jobsData.failed) return failedHtml(app.jobsData.failed, 'jobs');
@@ -73,9 +86,9 @@ function jobRowHtml(j, offline, shapes = true) {
   const hist = app.jobHist.has(j.id), histA = `<a href="#" data-jhist="${j.id}" aria-expanded="${hist}" title="what happened to it: made, submitted, queued (and why), running, how it ended, cancel asked">${hist ? 'fold' : `history (${j.history.length})`}</a>`;
   const files = app.jobFile && app.jobFile.id === j.id;
   const acts = `<button class="small${files ? ' on' : ''}" data-jfile="${j.id}" title="The job's own batch script (job.sh, as shipyard wrote it) and what it printed (stdout, stderr), in its directory on the machine: each attempt's own output is in its data point's tab"${j.dir ? '' : ' disabled'}>Script and log</button>${going.length ? `<button class="small" data-jcancel="${j.id}" title="Cancel its ${going.length} attempt${going.length === 1 ? '' : 's'} under way: waiting or queued, skipped; running, its step cancelled">Cancel</button>` : ''}`;
-  const row = `<tr data-job="${j.id}"><td class="mono" title="job ${j.id} here${j.array ? `, task ${j.task} of the array of job ${j.array}` : ''}${j.after ? `; after job ${j.after}` : ''}">${j.job ? esc(j.job) : `<span class="meta">#${j.id}</span>`}</td><td>${esc(tT(j.target))}${j.nodes ? ` <span class="meta">${j.nodes} node${j.nodes === 1 ? '' : 's'}${j.nodelist ? `: ${esc(j.nodelist)}` : ''}</span>` : ''}<div class="meta" title="${esc(KIND_TIP[j.kind] || '')}">${esc(KIND_SAID[j.kind] || j.kind || '')}</div></td>
+  const row = `<tr data-job="${j.id}"${focusOf().job === j.id ? ' class="jfocus"' : ''}><td class="mono" title="job ${j.id} here${j.array ? `, task ${j.task} of the array of job ${j.array}` : ''}${j.after ? `; after job ${j.after}` : ''}">${j.job ? esc(j.job) : `<span class="meta">#${j.id}</span>`}</td><td>${esc(tT(j.target))}${j.nodes ? ` <span class="meta">${j.nodes} node${j.nodes === 1 ? '' : 's'}${j.nodelist ? `: ${esc(j.nodelist)}` : ''}</span>` : ''}<div class="meta" title="${esc(KIND_TIP[j.kind] || '')}">${esc(KIND_SAID[j.kind] || j.kind || '')}</div></td>
     ${shapes ? `<td class="mono jshape">${j.shape.map(o => `<span class="nobr">${esc(o)}</span>`).join(' ')}</td>` : ''}<td>${state}</td><td class="meta">${esc(times)}${times ? ' · ' : ''}${histA}</td><td class="num">${j.node_hours ? fmtH(j.node_hours) : ''}</td><td>${atts}</td><td class="jacts">${acts}</td></tr>`;
-  const list = shown ? `<tr class="jatts"><td></td><td colspan="${shapes ? 7 : 6}">${j.attempts.map(a => `<div><a href="#" data-jatt="${a.id}" data-jslug="${esc(a.slug)}" data-jtarget="${esc(j.target)}" title="its data point's tab, this attempt shown">#${a.id}</a> <span class="mono">${esc(a.slug)}</span> ${a.warm ? 'warm-up' : 'repeat'} ${a.rep} ${badge(a.state)}${a.exit && a.exit !== '0:0' ? ` <span class="meta">exit ${esc(a.exit)}</span>` : ''}</div>`).join('')}</td></tr>` : '';
+  const list = shown ? `<tr class="jatts"><td></td><td colspan="${shapes ? 7 : 6}">${j.attempts.map(a => `<div${focusOf().att === a.id ? ' class="jfocus"' : ''}><a href="#" data-jatt="${a.id}" data-jslug="${esc(a.slug)}" data-jtarget="${esc(j.target)}" title="its data point's tab, this attempt shown">#${a.id}</a> <span class="mono">${esc(a.slug)}</span> ${a.warm ? 'warm-up' : 'repeat'} ${a.rep} ${badge(a.state)}${a.exit && a.exit !== '0:0' ? ` <span class="meta">exit ${esc(a.exit)}</span>` : ''}</div>`).join('')}</td></tr>` : '';
   const histRow = hist ? `<tr class="jhist"><td></td><td colspan="${shapes ? 7 : 6}">${j.history.length ? `<table class="atthist">${j.history.map(h => `<tr><td class="meta nobr">${esc(fmtWhen(h.at))}</td><td class="mono">${esc(h.what)}</td><td>${esc(h.text || '')}</td></tr>`).join('')}</table>` : '<p class="meta">Nothing yet.</p>'}</td></tr>` : '';
   return row + histRow + list + (files ? `<tr class="jfiles"><td></td><td colspan="${shapes ? 7 : 6}">${jobFileHtml()}</td></tr>` : '');
 }

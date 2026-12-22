@@ -12,6 +12,7 @@ import {renderRun} from '../runs/view.js';
 import {ptAccept} from './accept.js';
 import {ptFetch} from './cmdbar.js';
 import {slotName} from './facts.js';
+import {showJob} from './jobs.js';
 const AT_WHERE = {local: 'copied back', machine: 'on the machine'};
 const AT_WHY = {local: 'its files copied back (here)', machine: 'its directory on the machine (all it wrote, also what was not copied back)'};
 const AT_UNDER_WAY = ['waiting', 'submitting', 'queued', 'running'];  // (an attempt's states under way: runs/repeats.py)
@@ -101,8 +102,9 @@ export function attemptHtml(id, warmup) {
     : a.state === 'completed' ? `<span class="meta" title="${esc([...a.why, a.aside, a.dont_count ? 'you said not to count it' : ''].filter(Boolean).join('\n'))}">does not count${a.dont_count ? ' (Don\'t count)' : a.aside ? `: ${esc(a.aside)}` : a.current === 'outdated' ? ': outdated' : ''}</span>` : '';
   const head = `<div class="row atthead"><b id="att-head" tabindex="-1">Attempt #${a.id}</b><span class="meta">${esc(rep)} of ${esc(a.slug)} on ${esc(tT(a.target))}</span>${badge(a.state)}${missBadge(a)}${counts}
     <span style="margin-left:auto" class="row">${attActs(a)}</span></div>`;
-  const job = a.job ? `job ${a.job.job ? `<span class="mono">${esc(a.job.job)}</span>` : '(not submitted)'}${a.job.state ? ` ${esc(a.job.state)}` : ''}, step <span class="mono">${esc(a.step)}</span>` : 'no job';
-  const facts = [a.collect ? `Run #${a.collect.id}${a.collect.note ? ` “${esc(a.collect.note)}”` : ''} of ${esc(fmtWhen(a.collect.created))}` : '', job,
+  const job = a.job ? `<a href="#" data-attjob="${a.job.id}" title="The job in the tab Jobs: its Run, state, times, history, script and log, its other attempts">job ${a.job.job ? `<span class="mono">${esc(a.job.job)}</span>` : '(not submitted)'}</a>${a.job.state ? ` ${esc(a.job.state)}` : ''}, step <span class="mono">${esc(a.step)}</span>` : 'no job';
+  const run = a.collect ? `<a href="#" data-attrun="${a.collect.id}" title="The Run in the tab Jobs: its jobs">Run #${a.collect.id}</a>${a.collect.note ? ` “${esc(a.collect.note)}”` : ''} of ${esc(fmtWhen(a.collect.created))}` : '';
+  const facts = [run, job,
     a.settings ? `the study's version ${a.settings}` : '', a.replaces ? `a rerun of #${a.replaces}` : '',
     a.started ? `started ${esc(fmtWhen(a.started))}` : '', a.finished ? `ended ${esc(fmtWhen(a.finished))}` : '', a.elapsed ? `took ${fmtSecs(a.elapsed)}` : '',
     a.node_hours ? `${fmtH(a.node_hours)} node-hours` : ''].filter(Boolean);
@@ -166,6 +168,12 @@ export async function attClick(ev, reload) {
   if (!v) return false;
   const id = +v.dataset.att, A = attOf(id), go = async () => { renderRun(); await loadPane(id); renderRun(); };
   const p = t.closest('[data-attpane]'), w = t.closest('[data-attwhere]'), d = t.closest('[data-attdir]'), o = t.closest('[data-attopen]'), act = t.closest('[data-attact]');
+  const jl = t.closest('[data-attjob], [data-attrun]');
+  if (jl) {  // (its job, its Run: in the tab Jobs)
+    ev.preventDefault();
+    await showJob({collect: A.data && A.data.collect ? A.data.collect.id : null, job: jl.dataset.attjob ? +jl.dataset.attjob : null, att: id});
+    return true;
+  }
   if (p) { A.pane = p.dataset.attpane; await go(); return true; }
   if (w) { A.where = w.dataset.attwhere; A.dir = ''; A.ls = null; await go(); return true; }
   if (d) { A.dir = d.dataset.attdir; await go(); return true; }

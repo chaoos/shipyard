@@ -1159,8 +1159,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `--run K`, `--state S`, `--values NAME=V,V` (each may repeat).
 - **A data point's tab** (several open, ✕, in the address: `#/runs/S/point/TARGET/SLUG?att=ID`): its repeats, each with
   its attempts (the one that counts first); *Times…*: what it took on each machine and environment (or every data point of
-  its step), as Settings → Steps shows a step's. An attempt's view: its Run and job (its step's name, a link), the
-  version of the study it ran with, whether it counts and why not, what it misses, its **history** (each state it went
+  its step), as Settings → Steps shows a step's. An attempt's view: its Run and job (its step's name), each a link to
+  the tab Jobs (its Run unfolded, the job marked and its attempts listed; Back: the attempt again), the version of the
+  study it ran with, whether it counts and why not, what it misses, its **history** (each state it went
   through, with its time: asked for by its Run, waiting for its build, submitting, queued, running (its nodes), how it
   ended and why, copied back, fetched, accepted, to count or not …; `shipyard study history NAME POINT|#ID`), its errors
   (below), *Cancel*, *Rerun…*, *Fetch…*, *Accept as current…*, *Count* / *Don't count*, *Delete…*. It has tabs for

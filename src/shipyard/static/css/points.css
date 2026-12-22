@@ -116,3 +116,7 @@ table.tmtable th, table.tmtable td { padding: 3px 6px; border-bottom: 1px solid 
 table.tmtable th { color: var(--muted); font-weight: 600; }
 table.tmtable .num { text-align: right; font-variant-numeric: tabular-nums; }
 table.tmtable td.on { font-weight: 600; }
+/* the job gone to from an attempt's view (js/points/jobs.js showJob): marked, its attempt too */
+table.jobs tr.jfocus > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+table.jobs tr.jfocus { background: var(--info-bg); }  /* (the row: its last cell, a flex box, too) */
+table.jobs tr.jatts div.jfocus { font-weight: 600; }

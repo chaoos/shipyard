@@ -63,12 +63,12 @@ export function wireFormFocus() {
 }
 // Another tab of the study (a click, Verify first; run:ID a run's tab): its changes not saved asked first (false: refused, it
 // stays), then in the URL, its data loaded; Runs as it was scrolled when left
-export async function showRunTab(tab) {
+export async function showRunTab(tab, {push = false} = {}) {  // (push: a new entry of the history, e.g. gone to from an attempt)
   if (app.runTab === 'settings' && tab !== 'settings' && formDirty() && !confirm('Discard the changes you have not saved?')) { tabBack('rtab'); return false; }
   if (app.runTab === 'settings' && tab !== 'settings') { app.runFormFor = undefined; app.runFormDirty = false; }
   if (['process', 'plot'].includes(app.runTab) && !['process', 'plot'].includes(tab) && !leavePost()) { tabBack('rtab'); return false; }
   if (tab.startsWith('pt:')) { await showPoint(tab.slice(3)); return true; }
-  leaveTab(); app.runTab = tab; app.runMore = false; syncRoute();
+  leaveTab(); app.runTab = tab; app.runMore = false; syncRoute({push});
   if (tab === 'settings' && app.runFormFor !== app.runSel) { renderRun(); await loadStudyForm(); }
   if (tab === 'process' && (!app.runPost || app.runPost.name !== app.runSel)) { renderRun(); await loadPost(); return true; }
   if (tab === 'plot') {

@@ -423,6 +423,27 @@ class PointTabTest(PageTest):
     pg.locator(".attview [data-attpane='history']").click()
     expect(pg.locator(".attview table.atthist")).to_contain_text("exit 3")
 
+  def test_an_attempts_job_and_run_in_the_tab_jobs(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=1", 3).dblclick()
+    v = pg.locator(".attview")
+    expect(v.locator("#att-head")).to_have_text(f"Attempt #{self.failed}")
+    job = pg.evaluate(f"shipyard.app.ptAtts.get({self.failed}).data.job")
+    v.locator("[data-attjob]").click()  # (its job: in Jobs, its Run unfolded, it marked, its attempts listed)
+    expect(pg.locator(".svhead [data-rtab='jobs']")).to_have_attribute("aria-selected", "true")
+    row = pg.locator("#run-view table.jobs tr.jfocus")
+    expect(row).to_have_count(1)
+    expect(row).to_have_attribute("data-job", str(job["id"]))
+    expect(row).to_contain_text(job["job"])
+    expect(row).to_be_in_viewport()
+    expect(pg.locator("#run-view tr.jatts div.jfocus")).to_contain_text(f"#{self.failed}")
+    pg.go_back()  # (back: the data point's tab, the attempt shown)
+    expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.failed}")
+    pg.locator(".attview [data-attrun]").click()  # (its Run: in Jobs, unfolded)
+    expect(pg.locator(f"#run-view details.jcollect:has(summary[data-jcfold='{self.batch}'])")).to_have_attribute("open", "")
+    pg.locator("#run-view tr.jatts div.jfocus a[data-jatt]").click()  # (and to the attempt again)
+    expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.failed}")
+
   def test_several_tabs_kept_through_a_reload_and_closed(self):
     pg = self.grid()
     self.sq(pg, "step=a_n=1", 1).dblclick()
