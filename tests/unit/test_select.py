@@ -282,6 +282,19 @@ class SelectTest(PointCase):
     self.assertIn("no selection saved as 'nope': the current", out["sets"]["nope"]["said"][0])
     self.assertIn("zz", out["sets"]["all where zz=1"]["said"][0])
 
+  def test_the_plots_runs_the_current_and_those_their_data_takes(self):
+    """The tab Plot (every, not outdated): the current runs, and of the outdated and set aside only those a plot's data
+    takes (the others no plot draws: not sent, not counted against the most it gets)."""
+    old, cur, aside, bad, wait, run, off = self.mixed()
+    ids = lambda **kw: sorted(r["id"] for r in self.y.process_preview(self.name, {"extract": []}, every=True, **kw)["runs"])  # noqa: E731
+    self.assertEqual(ids(), sorted([cur, bad]))
+    self.assertEqual(ids(sets=[f"collects:{off}"]), sorted([cur, bad, aside]))
+    self.assertEqual(ids(sets=["all"]), sorted([old, cur, bad, aside]))
+    self.assertEqual(ids(outdated=True), sorted([old, cur, bad, aside]))
+    with mock.patch("shipyard.runs.post.EVERY", 1):  # (more than it gets: the first, the total said)
+      out = self.y.process_preview(self.name, {"extract": []}, every=True)
+    self.assertEqual((len(out["runs"]), out["total"]), (1, 2))
+
   def test_post_process_of_a_selection(self):
     old, cur, aside, bad, wait, run, off = self.mixed()
     post = {"extract": [{"name": "t", "regex": r"t (\d+)"}]}

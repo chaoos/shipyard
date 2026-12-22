@@ -1246,7 +1246,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *Save* writes `[[extract]]`, `[[derive]]`, `combine` and `only` into study.toml and takes the values anew
   from every ended attempt; attempts that finish later get them too;
   *Plot* draws the values of Post-process (as edited there, saved or not): the ended attempts in the
-  results (or of *Data*), without the warm-up repeats. A missing value is simply not drawn: an attempt that failed (or
+  results (or of *Data*), without the warm-up repeats; of the outdated and set aside only those a plot's *Data* takes. At
+  most 20,000 attempts: more (by machine, then data point) are said above the plots, the plots lack the others. A missing value is simply not drawn: an attempt that failed (or
   timed out …) shows the values it has numbers of,
   noted under the plot and with its state where a point lists its attempts; elapsed time and node-hours
   only of completed attempts. The Results tab lists every point of the ended attempts, such

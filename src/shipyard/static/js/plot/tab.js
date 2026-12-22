@@ -4,7 +4,7 @@ import {shownNames, valueTitle} from '../lib/names.js';
 import {focusKey, paint, refocus, unpressed} from '../lib/paint.js';
 import {fixPaired, pairImplied, pairSame} from '../lib/paired.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml} from '../lib/util.js';
+import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml, nfmt} from '../lib/util.js';
 import {dropHtml} from '../lib/widgets.js';
 import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
@@ -52,7 +52,8 @@ export function plotTabHtml() {
     <span class="meta">${plotSaid()}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
     ${repsHtml(o && o.warmup)}${app.runPlot.plots.length ? '<button class="small" data-plpdf title="All plots in one PDF, a page each (those without points left out)">PDF of all</button>' : ''}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
-    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: ${plotCurrent() ? 'the completed runs in the results' : 'the runs chosen (Data above)'}${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.${o && o.total > (o.runs || []).length ? ` Only the first ${o.runs.length} of ${o.total} runs.` : ''}</div>`;
+    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: ${plotCurrent() ? 'the completed runs in the results' : 'the runs chosen (Data above)'}${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.</div>${o && o.total > (o.runs || []).length
+      ? `<div class="banner warn" data-plcut style="margin-top:8px">Only the first ${nfmt(o.runs.length)} of ${nfmt(o.total)} runs are plotted (by machine, then data point): the plots lack the others, of the last machines most. Choose fewer runs (Data above) to see all of those.</div>` : ''}`;
   if (!o) return head + `<p class="meta${app.runPlot.busy ? ' pulse' : ''}" style="padding:8px">${app.runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
   app.runPlot.cache = [];
@@ -192,7 +193,7 @@ export async function loadPlotData() {
   if (app.runPlot.out && data !== 'current' && !plotChosen()) { app.runPlot.out = null; app.runPlot.cache = []; }
   app.runPlot.busy = true; if (!app.runPlot.out) rerenderPlot();
   let out;
-  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, outdated: true, sets: [...new Set([...app.runPlot.plots.map(p => p.data), data === 'current' ? '' : data].filter(Boolean))]}); }
+  try { out = await api(`/api/study/${encodeURIComponent(app.runSel)}/process`, {post: {...ppPost(), combine: ''}, all: true, sets: [...new Set([...app.runPlot.plots.map(p => p.data), data === 'current' ? '' : data].filter(Boolean))]}); }
   catch (e) { out = {error: e.message}; }
   if (seq !== app.runPlot.seq || app.runTab !== 'plot') return;
   app.runPlot.busy = false; app.runPlot.out = out; rerenderPlot(); paintDataBar();

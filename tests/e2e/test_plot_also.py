@@ -96,6 +96,21 @@ class PlotAlsoTest(PageTest):
     self.assertEqual(self.rows(pg, 1)[1], ["nope"])
     self.assertEqual(pg.errors, [])
 
+  def test_more_runs_than_it_gets_said(self):
+    """More runs than the server sends the tab Plot (EVERY): a warning above the plots, how many of how many."""
+    def cut(route):
+      r = route.fetch()
+      out = r.json()
+      if "total" in out:
+        out["total"] = len(out["runs"]) + 20000
+      route.fulfill(response=r, json=out)
+    pg = self.open("#/runs/xa/plot", wait="#pl .plotcard svg [data-pt]", setup=lambda p: p.route("**/api/study/xa/process", cut))
+    expect(pg.locator("#pl [data-plcut]")).to_have_text(re.compile(r"^Only the first 8 of 20,008 runs are plotted \(by machine, then data point\)"))
+    pg.unroute("**/api/study/xa/process")
+    pg.locator("#pl [data-plrefresh]").click()
+    expect(pg.locator("#pl [data-plcut]")).to_have_count(0)
+    self.assertEqual(pg.errors, [])
+
   def test_thinned(self):
     """31 values close together: no two texts overlap, the first and the last shown, a mark at each."""
     pg = self.open("#/runs/xa/plot", wait="#pl .plotcard svg [data-pt]")

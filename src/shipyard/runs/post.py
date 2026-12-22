@@ -19,6 +19,7 @@ from ..studies.values import point_values
 from .helpers import run_limited
 from .select import current_of
 from .states import run_order
+EVERY = 20000  # (the most runs of a study the tab Plot gets; more: said there, the first of them)
 
 
 class PostProcessing:
@@ -42,10 +43,10 @@ class PostProcessing:
     those of its point that count; None: it does not), ran_rep, state, batch, submitted_as, current, values, metrics, derived, problems, in: it is one
     of the results (of data), off: it is not to count (dont_count)}], total, file: the file of a run, with where each text pattern matches, summary, axes,
     columns: {each file of heads (those CSV values read): {rel, run, cols: [[name, first value]]}}}. every:
-    all the runs (up to 5000), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
+    all the runs (up to EVERY), no file (tab Plot). In a process of its own, stopped after a while (a pattern that takes
     too long). target: those of one target only (targets: the finished runs of each).
     outdated: those not as they would run now too, and those of a Try or Run that is not to count (default: only those
-    that are; each run's why: outdated, aside). data: the runs of this selection instead (selection; current: also those
+    that are, and those of them a selection of sets takes; each run's why: outdated, aside). data: the runs of this selection instead (selection; current: also those
     that only their own tick leaves out, to tick them again); in the answer data: {data, name, said}. sets: the selections
     the plots name (one not there: current, said), each with the runs it takes: {as named: {data, name, said, runs: {id: [its points]}}}. reps
     (a study with warm-up repeats): "repeats" (default: without the warm-up ones, as summary.csv), "warmup" (those
@@ -82,8 +83,9 @@ class PostProcessing:
     at = lambda of, r: (r.get("point_slug") or r["slug"]) in of.get(r["id"], ())  # noqa: E731
     if picked:
       rows = [dict(r, use=at(taken, r)) for r in rows if at(shown, r)]
-    elif not outdated:
-      rows = [r for r in rows if not r["outdated"] and not r["aside"]]
+    elif not outdated:  # (those a plot's data takes stay: sets)
+      wanted = {(i, p) for x in sets.values() for i, ps in x["runs"].items() for p in ps}
+      rows = [r for r in rows if not r["outdated"] and not r["aside"] or (str(r["id"]), r.get("point_slug") or r["slug"]) in wanted]
     if reps in ("warmup", "both") and any(r["warm"] for r in rows):  # (the warm-up runs too, or only: combined like the others)
       rows = [r for r in rows if reps == "both" or r["warm"]]
     elif not every:
@@ -93,7 +95,7 @@ class PostProcessing:
     if target in targets:
       rows = [r for r in rows if r["target"] == target]
     left = self.left_out([r for r in ended if target not in targets or r["target"] == target], states)
-    total, rows = len(rows), rows[:5000 if every else 200]
+    total, rows = len(rows), rows[:EVERY if every else 200]
     pick = None if every else self.preview_pick(rows, run_id, code or next(
       (e.get("code") for e in extract if (e.get("file") or "stdout") == name_of and e.get("code")), None))
 
@@ -185,7 +187,7 @@ class PostProcessing:
     def listed():
       with listing_cache():  # (each run's directory once, not for every point and value of it)
         return work()
-    return run_limited(listed, 6)
+    return run_limited(listed, 6 + len(rows) / 500)  # (each run's files read: some more time for many; 5000 runs about 2 s)
 
   def output_matches(self, name, outputs, remote=False, run_id=None) -> dict:
     """What the output files' paths (as typed: [{name, path}]) match in a run of the study (run_id; default: the last
