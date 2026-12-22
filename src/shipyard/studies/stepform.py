@@ -31,10 +31,17 @@ def steps_form(data: dict, read) -> dict:
                           "tasks": str(m.get("tasks") or "")} for m in s.get("machines") or [] if isinstance(m, dict)]}
            for s in data.get("step") or [] if isinstance(s, dict)]
   machines = [{"machines": [str(t) for t in m.get("machines") or []], "setup": str(m.get("setup") or ""), "sbatch": _lines(m.get("sbatch")),
-               "job_time": str(m.get("job_time") or ""), "tasks": str(m.get("tasks") or ""), **({"profile": m["profile"]} if m.get("profile") else {})}
+               "job_time": str(m.get("job_time") or ""), "core_dumps": str(m.get("core_dumps") or ""),
+               "tasks": str(m.get("tasks") or ""), **({"profile": m["profile"]} if m.get("profile") else {})}
               for m in data.get("machine") or [] if isinstance(m, dict)]
   return {"points": True, "steps": steps, "setup": str(data.get("setup") or ""), "job_time": str(data.get("job_time") or ""),
-          "sbatch": _lines(data.get("sbatch")), "machine_rows": machines}
+          "core_dumps": str(data.get("core_dumps") or "off"), "sbatch": _lines(data.get("sbatch")), "machine_rows": machines}
+
+
+def _cores(v, path, what) -> str:
+  if v not in ("off", "all"):
+    raise FieldError(f"{what}: off or all", path, "job")
+  return v
 
 
 def sbatch_from(text, path, what) -> list[str]:
@@ -82,6 +89,8 @@ def steps_from_form(f: dict, codes: list[str], files: dict) -> tuple[dict, list[
     data["setup"] = setup  # (as typed: the same text, the same study.toml)
   if t("job_time", f):
     data["job_time"] = _time(t("job_time", f), ["job_time"], "job", "longest job")
+  if t("core_dumps", f) not in ("", "off"):
+    data["core_dumps"] = _cores(t("core_dumps", f), ["core_dumps"], "core dumps")
   sb = sbatch_from(f.get("sbatch"), ["sbatch"], "sbatch options")
   if sb:
     data["sbatch"] = sb
@@ -169,7 +178,7 @@ def steps_from_form(f: dict, codes: list[str], files: dict) -> tuple[dict, list[
     if not isinstance(m, dict):
       continue
     ms = [str(x) for x in m.get("machines") or [] if str(x).strip()]
-    given = [x for x in ("setup", "sbatch", "job_time", "tasks") if t(x, m)]
+    given = [x for x in ("setup", "sbatch", "job_time", "core_dumps", "tasks") if t(x, m)]
     if not ms and not given:
       continue
     at = ["machine_rows", k]
@@ -187,6 +196,8 @@ def steps_from_form(f: dict, codes: list[str], files: dict) -> tuple[dict, list[
       r["sbatch"] = sbatch_from(m["sbatch"], at + ["sbatch"], f"{w}: sbatch options")
     if t("job_time", m):
       r["job_time"] = _time(t("job_time", m), at + ["job_time"], "job", f"{w}: longest job")
+    if t("core_dumps", m):
+      r["core_dumps"] = _cores(t("core_dumps", m), at + ["core_dumps"], f"{w}: core dumps")
     if t("tasks", m):
       r["tasks"] = _tasks(t("tasks", m), at + ["tasks"], "job", f"{w}: tasks")
     if isinstance(m.get("profile"), dict) and m["profile"]:  # (not in the form: kept as it was)

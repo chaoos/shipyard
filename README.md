@@ -801,7 +801,10 @@ examples:
    carried into the hours): shipyard puts as many data points of a shape (a
    machine and one set of filled-in sbatch options) into a job as fit (each step's time, or 1.5 × what it last took), more
    into further jobs (each with its warm-ups and repeats); empty: no limit (the machine's is yours to know). A data point
-   longer alone is left out of a Run, said; *Run…* can give a Run a time limit of its own. *Tasks per
+   longer alone is left out of a Run, said; *Run…* can give a Run a time limit of its own. *Core dumps*
+   (`core_dumps = "all"`): off, the default, a job's steps run after `ulimit -c 0` (srun gives its tasks the same), so a
+   step that crashes writes no core file (one per rank, gigabytes each); all: as the machine has them. Those written are
+   listed in *Configuration* → *Clean up*, a study each. *Tasks per
    data point* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`, `min({n}, prod({grid}))`): the
    tasks (MPI ranks) of a data point's step, `{ntasks}` (`srun --ntasks`). Empty: from the sbatch options (the study's and
    the configuration's: machine, environment, codes), as Slurm counts them: `--ntasks`, `--nodes × --ntasks-per-node`,
@@ -815,7 +818,7 @@ examples:
    not set, or one without a value (`--exclusive`), is an error. With several machines the Summary warns about
    `--account`, `--partition`, `--qos`, `--constraint`, `--reservation` among the study's options (every machine gets them).
    *What some machines have instead* (`[[machine]]`, `machines = ["beverin"]`: targets, or a machine and so each of its
-   environments): their own longest job, tasks, sbatch options, setup or profiler; each one given replaces the study's
+   environments): their own longest job, core dumps, tasks, sbatch options, setup or profiler; each one given replaces the study's
    there, the others stay.
    ```toml
    [[machine]]

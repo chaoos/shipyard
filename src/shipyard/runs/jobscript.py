@@ -49,7 +49,8 @@ def step_label(p: dict, aid, rep: int, warm: bool, warmup: int, after: bool) -> 
 
 
 def job_text(study: str, j: dict, tasks: list[list[dict]], launcher: str) -> str:
-  """The job script: j {id, target, jobdir, sbatch (its shape), time, ntasks (an array: its tasks; else None)}, tasks:
+  """The job script: j {id, target, jobdir, sbatch (its shape), time, ntasks (an array: its tasks; else None), cores (core
+  dumps: "all" as the machine has them; else none, ulimit -c 0 before its steps, srun gives its tasks the same)}, tasks:
   [[{id, dir, label, limit (s), after: the warm-up's directory or None}]] (one list: a job of its own)."""
   q = shlex.quote
   jd = j["jobdir"]
@@ -62,6 +63,7 @@ def job_text(study: str, j: dict, tasks: list[list[dict]], launcher: str) -> str
             "# (its submission was cut off and given up, its attempts went in again as another job: nothing to do)",
             f'[ -s {q(jd)}/job ] || ln -s "${{SLURM_JOB_ID:-shell0}}" {q(jd)}/claim 2>/dev/null',
             f'[ "$(readlink {q(jd)}/claim 2>/dev/null)" != again ] || exit 0',
+            *([] if j.get("cores") == "all" else ["ulimit -c 0  # (no core dumps: Settings → Job → core dumps)"]),
             STEP_FN,
             "task=${SLURM_ARRAY_TASK_ID:-${SHIPYARD_TASK:-0}}",
             'case "$task" in']

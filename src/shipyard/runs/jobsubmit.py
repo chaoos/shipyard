@@ -301,7 +301,7 @@ class JobSubmitting:
                      "label": step_label({**p, "code": p["code"] if s.multi else None}, a["id"], a["rep"], bool(a["warm"]), s.warmup, bool(a["after"]))} for a, p, rr in by_job[j["id"]]])
     array = len(js) > 1 or js[0]["task"] is not None
     jinfo = {"id": uid, "target": target, "jobdir": jobdir, "sbatch": json.loads(js[0]["shape"] or "[]"), "time": js[0]["time_limit"],
-             "ntasks": len(js) if array else None}
+             "ntasks": len(js) if array else None, "cores": s.target_settings(target)["core_dumps"]}
     script = job_text(s.name, jinfo, tasks, launcher)
     dep, after_dir = None, None
     if js[0]["after"]:

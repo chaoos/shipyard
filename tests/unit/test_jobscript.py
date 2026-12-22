@@ -26,8 +26,8 @@ class JobScriptTest(unittest.TestCase):
     (d / "step.sh").write_text(script)
     return {"id": aid, "dir": str(d), "label": f"attempt {aid}", "limit": 60}
 
-  def run_job(self, tasks, ntasks=None, task=None):
-    j = {"id": 7, "target": "local", "jobdir": str(self.d / "job"), "sbatch": ["--nodes=1"], "time": "00:10:00", "ntasks": ntasks}
+  def run_job(self, tasks, ntasks=None, task=None, cores=None):
+    j = {"id": 7, "target": "local", "jobdir": str(self.d / "job"), "sbatch": ["--nodes=1"], "time": "00:10:00", "ntasks": ntasks, "cores": cores}
     text = job_text("dp", j, tasks, "slurm")
     (self.d / "job" / "job.sh").write_text(text)
     env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
@@ -54,6 +54,14 @@ class JobScriptTest(unittest.TestCase):
     self.assertEqual((self.d / "2" / "stdout").read_text(), "out\n")
     self.assertEqual((self.d / "2" / "stderr").read_text(), "err\n")
     self.assertTrue((self.d / "job" / "shipyard.done").exists())
+
+  def test_no_core_dumps_unless_all(self):
+    text = self.run_job([[self.attempt(1, "ulimit -c > limit\n")]])
+    self.assertIn("ulimit -c 0  # (no core dumps", text)
+    self.assertEqual((self.d / "1" / "limit").read_text(), "0\n", "its steps too")
+    text = self.run_job([[self.attempt(2, "ulimit -c > limit\n")]], cores="all")
+    self.assertNotIn("ulimit -c 0", text)
+    self.assertEqual((self.d / "2" / "limit").read_text(), subprocess.run(["bash", "-c", "ulimit -c"], capture_output=True, text=True).stdout)
 
   def test_r1_skipped_when_its_warm_up_failed(self):
     w = self.attempt(1, "exit 1\n")

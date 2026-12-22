@@ -189,7 +189,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.builds = [(c, v) for c in self.codes for v in self.variants_of[c]]
     # a study of data points ([[step]], studies/steps.py): step scripts instead of job scripts, groups, values in one run
     self.data_points, self.steps, self.setup, self.sbatch, self.job_time, self.step_problems = "step" in d, [], "", [], None, {}
-    self.machine_rows = []
+    self.machine_rows, self.core_dumps = [], "off"
     if self.data_points:
       self.read_points_kind(d, cfg)
     else:

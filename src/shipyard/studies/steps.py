@@ -19,8 +19,9 @@ if TYPE_CHECKING:
 
 STEP_KEYS = {"name", "time", "code", "script", "file", "tasks", "when", "machines", "output"}  # (when: only if, of the values of its points)
 STEP_MACHINE_KEYS = {"machines", "script", "file", "tasks"}
-MACHINE_KEYS = {"machines", "setup", "sbatch", "job_time", "tasks", "profile"}  # ([[machine]]: of some machines, instead of the study's)
-POINTS_KEYS = {"step", "setup", "job_time", "sbatch", "machine"}  # (a study of data points: these instead of GONE)
+MACHINE_KEYS = {"machines", "setup", "sbatch", "job_time", "core_dumps", "tasks", "profile"}  # ([[machine]]: of some machines, instead of the study's)
+CORE_DUMPS = ("off", "all")  # (core_dumps: off, the default, its job script's steps run after ulimit -c 0; all: as the machine has it)
+POINTS_KEYS = {"step", "setup", "job_time", "core_dumps", "sbatch", "machine"}  # (a study of data points: these instead of GONE)
 GONE = {"script": "a step script per binary ([[step]])", "run_groups": "a job carries data points of every code of one shape",
         "one_run": "each value is a data point of its own",
         "job": "[[machine]] (setup, sbatch options, longest job, tasks, profiler of some machines) and a step script's version for them ([[step.machines]])"}
@@ -112,12 +113,18 @@ class StudySteps:
       if x:
         raise ValueError(f"{self.name}: setup, {x}")
     self.job_time = self.read_time(d.get("job_time"), "job_time = the longest job shipyard makes (e.g. \"04:00:00\")") if "job_time" in d else None
+    self.core_dumps = self.read_cores(d.get("core_dumps", "off"), "core_dumps")
     self.sbatch = self.read_sbatch(d.get("sbatch", []), "sbatch")
     self.steps = self.read_steps(d.get("step"))
     self.machine_rows = self.read_machines(d.get("machine", []))
     self.step_problems = {s["name"]: p for s in self.steps for p in [s["problem"], *(m["problem"] for m in s["machines"])] if p}
     first = next(iter(self.step_problems.items()), None)
     self.script_problem = f"step {first[0]}: {first[1]}" if first else None  # (its data points are not collected while there is one)
+
+  def read_cores(self, v, what: str) -> str:
+    if v not in CORE_DUMPS:
+      raise ValueError(f"{self.name}: {what} = \"off\" (no core dumps, the default) or \"all\" (as the machine has it)")
+    return v
 
   def read_sbatch(self, sb, what: str) -> list[str]:
     if not isinstance(sb, list) or not all(isinstance(x, str) and x.strip().startswith("-") for x in sb):
@@ -129,7 +136,7 @@ class StudySteps:
     return [x.strip() for x in sb]
 
   def read_machines(self, rows) -> list[dict]:
-    """[[machine]]: what some machines have instead of the study's: setup, sbatch, job_time, tasks, profile (checked with the
+    """[[machine]]: what some machines have instead of the study's: setup, sbatch, job_time, core_dumps, tasks, profile (checked with the
     study's profiler: check_machine_profiles). [{machines, and those of its keys given}]."""
     if not isinstance(rows, list) or not all(isinstance(x, dict) for x in rows):
       raise ValueError(f"{self.name}: [[machine]] tables: machines = [of the study's targets], and setup, sbatch, job_time, tasks, profile of them")
@@ -160,6 +167,8 @@ class StudySteps:
         m["sbatch"] = self.read_sbatch(x["sbatch"], f"{w}: sbatch")
       if "job_time" in x:
         m["job_time"] = self.read_time(x["job_time"], f"{w}: job_time = the longest job shipyard makes there (e.g. \"04:00:00\")")
+      if "core_dumps" in x:
+        m["core_dumps"] = self.read_cores(x["core_dumps"], f"{w}: core_dumps")
       if "tasks" in x:
         m["tasks"] = self.step_tasks(x, w)
       if "profile" in x:
@@ -186,10 +195,10 @@ class StudySteps:
     return next((m for m in self.machine_rows if target in m["machines"]), None) or next((m for m in self.machine_rows if machine in m["machines"]), None) or {}
 
   def target_settings(self, target: str) -> dict:
-    """{setup, sbatch, job_time, tasks, profile} of a target: its [[machine]]'s where it has them, else the study's."""
+    """{setup, sbatch, job_time, core_dumps, tasks, profile} of a target: its [[machine]]'s where it has them, else the study's."""
     m = self.machine_for(target)
     return {"setup": m.get("setup", self.setup), "sbatch": m.get("sbatch", self.sbatch), "job_time": m.get("job_time", self.job_time),
-            "tasks": m.get("tasks", self.tasks), "profile": m["profile"] if "profile" in m else self.profile}
+            "core_dumps": m.get("core_dumps", self.core_dumps), "tasks": m.get("tasks", self.tasks), "profile": m["profile"] if "profile" in m else self.profile}
 
   def read_time(self, t, what: str) -> str:
     try:

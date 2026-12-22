@@ -103,8 +103,8 @@ export function normForm(f) {
     steps: (f.steps || []).map(s => ({name: t(s.name).trim(), time: t(s.time).trim(), code: t(s.code), tasks: t(s.tasks).trim(), when: t(s.when).trim(), file: t(s.file).trim(), script: t(s.script).replace(/\s+$/, ''),
       outputs: (s.outputs || []).filter(o => t(o.path).trim() || t(o.name).trim()).map(o => ({name: t(o.name).trim() || t(o.path).trim(), path: t(o.path).trim(), when: t(o.when).trim(), about: t(o.about).trim(), keep: o.keep !== false})),
       machines: (s.machines || []).map(v => ({machines: [...(v.machines || [])].sort(), tasks: t(v.tasks).trim(), script: t(v.script).replace(/\s+$/, '')}))})),
-    setup: t(f.setup).replace(/\s+$/, ''), job_time: t(f.job_time).trim(), sbatch: t(f.sbatch).split('\n').map(x => x.trim()).filter(Boolean).join('\n'),
-    machine_rows: (f.machine_rows || []).map(m => ({machines: [...(m.machines || [])].sort(), job_time: t(m.job_time).trim(), tasks: t(m.tasks).trim(), sbatch: t(m.sbatch).trim(), setup: t(m.setup).replace(/\s+$/, '')})),
+    setup: t(f.setup).replace(/\s+$/, ''), job_time: t(f.job_time).trim(), core_dumps: t(f.core_dumps) || 'off', sbatch: t(f.sbatch).split('\n').map(x => x.trim()).filter(Boolean).join('\n'),
+    machine_rows: (f.machine_rows || []).map(m => ({machines: [...(m.machines || [])].sort(), job_time: t(m.job_time).trim(), core_dumps: t(m.core_dumps), tasks: t(m.tasks).trim(), sbatch: t(m.sbatch).trim(), setup: t(m.setup).replace(/\s+$/, '')})),
     extract: (f.extract || []).filter(e => t(e.name).trim() || t(e.regex) || t(e.column) || t(e.key) || e.how === 'file').map(e => ({name: t(e.name).trim(), file: t(e.file).trim() || 'stdout', how: t(e.how) || 'regex',
       regex: (t(e.how) || 'regex') === 'regex' ? t(e.regex) : '', column: e.how === 'csv' ? t(e.column).trim() : '', key: e.how === 'json' ? t(e.key).trim() : '',
       type: e.how === 'file' ? 'float' : t(e.type) || 'float', match: e.how === 'file' ? 'last' : matchOf(t(e.match), t(e.nth)), unit: t(e.unit).trim(), code: t(e.code)})),
@@ -118,7 +118,7 @@ export function normForm(f) {
 }
 export const FORM_TAB = {had: 'varies', never: 'where', name: 'where', title: 'where', description: 'where', tasks: 'script', one_script: 'script', shared: 'repeats', code: 'where', codes: 'where', run_groups: 'where', variants_of: 'where', variants: 'where', targets: 'where', commit: 'where', launcher: 'where', array_limit: 'where', hooks: 'where', jobs: 'script', build: 'build',
   scaling: 'varies', axes: 'varies', computed: 'varies', repeats: 'repeats', warmup: 'repeats', patches: 'build', script: 'script', profile: 'script', files: 'files', outputs: 'outputs', keep_std: 'outputs', extract: 'outputs', results: 'outputs',
-  steps: 'steps', setup: 'steps', job_time: 'job', sbatch: 'job', machine_rows: 'job'};
+  steps: 'steps', setup: 'steps', job_time: 'job', core_dumps: 'job', sbatch: 'job', machine_rows: 'job'};
 // a key's tab (a study of data points: tasks and profiling in Job)
 export const formTab = k => app.runForm && app.runForm.points && (k === 'tasks' || k === 'profile') ? 'job' : FORM_TAB[k];
 export function formChanges(cur) {  // [[key, before, after]] of what differs from the study as saved
@@ -183,7 +183,7 @@ function diffHtml(a, b) {  // the changed lines with two lines around them
   return `<details><summary class="meta">+${plus} −${minus} line${plus + minus !== 1 ? 's' : ''}</summary><pre class="log sdiff">${out}</pre></details>`;
 }
 export const LABELS = {had: 'the runs there are had', name: 'id', title: 'name', description: 'description', code: 'code', codes: 'codes', run_groups: 'run groups', variants_of: 'variants of each code', variants: 'variants', targets: 'machines', commit: 'commit', launcher: 'launcher', array_limit: 'array limit', hooks: 'hooks', jobs: 'job scripts of some machines', build: 'changes to the build',
-  tasks: 'tasks per run', one_script: 'job scripts', steps: 'step scripts', setup: 'setup', job_time: 'longest job', sbatch: 'sbatch options', machine_rows: 'what some machines have instead', shared: 'shared directory', computed: 'computed values', keep_std: 'stdout, stderr in results/',
+  tasks: 'tasks per run', one_script: 'job scripts', steps: 'step scripts', setup: 'setup', job_time: 'longest job', core_dumps: 'core dumps', sbatch: 'sbatch options', machine_rows: 'what some machines have instead', shared: 'shared directory', computed: 'computed values', keep_std: 'stdout, stderr in results/',
   scaling: 'scaling', axes: 'other values', repeats: 'repeats', warmup: 'warm-up repeats', patches: 'patches', script: 'job script', profile: 'profiling', files: 'input files', outputs: 'output files', extract: 'values taken', results: 'results file', never: 'never run'};
 export const scalingText = sc => !sc.kind ? 'none' : `${sc.kind} scaling over ${sc.over || 'nodes'}: ${splitVals(sc.counts).join(', ') || '(no counts)'}; ${sc.kind === 'strong' ? 'problem size' : 'size per one'} ${splitVals(sc.size).join(', ') || '(none)'}`;
 // (the words of the form's select)

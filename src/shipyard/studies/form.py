@@ -37,7 +37,7 @@ def derive_from_form(rows: list) -> list[dict]:
 
 # --- The page's form of a study (study.toml and its files are what it writes) ----------------------------
 
-STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "tasks", "setup", "job_time", "sbatch", "script", "run_groups", "collect",
+STUDY_ORDER = ["name", "title", "description", "code", "variant", "targets", "commit", "repeats", "warmup", "scheduler", "tasks", "setup", "job_time", "core_dumps", "sbatch", "script", "run_groups", "collect",
                "hooks", "results", "keep", "combine", "only", "show_repeats", "one_run", "array_limit"]
 TOML_TABLES = {"scaling", "axes", "zip", "computed", "about", "profile", "shared", "job", "step", "machine", "build", "patch", "files", "output",
                "extract", "derive", "plot", "never"}  # (what study_toml writes as tables)

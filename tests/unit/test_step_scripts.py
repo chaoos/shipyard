@@ -172,12 +172,16 @@ class MachineTest(Loose):
 
   def test_a_machines_own_settings(self):
     s = self.load(self.TWO + step() + '[[machine]]\nmachines = ["local%other"]\nsetup = "export B=2\\n"\nsbatch = ["--nodes=1"]\n'
-                  'job_time = "0:30:00"\ntasks = 1\n')
-    self.assertEqual(s.target_settings("local%default"), {"setup": "export A=1\n", "sbatch": ["--nodes={n}"], "job_time": "1:00:00", "tasks": "{n}", "profile": None})
-    self.assertEqual(s.target_settings("local%other"), {"setup": "export B=2\n", "sbatch": ["--nodes=1"], "job_time": "0:30:00", "tasks": "1", "profile": None})
+                  'job_time = "0:30:00"\ncore_dumps = "all"\ntasks = 1\n')
+    self.assertEqual(s.target_settings("local%default"), {"setup": "export A=1\n", "sbatch": ["--nodes={n}"], "job_time": "1:00:00", "core_dumps": "off",
+                                                         "tasks": "{n}", "profile": None})
+    self.assertEqual(s.target_settings("local%other"), {"setup": "export B=2\n", "sbatch": ["--nodes=1"], "job_time": "0:30:00", "core_dumps": "all",
+                                                       "tasks": "1", "profile": None})
     s = self.load(self.TWO + step() + '[[machine]]\nmachines = ["local"]\nsbatch = []\n')  # (a machine: each of its environments)
     self.assertEqual(s.target_settings("local%other")["sbatch"], [])
     self.assertEqual(s.target_settings("local%other")["setup"], "export A=1\n")
+    s = self.load(self.TWO.replace("tasks =", 'core_dumps = "all"\ntasks =') + step() + '[[machine]]\nmachines = ["local%other"]\ncore_dumps = "off"\n')
+    self.assertEqual([s.target_settings(t)["core_dumps"] for t in ("local%default", "local%other")], ["all", "off"])
 
   def test_what_is_wrong_with_one(self):
     m = '[[machine]]\nmachines = ["local%other"]\n'
@@ -186,6 +190,8 @@ class MachineTest(Loose):
     self.bad(self.TWO + step() + m + m, "local%other in two [[machine]] tables")
     self.bad(self.TWO + step() + m + 'sbatch = ["--time=5"]\n', "sbatch: --time is shipyard's")
     self.bad(self.TWO + step() + m + 'setup = "{launcher} x"\n', "setup launches nothing")
+    self.bad(self.TWO + step() + m + 'core_dumps = "some"\n', "core_dumps = \"off\"")
+    self.bad('core_dumps = true\n' + self.TWO + step(), "core_dumps = \"off\" (no core dumps, the default) or \"all\"")
 
   def test_profilers_of_the_study_and_of_some_machines(self):
     prof = '[profile]\ntool = "nsys"\n'

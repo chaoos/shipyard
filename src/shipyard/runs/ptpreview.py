@@ -47,7 +47,8 @@ class PointPreviews:
     env_sh = f"{root}/snapshots/b…/env.sh"
     files = attempt_files(s.name, "N", p, 1, rr, env_sh)
     jobdir = f"{root}/studies/{s.name}/jobs/jN"
-    job = {"id": "N", "target": p["target"], "jobdir": jobdir, "sbatch": list(shape_options(rr["sbatch"])), "time": hms(limit), "ntasks": None}
+    job = {"id": "N", "target": p["target"], "jobdir": jobdir, "sbatch": list(shape_options(rr["sbatch"])), "time": hms(limit), "ntasks": None,
+           "cores": s.target_settings(p["target"])["core_dumps"]}
     task = [{"id": "N", "dir": rr["run_dir"], "limit": limit, "after": None,
              "label": step_label({**p, "code": p["code"] if s.multi else None}, "N", 1, warm, s.warmup, False)}]
     out["pick"] = {"target": p["target"], "slug": p["slug"], "rep": 1, "code": p["code"], "step": p["step"]}

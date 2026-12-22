@@ -7,7 +7,7 @@ import {cT, mT, tT} from '../lib/names.js';
 import {hmHtml} from '../lib/hm.js';
 import {$, esc} from '../lib/util.js';
 import {renderRunInnerKeep} from '../runs/view.js';
-import {formCodes, sfld, tasksHint} from './fields.js';
+import {formCodes, sfld, sselect, tasksHint} from './fields.js';
 import {profileHtml} from './jobs.js';
 import {schedulePreview} from './preview.js';
 import {readStudyForm} from './read.js';
@@ -70,10 +70,13 @@ export function stepsTabHtml(f) {
       ${steps.length ? `<select data-stcopy style="width:auto" title="A new step script, a copy of one"><option value="">Copy from…</option>${steps.map((s, i) => `<option value="${i}">${esc(s.name || `step ${i + 1}`)}</option>`).join('')}</select>` : ''}</div>
     ${steps.length ? steps.map((s, i) => stPanel(f, s, i, cur)).join('') : '<p class="meta">No step script yet: + Step.</p>'}`;
 }
+const CORES = {off: 'off', all: 'all: as the machine has them'};
+const coresL = v => v === 'all' ? 'all' : 'off';
 function mRow(f, m) {
   return `<div class="srow mrow" data-mrow><div class="row"><span class="meta">for</span>${stChecks(f, m.machines, 'mm')}<span style="margin-left:auto"><button class="small" data-mrowrm>Remove</button></span></div>
     <div class="fields">
       ${sfld('longest job', '', '', {html: `${hmHtml(m.job_time, 'data-r="job_time"', f.job_time, 'longest job')} <span class="meta">empty: the study's${f.job_time ? '' : ' (no limit)'}</span>`})}
+      ${sfld('core dumps', '', '', {html: `<select data-r="core_dumps" style="width:auto">${[['', `the study's (${coresL(f.core_dumps)})`], ['off', CORES.off], ['all', CORES.all]].map(([v, l]) => `<option value="${v}" ${v === (m.core_dumps || '') ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`})}
       ${sfld('tasks', '', '', {html: `<input type="text" data-r="tasks" value="${esc(m.tasks || '')}" placeholder="the study's" spellcheck="false" class="mono" style="max-width:240px">`})}
       ${sfld('sbatch options', '', '', {html: `<textarea data-r="sbatch" class="mono" rows="${Math.max(2, String(m.sbatch || '').split('\n').length + 1)}" spellcheck="false" placeholder="the study's: one per line, e.g. --partition=gpu">${esc(m.sbatch || '')}</textarea>`})}
       ${sfld('setup', '', '', {html: stArea('data-r="setup"', m.setup, "the study's (tab Steps)", Math.max(2, String(m.setup || '').split('\n').length + 1))})}
@@ -83,11 +86,12 @@ function mRow(f, m) {
 export function jobTabHtml(f) {
   return `<div class="fields">
       ${sfld('longest job', 'job_time', f.job_time || '', {html: hmHtml(f.job_time, 'data-s="job_time"', '', 'longest job'), hint: 'the longest job shipyard makes: it puts as many data points of a shape (a machine and its sbatch options) into a job as fit (each step\'s time, or 1.5 × what it last took); a data point longer alone is left out of a Run. Empty: no limit (the machine\'s is yours to know). Run… can give a Run its own'})}
+      ${sfld('core dumps', 'core_dumps', f.core_dumps || 'off', {html: sselect('core_dumps', f.core_dumps || 'off', Object.entries(CORES)), hint: 'off: none (<code>ulimit -c 0</code> before the steps of a job); a step that crashes writes no core file, each of a rank can be gigabytes. All: as the machine has them (Configuration → Clean up removes them later)'})}
       ${sfld('tasks per data point', 'tasks', f.tasks || '', {mono: true, ph: tasksHint(f), hint: '<div class="fielderr" data-ferr="tasks"></div>the tasks (MPI ranks) of a data point\'s job step: <code>{ntasks}</code>, <code>srun --ntasks</code>. A number, or with the values: <code>{gpus}</code>, <code>{nodes} * 4</code>, <code>prod({grid})</code>. A step script may have its own (tab Steps)'})}
       ${sfld('sbatch options', 'sbatch', f.sbatch || '', {area: true, mono: true, rows: Math.max(3, String(f.sbatch || '').split('\n').length + 1), ph: '--nodes={nodes}\n--partition=normal',
         hint: 'what every job asks for, one option per line, with placeholders: <code>--nodes={nodes}</code>, <code>--gpus-per-node=4</code>. The machine\'s options (Configuration → Runs) come first and these win. Shipyard sets <code>--time</code> (the sum of its steps\', at most the longest job), <code>--job-name</code>, <code>--output</code> and <code>--array</code> itself'})}
     </div>
-    <div class="subhead">What some machines have instead <span class="help">their own longest job, tasks, sbatch options or setup; each one given replaces the study's there, the others stay</span>${(f.targets || []).length ? '<button class="small" data-mrowadd>+ Machines</button>' : ''}</div>
+    <div class="subhead">What some machines have instead <span class="help">their own longest job, core dumps, tasks, sbatch options or setup; each one given replaces the study's there, the others stay</span>${(f.targets || []).length ? '<button class="small" data-mrowadd>+ Machines</button>' : ''}</div>
     ${(f.machine_rows || []).map(m => mRow(f, m)).join('')}
     ${profileHtml(f)}`;
 }
@@ -105,8 +109,8 @@ export function readSteps(root, f) {
   }
   const was = app.runForm.machine_rows || [];
   if (root.querySelector('[data-mrowadd]') || root.querySelector('[data-mrow]'))
-    f.machine_rows = [...root.querySelectorAll('[data-mrow]')].map((r, i) => ({machines: checked(r, 'mm'), job_time: val(r, '[data-r="job_time"]'), tasks: val(r, '[data-r="tasks"]'),
-      sbatch: val(r, '[data-r="sbatch"]'), setup: val(r, '[data-r="setup"]'), ...((was[i] || {}).profile ? {profile: was[i].profile} : {})}));
+    f.machine_rows = [...root.querySelectorAll('[data-mrow]')].map((r, i) => ({machines: checked(r, 'mm'), job_time: val(r, '[data-r="job_time"]'), core_dumps: val(r, '[data-r="core_dumps"]'),
+      tasks: val(r, '[data-r="tasks"]'), sbatch: val(r, '[data-r="sbatch"]'), setup: val(r, '[data-r="setup"]'), ...((was[i] || {}).profile ? {profile: was[i].profile} : {})}));
 }
 // The field of an error's path in these tabs (['steps', 1, 'time'], ['steps', 0, 'outputs', 2, 'path'], ['machine_rows', 0,
 // 'sbatch']): its element, its step's tab shown; null: not one of theirs
@@ -166,7 +170,7 @@ export function wireStepForm() {
     if (t.closest('[data-stoutrm]') && p) { const k = idx(t, '[data-stout]'); return stChange(f => { f.steps[i].outputs.splice(k, 1); }); }
     if (t.closest('[data-stveradd]') && p) return stChange(f => { f.steps[i].machines.push({machines: [], file: '', tasks: '', script: f.steps[i].script}); });
     if (t.closest('[data-stverrm]') && p) { const k = idx(t, '[data-stver]'); return stChange(f => { f.steps[i].machines.splice(k, 1); }); }
-    if (t.closest('[data-mrowadd]')) return stChange(f => { f.machine_rows = [...(f.machine_rows || []), {machines: [], job_time: '', tasks: '', sbatch: '', setup: ''}]; });
+    if (t.closest('[data-mrowadd]')) return stChange(f => { f.machine_rows = [...(f.machine_rows || []), {machines: [], job_time: '', core_dumps: '', tasks: '', sbatch: '', setup: ''}]; });
     if (t.closest('[data-mrowrm]')) { const k = [...document.querySelectorAll('#study-form [data-mrow]')].indexOf(t.closest('[data-mrow]')); return stChange(f => { f.machine_rows.splice(k, 1); }); }
   });
   document.addEventListener('change', ev => {

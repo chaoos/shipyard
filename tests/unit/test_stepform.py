@@ -121,7 +121,12 @@ class StepFormTest(unittest.TestCase):
     f["steps"].append({"name": "new", "time": "5", "script": "{launcher} x", "outputs": [], "machines": []})
     f["sbatch"] = "#SBATCH --nodes={nodes}\n\n--gpus-per-node=4"
     f["machine_rows"][0]["job_time"] = "01:00:00"
+    self.assertEqual((f["core_dumps"], f["machine_rows"][0]["core_dumps"]), ("off", ""))
+    f["machine_rows"][0]["core_dumps"] = "all"
     data, files = study_from_form(f, self.data)
+    self.assertNotIn("core_dumps", data, "off: the default, not written")
+    self.assertEqual(data["machine"][0]["core_dumps"], "all")
+    self.assertEqual(study_from_form({**f, "core_dumps": "all"}, self.data)[0]["core_dumps"], "all")
     self.assertEqual(files["steps/invert.sh"], "{launcher} {build}/bin/inv --fast\n")
     self.assertEqual(data["step"][2], {"name": "new", "time": "5", "script": "{launcher} x"})  # (as typed)
     self.assertNotIn("keep", data)  # (every file in results/ now: the default)
@@ -143,6 +148,7 @@ class StepFormTest(unittest.TestCase):
              (lambda f: f.update(sbatch="--time=01:00:00"), ["sbatch"], "job", "--time is shipyard's"),
              (lambda f: f.update(sbatch="partition=gpu"), ["sbatch"], "job", "an option"),
              (lambda f: f.update(job_time="soon"), ["job_time"], "job", "longest job"),
+             (lambda f: f.update(core_dumps="some"), ["core_dumps"], "job", "core dumps: off or all"),
              (lambda f: f["machine_rows"][0].update(machines=[]), ["machine_rows", 0, "machines"], "job", "which machines"),
              (lambda f: f.update(tasks="{P} +"), ["tasks"], "job", "")]
     for change, path, tab, said in cases:
