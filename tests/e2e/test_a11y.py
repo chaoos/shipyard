@@ -740,7 +740,9 @@ class NamesTest(PageTest):
     """Clean's dialog: Escape closes it alone, the focus on its button again."""
     pg = self.open("#demo@local%25default", wait="#detail [data-do=clean]")
     b = pg.locator("#detail [data-do=clean]")
+    expect(b).to_be_enabled()  # (disabled while its build loads: no focus then, Enter would do nothing)
     b.focus()
+    expect(b).to_be_focused()
     pg.keyboard.press("Enter")
     self.dialog(pg, "^Clean demo@local")
     pg.keyboard.press("Escape")
