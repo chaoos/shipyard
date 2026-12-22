@@ -257,6 +257,31 @@ class PackTest(unittest.TestCase):
     self.assertEqual({j["limit"] for ch in p["shapes"][0]["chunks"] for j in (ch["first"], ch["array"]) if j}, {25 * 60})
     self.assertEqual(p["long"], [])
 
+  def test_warm_ups_of_a_limit_of_their_own(self):
+    self.use(STUDY.replace('time = "00:10:00"', 'time = "00:10:00"\nwarm_time = "00:30:00"', 1))  # (step a's warm-ups: 30 min)
+    with self.sb.patched_env():
+      s = self.y.study("dp")
+      warm = self.y.resolve_point(s, self.point("step=a_n=1"), "/R", aid=77, rep=1, warm=True)
+      rep = self.y.resolve_point(s, self.point("step=a_n=1"), "/R", aid=78, rep=2)
+    self.assertIn("--time=00:30:00", warm["script"])
+    self.assertIn("--time=00:10:00", rep["script"])
+    p = self.plan(points=["step=a_n=1", "step=b_n=1"])  # (not measured: each its own limit)
+    self.assertEqual({(x["slug"], bool(x["warm"]), x["limit"]) for *_, x in steps_of(p)},
+                     {("step=a_n=1", True, 1800), ("step=a_n=1", False, 600), ("step=b_n=1", True, 600), ("step=b_n=1", False, 600)})
+    old = json.dumps({"fp": "before"})  # (of another environment: to be warmed up again)
+    self.attempt("step=a_n=1", 1, elapsed=1000, run_env=old)  # (a warm-up took 1000 s: its warm-ups 1.5 × that, its repeats as yet the same, cut at 10 min)
+    p = self.plan(points=["step=a_n=1"])
+    self.assertEqual({(bool(x["warm"]), x["exp"]) for *_, x in steps_of(p)}, {(True, 1500), (False, 600)})
+    self.attempt("step=a_n=1", 2, elapsed=100, run_env=old)  # (a repeat took 100 s: its repeats from that)
+    p = self.plan(points=["step=a_n=1"])
+    self.assertEqual({(bool(x["warm"]), x["exp"]) for *_, x in steps_of(p)}, {(True, 1500), (False, 150)})
+    self.use(STUDY.replace('time = "00:10:00"', 'time = "00:10:00"\nwarm_time = "00:00:00"', 1))  # (its warm-ups: none of their own)
+    p = self.plan(points=["step=a_n=1"])
+    self.assertEqual({(bool(x["warm"]), x["limit"], x["open"]) for *_, x in steps_of(p)}, {(True, 0, True), (False, 600, False)})
+    with self.sb.patched_env():
+      d = self.y.step_times("dp", "a")
+    self.assertEqual((d["limit"], d["warm_limit"]), ("00:10:00", "00:00:00"))
+
   def test_what_a_step_took_on_each_machine(self):
     self.attempt("step=a_n=1", 1, elapsed=60)
     self.attempt("step=a_n=1", 2, elapsed=100)
@@ -266,7 +291,7 @@ class PackTest(unittest.TestCase):
     self.attempt("step=a_n=1", 3, target="local%e2", elapsed=50)  # (no longer a target of the study's: its times still)
     with self.sb.patched_env():
       d = self.y.step_times("dp", "a")
-    self.assertEqual((d["step"], d["limit"], d["key"]), ("a", "00:10:00", None))
+    self.assertEqual((d["step"], d["limit"], d["warm_limit"], d["key"]), ("a", "00:10:00", "00:10:00", None))
     self.assertEqual([(t["target"], t["points"]) for t in d["targets"]], [(T, 2), ("local%e2", 0)])
     self.assertEqual([(x["s"], x["warm"], x["rep"], x["state"]) for x in d["targets"][0]["samples"]],
                      [(60, True, 1, "completed"), (100, False, 2, "completed"), (600, False, 2, "timeout")])

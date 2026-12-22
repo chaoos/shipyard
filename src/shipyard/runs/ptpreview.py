@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ..studies import RUN_SCRIPT, runs_dropped
 from ..studies.values import time_hours
 from .jobscript import STEP_SCRIPT, attempt_files, job_text, step_label
-from .pack import hms, shape_options
+from .pack import hms, shape_options, step_limit
 from .resolve import computed_shown
 
 if TYPE_CHECKING:
@@ -38,12 +38,13 @@ class PointPreviews:
     root = self.root(m, resolve=False) or m.root_expr
     warm = bool(s.warmup)
     try:
-      rr = self.resolve_point(s, p, root, None, "N", 1, None, explain=True)
+      rr = self.resolve_point(s, p, root, None, "N", 1, None, explain=True, warm=warm)
     except ValueError as e:
       out["error"] = f"{p['target']} {p['slug']}: {e}"
       return out
     st = s.step_for(p["step"], p["target"])
-    limit = (time_hours(st["time"]) or 0) * 3600
+    own = step_limit(st, warm)  # (its first attempt: a warm-up, if the study has them)
+    limit = (time_hours(own) or 0) * 3600
     env_sh = f"{root}/snapshots/b…/env.sh"
     files = attempt_files(s.name, "N", p, 1, rr, env_sh)
     jobdir = f"{root}/studies/{s.name}/jobs/jN"
@@ -56,8 +57,8 @@ class PointPreviews:
     out["files"] = {k: v for k, v in files.items() if k != RUN_SCRIPT}
     out["job_script"] = job_text(s.name, job, [task], rr["launcher"])
     out.update({k: rr[k] for k in ("sbatch", "dropped", "launcher", "run_dir", "run_env")})
-    out["res"] = {**rr["res"], "time": st["time"]}
-    out["node_hours"] = s.node_hours({**rr["res"], "time": st["time"]})
+    out["res"] = {**rr["res"], "time": own}
+    out["node_hours"] = s.node_hours({**rr["res"], "time": own})
     out["placeholders"] = self.preview_placeholders(s, rr)
     if rr.get("explain"):  # (how its step.sh comes about: the options, the environment, the setup and step script, each placeholder's value and where it is from)
       ex = rr["explain"]

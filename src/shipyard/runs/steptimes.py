@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 
 from ..hub import NotFound
+from ..studies.steps import step_limit
 
 TIMED = ("completed", "timeout")  # (the states whose time says how long it takes: done, or at least its limit)
 
@@ -40,4 +41,4 @@ class StepTimes:
       t["samples"].append({"id": a["id"], "s": a["elapsed"], "warm": bool(a["warm"]), "rep": a["rep"], "slug": a["slug"], "state": a["state"]})
     st = next((x for x in s.steps if x["name"] == step), None)
     return {"name": s.name, "step": step, "key": key or None, "slug": mine[0]["slug"] if key else None,
-            "limit": st["time"] if st else None, "targets": [by[t] for t in sorted(by)]}
+            "limit": st["time"] if st else None, "warm_limit": step_limit(st, True) if st else None, "targets": [by[t] for t in sorted(by)]}

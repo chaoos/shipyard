@@ -24,7 +24,7 @@ def steps_form(data: dict, read) -> dict:
   out_row = lambda o: {"name": str(o.get("name") or o.get("path", "")), "path": str(o.get("path", "")), "about": str(o.get("about", "")),  # noqa: E731
                        "when": str(o.get("when", "") or ""), "keep": keep is None or str(o.get("name") or o.get("path", "")) in keep}
   text = lambda x: read(x["file"]) if x.get("file") else str(x.get("script") or "")  # noqa: E731
-  steps = [{"name": str(s.get("name", "")), "time": str(s.get("time", "")), "code": str(s.get("code") or ""), "tasks": str(s.get("tasks") or ""),
+  steps = [{"name": str(s.get("name", "")), "time": str(s.get("time", "")), "warm_time": str(s.get("warm_time") or ""), "code": str(s.get("code") or ""), "tasks": str(s.get("tasks") or ""),
             "when": str(s.get("when") or ""), "file": str(s.get("file") or ""), "script": text(s),
             "outputs": [out_row(o) for o in s.get("output") or [] if isinstance(o, dict)],
             "machines": [{"machines": [str(t) for t in m.get("machines") or []], "file": str(m.get("file") or ""), "script": text(m),
@@ -67,7 +67,7 @@ def _time(v, path, tab, what, zero=False) -> str:
   except (ValueError, TypeError):
     ok = False
   if not ok:
-    raise FieldError(f"{what}: minutes, MM:SS, HH:MM:SS or D-HH:MM:SS (e.g. 00:10:00{'; 00:00:00: none of its own' if zero else ''})", path, tab)
+    raise FieldError(f"{what}: minutes, MM:SS, HH:MM:SS or D-HH:MM:SS (e.g. 00:10:00{'; or untick limit: none of its own' if zero else ''})", path, tab)
   return str(v).strip()
 
 
@@ -111,6 +111,8 @@ def steps_from_form(f: dict, codes: list[str], files: dict) -> tuple[dict, list[
     if not t("time", s):
       raise FieldError(f"{w}: its time, the limit of one of its data points (e.g. 00:10:00)", ["steps", i, "time"], "steps")
     st = {"name": name, "time": _time(t("time", s), ["steps", i, "time"], "steps", f"{w}: time", zero=True)}
+    if t("warm_time", s):  # (its warm-ups' own; none: as its repeats)
+      st["warm_time"] = _time(t("warm_time", s), ["steps", i, "warm_time"], "steps", f"{w}: time of its warm-ups", zero=True)
     if t("code", s):
       if t("code", s) not in codes:
         raise FieldError(f"{w}: code {t('code', s)} is not one of the study's ({', '.join(codes)})", ["steps", i, "code"], "steps")

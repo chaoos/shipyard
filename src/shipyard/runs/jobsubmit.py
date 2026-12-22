@@ -22,7 +22,7 @@ from ..names import base_of
 from ..studies import OWNER_FILE, SUBMIT_FAILED, FINAL, Study, run_dir_name
 from .helpers import cells_of, refused
 from .jobscript import DONE_FILE, STEP_SCRIPT, attempt_files, job_text, step_label
-from .pack import hms, step_study
+from .pack import hms, step_study, step_limit
 from .repeats import own_key, point_key
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"
@@ -240,7 +240,7 @@ class JobSubmitting:
           continue
         d, sn, _ = snaps[a["build"]]
         try:
-          rr = self.resolve_point(s, p, root, sn, a["id"], a["rep"], a["build"])
+          rr = self.resolve_point(s, p, root, sn, a["id"], a["rep"], a["build"], warm=bool(a["warm"]))
         except ValueError as e:
           self.fail_attempts([a], str(e))
           continue
@@ -296,7 +296,7 @@ class JobSubmitting:
       after_dirs[r["id"]] = r["dir"] or attempt_dir(root, s.name, r["target"], r["slug"], r["id"])
     tasks = []
     for j in js:
-      tasks.append([{"id": a["id"], "dir": rr["run_dir"], "limit": time_seconds(s.step_for(p["step"], p["target"])["time"]),
+      tasks.append([{"id": a["id"], "dir": rr["run_dir"], "limit": time_seconds(step_limit(s.step_for(p["step"], p["target"]), bool(a["warm"]))),
                      "after": dirs.get(a["after"]) or after_dirs.get(a["after"]) if a["after"] else None,
                      "label": step_label({**p, "code": p["code"] if s.multi else None}, a["id"], a["rep"], bool(a["warm"]), s.warmup, bool(a["after"]))} for a, p, rr in by_job[j["id"]]])
     array = len(js) > 1 or js[0]["task"] is not None

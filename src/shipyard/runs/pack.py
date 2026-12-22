@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from ..names import base_of
 from ..studies.values import time_hours
+from ..studies.steps import step_limit
 from .helpers import cells_of, on_target
 from .repeats import TO_COLLECT
 
@@ -119,20 +120,22 @@ def left_why(x) -> str:
 class Packing:
   """Yard: the plan of a Run."""
 
-  def resolve_point(self, s: Study, p: dict, root: str, snap=None, aid=None, rep=1, build=None, explain=False) -> dict:
+  def resolve_point(self, s: Study, p: dict, root: str, snap=None, aid=None, rep=1, build=None, explain=False, warm=False) -> dict:
     """How an attempt of data point p runs (resolve_run of step_study): its directory, environment, options, files, the
-    step script filled ({launcher} with its step's name sy<ID> and limit); explain: how its step.sh comes about (the preview's)."""
+    step script filled ({launcher} with its step's name sy<ID> and limit, a warm-up's its own); explain: how its step.sh comes
+    about (the preview's)."""
     st = s.step_for(p["step"], p["target"])
     run = {"id": aid, "target": p["target"], "instance": p["instance"], "rep": rep, "build": build, "code": p["code"],
            "point": {"slug": p["slug"], "values": p["values"], "subs": None},
-           "step_name": f"sy{aid if aid is not None else 0}", "step_time": st["time"]}
+           "step_name": f"sy{aid if aid is not None else 0}", "step_time": step_limit(st, warm)}
     return self.resolve_run(step_study(s, p), run, root, snap, explain=explain)
 
   def measured(self, s: Study) -> dict:
-    """{(target, key): seconds} the last attempt of each data point that completed took."""
+    """{(target, key): seconds} the last attempt of each data point that completed took; {(target, key, warm)}: of its
+    warm-ups, of its repeats."""
     out = {}
-    for r in self.q("SELECT target, pkey, elapsed FROM attempts WHERE study=? AND state='completed' AND elapsed > 0 ORDER BY id", (s.name,)):
-      out[(r["target"], r["pkey"])] = r["elapsed"]
+    for r in self.q("SELECT target, pkey, warm, elapsed FROM attempts WHERE study=? AND state='completed' AND elapsed > 0 ORDER BY id", (s.name,)):
+      out[(r["target"], r["pkey"])] = out[(r["target"], r["pkey"], bool(r["warm"]))] = r["elapsed"]
     return out
 
   def collect_plan(self, name, chosen=None, only_next=False, on=None, points=None, states=None, values=None, attempts=None, job_time=None, up_to=None) -> dict:
@@ -240,12 +243,16 @@ class Packing:
           except Exception as e:
             builds[c] = "error"
             problems.append(f"{c[0]}@{c[1]}:{c[2]}: {e}")
-      limit = (time_hours(s.step_for(p["step"], t)["time"]) or 0) * 3600  # (0: none of its own, 00:00:00)
-      upto = limit or (time_hours(given or s.target_settings(t)["job_time"]) or 0) * 3600  # (none of its own: at most a job's)
-      got = measured.get((t, key))
-      exp = upto if got is None else min(upto, got * GROWTH) if upto else got * GROWTH  # (0: not known, no limit at all)
+      st, job_s, kinds = s.step_for(p["step"], t), (time_hours(given or s.target_settings(t)["job_time"]) or 0) * 3600, {}
+      for warm in (True, False):  # (a warm-up: its limit, as it took before; else a repeat's, as one took; a repeat likewise)
+        limit = (time_hours(step_limit(st, warm)) or 0) * 3600  # (0: none of its own, 00:00:00)
+        upto = limit or job_s  # (none of its own: at most a job's)
+        got = measured.get((t, key, warm), measured.get((t, key)))
+        exp = upto if got is None else min(upto, got * GROWTH) if upto else got * GROWTH  # (0: not known, no limit at all)
+        kinds[warm] = (limit, got, exp)
 
       def step(x):
+        limit, got, exp = kinds[bool(x["warm"])]
         return {"target": t, "key": key, "slug": p["slug"], "rep": x["rep"], "warm": x["warm"], "exp": exp, "limit": limit,
                 "measured": None if got is None else min(limit, got) if limit else got, "open": not exp,
                 "point": p, "replaces": x["attempt"] if x["attempt"] is not None else None, "wait": after}

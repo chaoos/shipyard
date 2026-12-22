@@ -10,6 +10,7 @@ from pathlib import Path
 
 from shipyard.common import FieldError
 from shipyard.studies import study_from_form, study_to_form, study_toml
+from shipyard.studies.stepform import steps_form
 from tests.unit.test_collect_submit import CollectCase
 
 TOML = '''\
@@ -138,10 +139,20 @@ class StepFormTest(unittest.TestCase):
     f["steps"][0]["time"] = "00:00:00"
     self.assertEqual(study_from_form(f, self.data)[0]["step"][0]["time"], "00:00:00")
 
+  def test_warm_ups_of_a_limit_of_their_own(self):
+    f = self.form()
+    self.assertNotIn("warm_time", study_from_form(f, self.data)[0]["step"][0])  # (none: as its repeats)
+    for t in ("01:00:00", "00:00:00"):
+      f["steps"][0]["warm_time"] = t
+      data = study_from_form(f, self.data)[0]
+      self.assertEqual(data["step"][0]["warm_time"], t)
+      self.assertEqual(steps_form(data, lambda _: "")["steps"][0]["warm_time"], t)
+
   def test_what_is_wrong_at_its_field(self):
     cases = [(lambda f: f.update(steps=[]), ["steps"], "steps", "one at least"),
              (lambda f: f["steps"][0].update(time=""), ["steps", 0, "time"], "steps", "its time"),
              (lambda f: f["steps"][0].update(time="ten"), ["steps", 0, "time"], "steps", "HH:MM:SS"),
+             (lambda f: f["steps"][0].update(warm_time="ten"), ["steps", 0, "warm_time"], "steps", "time of its warm-ups"),
              (lambda f: f["steps"][1].update(name="WilsonDirac"), ["steps", 1, "name"], "steps", "step WilsonDirac twice"),
              (lambda f: f["steps"][0].update(name="a b"), ["steps", 0, "name"], "steps", "a name"),
              (lambda f: f["steps"][0].update(code="nope"), ["steps", 0, "code"], "steps", "not one of the study's"),

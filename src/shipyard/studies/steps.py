@@ -17,7 +17,13 @@ if TYPE_CHECKING:
   from ..config import Config
 
 
-STEP_KEYS = {"name", "time", "code", "script", "file", "tasks", "when", "machines", "output"}  # (when: only if, of the values of its points)
+STEP_KEYS = {"name", "time", "warm_time", "code", "script", "file", "tasks", "when", "machines", "output"}  # (when: only if, of the values of its points; warm_time: of its warm-ups, else time)
+NO_LIMIT = "00:00:00"  # (a step's time, of its warm-ups: no limit of its own, the job's holds)
+
+
+def step_limit(st: dict, warm: bool) -> str:
+  """The time limit of an attempt of step st (a warm-up: its warm_time, if it has one; NO_LIMIT: none of its own)."""
+  return st["warm_time"] if warm and st.get("warm_time") else st["time"]
 STEP_MACHINE_KEYS = {"machines", "script", "file", "tasks"}
 MACHINE_KEYS = {"machines", "setup", "sbatch", "job_time", "core_dumps", "tasks", "profile"}  # ([[machine]]: of some machines, instead of the study's)
 CORE_DUMPS = ("off", "all")  # (core_dumps: off, the default, its job script's steps run after ulimit -c 0; all: as the machine has it)
@@ -257,6 +263,8 @@ class StudySteps:
       if "time" not in x:
         raise ValueError(f"{self.name}: {w}: time = the limit of one of its data points (e.g. \"00:10:00\")")
       time = self.read_time(x["time"], f"{w}: time = the limit of one of its data points (minutes, MM:SS, HH:MM:SS; 00:00:00: none of its own)", zero=True)
+      warm_time = self.read_time(x["warm_time"], f"{w}: warm_time = the limit of one of its warm-ups (minutes, MM:SS, HH:MM:SS; 00:00:00: none of its own)",
+                                 zero=True) if "warm_time" in x else None
       code = x.get("code")
       if code is not None and code not in self.codes:
         raise ValueError(f"{self.name}: {w}: code = one of the study's ({', '.join(self.codes)}), or none: every code's")
@@ -267,7 +275,7 @@ class StudySteps:
       when = x.get("when")
       if when is not None and (not isinstance(when, str) or "\n" in when.strip()):
         raise ValueError(f"{self.name}: {w}: when = the condition of its data points' values, one line (e.g. \"L % 4 == 0\")")
-      s = {"name": name, "time": time, "code": code, "text": text, "file": file, "tasks": self.step_tasks(x, w), "when": (when or "").strip(),
+      s = {"name": name, "time": time, "warm_time": warm_time, "code": code, "text": text, "file": file, "tasks": self.step_tasks(x, w), "when": (when or "").strip(),
            "problem": step_problem(text), "warnings": step_warnings(text), "machines": [], "output_rows": outs}
       ms = x.get("machines", [])
       if not isinstance(ms, list) or not all(isinstance(m, dict) for m in ms):
