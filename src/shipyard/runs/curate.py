@@ -178,8 +178,10 @@ class Curating:
   # under way
   def cancel_attempts(self, name, sel: dict) -> dict:
     """Cancel the attempts under way of the repeats chosen (whatever their state: a Rerun's is that of the one it replaces):
-    waiting ones at once; queued ones skipped (shipyard.cancel), their job cancelled if it has none left; a running one: its
-    step cancelled (scancel JOB.STEP; of the shell launcher: it runs to its end). {cancelled, jobs}."""
+    waiting ones at once; a job none of whose attempts is left under way: cancelled itself (scancel JOB; those that ended
+    in it do not count); else queued ones skipped (shipyard.cancel, all of them written first), then their steps cancelled
+    by name (scancel JOB.STEP: a running one, and one that started meanwhile; of the shell launcher: it runs to its end).
+    {cancelled, jobs}."""
     s = self.points_study(name)
     sel = {k: v for k, v in sel.items() if k != "states"}  # (a Rerun under way: in a repeat collected still)
     rows = [a for a in self.chosen_attempts(s, sel, "newest" if not sel.get("attempts") else "all") if a["state"] in UNDER_WAY]
@@ -199,22 +201,28 @@ class Curating:
     if n_of:  # (its history: what was asked; its state follows as Slurm says)
       self.x(f"INSERT INTO job_events (job, at, seen, what, text) VALUES {', '.join(['(?, ?, ?, ?, ?)'] * len(n_of))}",
              [v for jid, n in sorted(n_of.items()) for v in (jid, now, now, "cancel asked", f"of {n} attempt{'s' if n > 1 else ''}")])
-    whole = []
+    whole, chosen = [], {a["id"] for a in rows}
     for jid in jobs:
       j = self.one("SELECT * FROM jobs WHERE id=?", (jid,))
-      if j and not self.q("SELECT 1 FROM attempts WHERE job=? AND state NOT IN ('cancelled', 'not run', 'submission failed')", (jid,)):
+      left = [r for r in self.q(f"SELECT id FROM attempts WHERE job=? AND state IN ({','.join('?' * len(UNDER_WAY))})", (jid, *UNDER_WAY)) if r["id"] not in chosen]
+      if j and not left:  # (none of its attempts left to run: the job itself, not step by step)
         if j["state"] in ("waiting",):
           self.x("UPDATE jobs SET state='cancelled', finished=?, job=COALESCE(job, '') WHERE id=?", (now, jid))
         elif j["job"]:
           whole.append(j)
+    gone = {j["id"] for j in whole}
     for mname, atts in by_m.items():
-      q, lines = shlex.quote, []
-      for a in atts:
+      q, lines, steps = shlex.quote, [], defaultdict(list)
+      for a in atts:  # (every marker first: the job's next step skipped, not begun as one before it is cancelled)
         if a["dir"]:
           lines.append(f"touch {q(a['dir'])}/shipyard.cancel 2>/dev/null")
-        j = self.one("SELECT job FROM jobs WHERE id=?", (a["job"],)) if a["job"] else None
-        if a["state"] == "running" and j and j["job"] and not j["job"].startswith("shell"):
-          lines.append(f"for x in $(squeue -h -s -j {q(j['job'])} -o '%i|%j' 2>/dev/null | awk -F'|' '$2==\"sy{a['id']}\"{{print $1}}'); do scancel \"$x\"; done")
+        if a["job"] and a["job"] not in gone:
+          steps[a["job"]].append(a["id"])
+      for jid, ids in sorted(steps.items()):  # (then their steps by name: one running, or one that began meanwhile)
+        j = self.one("SELECT job FROM jobs WHERE id=?", (jid,))
+        if j and j["job"] and not j["job"].startswith("shell"):
+          names = "||".join(f'$2=="sy{i}"' for i in ids)
+          lines.append(f"for x in $(squeue -h -s -j {q(j['job'])} -o '%i|%j' 2>/dev/null | awk -F'|' '{names}{{print $1}}'); do scancel \"$x\"; done")
       mine = [j for j in whole if base_of(j["target"]) == mname]
       for j in mine:
         if j["job"].startswith("shell"):

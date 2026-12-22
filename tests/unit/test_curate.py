@@ -161,28 +161,62 @@ class CurateTest(CurateCase):
     self.assertEqual(self.step_of(self.att(N2, 1))["state"], "cancelled")
     self.assertEqual({j["state"] for j in self.jobs_() if j["array"] == arr["id"] and j["id"] != first["id"]}, {"cancelled"})
 
-  def test_cancel_a_running_step(self):
+  def running_slowly(self, **collect):
+    """A study whose steps run until its study_dir/slow goes, collected and its first attempt running: that file."""
     slow = OUT.replace("echo data > out.txt;", "echo data > out.txt; while [ -e {{study_dir}}/slow ]; do sleep 0.1; done;")
     self.name = self.id().rpartition(".")[2]
     self.sb.add_study(self.name, slow.format(name=self.name))
     d = self.sb.root / "studies" / self.name
     d.mkdir(parents=True, exist_ok=True)
     (d / "slow").touch()
-    try:
-      self.collect(only_next=True, points=[N1])
-      self.go(2)
+    self.collect(**collect)
+    self.go(2)
 
-      def running():
-        for t in self.y.poll_jobs(force_study=self.name):
-          t.join(60)
-        return self.attempts()[0]["state"] == "running"
-      self.sb.wait_for(running, 30, every=0.2)
+    def running():
+      for t in self.y.poll_jobs(force_study=self.name):
+        t.join(60)
+      return self.attempts()[0]["state"] == "running"
+    self.sb.wait_for(running, 30, every=0.2)
+    return d / "slow"
+
+  def steps_cancelled(self, job):
+    """The steps of job scancel'd (the fake Slurm's file: of every test of the class)."""
+    f = self.slurm / "scancelled_steps"
+    return [x for x in (f.read_text().split() if f.exists() else []) if x.startswith(f"{job}.")]
+
+  def test_cancel_a_running_step_its_job_with_none_left_itself(self):
+    slow = self.running_slowly(only_next=True, points=[N1])
+    try:
       a = self.attempts()[0]
-      self.assertEqual(self.y.cancel_attempts(self.name, {"attempts": [a["id"]]})["cancelled"], 1)
+      self.assertEqual(self.y.cancel_attempts(self.name, {"attempts": [a["id"]]}), {"cancelled": 1, "jobs": 1})
       job = self.jobs_()[0]["job"]
-      self.assertEqual((self.slurm / "scancelled_steps").read_text().split(), [f"{job}.0"])
+      self.assertTrue((self.slurm / f"done_{job}").exists())  # (the job scancel'd, not its step)
+      self.assertEqual(self.steps_cancelled(job), [])
     finally:
-      (d / "slow").unlink()
+      slow.unlink()
+
+  def test_cancel_a_running_step_of_a_job_with_others_left(self):
+    slow = self.running_slowly(points=[N1])  # (its first job: the warm-up, its r1 after it; the array after that)
+    try:
+      first = self.jobs_()[0]
+      warm, r1 = [a for a in self.attempts() if a["job"] == first["id"]]
+      self.assertEqual(self.y.cancel_attempts(self.name, {"attempts": [warm["id"]]}), {"cancelled": 1, "jobs": 0})
+      self.assertEqual(self.steps_cancelled(first["job"]), [f"{first['job']}.0"])  # (its step only: r1 left)
+      self.assertFalse((self.slurm / f"done_{first['job']}").exists())
+    finally:
+      slow.unlink()
+
+  def test_cancel_the_rest_of_a_job_one_of_whose_attempts_ended_the_job_itself(self):
+    """(Job 818723: its first attempt had run out of its time; the others cancelled, the job ran on, step by step.)"""
+    slow = self.running_slowly(points=[N1])
+    try:
+      first = self.jobs_()[0]
+      warm, r1 = [a for a in self.attempts() if a["job"] == first["id"]]
+      self.y.x("UPDATE attempts SET state='timeout' WHERE id=?", (warm["id"],))  # (it ended: not one left under way)
+      self.assertEqual(self.y.cancel_attempts(self.name, {"attempts": [r1["id"]]}), {"cancelled": 1, "jobs": 1})
+      self.assertTrue((self.slurm / f"done_{first['job']}").exists())
+    finally:
+      slow.unlink()
 
   def test_delete_files_here_and_there(self):
     s = self.run_all()
