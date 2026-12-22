@@ -60,12 +60,15 @@ class KeptPageTest(PageTest):
 
   def test_none_known_yet(self):
     """The first time: loading, the study's counts in the list '…', then what there is."""
+    working = ("**/api/study/demo?*", "**/api/study/demo/points?*")  # (its points too: else drawn before the pulse is looked for)
     def setup(pg):
-      pg.route("**/api/study/demo?*", lambda r: r.fulfill(status=202, json={"working": True}))
+      for glob in working:
+        pg.route(glob, lambda r: r.fulfill(status=202, json={"working": True}))
     pg = self.open("#/runs/demo/points", wait=LIST, setup=setup)
     expect(pg.locator("#run-view .pulse")).to_be_visible()
     expect(pg.locator(CHIP)).to_be_visible()
-    pg.unroute("**/api/study/demo?*")
+    for glob in working:
+      pg.unroute(glob)
     expect(pg.locator("#run-view table").first).to_be_visible(timeout=6000)
     expect(pg.locator(CHIP)).to_be_hidden()
 
