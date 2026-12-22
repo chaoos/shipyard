@@ -750,7 +750,12 @@ examples:
 6. **Steps:** the step scripts, a tab each (*+ Step*, *Copy from* another). A step script is what one data point runs:
    its program's launch, one job step. Its *name* is `{step}`, a value of the data points (a column of the results,
    `step=NAME` in a data point's name), its *time* the limit of one data point (`srun --time`; required; hours, minutes and seconds, as every time limit in the
-   page: seconds and minutes past 59 carried over), its *code*
+   page: seconds and minutes past 59 carried over; **00:00:00: no limit of its own**, no `srun --time`: it runs as long
+   as its job lets it, and *Run…* counts on it taking 1.5 × what it took the last time, else as long as the longest job,
+   else a job without `--time`, the machine's limit). **Times…** beside it: what the step's data points took on each
+   machine and environment it ran on, a lane each (each attempt that completed a dot, warm-ups and repeats each ticked or
+   not, one that ran out of its time a ✕, the middle half a box, the limit a dashed line) and a row each (n, min, median,
+   mean, 95th percentile, max, how many ran out of time, 1.5 × the longest with *use*: that as the step's time), its *code*
    (optional: only that code's builds run it; none: every code's), its own *tasks* (else the study's, tab Job), *only if*
    (optional: `when = "L % 4 == 0"`, a condition of the point's values, its code and variant, as an output file's: the
    step's data points are only the points where it holds, the others are none of it; one it cannot be worked out for,
@@ -1153,7 +1158,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   NAME [SEL]` (a line per repeat). SEL, in every command that takes one: `--attempt ID`, `--point P`, `--on M`,
   `--run K`, `--state S`, `--values NAME=V,V` (each may repeat).
 - **A data point's tab** (several open, ✕, in the address: `#/runs/S/point/TARGET/SLUG?att=ID`): its repeats, each with
-  its attempts (the one that counts first). An attempt's view: its Run and job (its step's name, a link), the
+  its attempts (the one that counts first); *Times…*: what it took on each machine and environment (or every data point of
+  its step), as Settings → Steps shows a step's. An attempt's view: its Run and job (its step's name, a link), the
   version of the study it ran with, whether it counts and why not, what it misses, its **history** (each state it went
   through, with its time: asked for by its Run, waiting for its build, submitting, queued, running (its nodes), how it
   ended and why, copied back, fetched, accepted, to count or not …; `shipyard study history NAME POINT|#ID`), its errors

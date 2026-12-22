@@ -26,6 +26,10 @@ class PointsRoutes:
     target, slug = arg.get("target") or "", arg.get("slug") or ""
     self.send_kept(arg, f"point:{name}:{target}:{slug}", lambda: self.hub.point_detail(name, target, slug))
 
+  def get_study_steptimes(self, arg, name):  # (what a step's data points took on each machine, or one data point's: runs/steptimes.py)
+    step, key = arg.get("step") or "", arg.get("key") or ""
+    self.send_kept(arg, f"steptimes:{name}:{step}:{key}", lambda: self.hub.step_times(name, step, key))
+
   def get_attempt(self, arg, aid):  # (an attempt's view: its Run and job, history, errors, where its files are)
     self.send_kept(arg, f"attempt:{aid}", lambda: self.hub.attempt_info(int(aid)))
 
@@ -59,6 +63,7 @@ POINTS_ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/collect", PointsRoutes.post_study_collect),
   ("POST", r"/api/study/([\w.-]+)/attempts", PointsRoutes.post_study_attempts),
   ("GET", r"/api/study/([\w.-]+)/point", PointsRoutes.get_study_point),
+  ("GET", r"/api/study/([\w.-]+)/steptimes", PointsRoutes.get_study_steptimes),
   ("GET", r"/api/attempt/(\d+)", PointsRoutes.get_attempt),
   ("GET", r"/api/attempt/(\d+)/ls", PointsRoutes.get_attempt_ls),
   ("GET", r"/api/attempt/(\d+)/file", PointsRoutes.get_attempt_file),

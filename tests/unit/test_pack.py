@@ -257,6 +257,29 @@ class PackTest(unittest.TestCase):
     self.assertEqual({j["limit"] for ch in p["shapes"][0]["chunks"] for j in (ch["first"], ch["array"]) if j}, {25 * 60})
     self.assertEqual(p["long"], [])
 
+  def test_what_a_step_took_on_each_machine(self):
+    self.attempt("step=a_n=1", 1, elapsed=60)
+    self.attempt("step=a_n=1", 2, elapsed=100)
+    self.attempt("step=a_n=2", 2, state="timeout", elapsed=600)
+    self.attempt("step=a_n=2", 3, state="failed", elapsed=5)  # (failed: says nothing of its time)
+    self.attempt("step=b_n=1", 2, elapsed=7)
+    self.attempt("step=a_n=1", 3, target="local%e2", elapsed=50)  # (no longer a target of the study's: its times still)
+    with self.sb.patched_env():
+      d = self.y.step_times("dp", "a")
+    self.assertEqual((d["step"], d["limit"], d["key"]), ("a", "00:10:00", None))
+    self.assertEqual([(t["target"], t["points"]) for t in d["targets"]], [(T, 2), ("local%e2", 0)])
+    self.assertEqual([(x["s"], x["warm"], x["rep"], x["state"]) for x in d["targets"][0]["samples"]],
+                     [(60, True, 1, "completed"), (100, False, 2, "completed"), (600, False, 2, "timeout")])
+    key = self.point("step=a_n=1")["key"]
+    with self.sb.patched_env():
+      d = self.y.step_times("dp", key=key)  # (a data point's: its step's limit, its own times)
+    self.assertEqual((d["step"], d["slug"], [len(t["samples"]) for t in d["targets"]]), ("a", "step=a_n=1", [2, 1]))
+    with self.sb.patched_env():
+      self.assertEqual(self.y.step_times("dp", "b")["targets"][0]["samples"][0]["s"], 7)
+      with self.assertRaises(Exception) as e:
+        self.y.step_times("dp", "c")
+    self.assertIn("no step c", str(e.exception))
+
   def test_not_a_study_of_data_points(self):
     self.sb.add_study("old")  # (one of runs, written after the CLI converted those there were)
     with self.assertRaises(ValueError) as e, self.sb.patched_env():

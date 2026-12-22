@@ -104,3 +104,15 @@ table.jobs td:first-child { font-size: 12px; }
 #ov .bl { font-size: 12.5px; padding: 3px 0; }
 #ov .bl.new > a b::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--new); margin-left: 4px; vertical-align: middle; }
 #ov .chips.counts a.badge { text-decoration: none; }
+/* a step's times (js/points/times.js): its controls, the plot, the table */
+#times-dlg { width: 820px; max-width: min(820px, calc(100vw - 32px)); }
+.tmctl { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 8px 0; }
+.tmctl label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+.tmctl svg { flex: none; }
+.tmscope { display: inline-flex; gap: 12px; padding-right: 12px; border-right: 1px solid var(--line); }
+svg.tmplot { display: block; border: 1px solid var(--line); border-radius: 6px; margin: 4px 0 10px; }
+table.tmtable { border-collapse: collapse; width: 100%; font-size: 13px; margin-bottom: 8px; }
+table.tmtable th, table.tmtable td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+table.tmtable th { color: var(--muted); font-weight: 600; }
+table.tmtable .num { text-align: right; font-variant-numeric: tabular-nums; }
+table.tmtable td.on { font-weight: 600; }

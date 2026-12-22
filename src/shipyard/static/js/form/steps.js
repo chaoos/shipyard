@@ -4,8 +4,9 @@
 import {app} from '../app.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {cT, mT, tT} from '../lib/names.js';
-import {hmHtml, hmShown} from '../lib/hm.js';
+import {hmHtml, hmSet, hmShown} from '../lib/hm.js';
 import {$, esc} from '../lib/util.js';
+import {openTimes} from '../points/times.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCodes, sfld, sselect, tasksHint} from './fields.js';
 import {profileHtml} from './jobs.js';
@@ -47,7 +48,8 @@ function stPanel(f, s, i, cur) {
   return `<div class="stpanel" data-step="${i}" ${i === cur ? '' : 'hidden'}>
     <div class="fields">
       ${sfld('name', '', '', {html: `<input type="text" data-st="name" value="${esc(s.name || '')}" placeholder="WilsonDirac" spellcheck="false" class="mono">`, hint: '<code>{step}</code> of its data points: a value of the results, a column of the Data points'})}
-      ${sfld('time', '', '', {html: hmHtml(s.time, 'data-st="time"', '', 'time'), hint: 'the limit of one of its data points (its job step: <code>srun --time</code>)'})}
+      ${sfld('time', '', '', {html: `${hmHtml(s.time, 'data-st="time"', '', 'time', {zero: true})} <button type="button" class="small" data-sttimes title="What its data points took on each machine and environment it ran on: to choose its limit by">Times…</button>`,
+        hint: 'the limit of one of its data points (its job step: <code>srun --time</code>). <b>0 h 0 min 0 s</b> (00:00:00): <b>no limit of its own</b>: it runs as long as its job lets it (the job\'s <code>--time</code>, at most the longest job, tab Job); Run… then counts on it taking 1.5 × what it took the last time, else a job of its own'})}
       ${code ? sfld('code', '', '', {html: code}) : ''}
       ${sfld('tasks', '', '', {html: `<input type="text" data-st="tasks" value="${esc(s.tasks || '')}" placeholder="the study's (Job)" spellcheck="false" class="mono" style="max-width:240px">`, hint: 'the tasks of its data points, if not the study\'s: <code>{ntasks}</code>, e.g. <code>{gpus}</code>'})}
       ${sfld('only if', '', '', {html: `<input type="text" data-st="when" value="${esc(s.when || '')}" placeholder="every point" spellcheck="false" class="mono" style="max-width:320px">`, hint: 'optional: its data points only where this holds of the values, e.g. <code>L % 4 == 0</code>, <code>P in [1, 2] and L >= 8</code>: <code>and or not</code>, <code>== != &lt; &gt; &lt;= &gt;=</code>, <code>in [4, 8]</code>, arithmetic. The others are no data points of it'})}
@@ -150,6 +152,16 @@ function stChange(fn, focus) {
   if (focus) { const el = document.querySelector(focus); if (el) el.focus(); }
   schedulePreview(100);
 }
+// Times…: what the step's data points took, by machine; "use" sets its time (of a step renamed, not saved yet: its saved name's)
+function stTimes(p, i) {
+  const was = ((app.runFormOrig || {}).steps || []), name = p.querySelector('[data-st="name"]').value.trim();
+  const step = was.some(x => x.name === name) || !was[i] ? name : was[i].name, box = p.querySelector('[data-hm]:has([data-st="time"])');
+  openTimes({study: app.runSel, step, limit: p.querySelector('[data-st="time"]').value, use: v => {
+    hmSet(box, v);
+    const hid = box.querySelector('[data-st="time"]');
+    for (const e of ['input', 'change']) hid.dispatchEvent(new Event(e, {bubbles: true}));
+  }});
+}
 export function wireStepForm() {
   document.addEventListener('click', ev => {
     const t = ev.target;
@@ -166,6 +178,7 @@ export function wireStepForm() {
       if (saved && !confirm(`Remove step ${s.name || i + 1}? Its data points go out of the study (their attempts stay in the database).`)) return;
       return stChange(f => { f.steps.splice(i, 1); app.sfStep = Math.max(0, i - 1); });
     }
+    if (t.closest('[data-sttimes]') && p) return stTimes(p, i);
     if (t.closest('[data-stoutadd]') && p) return stChange(f => { f.steps[i].outputs.push({name: '', path: '', about: '', when: '', keep: true}); }, `#study-form [data-step="${i}"] [data-stout]:last-of-type [data-r="name"]`);
     if (t.closest('[data-stoutrm]') && p) { const k = idx(t, '[data-stout]'); return stChange(f => { f.steps[i].outputs.splice(k, 1); }); }
     if (t.closest('[data-stveradd]') && p) return stChange(f => { f.steps[i].machines.push({machines: [], file: '', tasks: '', script: f.steps[i].script}); });

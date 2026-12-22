@@ -41,7 +41,8 @@ from .attview import AttemptView
 from .jobsview import JobsView
 from .attsel import AttemptSelecting
 from .attchanges import AttemptChanges
+from .steptimes import StepTimes
 
 
-class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating, PointsView, AttemptView, JobsView, AttemptSelecting, PointPreviews, AttemptChanges):
+class Runs(Catalog, Previews, Resolving, Outdated, States, Accepting, Assuming, Batches, Planning, Submitting, Arrays, Collecting, Fetching, Selecting, PostProcessing, Managing, Browsing, Verifying, RunHistory, Steps, Never, Copying, Repeats, ToPoints, Packing, JobSubmitting, JobFollowing, AttemptCopying, Curating, PointsView, AttemptView, JobsView, AttemptSelecting, PointPreviews, AttemptChanges, StepTimes):
   """Yard: studies."""
