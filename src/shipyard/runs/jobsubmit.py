@@ -333,8 +333,8 @@ no=
 mkdir -p "$(dirname "$d")"
 take "$d" {q(f'{owner} job {uid}')} || {{ echo "TAKEN job"; exit 0; }}"""]
     for a, p, rr in resolved:
-      rd = q(rr["run_dir"])
-      w.append(f'mkdir -p "$(dirname {rd})"\ntake {rd} {q(f"{owner} attempt {a["id"]}")} || {{ echo "TAKEN {a["id"]}"; no=1; }}')
+      rd, aid = q(rr["run_dir"]), a["id"]  # (aid: no quote of the f-string inside it, Python 3.11)
+      w.append(f'mkdir -p "$(dirname {rd})"\ntake {rd} {q(f"{owner} attempt {aid}")} || {{ echo "TAKEN {aid}"; no=1; }}')
     w.append(f"[ -z \"$no\" ] || exit 0\ncat > \"$d/job.sh\" <<'{EOF}'\n{script}{EOF}")
     for a, p, rr in resolved:
       rd = q(rr["run_dir"])
