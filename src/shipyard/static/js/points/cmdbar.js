@@ -1,6 +1,7 @@
 // The command bar of the grid of data points (docs/plan/40-data-points.md §4): what is chosen, and what each command does of
 // it (how many, what it leaves out and why): Run…, N more…, Count, Don't count, Accept as current…, Fetch, Cancel, Delete…,
-// Never run…; Run… also in the head (of the chosen, else of all to run), with its plan before it submits; of the states ticked
+// Never run…; Run… also in the head (of the chosen, else of all to run), with its plan before it submits (and the shared data
+// still on its machines: points/shared.js); of the states ticked
 // (to do, failed, not run, outdated; of the chosen also collected, files missing: again)
 import {app} from '../app.js';
 import {toast, toastError} from '../lib/toast.js';
@@ -15,6 +16,7 @@ import {chosenOf, ptChosenSave} from './choose.js';
 import {AGAIN, TO_COLLECT, askKeys, cmdCounts, pBadge, slotName} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
 import {planHtml, studyLimits, timeLimitHint} from './plan.js';
+import {RS_BOX, rsLook} from './shared.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
 const CMDS = [
@@ -86,6 +88,7 @@ async function collectAsk() {
     <div class="pjt"><span class="pjtrow"><b>Time limit of each job</b>${hmHtml('', 'data-pcjt', '', 'time limit of each job')}</span><span class="meta" data-pcjth></span>
       <span class="meta">every job and array task gets it as its --time, as many data points in each as fit (each step at 1.5 × what it took before, else its time limit). Empty: the study's longest job of each machine, each job its steps' sum.</span></div>
     <div data-pcplan><p class="meta pulse">working out the plan…</p></div>
+    ${RS_BOX}
     <label style="display:block;margin-top:10px">Note <input type="text" data-pcnote maxlength="200" placeholder="what it is for (shown with it)" style="width:100%"></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-pcgo disabled>Run</button></div></form>`, {cls: 'ask wide'});
   const at = s => dl.querySelector(s);
@@ -102,6 +105,7 @@ async function collectAsk() {
     const one = new Set(Object.values(plan.time_limit.study)).size === 1 ? Object.values(plan.time_limit.study)[0] : '';
     hmPlaceholder(at('.pjt [data-hm]'), one || ''); at('[data-pcjth]').innerHTML = timeLimitHint(plan);
     at('[data-pcplan]').innerHTML = planHtml(plan);
+    rsLook(dl, name, plan.machines || []);  // (the shared data still on its machines: to delete first)
     at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
   const whichArg = () => ({next: which === 'next', up_to: which === 'upto' ? upTo : null, states: ks.length ? states : null});

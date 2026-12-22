@@ -13,6 +13,7 @@ from ..params import recipe_id, split_instance
 from ..studies import ENV_FILE, split_multi, uenv_start
 from ..events import batches_said, runs_said
 from .helpers import UNDER_WAY, on_target
+from .repeats import UNDER_WAY as ATT_UNDER_WAY
 
 
 class Managing:
@@ -33,12 +34,16 @@ class Managing:
         raise ValueError(f"not a shared directory of the study: {', '.join(map(sh_path, bad)) or '(none)'}")
       busy = [r for r in self.q(f"SELECT target FROM runs WHERE study=? AND state IN ({','.join('?' * len(UNDER_WAY))})",
                                 (s.name, *UNDER_WAY)) if base_of(r["target"]) == mname]
-      if busy:
-        raise ValueError(f"{name} has {len(busy)} run(s) under way on {mname}: they may use it (cancel them, or wait)")
+      under = [r for r in self.q(f"SELECT target FROM attempts WHERE study=? AND state IN ({','.join('?' * len(ATT_UNDER_WAY))})",
+                                 (s.name, *ATT_UNDER_WAY)) if base_of(r["target"]) == mname]  # (a study of data points: its attempts)
+      if busy or under:
+        n, what = (len(under), "attempt") if under else (len(busy), "run")
+        raise ValueError(f"{name} has {n} {what}{'s' if n > 1 else ''} under way on {mname}: they may use it (cancel them, or wait)")
       m = self.machine(mname)
       d = f"{self.root(m)}/studies/{s.name}/shared"
       m.sh(f"{{ cd {q(d)} && rm -rf -- {' '.join(q(p) for p in paths)}; }}\n", timeout=600)  # (in braces: all of it, or nothing: a line cut off with the connection ends in half a path)
       log.info(f"study {name}: shared directories removed on {mname}: {', '.join(paths)}")
+      self.__dict__.pop("_browse_ls", None)  # (a listing of them kept: gone)
       self.event("delete_shared", "study", s.name, f"deleted {len(paths)} shared director{'ies' if len(paths) > 1 else 'y'} on "
                  f"{self.title_of('machines', mname)}", detail={"paths": paths}, of=[("machine", mname)])
     out = []

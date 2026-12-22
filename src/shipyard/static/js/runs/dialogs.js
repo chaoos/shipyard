@@ -2,10 +2,6 @@
 import {buildT} from '../lib/names.js';
 import {esc} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
-// Run…: the points (of a run of several: each run) and machines, each with how many runs it has that count (current:
-// under way, or completed and not outdated; warm-up runs not), and how many go in: up to the study's repeats and its
-// warm-up (fill: those short of them), or N more of each after W warm-up runs; and the shared data ({shared_dir}) still on them, which can be deleted here first. {mode: fill or
-// again, points ([] all), on (null all), batch: {runs, warmup}}, or null
 // The study's pinned commits whose clone has moved on since (commit = "pin"): each with a box to build the newer one
 // instead (re-pin); none: ''. commitsPicked: the keys ticked
 export const movedPins = d => d.commit === 'pin' ? Object.entries(d.pins || {}).filter(([, p]) => p.pinned && p.now && p.key) : [];

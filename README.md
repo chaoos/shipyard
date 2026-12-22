@@ -712,7 +712,9 @@ examples:
    `[shared]` `scope = "point" | "target" | "study"` (who shares it: the attempts of a data point, the data points of a
    machine, the study's attempts there) and `per_build = false` (one for every build). The job makes it
    (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it back. *On the
-   machines…* (Repeats) lists them with their sizes, to delete old ones.
+   machines…* (Repeats) lists them with their sizes, to delete old ones; so does *Run…* (*Shared data*: those on the
+   machines it runs on, ticked ones deleted first), and an attempt's *shared directory* in Files (*Delete…*: the directory
+   shown). Not while attempts of the study are under way on that machine: they may use it.
 4. **Build:** the changes to the build and the builds they give, in one place. At the top what they come to:
    the values compiled in and how many each has (`size (2) × solver (2) → 4 builds per machine`), or *No changes*.
    Then each code's changes (a section of each code, its name, for several codes), each a block that is open when it
@@ -1177,7 +1179,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *Copy*, a filter of the names (*below too*: the names below it, the first 500); *copied back* (the files here; what
   shipyard did not copy back marked *made here*, a file copied back but changed since *changed here*), *on the machine*
   (its directory there: all it wrote, those not copied back marked *machine only*; a running attempt's default) or its
-  *shared directory*. A file opened is a tab of its own (✕ closes it): a text file its end (20 kB; *the start*, *more*),
+  *shared directory* (*Delete…*: the directory shown, with all in it). A file opened is a tab of its own (✕ closes it): a text file its end (20 kB; *the start*, *more*),
   another what it is (as `file` says); a file copied back can be downloaded. `shipyard study log NAME POINT|#ID [--bytes N]`: the
   end of its stdout and stderr.
 - **Deleting** is always by hand: **Delete…** of the attempts chosen (or an attempt's) lists them with what each takes here

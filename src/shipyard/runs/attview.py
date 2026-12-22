@@ -105,7 +105,8 @@ class AttemptView:
     return base_of(a["target"]) if w in ("machine", "shared") else None
 
   def attempt_ls(self, aid, where=None, rel="", q="", deep=False) -> dict:
-    """One directory of an attempt's files (run_ls's answer): {where, wheres, root, dir, entries, cut, q}."""
+    """One directory of an attempt's files (run_ls's answer): {where, wheres, root, dir, entries, cut, q}; of its shared
+    directory: shared_del {machine, rel: its path below the study's shared directories there} (None: not below them)."""
     a = self.attempt_row(aid)
     wheres = self.attempt_wheres(self.points_study(a["study"]), a)
     if not wheres:
@@ -115,6 +116,9 @@ class AttemptView:
     root, m = self.attempt_root(a, where)
     out = {"where": where, "wheres": wheres, "root": str(root), "dir": rel, **self.ls_at(root, m, a["target"], where, rel, str(q or "").strip(), deep)}
     out["entries"].sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    if where == "shared":  # (its path in the study's shared directories: what study_shared deletes of it)
+      top = f"{self.root(m)}/studies/{a['study']}/shared/"
+      out["shared_del"] = {"machine": base_of(a["target"]), "rel": str(root)[len(top):]} if str(root).startswith(top) and len(str(root)) > len(top) else None
     return out
 
   def attempt_file(self, aid, where, rel, start=False, nbytes=20000, at=None) -> dict:

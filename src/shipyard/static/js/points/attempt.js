@@ -160,7 +160,8 @@ function lsHtml(id) {
   const path = [`<a${asBtn()} data-attdir="" title="${esc(shPath(d.root))}">${esc(shPath(top))}</a>`, ...parts.map((p, i) => `<a${asBtn()} data-attdir="${esc(parts.slice(0, i + 1).join('/'))}">${esc(shPath(p))}</a>`)].join(' / ') + ' /';
   const rows = d.entries.map(e => e.dir ? `<tr tabindex="0" data-attdir="${esc(at(e.name))}"><td class="mono">▸ ${esc(shPath(e.name))}/</td><td class="num meta">${e.n == null ? '' : `${e.n} entr${e.n === 1 ? 'y' : 'ies'}`}</td><td class="meta">${esc(fmtWhen(e.mtime))}</td></tr>`
     : `<tr tabindex="0" data-attopen="${esc(at(e.name))}" title="open it"><td class="mono">${esc(shPath(e.name))}</td><td class="num meta">${e.size == null ? '' : fmtSize(e.size)}</td><td class="meta">${esc(fmtWhen(e.mtime))}</td></tr>`).join('');
-  return `<div class="brpanel"><div class="brbar"><span class="brpath">${path}</span>${A.lsBusy ? ' <span class="meta pulse">…</span>' : ''}</div>${A.lsErr ? `<div class="banner err">${esc(A.lsErr)}</div>` : ''}
+  const del = d.where === 'shared' && d.shared_del ? `<button class="small danger" data-attshdel style="margin-left:auto" title="${esc(`Delete ${d.dir ? 'this directory' : 'its shared directory'} on the machine, with all in it: attempts that read it (a tune cache …) then start without`)}">Delete…</button>` : '';
+  return `<div class="brpanel"><div class="brbar"><span class="brpath">${path}</span>${A.lsBusy ? ' <span class="meta pulse">…</span>' : ''}${del}</div>${A.lsErr ? `<div class="banner err">${esc(A.lsErr)}</div>` : ''}
     <div class="brlist"><table>${rows ? `<tr><th>name</th><th class="num">size</th><th>modified</th></tr>${rows}` : '<tr><td class="meta">(empty)</td></tr>'}</table>${d.cut ? '<p class="meta">the first entries only: there are more</p>' : ''}</div></div>`;
 }
 
@@ -190,9 +191,26 @@ export async function attClick(ev, reload) {
     renderRun();
     return true;
   }
+  if (t.closest('[data-attshdel]')) { await sharedDelete(id); return true; }
   if (t.closest('[data-attref]')) { A.files = {}; if (A.pane === 'files') await loadLs(id, true); await loadAttempt(id, true); renderRun(); return true; }
   if (act) { await attAct(id, act, reload); return true; }
   return false;
+}
+// Delete… of its shared directory, or of the directory of it shown (asked first): the study's shared directories' Delete
+// (form/jobs.js: not while attempts are under way on the machine); then the directory above
+async function sharedDelete(id) {
+  const A = attOf(id), d = A.ls, sd = d && d.shared_del;
+  if (!sd) return;
+  const path = sd.rel + (d.dir ? '/' + d.dir : ''), full = d.root + (d.dir ? '/' + d.dir : '');
+  if (!confirm(`Delete on ${tT(sd.machine)}, with all in it:\n${shPath(full)}\n\nAttempts that read it (a tune cache …) then start without.`)) return;
+  A.lsBusy = true; renderRun();
+  try {
+    await api(`/api/study/${encodeURIComponent(A.data.study)}/shared`, {delete: {machine: sd.machine, paths: [path]}});
+    toast(`Deleted ${shPath(path)} on ${tT(sd.machine)}`);
+    A.dir = d.dir.split('/').slice(0, -1).join('/'); A.ls = null; A.files = {};
+  } catch (e) { toastError(e, 'Delete: '); }
+  A.lsBusy = false;
+  await loadLs(id, true); renderRun();
 }
 const looking = new Set();  // (attempts whose Fetch… or Accept… is asked: once at a time)
 async function attAct(id, btn, reload) {

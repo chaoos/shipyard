@@ -2,6 +2,7 @@
 then the newest), and of an attempt: its Run and job, the step it is, its history, errors, and its files here and on the
 machine (browse.py's listing and slices)."""
 
+from pathlib import Path
 from unittest import mock
 
 from tests.unit.test_attcopy import AttemptCase
@@ -63,7 +64,9 @@ class AttemptViewTest(AttemptCase):
     self.run_all()
     aid = self.y.q("SELECT id FROM attempts WHERE study=? AND state='completed'", (self.name,))[0]["id"]
     self.assertNotIn("shared", self.y.attempt_info(aid)["wheres"])  # (none used)
-    sd = self.sb.root / "shared" / "t"
+    row = self.y.attempt_row(aid)
+    m = self.y.machine(row["target"].split("%")[0])
+    sd = Path(self.y.root(m)) / "studies" / self.name / "shared" / "t"  # (where the study's shared directories are)
     (sd / "sub").mkdir(parents=True)
     (sd / "sub" / "ktune_cache.dat").write_text("tuned\n")
     self.y.db.execute("UPDATE attempts SET run_env=json_set(COALESCE(run_env, '{}'), '$.shared_dir', ?) WHERE id=?", (str(sd), aid))
@@ -77,6 +80,16 @@ class AttemptViewTest(AttemptCase):
     self.assertEqual(self.y.attempt_asks(aid, "shared"), "local")  # (on the machine: asked of it)
     with self.assertRaises(ValueError):
       self.y.attempt_ls(aid, "shared", "../..")
+    self.assertEqual(ls["shared_del"], {"machine": m.name, "rel": "t"})  # (Delete… of it, or of a directory of it)
+    other = self.y.q("SELECT id FROM attempts WHERE study=? AND id<>?", (self.name, aid))[0]["id"]
+    self.y.db.execute("UPDATE attempts SET state='running' WHERE id=?", (other,))
+    with self.assertRaisesRegex(ValueError, "1 attempt under way"):  # (they may use it)
+      self.y.study_shared(self.name, {"machine": m.name, "paths": ["t/sub"]})
+    self.y.db.execute("UPDATE attempts SET state='failed' WHERE id=?", (other,))
+    left = self.y.study_shared(self.name, {"machine": m.name, "paths": ["t/sub"]})
+    self.assertFalse((sd / "sub").exists())
+    self.assertEqual([x["path"] for x in left["machines"][0]["dirs"]], ["t"])
+    self.assertEqual(self.y.attempt_ls(aid, "shared")["entries"], [])  # (not the listing kept)
 
   def test_the_commands_of_one_attempt(self):
     self.run_all()
