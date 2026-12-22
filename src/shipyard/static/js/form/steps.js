@@ -4,7 +4,7 @@
 import {app} from '../app.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {cT, mT, tT} from '../lib/names.js';
-import {hmHtml} from '../lib/hm.js';
+import {hmHtml, hmShown} from '../lib/hm.js';
 import {$, esc} from '../lib/util.js';
 import {renderRunInnerKeep} from '../runs/view.js';
 import {formCodes, sfld, sselect, tasksHint} from './fields.js';
@@ -47,7 +47,7 @@ function stPanel(f, s, i, cur) {
   return `<div class="stpanel" data-step="${i}" ${i === cur ? '' : 'hidden'}>
     <div class="fields">
       ${sfld('name', '', '', {html: `<input type="text" data-st="name" value="${esc(s.name || '')}" placeholder="WilsonDirac" spellcheck="false" class="mono">`, hint: '<code>{step}</code> of its data points: a value of the results, a column of the Data points'})}
-      ${sfld('time', '', '', {html: `<input type="text" data-st="time" value="${esc(s.time || '')}" placeholder="00:10:00" spellcheck="false" class="mono" style="max-width:160px">`, hint: 'the limit of one of its data points (its job step: <code>srun --time</code>): minutes, MM:SS, HH:MM:SS'})}
+      ${sfld('time', '', '', {html: hmHtml(s.time, 'data-st="time"', '', 'time'), hint: 'the limit of one of its data points (its job step: <code>srun --time</code>)'})}
       ${code ? sfld('code', '', '', {html: code}) : ''}
       ${sfld('tasks', '', '', {html: `<input type="text" data-st="tasks" value="${esc(s.tasks || '')}" placeholder="the study's (Job)" spellcheck="false" class="mono" style="max-width:240px">`, hint: 'the tasks of its data points, if not the study\'s: <code>{ntasks}</code>, e.g. <code>{gpus}</code>'})}
       ${sfld('only if', '', '', {html: `<input type="text" data-st="when" value="${esc(s.when || '')}" placeholder="every point" spellcheck="false" class="mono" style="max-width:320px">`, hint: 'optional: its data points only where this holds of the values, e.g. <code>L % 4 == 0</code>, <code>P in [1, 2] and L >= 8</code>: <code>and or not</code>, <code>== != &lt; &gt; &lt;= &gt;=</code>, <code>in [4, 8]</code>, arithmetic. The others are no data points of it'})}
@@ -123,11 +123,11 @@ export function stepFieldOf(root, path) {
       const row = p.querySelectorAll(f === 'outputs' ? '[data-stout]' : '[data-stver]')[n];
       return row ? row.querySelector(`[data-r="${key === 'machines' ? 'vm' : key}"]`) || row.querySelector('input, textarea') : p;
     }
-    return p.querySelector(`[data-st="${f}"]`) || p.querySelector('[data-st="name"]');
+    return hmShown(p.querySelector(`[data-st="${f}"]`)) || p.querySelector('[data-st="name"]');
   }
   if (k === 'machine_rows' && Number.isInteger(i)) {
     const row = root.querySelectorAll('[data-mrow]')[i];
-    return row ? row.querySelector(`[data-r="${f === 'machines' ? 'mm' : f}"]`) || row : null;
+    return row ? hmShown(row.querySelector(`[data-r="${f === 'machines' ? 'mm' : f}"]`)) || row : null;
   }
   return undefined;
 }

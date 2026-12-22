@@ -275,7 +275,7 @@ class PointsChooseTest(PageTest):
     count = lambda: int(re.search(r"Slurm jobs\s*(\d+) job", jobs().inner_text()).group(1))  # noqa: E731
     expect(jobs()).to_contain_text("job")
     before = count()
-    f, h, m = dl.locator("input[data-pcjt]"), dl.locator(".pjt [data-hmh]"), dl.locator(".pjt [data-hmm]")
+    f, h, m, sec = dl.locator("input[data-pcjt]"), dl.locator(".pjt [data-hmh]"), dl.locator(".pjt [data-hmm]"), dl.locator(".pjt [data-hms]")
     expect(f).to_have_value("")  # (empty: the study's)
     expect(h).to_have_attribute("placeholder", "")
     hint = dl.locator("[data-pcjth]")
@@ -285,6 +285,7 @@ class PointsChooseTest(PageTest):
     expect(dl).to_be_visible()
     expect(f).to_have_value("00:10:00")
     expect(h).to_have_value("0")
+    expect(sec).to_have_value("0")
     expect(jobs()).not_to_contain_text(f"{before} job")
     self.assertGreater(count(), before)
     expect(dl.locator("table.pfacts tr", has_text="longest job")).to_contain_text("0:10")  # (each job its --time)

@@ -240,7 +240,7 @@ h3 .dsep { color: var(--muted); font-weight: 400; margin: 0 .3em 0 .2em; }
 button .sm { margin-left: 6px; font-size: 12px; font-weight: 700; }
 button .sm.ok { color: var(--ok); } button .sm.bad { color: var(--err); } button .sm.old { color: var(--warn); } button .sm.part { color: var(--ok); }
 #study-form input.ferr, #study-form textarea.ferr, #study-form input.ferr:focus, #study-form textarea.ferr:focus { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }
-#study-form .ced:has(> .ced-in > textarea.ferr) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }  /* (an editor: its frame) */
+#study-form .hm:has(> input.ferr) input[type="number"], #study-form .ced:has(> .ced-in > textarea.ferr) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }  /* (an editor: its frame) */
 .fielderr { color: var(--err); font-size: 12.5px; } .fielderr:empty { display: none; }
 .csteps .haserr::after, #study-form .stabs .haserr::after, #cfg-editor .tabs [data-ctab].haserr::after, #study-toml [data-stoml].haserr::after { content: ' !'; color: var(--err); font-weight: 700; }
 .partchip { font-size: 12px; color: var(--muted); border: 1px dashed var(--muted); border-radius: 10px; padding: 1px 8px; margin-left: 6px; }
@@ -264,5 +264,5 @@ th .fact { display: inline-block; margin: 3px 4px 0 0; padding: 0 6px; border-ra
 .layers .ly { display: inline-block; padding: 0 6px; margin-right: 3px; border-radius: 4px; background: var(--code); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11.5px; }
 .layers .ly.by { background: var(--run-bg); color: var(--run); }
 html[data-ready] #boot { display: none; }  /* (the page's script sets data-ready once it has run) */
-/* a time limit's hours and minutes (js/lib/hm.js) */
+/* a time limit's hours, minutes and seconds (js/lib/hm.js) */
 .hm { display: inline-flex; gap: 4px; align-items: center; } .hm input[type="number"] { width: 64px; } .hm .meta { margin-right: 4px; }

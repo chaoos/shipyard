@@ -1,5 +1,6 @@
 // The form's fields: where their problems are, values and ranges, scaling, the codes, units and groups of runs
 import {app} from '../app.js';
+import {hmShown} from '../lib/hm.js';
 import {buildT, cT, msgT} from '../lib/names.js';
 import {toast} from '../lib/toast.js';
 import {$, asBtn, esc, same} from '../lib/util.js';
@@ -65,6 +66,7 @@ export function errField(sp) {
     el = [...form.querySelectorAll('textarea, input[type=text]')].find(e => re.test(e.value)) || el;
   }
   if (!el) return sp.tab ? {tab: sp.tab} : null;
+  el = hmShown(el);  // (a time's hidden field: its hours)
   const v = el.value || '';
   let a = 0, b = 0;
   if (sp.line) { const ls = v.split('\n'); a = ls.slice(0, sp.line - 1).reduce((n, l) => n + l.length + 1, 0); b = a + (ls[sp.line - 1] || '').length; }

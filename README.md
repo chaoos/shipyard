@@ -749,7 +749,8 @@ examples:
    script, another input file).
 6. **Steps:** the step scripts, a tab each (*+ Step*, *Copy from* another). A step script is what one data point runs:
    its program's launch, one job step. Its *name* is `{step}`, a value of the data points (a column of the results,
-   `step=NAME` in a data point's name), its *time* the limit of one data point (`srun --time`; required), its *code*
+   `step=NAME` in a data point's name), its *time* the limit of one data point (`srun --time`; required; hours, minutes and seconds, as every time limit in the
+   page: seconds and minutes past 59 carried over), its *code*
    (optional: only that code's builds run it; none: every code's), its own *tasks* (else the study's, tab Job), *only if*
    (optional: `when = "L % 4 == 0"`, a condition of the point's values, its code and variant, as an output file's: the
    step's data points are only the points where it holds, the others are none of it; one it cannot be worked out for,
@@ -798,8 +799,7 @@ examples:
    `{build}/…`, with the data point's values) is in the build used: a program in a `bin/` an executable file, anything
    else there at all. An attempt whose script names one that is not fails before it is submitted, with what the
    directory has instead (a path with a shell variable, `$EXE`, is not checked); the others go in.
-7. **Job:** what the jobs ask for. *Longest job* (`job_time = "04:00:00"`; hours and minutes, minutes past 59
-   carried into the hours): shipyard puts as many data points of a shape (a
+7. **Job:** what the jobs ask for. *Longest job* (`job_time = "04:00:00"`; hours, minutes and seconds): shipyard puts as many data points of a shape (a
    machine and one set of filled-in sbatch options) into a job as fit (each step's time, or 1.5 × what it last took), more
    into further jobs (each with its warm-ups and repeats); empty: no limit (the machine's is yours to know). A data point
    longer alone is left out of a Run, said; *Run…* can give a Run a time limit of its own. *Core dumps*
@@ -1003,7 +1003,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   ```
   each shape's jobs, steps, time and node-hours, what is left out and why, the builds still to make, the problems, and
   the machines not verified (*Verify first* / *Run anyway*). Above the plan, the *time limit of each job* of this Run
-  (hours and minutes; `--job-time TIME` for `study plan` and `study run`): every job and array task gets it as its `--time`, as many data
+  (hours, minutes and seconds; `--job-time TIME` for `study plan` and `study run`): every job and array task gets it as its `--time`, as many data
   points in each as fit; changed, the plan is made again (longer: fewer jobs). Empty: the study's longest job of each
   machine (Settings → Job), each job its steps' sum. A data point that alone needs more than a job may take is left out,
   said, with *raise to …* (what it needs); a warm-up and its r1 longer together, each not, run apart (r1 in the array

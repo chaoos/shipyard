@@ -70,7 +70,7 @@ export function markFields() {
   for (const {el, msg} of marks) {
     if (!el) continue;
     el.classList.add('ferr'); el.setAttribute('aria-invalid', 'true');
-    const at = el.closest('.ced') || el, near = at.nextElementSibling;
+    const at = el.closest('.ced, .hm') || el, near = at.nextElementSibling;  // (an editor, a time's fields: after them)
     let box = el.dataset.s && root.querySelector(`[data-ferr="${CSS.escape(el.dataset.s)}"]`);
     if (box) box.textContent = '⚠ ' + msg;
     else if (near && near.matches('.err-inline') && near.textContent.trim()) box = near;
