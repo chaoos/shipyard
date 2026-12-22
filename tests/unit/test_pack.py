@@ -235,6 +235,28 @@ class PackTest(unittest.TestCase):
     self.assertIn("source '/R/snapshots/", rr["script"])
     self.assertEqual(rr["run_dir"], "/R/studies/dp/runs/local@default/step=b_n=2/77")
 
+  def test_a_step_of_no_limit_of_its_own(self):
+    self.use(STUDY.replace('time = "00:10:00"', 'time = "00:00:00"', 1))  # (step a: none of its own)
+    with self.sb.patched_env():
+      rr = self.y.resolve_point(self.y.study("dp"), self.point("step=a_n=1"), "/R", aid=77, rep=2)
+    self.assertIn("srun --job-name=sy77 /R/", rr["script"])  # (no --time: the job's holds)
+    self.assertNotIn("--time", rr["script"])
+    p = self.plan(points=["step=a_n=1"])  # (not measured, no longest job: not known, a job without --time)
+    [ch] = p["shapes"][0]["chunks"]
+    self.assertEqual({(x["exp"], x["open"]) for x in ch["first"]["steps"]}, {(0, True)})
+    self.assertEqual((ch["first"]["limit"], ch["array"]["limit"]), (0, 0))
+    self.assertRegex(plan_text(p)[4], r"--time the machine's")
+    self.attempt("step=a_n=1", 1, elapsed=100)  # (measured: 1.5 × that, no limit to cut it)
+    [ch] = self.plan(points=["step=a_n=1"])["shapes"][0]["chunks"]
+    self.assertEqual({(x["exp"], x["measured"], x["open"]) for x in ch["first"]["steps"]}, {(150, 100, False)})
+    self.assertEqual(ch["first"]["limit"], 180)
+    self.y.x("DELETE FROM attempts")
+    self.use(STUDY.replace('time = "00:10:00"', 'time = "00:00:00"', 1).replace('warmup = 1\n', 'warmup = 1\njob_time = "00:25:00"\n'))
+    p = self.plan(points=["step=a_n=1"])  # (not measured: as long as a job may take, a job of its own each)
+    self.assertEqual({x["exp"] for *_, x in steps_of(p)}, {25 * 60})
+    self.assertEqual({j["limit"] for ch in p["shapes"][0]["chunks"] for j in (ch["first"], ch["array"]) if j}, {25 * 60})
+    self.assertEqual(p["long"], [])
+
   def test_not_a_study_of_data_points(self):
     self.sb.add_study("old")  # (one of runs, written after the CLI converted those there were)
     with self.assertRaises(ValueError) as e, self.sb.patched_env():

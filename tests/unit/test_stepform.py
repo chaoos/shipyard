@@ -133,6 +133,11 @@ class StepFormTest(unittest.TestCase):
     self.assertEqual(data["sbatch"], ["--nodes={nodes}", "--gpus-per-node=4"])
     self.assertEqual((data["machine"][0]["job_time"], data["machine"][0]["profile"]), ("01:00:00", {"tool": "rocprofv3"}))
 
+  def test_a_step_of_no_limit_of_its_own(self):
+    f = self.form()
+    f["steps"][0]["time"] = "00:00:00"
+    self.assertEqual(study_from_form(f, self.data)[0]["step"][0]["time"], "00:00:00")
+
   def test_what_is_wrong_at_its_field(self):
     cases = [(lambda f: f.update(steps=[]), ["steps"], "steps", "one at least"),
              (lambda f: f["steps"][0].update(time=""), ["steps", 0, "time"], "steps", "its time"),
@@ -148,6 +153,7 @@ class StepFormTest(unittest.TestCase):
              (lambda f: f.update(sbatch="--time=01:00:00"), ["sbatch"], "job", "--time is shipyard's"),
              (lambda f: f.update(sbatch="partition=gpu"), ["sbatch"], "job", "an option"),
              (lambda f: f.update(job_time="soon"), ["job_time"], "job", "longest job"),
+             (lambda f: f.update(job_time="00:00:00"), ["job_time"], "job", "longest job"),  # (a step's: none of its own; a job's: no)
              (lambda f: f.update(core_dumps="some"), ["core_dumps"], "job", "core dumps: off or all"),
              (lambda f: f["machine_rows"][0].update(machines=[]), ["machine_rows", 0, "machines"], "job", "which machines"),
              (lambda f: f.update(tasks="{P} +"), ["tasks"], "job", "")]

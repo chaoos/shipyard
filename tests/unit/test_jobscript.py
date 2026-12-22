@@ -101,6 +101,11 @@ class JobScriptTest(unittest.TestCase):
     self.run_job([[a]])
     self.assertEqual(self.step(1)["state"], "timeout")
 
+  def test_a_step_of_no_limit_without_slurm(self):
+    a = {**self.attempt(1, "sleep 1.2\n"), "limit": 0}  # (00:00:00: none of its own; timeout 0: none)
+    self.run_job([[a]])
+    self.assertEqual(self.step(1)["state"], "completed")
+
   def test_a_submission_given_up_runs_nothing(self):
     a = self.attempt(1, "touch ran\n")
     os.symlink("again", self.d / "job" / "claim")
@@ -111,6 +116,7 @@ class JobScriptTest(unittest.TestCase):
     j = {"id": 9, "target": "m%e", "jobdir": "/J", "time": "01:00:00", "ntasks": 3}
     self.assertEqual(job_options("dp", j), ["--job-name=shipyard:dp", "--comment=study:dp/m%e/j9", "--time=01:00:00", "--array=0-2",
                                             "--output=/J/stdout-%a", "--error=/J/stderr-%a"])
+    self.assertNotIn("--time", " ".join(job_options("dp", {**j, "time": None})))  # (not known: the machine's)
     p = {"code": "kronos", "values": {"step": "WilsonDirac", "L": 4}}
     self.assertEqual(step_label(p, 8812, 1, True, 1, False), "attempt 8812: code=kronos step=WilsonDirac L=4, warm-up")
     self.assertEqual(step_label(p, 8813, 2, False, 1, True), "attempt 8813: code=kronos step=WilsonDirac L=4, r1, only after its warm-up exited 0")

@@ -54,6 +54,11 @@ def hms(seconds) -> str:
   return f"{d}-{m // 60:02d}:{m % 60:02d}:00" if d else f"{m // 60:02d}:{m % 60:02d}:00"
 
 
+def job_time_text(seconds) -> str:
+  """A job's --time as the plan says it (0: none, the machine's)."""
+  return hms(seconds) if seconds else "the machine's"
+
+
 def brief_time(seconds) -> str:
   """~1h40, ~50m, ~2m: as the plan says it."""
   m = max(1, math.ceil((seconds or 0) / 60))
@@ -61,8 +66,9 @@ def brief_time(seconds) -> str:
 
 
 def est(x) -> float:
-  """A step's time as the plan estimates it: its data point's last measured there, else its step's limit."""
-  return x["limit"] if x.get("measured") is None else x["measured"]
+  """A step's time as the plan estimates it: its data point's last measured there, else its step's limit (none of its
+  own: as expected, the job's)."""
+  return (x["limit"] or x["exp"] or 0) if x.get("measured") is None else x["measured"]
 
 
 def chunked(units: list[dict], limit: float | None) -> list[list[dict]]:
@@ -234,12 +240,14 @@ class Packing:
           except Exception as e:
             builds[c] = "error"
             problems.append(f"{c[0]}@{c[1]}:{c[2]}: {e}")
-      limit = (time_hours(s.step_for(p["step"], t)["time"]) or 0) * 3600
-      exp = min(limit, measured[(t, key)] * GROWTH) if (t, key) in measured else limit
+      limit = (time_hours(s.step_for(p["step"], t)["time"]) or 0) * 3600  # (0: none of its own, 00:00:00)
+      upto = limit or (time_hours(given or s.target_settings(t)["job_time"]) or 0) * 3600  # (none of its own: at most a job's)
+      got = measured.get((t, key))
+      exp = upto if got is None else min(upto, got * GROWTH) if upto else got * GROWTH  # (0: not known, no limit at all)
 
       def step(x):
         return {"target": t, "key": key, "slug": p["slug"], "rep": x["rep"], "warm": x["warm"], "exp": exp, "limit": limit,
-                "measured": min(limit, measured[(t, key)]) if (t, key) in measured else None,
+                "measured": None if got is None else min(limit, got) if limit else got, "open": not exp,
                 "point": p, "replaces": x["attempt"] if x["attempt"] is not None else None, "wait": after}
       first = [step(x) for x in run_warm] + ([step(reps[0])] if reps and after is None else [])
       rest = [step(x) for x in (reps[1:] if after is None else reps)]
@@ -284,7 +292,7 @@ class Packing:
         arr = {"tasks": tasks, "time": max(sum(x["exp"] for x in tk) for tk in tasks)} if tasks else None
         for j, of in ((fj, [first]), (arr, tasks)):  # (its --time (each task's), node-hours: at most (the --time), about (each step as measured, else its limit))
           if j:
-            j["limit"] = cap(j["time"])
+            j["limit"] = 0 if not jt and any(x["open"] for tk in of for x in tk) else cap(j["time"])  # (0: no --time, the machine's: a step of no limit, not measured)
             j["hours_max"] = nodes * j["limit"] * len(of) / 3600
             j["hours"] = nodes * sum(min(j["limit"], sum(est(x) for x in tk)) for tk in of) / 3600
         chunks.append({"first": fj, "array": arr, "after": after, "warm": bool(fj and any(x["warm"] for x in first))})
@@ -330,13 +338,13 @@ def plan_text(p: dict, title=lambda kind, x: x) -> list[str]:
       if ch["first"]:
         f = ch["first"]
         what = "warm-up + r1" if any(x["warm"] for x in f["steps"]) and any(not x["warm"] for x in f["steps"]) else "warm-up" if all(x["warm"] for x in f["steps"]) else "r1"
-        out.append(f"  job          {what:<14} {pl(len(f['steps']), 'step'):<9} --time {hms(f['limit'])}       "
+        out.append(f"  job          {what:<14} {pl(len(f['steps']), 'step'):<9} --time {job_time_text(f['limit'])}       "
                    f"node-hours ≤ {f['hours_max']:.1f}, ~{f['hours']:.1f}")
       if ch["array"]:
         a = ch["array"]
         k, lens = len(a["tasks"]), [len(tk) for tk in a["tasks"]]
         steps = f"{min(lens)}–{max(lens)} steps" if min(lens) != max(lens) else pl(lens[0], "step")
-        out.append(f"  {'array of ' + str(k):<12} {'a repeat each':<14} {steps:<9} --time {hms(a['limit'])} each  "
+        out.append(f"  {'array of ' + str(k):<12} {'a repeat each':<14} {steps:<9} --time {job_time_text(a['limit'])} each  "
                    f"node-hours ≤ {a['hours_max']:.1f}, ~{a['hours']:.1f}" + (", after the job above" if ch["warm"] else ""))
   if p["left"]:
     out.append("left out: " + " · ".join(f"{n} {why}" for why, n in sorted(p["left"].items(), key=lambda x: -x[1])))

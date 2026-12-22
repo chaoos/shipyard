@@ -60,13 +60,14 @@ def sbatch_from(text, path, what) -> list[str]:
   return out
 
 
-def _time(v, path, tab, what) -> str:
+def _time(v, path, tab, what, zero=False) -> str:
   try:
-    ok = bool(time_hours(v))
+    h = time_hours(v)
+    ok = h is not None and bool(h or zero)  # (zero: 00:00:00 too, a step without a limit of its own)
   except (ValueError, TypeError):
     ok = False
   if not ok:
-    raise FieldError(f"{what}: minutes, MM:SS, HH:MM:SS or D-HH:MM:SS (e.g. 00:10:00)", path, tab)
+    raise FieldError(f"{what}: minutes, MM:SS, HH:MM:SS or D-HH:MM:SS (e.g. 00:10:00{'; 00:00:00: none of its own' if zero else ''})", path, tab)
   return str(v).strip()
 
 
@@ -109,7 +110,7 @@ def steps_from_form(f: dict, codes: list[str], files: dict) -> tuple[dict, list[
       raise FieldError(f"step {name} twice", ["steps", i, "name"], "steps")
     if not t("time", s):
       raise FieldError(f"{w}: its time, the limit of one of its data points (e.g. 00:10:00)", ["steps", i, "time"], "steps")
-    st = {"name": name, "time": _time(t("time", s), ["steps", i, "time"], "steps", f"{w}: time")}
+    st = {"name": name, "time": _time(t("time", s), ["steps", i, "time"], "steps", f"{w}: time", zero=True)}
     if t("code", s):
       if t("code", s) not in codes:
         raise FieldError(f"{w}: code {t('code', s)} is not one of the study's ({', '.join(codes)})", ["steps", i, "code"], "steps")

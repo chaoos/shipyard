@@ -74,7 +74,7 @@ class JobSubmitting:
           for ch in sh["chunks"]:
             warm_of, first = {}, None
             if ch["first"]:
-              first = self.add_job(s.name, bid, sh, "warm" if ch["warm"] else "first", None, hms(ch["first"]["limit"]), now)
+              first = self.add_job(s.name, bid, sh, "warm" if ch["warm"] else "first", None, hms(ch["first"]["limit"]) if ch["first"]["limit"] else None, now)
               jobs.append(first)
               for i, x in enumerate(ch["first"]["steps"]):
                 aid = self.add_attempt(s, x, first, i, warm_of.get(x["key"]), settings)
@@ -85,7 +85,7 @@ class JobSubmitting:
             if ch["array"]:
               arr = None
               for k, tk in enumerate(ch["array"]["tasks"]):
-                jid = self.add_job(s.name, bid, sh, "repeat", first if ch["warm"] else wait_job, hms(ch["array"]["limit"]), now, arr, k)
+                jid = self.add_job(s.name, bid, sh, "repeat", first if ch["warm"] else wait_job, hms(ch["array"]["limit"]) if ch["array"]["limit"] else None, now, arr, k)
                 arr = arr or jid
                 jobs.append(jid)
                 for i, x in enumerate(tk):

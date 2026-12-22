@@ -114,6 +114,8 @@ class StepStudyTest(Loose):
     self.bad('setup = "{launcher} x\\n"\n' + HEAD + step(), "setup launches nothing")
     self.bad('setup = "{env}\\n"\n' + HEAD + step(), "setup, line 1: {env} is not written")
     self.bad('job_time = "soon"\n' + HEAD + step(), "job_time = the longest job")
+    self.bad('job_time = "00:00:00"\n' + HEAD + step(), "job_time = the longest job")
+    self.assertEqual(self.load(HEAD + step().replace('"00:10:00"', '"00:00:00"')).steps[0]["time"], "00:00:00")  # (a step: none of its own)
     self.bad('sbatch = ["--time=1:00:00"]\n' + HEAD + step(), "sbatch: --time is shipyard's")
     self.bad('sbatch = ["nodes=2"]\n' + HEAD + step(), "sbatch = [the options every job")
 

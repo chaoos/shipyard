@@ -18,7 +18,8 @@ from ..render import BUILTIN
 from ..studies import (outside_blocks_of, build_id, build_slots, env_block, env_token, multi_inst, split_multi, put_env,
                        ph_names, calc_names, RUN_SCRIPT, merge_options, option_values, option_key, group_run, run_dir_name,
                        set_lines, ph_tokens, sbatch_templates, script_header_end, SHORT_OPTIONS, ENV_TOKEN,
-                       drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME, alias_size, Unmet, UnknownName, calc, grid_text)
+                       drop_skipped, shell_path, RESERVED_FILES, rename_ph, merge_run, run_layers, OWN_NAME, alias_size, Unmet, UnknownName, calc, grid_text,
+                       time_hours)
 from ..studies.exprs import unknown_ph
 from ..studies.when import when_env
 from .helpers import view_of, unit_label, run_layer_name
@@ -482,7 +483,8 @@ class Resolving:
     launcher = s.launcher or merged["launcher"] or "slurm"
     srun = merged["srun"] if merged["srun"] is not None else ("srun" if launcher == "slurm" else "")
     if run.get("step_name") and launcher == "slurm" and posixpath.basename((srun or "").split()[0] if (srun or "").split() else "") == "srun":
-      srun = f"{srun} --job-name={run['step_name']} --time={run['step_time']}"  # (an attempt's step: sacct lists it by its name; its limit Slurm's)
+      own = time_hours(run["step_time"])  # (00:00:00: none of its own, the job's holds)
+      srun = f"{srun} --job-name={run['step_name']}" + (f" --time={run['step_time']}" if own else "")  # (an attempt's step: sacct lists it by its name; its limit Slurm's)
     values["launcher"] = ""  # (filled with the job script: {nodes}, {ntasks} of the job's options, e.g. mpirun -n {ntasks})
     # run vars ([... .run] vars of the machine, environment, codes): over a build var of the name, not over shipyard's own
     own = (set(values) - set(r["var_src"])) | {"nodes", "ntasks", "args", "profile"}

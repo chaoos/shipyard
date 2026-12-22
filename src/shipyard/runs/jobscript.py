@@ -13,7 +13,7 @@ from ..studies.keys import STEP_SCRIPT
 DONE_FILE = "shipyard.done"  # in a job's directory, when its script ended (.TASK of an array's task): the shell launcher's order
 TIMEOUT_EXIT = "124"  # (timeout's: a step of the shell launcher past its limit)
 
-STEP_FN = r'''sy_step() {  # ATTEMPT DIR LIMIT_S [WARM-UP DIR: only if that exited 0]
+STEP_FN = r'''sy_step() {  # ATTEMPT DIR LIMIT_S (0: none) [WARM-UP DIR: only if that exited 0]
   local d=$2 r start
   if [ -e "$d/shipyard.cancel" ]; then echo "cancelled $(date +%s.%N)" > "$d/shipyard.step"; return 0; fi
   if [ -n "${4:-}" ]; then
@@ -33,7 +33,7 @@ STEP_FN = r'''sy_step() {  # ATTEMPT DIR LIMIT_S [WARM-UP DIR: only if that exit
 
 def job_options(study: str, j: dict) -> list[str]:
   """The #SBATCH options shipyard sets of a job: its name, comment (how it is found again), output, time, array."""
-  out = [f"--job-name=shipyard:{study}", f"--comment=study:{study}/{j['target']}/j{j['id']}", f"--time={j['time']}"]
+  out = [f"--job-name=shipyard:{study}", f"--comment=study:{study}/{j['target']}/j{j['id']}", *([f"--time={j['time']}"] if j.get("time") else [])]  # (none: the machine's)
   if j.get("ntasks"):
     out += [f"--array=0-{j['ntasks'] - 1}", f"--output={j['jobdir']}/stdout-%a", f"--error={j['jobdir']}/stderr-%a"]
   else:
@@ -71,7 +71,7 @@ def job_text(study: str, j: dict, tasks: list[list[dict]], launcher: str) -> str
     lines.append(f"{k})")
     for x in steps:
       lines.append(f"  # {x['label']}")
-      lines.append(f"  sy_step {x['id']} {q(x['dir'])} {max(1, int(x['limit']))}" + (f" {q(x['after'])}" if x.get("after") else ""))
+      lines.append(f"  sy_step {x['id']} {q(x['dir'])} {max(1, int(x['limit'])) if x['limit'] else 0}" + (f" {q(x['after'])}" if x.get("after") else ""))
     lines.append("  ;;")
   lines += ["esac", f'date +%s.%N > {q(jd)}/{DONE_FILE}${{SLURM_ARRAY_TASK_ID:+.$SLURM_ARRAY_TASK_ID}}${{SHIPYARD_TASK:+.$SHIPYARD_TASK}}', "exit 0", ""]
   return "\n".join(lines)

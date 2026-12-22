@@ -200,9 +200,11 @@ class StudySteps:
     return {"setup": m.get("setup", self.setup), "sbatch": m.get("sbatch", self.sbatch), "job_time": m.get("job_time", self.job_time),
             "core_dumps": m.get("core_dumps", self.core_dumps), "tasks": m.get("tasks", self.tasks), "profile": m["profile"] if "profile" in m else self.profile}
 
-  def read_time(self, t, what: str) -> str:
+  def read_time(self, t, what: str, zero=False) -> str:
+    """A time limit as given (zero: 00:00:00 too, none of its own)."""
     try:
-      if not isinstance(t, (str, int)) or isinstance(t, bool) or not time_hours(t):
+      h = time_hours(t) if isinstance(t, (str, int)) and not isinstance(t, bool) else None
+      if h is None or not (h or zero):
         raise ValueError
     except (ValueError, TypeError):
       raise ValueError(f"{self.name}: {what}") from None
@@ -254,7 +256,7 @@ class StudySteps:
         raise ValueError(f"{self.name}: step {name} twice")
       if "time" not in x:
         raise ValueError(f"{self.name}: {w}: time = the limit of one of its data points (e.g. \"00:10:00\")")
-      time = self.read_time(x["time"], f"{w}: time = the limit of one of its data points (minutes, MM:SS, HH:MM:SS)")
+      time = self.read_time(x["time"], f"{w}: time = the limit of one of its data points (minutes, MM:SS, HH:MM:SS; 00:00:00: none of its own)", zero=True)
       code = x.get("code")
       if code is not None and code not in self.codes:
         raise ValueError(f"{self.name}: {w}: code = one of the study's ({', '.join(self.codes)}), or none: every code's")

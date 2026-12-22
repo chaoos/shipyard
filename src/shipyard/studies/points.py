@@ -688,4 +688,4 @@ class StudyPoints:
   @staticmethod
   def node_hours(res: dict) -> float | None:
     h = time_hours_or_none(res.get("time"))
-    return None if h is None else int(res.get("nodes", 1)) * h
+    return None if not h else int(res.get("nodes", 1)) * h  # (00:00:00: no limit, not known)
