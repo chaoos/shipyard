@@ -59,6 +59,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.starting: list[threading.Thread] = []  # builds being shipped and launched
     self._config, self.config_error = None, None
     self._renaming = False  # (a Save that renames: the configuration is the new one, its builds and runs go along)
+    self._scanning = False  # (the configuration read anew, its changes not in the history yet: config waits for them)
     self._one = threading.local()  # (one_answer: the configuration and the rows its thread answers from; showing; as_config)
     self._readers = queue.LifoQueue(8)  # (connections that only read: reading)
     self.cleanups_lock = threading.RLock()
@@ -208,7 +209,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     if (one := getattr(self._one, "cfg", None)) is not None:
       return one
     c = self._config
-    if self.only_shows() and not self._renaming and c is not None and c.path == self.config_path and c.stamp() == c.mtime:
+    if self.only_shows() and not self._renaming and not self._scanning and c is not None and c.path == self.config_path and c.stamp() == c.mtime:
       return self.config_read(c)
     with self.lock:
       c = self._config
@@ -221,8 +222,12 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
         self.snapshots.clear()
         if self._config is not None or self.config_error != was:  # (the same error again: no news; else each page's
           self.changed()                                              # state, reading it, would ask for its state again)
-        if self._config is not None:  # (what changed outside shipyard: kept in the history)
-          self.history_scan_config(self._config)
+        if self._config is not None:  # (what changed outside shipyard: kept in the history; who only shows waits for it)
+          self._scanning = True
+          try:
+            self.history_scan_config(self._config)
+          finally:
+            self._scanning = False
       return self.config_read(self._config)
 
   def config_read(self, c: Config | None) -> Config:

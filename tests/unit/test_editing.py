@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import time
+import threading
 import tomllib
 import unittest
 import warnings
@@ -396,6 +397,37 @@ class RenameTest(YardCase):
     self.sb.write("codes/other3.toml", f'[codes.other3]\npath = "{self.sb.code}"\nmachines = ["local"]\nneeds = ["demo"]\nbuild_system = "cmake"\n')
     self.reload()
     self.assertEqual([(h["kind"], h["old"], h["new"]) for h in self.y.config_view()["renamed_outside"]], [("codes", "other", "other3")])
+
+  def test_renamed_outside_while_the_configuration_is_read_again(self):
+    """A page asking while another thread reads the configuration anew (its changes not in the history yet): it waits
+    for them, the banner there (it was not: the page asks once; the CI's test_renamed_by_hand_banner, now and then)."""
+    machine = '[machines.{}]\nroot = "/nowhere/spare"\n[machines.{}.envs.e1]\n'
+    self.y.config()  # (as found)
+    self.build_row("demo", "spare%e1", "default")
+    (self.sb.cfg_dir / "machines" / "spare.toml").unlink()
+    self.sb.write("machines/spare9.toml", machine.format("spare9", "spare9"))
+    self.reload()
+    inside, go, real, got = threading.Event(), threading.Event(), type(self.y).history_scan_config, {}
+
+    def slow(y, cfg):  # (the new configuration there, its history not written yet)
+      inside.set()
+      go.wait(10)
+      return real(y, cfg)
+
+    def page():
+      with self.y.showing():
+        got["view"] = self.y.config_view()
+    with mock.patch.object(type(self.y), "history_scan_config", slow):
+      reader = threading.Thread(target=self.y.config)
+      reader.start()
+      self.assertTrue(inside.wait(10))
+      asking = threading.Thread(target=page)
+      asking.start()
+      asking.join(0.5)
+      go.set()
+      reader.join(10)
+      asking.join(10)
+    self.assertEqual([(h["old"], h["new"]) for h in got["view"]["renamed_outside"]], [("spare", "spare9")])
 
   def test_rename_variant_takes_its_study_builds_along(self):
     code = f'[codes.other]\npath = "{self.sb.code}"\nmachines = ["local"]\nneeds = ["demo"]\nbuild_system = "cmake"\n'
