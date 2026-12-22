@@ -221,8 +221,7 @@ class CollectTest(Case):
       self.assertEqual(sorted(self.y.times), sorted(names))
       for n in names:
         a, b = (self.there / n).stat(), (self.local / n).stat()
-        self.assertEqual(b.st_mtime_ns, a.st_mtime_ns, n)  # (as its file system there keeps it: some to 100 ns, the CI's)
-        self.assertEqual(a.st_mtime_ns // 1000, 1700000000_123456, n)
+        self.assertEqual(b.st_mtime_ns, 1700000000_123456789, n)
         mtime, ctime, btime = self.y.times[n]
         self.assertAlmostEqual(mtime, 1700000000.123456789, places=5)
         self.assertAlmostEqual(ctime, a.st_ctime, places=5)

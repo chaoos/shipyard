@@ -187,17 +187,19 @@ def sacct_time(t) -> float | None:
 TIMES_SH = r"""times() {  # (its file away at once: none left behind when the script is stopped)
   local t n; t=$(mktemp 2>/dev/null) && exec 7<"$t" 8>"$t" 9<"$t" || { rm -f "$t"; echo 0; cat > /dev/null; return; }
   rm -f "$t"
-  LC_ALL=C xargs -0 -r stat $1 --printf '%.9Y\t%.9Z\t%W\t%n\0' -- >&8 2>/dev/null
+  LC_ALL=C xargs -0 -r stat $1 --printf '%Y\t%y\t%.9Z\t%W\t%n\0' -- >&8 2>/dev/null
   n=$(wc -c <&7 2>/dev/null) || n=0
   echo $n; [ "$n" = 0 ] || cat <&9; exec 7<&- 8>&- 9<&-
 }
 """
 
 
-def ns_of(t: str) -> int:
-  """A time as stat's %.9Y prints it, in ns (exact: a float has not the digits)."""
-  sec, _, frac = t.strip().partition(".")
-  return int(sec) * 10**9 + (-1 if sec.startswith("-") else 1) * int((frac + "0" * 9)[:9])
+def ns_of(sec: str, date: str) -> int:
+  """A time in ns, exact (a float has not the digits): its whole seconds as stat's %Y prints them, the fraction of them as
+  its %y does (2023-11-14 23:13:20.123456789 +0100). Not %.9Y: the stat of uutils (Ubuntu 26.04) prints it through a
+  float, …123456700."""
+  frac = re.search(r":\d\d\.(\d+)", date)
+  return int(sec) * 10**9 + (int((frac[1] + "0" * 9)[:9]) if frac else 0)  # (%Y the second it is in, %y's fraction of it)
 
 
 def read_times(out) -> dict:
@@ -215,11 +217,11 @@ def read_times(out) -> dict:
     n -= len(part)
   times = {}
   for rec in b"".join(data).split(b"\0"):
-    f = rec.split(b"\t", 3)
-    if len(f) == 4:
+    f = rec.split(b"\t", 4)
+    if len(f) == 5:
       try:
-        b = float(f[2]) if f[2].strip().isdigit() and int(f[2]) > 0 else None
-        times[f[3].decode("utf-8", "surrogateescape")] = (ns_of(f[0].decode()), float(f[1]), b)
+        b = float(f[3]) if f[3].strip().isdigit() and int(f[3]) > 0 else None
+        times[f[4].decode("utf-8", "surrogateescape")] = (ns_of(f[0].decode(), f[1].decode()), float(f[2]), b)
       except ValueError:
         continue
   return times
