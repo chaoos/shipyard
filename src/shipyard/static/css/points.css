@@ -6,7 +6,6 @@
 .s-not-run { background: color-mix(in srgb, var(--err-bg) 55%, var(--none-bg)); color: color-mix(in srgb, var(--err) 70%, var(--none)); }
 .s-to-do { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
 .ptline { gap: 10px; flex-wrap: wrap; margin: 4px 0 8px; }
-.ptline #pt-q { width: 220px; }
 table.pgrid td.pc { padding: 5px 6px; vertical-align: middle; }
 table.pgrid td.pc.none { background: color-mix(in srgb, var(--code) 50%, transparent); }
 table.pgrid th.eh .badge { display: block; width: fit-content; white-space: normal; }

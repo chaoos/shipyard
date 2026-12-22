@@ -1129,8 +1129,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   collected, 93 failed, 1,302 not run (warm-up failed), 1,116 queued (daint)*); a count chooses those repeats on Data
   points; the node-hours its jobs used, of each machine and environment and in all (each job's as Slurm has it,
   its elapsed × its nodes; one not ended yet: its attempts' that did; a run converted to data points: its job's, its steps'
-  own times were never kept). **Data points**: a row per data point (grouped by their values, then step; a filter typed as the points' table's,
-  and *+ Filter…*: a value's dropdown, the data points of the values ticked, as Results, Post-process and Plot have; or
+  own times were never kept). **Data points**: a row per data point (grouped by their values, then step;
+  *+ Filter…*: a value's dropdown, the data points of the values ticked, as Results, Post-process and Plot have; or
   *machine*: the columns of the machines ticked), a
   column per machine (the machine over its environments); a cell is the data point's repeats as small squares, the
   warm-ups apart (`▪|▪▪▪▪▪`), coloured by state; hover: the repeat, its attempt, why. Click chooses (a square, a cell, a

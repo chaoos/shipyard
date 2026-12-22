@@ -1,5 +1,5 @@
 """The page's pure logic of a study of data points (static/js/points/facts.js), in node: the grid's rows (a data point's
-values, of each target its data point; in the order of the study's values, step last), the filter of values, what a square
+values, of each target its data point; in the order of the study's values, step last), what a square
 says, the counts as chips."""
 
 import json
@@ -27,12 +27,6 @@ class PointsLogicTest(unittest.TestCase):
     self.assertEqual(rows, [["step=x_n=2", ["m%a"]], ["step=y_n=2", ["m%a"]], ["step=x_n=10", ["m%a"]], ["step=y_n=10", ["m%b", "m%a"]]])
     rows = run_js("points/facts.js", f"m.gridRows({json.dumps(P)}, ['m%b']).map(r => r.slug)")
     self.assertEqual(rows, ["step=y_n=10"])  # (the targets shown only)
-
-  def test_the_filter(self):
-    q = ["n=1", "n=10 step=y", "y", "step", "zz", "", "N=2"]
-    got = run_js("points/facts.js", f"(rows => {json.dumps(q)}.map(q => rows.filter(r => m.rowMatch(r, q)).map(r => r.slug)))(m.gridRows({json.dumps(P)}))")
-    self.assertEqual(got, [["step=x_n=10", "step=y_n=10"], ["step=y_n=10"], ["step=y_n=2", "step=y_n=10"], ["step=x_n=2", "step=y_n=2", "step=x_n=10", "step=y_n=10"],
-                           [], ["step=x_n=2", "step=y_n=2", "step=x_n=10", "step=y_n=10"], ["step=x_n=2", "step=y_n=2"]])
 
   def test_a_squares_tip_and_the_chips(self):
     p = pt("m%a", 2, "x")

@@ -78,20 +78,6 @@ class PointsGridTest(PageTest):
     first = [pg.locator("table.pgrid").first.locator("tbody tr").nth(i).locator("td.vals").all_inner_texts() for i in range(3)]
     self.assertEqual(first, [["1", "a"], ["1", "b"], ["2", "a"]])
 
-  def test_the_filter_of_values(self):
-    pg = self.grid()
-    rows = lambda: pg.locator("table.pgrid").first.locator("tbody tr")  # noqa: E731
-    pg.fill("#pt-q", "n=2")
-    expect(rows()).to_have_count(2)
-    pg.fill("#pt-q", "step=b n=1")
-    expect(rows()).to_have_count(1)
-    expect(pg.locator("table.pgrid .q")).to_have_count(5 * 3)
-    self.assertEqual(pg.evaluate("document.activeElement.id"), "pt-q")  # (typed on: the field keeps the focus)
-    pg.fill("#pt-q", "n=9")
-    expect(pg.locator("#pg")).to_contain_text("No data point matches “n=9”")
-    pg.fill("#pt-q", "")
-    expect(rows()).to_have_count(6)
-
   def test_the_conditions_chosen_of_values(self):
     pg = self.grid()
     rows = lambda: pg.locator("table.pgrid").first.locator("tbody tr")  # noqa: E731
@@ -114,9 +100,7 @@ class PointsGridTest(PageTest):
     expect(rows()).to_have_count(2)
     expect(s.locator("label")).to_have_text(["a 2 data points", "b 2 data points"])  # (of the other conditions: n 2 or 3)
     expect(d.locator("label")).to_have_text(["1 1 data point", "2 1 data point", "3 1 data point"])
-    pg.fill("#pt-q", "n=1")
-    expect(pg.locator("#pg")).to_contain_text("No data point matches “n=1” and the conditions chosen")
-    pg.fill("#pt-q", "")
+    expect(pg.locator("#pt-q")).to_have_count(0)  # (no filter typed: + Filter… only)
     pg.locator('[data-pwrm="n"]').click()  # (any n again)
     expect(rows()).to_have_count(3)
     expect(pg.locator("#pt-w-n")).to_have_count(0)
@@ -383,7 +367,7 @@ class PointTabTest(PageTest):
     expect(pg.locator("#run-view .ptbar")).to_contain_text("Choose repeats")
     pg.locator("#run-view .ptbar .said").dblclick()
     pg.locator("table.pgrid thead th.mh").first.dblclick()
-    pg.locator("#pt-q").dblclick()
+    pg.locator(".ptline > .meta").first.dblclick()
     expect(pg.locator(".svhead [data-rtab^='pt:']")).to_have_count(0)
     self.assertIn(f"#/runs/{NAME}/points", pg.url)
 

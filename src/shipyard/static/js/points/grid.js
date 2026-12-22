@@ -1,8 +1,8 @@
 // The tab Data points of a study of data points: a row per data point (its values, step last), a column per target, a cell its
 // repeats as small squares (the warm-ups apart), coloured by state; hover: the repeat, why, its attempt. It fits the page as
 // Runs' table does (runs/matrix.js: bands of whole machines under one another, never sideways; the values the same in every
-// row said above it); the filter of the values typed (NAME=VALUE …) and the conditions chosen (+ Filter…: a value's or the
-// machines', those ticked of it) show some rows and columns only
+// row said above it); the conditions chosen (+ Filter…: a value's or the machines', those ticked of it) show some rows and
+// columns only
 import {app} from '../app.js';
 import {mT, shownVal, tT, valueTitle} from '../lib/names.js';
 import {failedHtml, loadingHtml} from '../lib/load.js';
@@ -16,7 +16,7 @@ import {renderRun} from '../runs/view.js';
 import {sqKeysOf, ptChosenGone, ptChosenSave, ptTick, rectKeys, chooseSqs} from './choose.js';
 import {pointsBarHtml, ptAsked} from './cmdbar.js';
 import {ptTabKey, showPoint} from './ptab.js';
-import {gridRows, rowMatch, slotTip, sqCls, sqKey, sqMove, stateChips} from './facts.js';
+import {gridRows, slotTip, sqCls, sqKey, sqMove, stateChips} from './facts.js';
 const SQ = 13, PT_TICK = 26;  // (px a square takes, its gap too; the column of the rows' ticks)
 // The study's data points as the server has them now (app.ptData: {name, data} or {name, failed}); now: the user's action, waited for
 export async function loadPoints(now) {
@@ -36,7 +36,7 @@ function gridOf(P) {
   for (const k of Object.keys(app.ptWhere)) if (!P.axes.includes(k) && k !== MACH) delete app.ptWhere[k];  // (a value the study has no more: no condition)
   const ms = app.ptWhere[MACH] && app.ptWhere[MACH].filter(t => P.targets.includes(t));  // (a machine the study has no more: not ticked)
   if (ms && ms.length) app.ptWhere[MACH] = ms; else delete app.ptWhere[MACH];
-  const targets = P.targets.filter(t => !ms || !ms.length || ms.includes(t)), all = gridRows(P, targets), rows = all.filter(r => rowMatch(r, app.ptQ) && whereMatch(r));
+  const targets = P.targets.filter(t => !ms || !ms.length || ms.includes(t)), all = gridRows(P, targets), rows = all.filter(r => whereMatch(r));
   const texts = rows.map(r => Object.fromEntries(P.axes.map(n => [n, r.values[n] === undefined ? '' : valText(shownVal(n, r.values[n]))])));
   const same = rows.length > 1 ? P.axes.filter(n => new Set(texts.map(t => t[n])).size === 1) : [];
   return {targets, all, rows, texts, names: P.axes.filter(n => !same.includes(n)), same: same.map(n => [n, texts[0][n]])};
@@ -59,8 +59,8 @@ function whereHtml(P, all) {
   const names = [...Object.keys(app.ptWhere).filter(k => k in vals), ...(ptAdding && ptAdding.study === app.runSel && !(ptAdding.name in app.ptWhere) && ptAdding.name in vals ? [ptAdding.name] : [])];
   const drops = names.map(k => {
     const m = vals[k], on = app.ptWhere[k] || [];
-    if (k === MACH) { for (const r of gridRows(P)) if (rowMatch(r, app.ptQ) && whereMatch(r)) for (const t of Object.keys(r.by)) m.get(t)[1]++; }
-    else for (const r of all) if (rowMatch(r, app.ptQ) && whereMatch(r, k)) m.get(vk(r.values[k]))[1]++;
+    if (k === MACH) { for (const r of gridRows(P)) if (whereMatch(r)) for (const t of Object.keys(r.by)) m.get(t)[1]++; }
+    else for (const r of all) if (whereMatch(r, k)) m.get(vk(r.values[k]))[1]++;
     const txt = v => k === MACH ? tT(v) : (v === undefined ? '' : valText(shownVal(k, v))) || '(none)', l = k === MACH ? 'machine' : valueTitle(k);
     return dropHtml(k, `${l}: ${on.filter(x => m.has(x)).map(x => txt(m.get(x)[0])).join(', ') || 'choose…'}`, `only the data points with one of these: ${l}`,
       [...m].map(([x, [v, n]]) => [x, txt(v), on.includes(x), n]), {attr: 'data-pwv', pre: 'pt-w-', unit: 'data point', more: closeBtn(`data-pwrm="${esc(k)}"`, `Any ${l} again`)});
@@ -70,7 +70,7 @@ function whereHtml(P, all) {
 }
 let gridDrawn = null;  // ({targets, left, floor, key}: the bands drawn last; the pane resized: drawn anew when they would be others)
 const floorOf = P => Math.max(64, Math.min(150, Math.max(1, ...P.points.map(p => p.slots.length)) * SQ + 22));
-// The tab's body: the line above (what is the same, the filter, the machine, the counts of those shown), the grid in bands
+// The tab's body: the line above (what is the same, + Filter… and its conditions, the counts of those shown), the grid in bands
 export function pointsTabHtml() {
   const F = app.ptData && app.ptData.name === app.runSel ? app.ptData : null;
   if (F && F.failed) return failedHtml(F.failed, 'points');
@@ -81,11 +81,10 @@ export function pointsTabHtml() {
   const n = g.rows.reduce((a, r) => a + g.targets.filter(t => r.by[t]).length, 0);
   const said = g.same.length ? `<span class="meta tnote">${g.same.map(([k, v]) => `<span class="mono">${esc(valueTitle(k))}</span> ${esc(v)}`).join(' · ')} in every data point</span>` : '';
   const pick = P.collects.length ? `<select data-ptcollect class="tfilter" aria-label="choose by Run" title="Choose the repeats a Run made attempts of"><option value="">choose by Run…</option>${[...P.collects].reverse().map(c => `<option value="${c.id}">#${c.id}${c.note ? ` “${esc(c.note)}”` : ''}${c.created > 1 ? ` · ${esc(fmtWhen(c.created))}` : ''}</option>`).join('')}</select>` : '';
-  const line = `<div class="ptline row"><input type="search" id="pt-q" value="${esc(app.ptQ)}" placeholder="filter: NAME=VALUE …" aria-label="filter the data points by their values" title="Only the data points of these values: each word a value (NAME=VALUE: of that name, beginning so), all of them">
-    ${whereHtml(P, g.all)}<span class="meta">${n.toLocaleString('en-US')} data point${n === 1 ? '' : 's'}${g.rows.length < g.all.length ? ` (of ${g.all.length} rows: the filter)` : ''}</span>${stateChips(counts, {pick: true})}${pick}${said}</div>`;
+  const line = `<div class="ptline row">${whereHtml(P, g.all)}<span class="meta">${n.toLocaleString('en-US')} data point${n === 1 ? '' : 's'}${g.rows.length < g.all.length ? ` (of ${g.all.length} rows: the filter)` : ''}</span>${stateChips(counts, {pick: true})}${pick}${said}</div>`;
   const bar = pointsBarHtml(P, g);
   if (!P.points.length) return `${line}<p class="meta">The study has no data points: Settings → What varies, Steps.</p>`;
-  if (!g.rows.length) return `${line}${bar}<p class="meta">No data point matches ${app.ptQ.trim() ? `“${esc(app.ptQ)}”` : 'the filter'}${app.ptQ.trim() && Object.values(app.ptWhere).some(v => v.length) ? ' and the conditions chosen' : ''}.</p>`;
+  if (!g.rows.length) return `${line}${bar}<p class="meta">No data point matches the conditions chosen.</p>`;
   const left = [PT_TICK, ...g.names.map(k => colPx(valueTitle(k), g.texts.map(t => t[k])))], leftPx = left.reduce((a, w) => a + w, 0), floor = floorOf(P);
   const bands = g.targets.length ? bandsOf(g.targets, roomOf(leftPx), floor) : [[]];
   gridDrawn = {targets: g.targets, left: leftPx, floor, key: JSON.stringify(bands)};
@@ -113,7 +112,7 @@ export function pointsTabHtml() {
   };
   return line + bar + bands.map((ts, i) => `${i ? `<div class="bandh">${[...new Set(ts.map(machineOf))].map(m => esc(mT(m))).join(' · ')}</div>` : ''}<div class="mband">${band(ts)}</div>`).join('');
 }
-// (the pane now narrower or wider than the bands drawn are for: drawn anew; the filter typed: drawn as it is typed)
+// (the pane now narrower or wider than the bands drawn are for: drawn anew)
 export function wirePointGrid() {
   const refit = () => {
     if (!gridDrawn || view !== 'run' || app.runTab !== 'points' || !document.querySelector('#run-view table.pgrid')) return;
@@ -163,12 +162,6 @@ export function wirePointGrid() {
   v.addEventListener('keydown', ev => {  // (the keyboard on the grid: arrows, Space, Shift, Enter)
     const q = view === 'run' && app.runTab === 'points' && ev.target.closest && ev.target.closest('.q[data-sq]'), P = q && pointsNow();
     if (P && sqKeydown(P, q, ev)) ev.preventDefault();
-  });
-  let typed = null;
-  v.addEventListener('input', ev => {
-    if (ev.target.id !== 'pt-q') return;
-    app.ptQ = ev.target.value;
-    clearTimeout(typed); typed = setTimeout(renderRun, 120);
   });
 }
 // a key on a square (true: it did something): Enter its data point's tab; Space chooses it (or not); an arrow to the next square

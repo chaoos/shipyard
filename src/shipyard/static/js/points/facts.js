@@ -32,17 +32,6 @@ export function gridRows(P, targets = null) {
   const at = (row, n) => rank[n].get(JSON.stringify(row.values[n])) ?? -1;
   return [...rows.values()].sort((a, b) => { for (const n of P.axes) { const d = at(a, n) - at(b, n); if (d) return d; } return 0; });
 }
-// whether a row is of the filter typed: each word of it a value (NAME=TEXT: a value of that name that begins with it; else one
-// that has it, or its name's)
-export function rowMatch(row, q) {
-  const words = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const vals = Object.entries(row.values).map(([n, v]) => [n.toLowerCase(), String(v).toLowerCase()]);
-  return words.every(w => {
-    const i = w.indexOf('=');
-    if (i > 0) { const n = w.slice(0, i), v = w.slice(i + 1); return vals.some(([k, x]) => k === n && x.startsWith(v)); }
-    return vals.some(([k, x]) => x.includes(w) || k === w) || row.slug.toLowerCase().includes(w);
-  });
-}
 // a repeat's name: w1 … its warm-ups, r1 … the others (rep counts both: r1 is rep W+1)
 export const slotName = (x, warmup) => x.rep <= warmup ? `w${x.rep}` : `r${x.rep - warmup}`;
 // what a square says on hover: the repeat, its state and why, its attempt (the one that counts, else its newest): its Run, job
