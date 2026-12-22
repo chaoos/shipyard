@@ -57,6 +57,27 @@ class AttemptViewTest(AttemptCase):
     self.assertEqual(self.y.attempt_asks(bad, "machine"), "local")
     self.assertTrue(self.y.attempt_local(s, self.y.attempt_row(bad)).is_dir())
 
+  def test_an_attempts_shared_directory(self):
+    """Its shared directory ({shared_dir}, when its job used one): browsed on the machine, never where its files are
+    shown first."""
+    self.run_all()
+    aid = self.y.q("SELECT id FROM attempts WHERE study=? AND state='completed'", (self.name,))[0]["id"]
+    self.assertNotIn("shared", self.y.attempt_info(aid)["wheres"])  # (none used)
+    sd = self.sb.root / "shared" / "t"
+    (sd / "sub").mkdir(parents=True)
+    (sd / "sub" / "ktune_cache.dat").write_text("tuned\n")
+    self.y.db.execute("UPDATE attempts SET run_env=json_set(COALESCE(run_env, '{}'), '$.shared_dir', ?) WHERE id=?", (str(sd), aid))
+    self.y.db.commit()
+    v = self.y.attempt_info(aid)
+    self.assertEqual((v["wheres"][-1], v["where"]), ("shared", "local"))
+    ls = self.y.attempt_ls(aid, "shared")
+    self.assertEqual((ls["root"], [e["name"] for e in ls["entries"]]), (str(sd), ["sub"]))
+    self.assertEqual([e["name"] for e in self.y.attempt_ls(aid, "shared", "sub")["entries"]], ["ktune_cache.dat"])
+    self.assertEqual(self.y.attempt_file(aid, "shared", "sub/ktune_cache.dat")["text"], "tuned\n")
+    self.assertEqual(self.y.attempt_asks(aid, "shared"), "local")  # (on the machine: asked of it)
+    with self.assertRaises(ValueError):
+      self.y.attempt_ls(aid, "shared", "../..")
+
   def test_the_commands_of_one_attempt(self):
     self.run_all()
     a = self.y.q("SELECT id FROM attempts WHERE study=? AND slug='step=a_n=1' AND rep=2", (self.name,))[0]["id"]

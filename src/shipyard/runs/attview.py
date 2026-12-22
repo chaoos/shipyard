@@ -64,15 +64,18 @@ class AttemptView:
 
   # its files (browse.py's, of an attempt's directories)
   def attempt_wheres(self, s, a) -> list[str]:
-    """Where an attempt's files can be browsed: local (copied back), machine (its directory there)."""
+    """Where an attempt's files can be browsed: local (copied back), machine (its directory there), shared (its shared
+    directory there, {shared_dir}: when its job used one)."""
     out = ["local"] if self.attempt_local(s, a).is_dir() else []
-    return out + (["machine"] if a["dir"] and not a["dir_gone"] else [])
+    return out + (["machine"] if a["dir"] and not a["dir_gone"] else []) + (["shared"] if attempt_shared(a) else [])
 
   @staticmethod
   def attempt_where(a, wheres) -> str | None:
     """Where its files are shown first: on the machine while it is under way (or being copied back), else here."""
-    if not wheres:
-      return None
+    own = [w for w in wheres if w != "shared"]  # (its shared directory: only when asked for)
+    if not own:
+      return wheres[0] if wheres else None
+    wheres = own
     return "machine" if (a["state"] in UNDER_WAY or a["copying"]) and "machine" in wheres else wheres[0]
 
   def attempt_root(self, a, where):
@@ -83,7 +86,11 @@ class AttemptView:
       if a["dir_gone"] or not a["dir"]:
         raise NotFound("it has no directory on the machine" + (" any more" if a["dir_gone"] else " yet"))
       return a["dir"], self.machine(base_of(a["target"]))
-    raise ValueError(f"where = local or machine, not {where!r}")
+    if where == "shared":
+      if not (sd := attempt_shared(a)):
+        raise NotFound("it has no shared directory")
+      return sd, self.machine(base_of(a["target"]))
+    raise ValueError(f"where = local, machine or shared, not {where!r}")
 
   def attempt_asks(self, aid, where) -> str | None:
     """The machine an attempt's files are asked of (None: here, or no such attempt)."""
@@ -95,7 +102,7 @@ class AttemptView:
       w = where or self.attempt_where(a, self.attempt_wheres(self.points_study(a["study"]), a))
     except (ValueError, NotFound):
       return None
-    return base_of(a["target"]) if w == "machine" else None
+    return base_of(a["target"]) if w in ("machine", "shared") else None
 
   def attempt_ls(self, aid, where=None, rel="", q="", deep=False) -> dict:
     """One directory of an attempt's files (run_ls's answer): {where, wheres, root, dir, entries, cut, q}."""
@@ -120,6 +127,14 @@ class AttemptView:
     root, m = self.attempt_root(a, where)
     times = json.loads(a["times"] or "{}") if where == "local" else None
     return self.file_at(root, m, where, rel, start, max(1000, min(int(nbytes), 4_000_000)), at, times)
+
+
+def attempt_shared(a) -> str | None:
+  """An attempt's shared directory on the machine ({shared_dir}, as its job made it: None, it used none)."""
+  try:
+    return json.loads(a.get("run_env") or "{}").get("shared_dir") or None
+  except ValueError:
+    return None
 
 
 def attempt_brief(a, e) -> dict:

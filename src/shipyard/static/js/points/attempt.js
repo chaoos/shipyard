@@ -13,8 +13,9 @@ import {ptAccept} from './accept.js';
 import {ptFetch} from './cmdbar.js';
 import {slotName} from './facts.js';
 import {showJob} from './jobs.js';
-const AT_WHERE = {local: 'copied back', machine: 'on the machine'};
-const AT_WHY = {local: 'its files copied back (here)', machine: 'its directory on the machine (all it wrote, also what was not copied back)'};
+const AT_WHERE = {local: 'copied back', machine: 'on the machine', shared: 'shared directory'};
+const AT_WHY = {local: 'its files copied back (here)', machine: 'its directory on the machine (all it wrote, also what was not copied back)',
+  shared: 'its shared directory on the machine ({shared_dir}: shared with other attempts, never copied back)'};
 const AT_UNDER_WAY = ['waiting', 'submitting', 'queued', 'running'];  // (an attempt's states under way: runs/repeats.py)
 const attOf = id => { if (!app.ptAtts.has(id)) app.ptAtts.set(id, {pane: 'stdout', dir: '', files: {}}); return app.ptAtts.get(id); };
 export const attTag = id => { const A = id && app.ptAtts.get(id); return A ? [tagOf(A.data), A.failed && String(A.failed.message)] : null; };
@@ -56,6 +57,7 @@ async function loadFile(id, path, o = {}) {
 // since: the line found again by its text, in what was loaded)
 async function openAt(id, file, at, text) {
   const A = attOf(id);
+  if (A.where === 'shared') { A.where = A.data.where; A.ls = null; A.dir = ''; }  // (an error's file: its own, not the shared directory's)
   if (['stdout', 'stderr'].includes(file)) A.pane = file; else { A.open = file; A.pane = 'file'; }
   renderRun();
   await loadFile(id, file, {at, bytes: 60000, start: false, hit: null, hitThere: false});
@@ -130,7 +132,7 @@ function panesHtml(id) {
   const A = attOf(id), a = A.data, tab = (k, label, title) => `<button type="button" role="tab" class="${A.pane === k ? 'on' : ''}" aria-selected="${A.pane === k}" data-attpane="${k}" title="${esc(title)}">${label}</button>`;
   const where = a.wheres.length > 1 ? a.wheres.map(w => `<button class="small${w === A.where ? ' on' : ''}" data-attwhere="${w}" title="${esc(AT_WHY[w])}">${AT_WHERE[w]}</button>`).join('')
     : A.where ? `<span class="meta" title="${esc(AT_WHY[A.where])}">${AT_WHERE[A.where]}</span>` : '';
-  const strip = `<div class="row attpanes"><div class="tabs" role="tablist" aria-label="The attempt's output">${tab('stdout', 'stdout', 'its standard output')}${tab('stderr', 'stderr', 'its standard error')}${A.open ? tab('file', esc(shPath(A.open)), 'the file opened from Files') : ''}${tab('files', 'Files', 'its files: copied back, or in its directory on the machine')}${tab('history', `History (${a.history.length})`, 'what happened to it')}</div>
+  const strip = `<div class="row attpanes"><div class="tabs" role="tablist" aria-label="The attempt's output">${tab('stdout', 'stdout', 'its standard output')}${tab('stderr', 'stderr', 'its standard error')}${A.open ? tab('file', esc(shPath(A.open)), 'the file opened from Files') : ''}${tab('files', 'Files', 'its files: copied back, in its directory on the machine, or its shared directory')}${tab('history', `History (${a.history.length})`, 'what happened to it')}</div>
     <span style="margin-left:auto" class="row">${where}<button class="small" data-attref title="Read it anew" aria-label="Read it anew">⟳</button></span></div>`;
   if (A.pane === 'history') return strip + attHistHtml(a.history);
   if (!A.where) return strip + '<p class="meta">No files yet: it has no directory on the machine, and nothing was copied back.</p>';
@@ -174,8 +176,9 @@ export async function attClick(ev, reload) {
     await showJob({collect: A.data && A.data.collect ? A.data.collect.id : null, job: jl.dataset.attjob ? +jl.dataset.attjob : null, att: id});
     return true;
   }
-  if (p) { A.pane = p.dataset.attpane; await go(); return true; }
-  if (w) { A.where = w.dataset.attwhere; A.dir = ''; A.ls = null; await go(); return true; }
+  if (p) { A.pane = p.dataset.attpane; if (A.where === 'shared' && ['stdout', 'stderr'].includes(A.pane)) { A.where = A.data.where; A.ls = null; A.dir = ''; } await go(); return true; }
+  // (the shared directory: its Files; its own files, stdout, stderr: not looked for there)
+  if (w) { A.where = w.dataset.attwhere; A.dir = ''; A.ls = null; if (A.where === 'shared' && A.pane !== 'history') { A.pane = 'files'; A.open = null; } await go(); return true; }
   if (d) { A.dir = d.dataset.attdir; await go(); return true; }
   if (o && o.dataset.attat) { await openAt(id, o.dataset.attopen, +o.dataset.attat, o.dataset.atttext); return true; }
   if (o) { A.open = o.dataset.attopen; A.pane = 'file'; delete A.files[`${A.where}:${A.open}`]; await go(); return true; }
