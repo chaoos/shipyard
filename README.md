@@ -1154,7 +1154,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   row, a column, Shift a range), or choose by state (the chips) or by Run; arrows, Space, Shift and Enter on the
   keyboard; the choice is kept per browser tab. A double click (or Enter) opens the data point's tab. The bar acts on
   what is chosen, each command with how many it does and what it leaves out and why: *Run…*, *N more…*,
-  *Count* / *Don't count*, *Accept as current…*, *Fetch…*, *Cancel*, *Delete…*, *Never run…* (a rule per machine that
+  *Count* / *Don't count*, *Accept as current…*, *Fetch…*, *Cancel*, *Clean up…*, *Delete…*, *Never run…* (a rule per machine that
   catches them; their attempts stay). **Jobs**: the study's jobs by Run: shape, Slurm job, state, once it started
   its progress (a bar of its steps: completed, failed, not run, the one running; *12 of 80 steps ended · step 13
   running*), its attempts (a line each), node-hours, its *history* (made, submitted, queued and why, running, how it ended, cancel asked), the job's
@@ -1186,6 +1186,13 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   and on its machine; their files copied back, their rows and history go, their directories on the machines only if
   ticked too (`shipyard study delete NAME SEL [--there]`, `study reset NAME POINT|#ID` one attempt); those under way cannot
   be. The shared directories stay (*Repeats* lists them).
+  **Clean up…** (beside *Run…* in the head: of the chosen, else of the whole study; in the bar: of the chosen) deletes
+  only the attempts that ended and do not count: a tick per kind (failed, timed out, out of memory, node failure,
+  submission failed, cancelled, not run; *completed, replaced*: a newer attempt of its repeat counts, not ticked at
+  first), with how many and their size here. By default only of repeats that succeeded (one of their attempts counts);
+  *also of the repeats still to do* (they are to do again, why they failed gone with them); of the whole study *also of
+  the data points the study no longer has*; *also their directories on the machines*. Never the attempt that counts,
+  nor one under way (`shipyard study clean NAME [SEL] [--kind K] [--open] [--gone] [--there] [-y]`).
 - **Studies of before** (a job script, Tries and Runs): every one is converted at the start of `shipyard serve` and of
   every command (but `drive`), once: its study.toml written anew with step scripts (each launch of its job script a
   step), its runs as attempts (in their Tries and Runs, now Runs of the same numbers; one current stays current, one

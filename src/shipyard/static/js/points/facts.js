@@ -54,6 +54,7 @@ export function stateChips(counts, {href = '', small = false, old = false, pick 
 // a square's key, as chosen: its target, data point (slug) and repeat
 export const sqKey = (t, slug, rep) => `${t}\t${slug}\t${rep}`;
 const UNDER = ['queued', 'running'];
+const UNDER_WAY_ATT = ['waiting', 'submitting', 'queued', 'running'];  // (an attempt's states under way: runs/repeats.py)
 export const TO_COLLECT = ['to do', 'failed', 'not run', 'outdated'], AGAIN = ['collected', 'files missing'];  // (what Run… takes; of the chosen, ticked: again)
 const idsOf = x => [...new Set([x.attempt, x.newest, ...(x.attempts || [])].filter(Boolean))];
 // What each command of the bar does of the repeats chosen ([[data point, slot]]): {act: {n: how many it does (repeats,
@@ -79,7 +80,8 @@ export function cmdCounts(P, chosen) {
   of('accept', 'repeats', x => x.state === 'outdated' || null, () => 'not outdated');
   of('fetch', 'repeats', x => x.state === 'files missing' || null, () => 'no files missing');
   of('cancel', 'repeats', x => UNDER.includes(x.state) || null, () => 'not under way');
-  of('delete', 'attempts', x => idsOf(x).filter(id => !['waiting', 'submitting', 'queued', 'running'].includes(a(id).state)).length || null, x => idsOf(x).length ? 'under way: Cancel them first' : 'no attempt');
+  of('clean', 'attempts', x => idsOf(x).filter(id => id !== x.attempt && !UNDER_WAY_ATT.includes(a(id).state) && (a(id).state !== 'completed' || x.attempt)).length || null, () => 'nothing to clean up: their attempts count, or are under way');
+  of('delete', 'attempts', x => idsOf(x).filter(id => !UNDER_WAY_ATT.includes(a(id).state)).length || null, x => idsOf(x).length ? 'under way: Cancel them first' : 'no attempt');
   out.never = {n: pts, of: 'data points', left: {}};
   return out;
 }

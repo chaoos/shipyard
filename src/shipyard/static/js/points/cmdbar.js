@@ -1,5 +1,5 @@
 // The command bar of the grid of data points (docs/plan/40-data-points.md §4): what is chosen, and what each command does of
-// it (how many, what it leaves out and why): Run…, N more…, Count, Don't count, Accept as current…, Fetch, Cancel, Delete…,
+// it (how many, what it leaves out and why): Run…, N more…, Count, Don't count, Accept as current…, Fetch, Cancel, Clean up… (points/clean.js), Delete…,
 // Never run…; Run… also in the head (of the chosen, else of all to run), with its plan before it submits (and the shared data
 // still on its machines: points/shared.js); of the states ticked
 // (to do, failed, not run, outdated; of the chosen also collected, files missing: again)
@@ -17,6 +17,7 @@ import {AGAIN, TO_COLLECT, askKeys, cmdCounts, pBadge, slotName} from './facts.j
 import {loadPoints, pointsNow} from './grid.js';
 import {planHtml, studyLimits, timeLimitHint} from './plan.js';
 import {RS_BOX, rsLook} from './shared.js';
+import {cleanAsk} from './clean.js';
 // the commands: [act, label ({n}: how many), what it does]
 const labelOf = (label, n) => label.replace(/ ?\{n\}/, n ? ` ${n}` : '');
 const CMDS = [
@@ -27,6 +28,7 @@ const CMDS = [
   ['accept', 'Accept {n}…', 'Accept as current: what changed since these outdated attempts ran does not matter to them'],
   ['fetch', 'Fetch {n}…', 'Copy back again the files these repeats\' attempts miss (what each misses looked at on the machine first)'],
   ['cancel', 'Cancel {n}', 'Cancel their attempts under way: queued ones skipped, a running step cancelled (a job left with none: cancelled)'],
+  ['clean', 'Clean up {n}…', 'Delete the attempts of the repeats chosen that ended and do not count (never the one that counts, nor one under way): by kind, how many first'],
   ['delete', 'Delete {n}…', 'Delete the attempts of the repeats chosen that ended: their files here (and on the machine, if ticked), their rows and history'],
   ['never', 'Never run {n}…', 'A rule of the study that leaves the data points chosen out (a rule per machine)']];
 const ptBusy = new Set();
@@ -40,7 +42,7 @@ export function pointsBarHtml(P, g) {
   const hidden = chosen.filter(([p]) => !shown.has(p)).length, pts = new Set(chosen.map(([p]) => p)).size, c = cmdCounts(P, chosen);
   const btn = ([act, label, tip]) => {
     const x = c[act], n = x.n || x.again || 0, dis = !n || ptBusy.has(act), left = ptLeftText(x.left);  // (Run… of collected ones only: of them, again)
-    return `<button data-ptact="${act}" class="${act === 'collect' ? 'primary' : act === 'delete' ? 'danger' : ''}${ptBusy.has(act) ? ' busy' : ''}" ${dis ? 'disabled' : ''} title="${esc(`${tip}.\n${n ? `Of the chosen: ${ofText(n, x.of)}${x.n ? '' : ' (again)'}` : `None of the chosen`}${left ? `; left out: ${left}` : ''}`)}">${esc(labelOf(label, n))}</button>`;
+    return `<button data-ptact="${act}" class="${act === 'collect' ? 'primary' : ['delete', 'clean'].includes(act) ? 'danger' : ''}${ptBusy.has(act) ? ' busy' : ''}" ${dis ? 'disabled' : ''} title="${esc(`${tip}.\n${n ? `Of the chosen: ${ofText(n, x.of)}${x.n ? '' : ' (again)'}` : `None of the chosen`}${left ? `; left out: ${left}` : ''}`)}">${esc(labelOf(label, n))}</button>`;
   };
   return `<div class="cmdbar ptbar on"><span class="said"><b>${ofText(n, 'repeats')} chosen</b> of ${ofText(pts, 'data points')}${hidden ? ` <span class="meta">(${hidden} not shown: the filter)</span>` : ''} · <a href="#" data-ptact="clear">clear</a></span>
     <span class="cmds">${CMDS.map(btn).join('')}</span></div>`;
@@ -51,6 +53,12 @@ export function collectBtnHtml() {
   const c = !P ? 0 : x ? x.n || x.again : TO_COLLECT.reduce((a, k) => a + (P.counts[k] || 0), 0);
   const tip = !P ? 'Once the data points are in' : chosen.length ? `Run the ${c} of the chosen that are to do, failed, not run or outdated${x.n ? '' : ' (collected: again)'}: their plan first` : `Run every repeat that is to do, failed, not run or outdated (${c}): the plan first. To run some only, choose them on Data points`;
   return `<button data-ptact="collect" class="primary${ptBusy.has('collect') ? ' busy' : ''}" ${!P ? 'disabled' : ''} title="${esc(tip)}">Run${c ? ` ${c}` : ''}…</button>`;
+}
+// Clean up… of the head: of the chosen (those that ended and do not count of them), else of the whole study
+export function cleanBtnHtml() {
+  const P = pointsNow(), chosen = P ? chosenOf(P) : [], n = P && chosen.length ? cmdCounts(P, chosen).clean.n : null;
+  const tip = !P ? 'Once the data points are in' : chosen.length ? `Delete the ${n} attempt${n === 1 ? '' : 's'} of the chosen that ended and do not count: by kind, how many first` : 'Delete the attempts of the study that ended and do not count (failed, not run, replaced …; never the one that counts): by kind, how many first. To clean up some only, choose them on Data points';
+  return `<button data-ptact="clean" class="${ptBusy.has('clean') ? 'busy' : ''}" ${!P || n === 0 ? 'disabled' : ''} title="${esc(tip)}">Clean up${n ? ` ${n}` : ''}…</button>`;
 }
 // the selection the server takes of the chosen (curate.py chosen_slots: slots)
 const ptSelOf = chosen => ({slots: chosen.map(([p, x]) => [p.target, p.slug, x.rep])});
@@ -175,6 +183,13 @@ async function ptAct(act, b) {
   if (act === 'clear') { app.ptChosen.clear(); ptChosenSave(); return renderRun(); }
   const chosen = chosenOf(P), x = cmdCounts(P, chosen)[act];
   if (act === 'collect') return collectAsk();
+  if (act === 'clean') {  // (of the chosen, else of the whole study: the head's)
+    if (chosen.length && !(x && x.n)) return;
+    if (ptBusy.has(act)) return;
+    ptBusy.add(act);
+    try { if (await cleanAsk(name, chosen.length ? ptSelOf(chosen) : null)) await loadPoints(true); } finally { ptBusy.delete(act); }
+    return renderRun();
+  }
   if (!x || !x.n) return;
   if (act === 'fetch' || act === 'accept') {  // (looked at first, in a dialog of their own)
     ptBusy.add(act); if (b) b.classList.add('busy');

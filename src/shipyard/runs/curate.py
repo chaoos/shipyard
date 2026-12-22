@@ -253,6 +253,12 @@ class Curating:
     s = self.points_study(name)
     rows = self.chosen_attempts(s, sel)
     gone = [a for a in rows if a["state"] in ATT_FINAL or a["state"] == "waiting"]
+    ids = self.drop_attempts(s, gone, there)
+    return {"deleted": len(ids), "kept": len(rows) - len(ids)}
+
+  def drop_attempts(self, s: Study, gone: list[dict], there=False, said="deleted", detail=None) -> list[int]:
+    """Attempts away (ended, or waiting): their files here (and on the machine: there), their rows and history, a job left
+    with none of them; the results anew, an event (said: what was done, detail: more of it). Their ids."""
     for a in gone:
       self.remove_local(self.attempt_local(s, a))
     if there:
@@ -276,9 +282,9 @@ class Curating:
         self.db.commit()
       self.changed()
       self.write_results(s)
-      self.event("delete", "study", s.name, f"deleted {attempts_said(ids)}" + (" (here and on the machines)" if there else " (here)"), {"runs": ids},
-                 {"runs": len(ids), "there": there}, of=about)
-    return {"deleted": len(ids), "kept": len(rows) - len(ids)}
+      self.event("delete", "study", s.name, f"{said} {attempts_said(ids)}" + (" (here and on the machines)" if there else " (here)"), {"runs": ids},
+                 {"runs": len(ids), "there": there, **(detail or {})}, of=about)
+    return ids
 
   def never_points(self, name, sel: dict, why="") -> dict:
     """Never run… the data points chosen: a rule per machine catching them only (add_nevers)."""

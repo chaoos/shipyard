@@ -949,3 +949,49 @@ step = "b"
     pg.locator("#pl [data-plsave]").click()
     expect(pg.locator("#pl")).to_contain_text("as saved")
     self.assertIn('step = "a"', (self.sb.studies / RES / "study.toml").read_text().split("[[plot]]", 1)[1])
+
+
+class CleanUpTest(PageTest):
+  """Clean up… (static/js/points/clean.js): of the whole study from the head, of the chosen from the bar; the attempts that
+  ended and do not count by kind, of repeats that succeeded (none here), still to do if ticked."""
+  viewport = {"width": 1500, "height": 1000}
+
+  @classmethod
+  def prepare(cls, sb):
+    PointsGridTest.prepare.__func__(cls, sb)
+
+  def grid(self):
+    pg = self.open(f"#/runs/{NAME}/points", wait="table.pgrid")
+    page_modules(pg)
+    return pg
+
+  def sq(self, pg, slug, rep, env="default"):
+    return PointsChooseTest.sq(self, pg, slug, rep, env)
+
+  def test_clean_up_of_the_chosen_then_of_the_study(self):
+    pg = self.grid()
+    self.sq(pg, "step=a_n=2", 2).click()  # (not run: its warm-up failed)
+    b = pg.locator(".ptbar [data-ptact='clean']")
+    expect(b).to_have_text("Clean up 1…")
+    expect(pg.locator(".svhead [data-ptact='clean']")).to_have_text("Clean up 1…")
+    b.click()
+    dl = pg.locator("dialog")
+    expect(dl.locator("h4")).to_contain_text("Clean up of the chosen")
+    expect(dl.locator("[data-clkind='not run']")).to_be_checked()
+    expect(dl.locator("[data-clsum]")).to_have_text("Nothing ticked to clean up")  # (of a repeat still to do: only if ticked)
+    expect(dl.locator("[data-clgo]")).to_be_disabled()
+    dl.locator("[data-clopen]").check()
+    expect(dl.locator("[data-clgo]")).to_have_text("Clean up 1")
+    dl.locator("[data-clgo]").click()
+    expect(self.sq(pg, "step=a_n=2", 2)).to_have_class(re.compile(r"s-to-do|s-todo"))
+    pg.locator(".ptbar [data-ptact='clear']").click()
+    pg.locator(".svhead [data-ptact='clean']").click()  # (nothing chosen: of the whole study)
+    dl = pg.locator("dialog")
+    expect(dl.locator("h4")).to_have_text(re.compile(r"Clean up$"))
+    expect(dl.locator(".cltab")).to_contain_text("failed")
+    expect(dl.locator(".cltab")).to_contain_text("not run")
+    dl.locator("[data-clopen]").check()
+    expect(dl.locator("[data-clgo]")).to_have_text("Clean up 3")  # (n=1 r2, n=2 w1 failed, n=2 r3 not run)
+    dl.locator("[data-clkind='failed']").uncheck()
+    expect(dl.locator("[data-clgo]")).to_have_text("Clean up 1")
+    dl.locator("button[value='no']").click()

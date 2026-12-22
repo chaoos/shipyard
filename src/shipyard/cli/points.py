@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from ..common import batch_kind
 from ..names import base_of, sh_path
+from ..runs.clean import CLEAN_KINDS
 from ..runs.pack import plan_text
 from ..runs.repeats import STATES, exit_text
 from .text import day_time, label, paint, rpaint
@@ -451,6 +452,33 @@ def cmd_points_delete(y: Yard, args):
   return 0
 
 
+def cmd_points_clean(y: Yard, args):
+  sel = chosen_of(y, args) or None
+  kinds = args.kind or [k for k in CLEAN_KINDS if k != "replaced"]
+  look = y.clean_look(args.study, sel)
+  bs = ["fixed", *(["open"] if args.open else []), *(["gone"] if args.gone else [])]
+  heads = {"fixed": "of repeats that succeeded", "open": "of repeats still to do", "gone": "of data points gone"}
+  cols = [b for b in heads if b != "gone" or look["whole"]]
+  if not look["kinds"]:
+    print("Nothing to clean up: every attempt that ended counts, or is under way.")
+    return 0
+  print(f"{'':24}" + "".join(f"{heads[b]:>27}" for b in cols))
+  n = 0
+  for k in look["kinds"]:
+    on = k["kind"] in kinds
+    print(f"{('[x] ' if on else '[ ] ') + k['kind']:24}" + "".join(f"{k[b]['n']:>27}" for b in cols))
+    n += sum(k[b]["n"] for b in bs) if on else 0
+  print(f"{n} attempt{'s' if n != 1 else ''} to delete ({', '.join(heads[b] for b in bs)}): their files here" + (" and on the machines" if args.there else "")
+        + ", their history. It cannot be undone." + ("" if args.open else " (--open: of the repeats still to do too)"))
+  if not n:
+    return 0
+  if not args.yes and (not sys.stdin.isatty() or input("Clean them up? [y/N] ").strip().lower() not in ("y", "yes")):
+    print("Nothing deleted (-y: without asking).")
+    return 0
+  r = y.clean_attempts(args.study, sel, kinds, args.open, args.gone, args.there)
+  print(f"{r['deleted']} deleted")
+  return 0
+
 def cmd_points_reset(y: Yard, args):
   s = y.study(args.study)
   a = find_attempt(y, s, args.point, args.target, args.rep)
@@ -504,6 +532,17 @@ def add_points_parsers(ss):
   q.add_argument("--there", action="store_true", help="Their directories on the machines too.")
   q.add_argument("-y", "--yes", action="store_true", help="Without asking.")
   q.set_defaults(fn=cmd_points_delete)
+  q = ss.add_parser("clean", help="Clean up…: the attempts of the repeats chosen (none: of the whole study) that ended and do not count, deleted "
+                   "(never the one that counts, nor one under way): of repeats one of whose attempts counts; --open: of those still to do too.")
+  q.add_argument("study")
+  sel_args(q)
+  q.add_argument("--kind", action="append", choices=CLEAN_KINDS,
+                 help="Only attempts of this kind (several: repeat; default: all but replaced, completed ones that another attempt of their repeat replaced).")
+  q.add_argument("--open", action="store_true", help="Also of repeats none of whose attempts counts: they are to do again, why they failed gone with them.")
+  q.add_argument("--gone", action="store_true", help="Also the attempts of data points the study no longer has (of the whole study only).")
+  q.add_argument("--there", action="store_true", help="Their directories on the machines too.")
+  q.add_argument("-y", "--yes", action="store_true", help="Without asking.")
+  q.set_defaults(fn=cmd_points_clean)
   q = ss.add_parser("never", help="Never run… the data points chosen: a rule per machine of study.toml catching them only.")
   q.add_argument("study")
   sel_args(q, state=False)

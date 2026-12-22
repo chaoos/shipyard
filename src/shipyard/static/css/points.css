@@ -123,3 +123,4 @@ table.tmtable td.on { font-weight: 600; }
 table.jobs tr.jfocus > td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 table.jobs tr.jfocus { background: var(--info-bg); }  /* (the row: its last cell, a flex box, too) */
 table.jobs tr.jatts div.jfocus { font-weight: 600; }
+.cltab { border-collapse: collapse; margin: 6px 0 8px; } .cltab th, .cltab td { padding: 3px 10px; text-align: left; border-bottom: 1px solid var(--line); } .cltab .num { text-align: right; } .cltab td.cloff { opacity: .4; text-decoration: line-through; }

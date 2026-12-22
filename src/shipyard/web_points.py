@@ -23,6 +23,11 @@ class PointsRoutes:
     self.send_asked(arg, act.replace("_", " ").capitalize() or "the command", None, lambda: self.hub.points_act(
       name, act, arg.get("sel") or {}, int(arg.get("n") or 1), arg.get("note"), bool(arg.get("there")), str(arg.get("why") or ""), bool(arg.get("look"))))
 
+  def post_study_clean(self, arg, name):  # (Clean up…: {sel (none: the whole study), look: what it would delete; kinds, open, gone, there})
+    sel = arg.get("sel") or None
+    self.send_asked(arg, "Clean up", None, lambda: self.hub.clean_look(name, sel) if arg.get("look") else self.hub.clean_attempts(
+      name, sel, arg.get("kinds") or [], bool(arg.get("open")), bool(arg.get("gone")), bool(arg.get("there"))))
+
   def get_study_point(self, arg, name):  # (a data point's tab: its repeats and their attempts: runs/attview.py)
     target, slug = arg.get("target") or "", arg.get("slug") or ""
     self.send_kept(arg, f"point:{name}:{target}:{slug}", lambda: self.hub.point_detail(name, target, slug))
@@ -63,6 +68,7 @@ POINTS_ROUTES = [
   ("POST", r"/api/study/([\w.-]+)/plan", PointsRoutes.post_study_plan),
   ("POST", r"/api/study/([\w.-]+)/collect", PointsRoutes.post_study_collect),
   ("POST", r"/api/study/([\w.-]+)/attempts", PointsRoutes.post_study_attempts),
+  ("POST", r"/api/study/([\w.-]+)/clean", PointsRoutes.post_study_clean),
   ("GET", r"/api/study/([\w.-]+)/point", PointsRoutes.get_study_point),
   ("GET", r"/api/study/([\w.-]+)/steptimes", PointsRoutes.get_study_steptimes),
   ("GET", r"/api/attempt/(\d+)", PointsRoutes.get_attempt),
