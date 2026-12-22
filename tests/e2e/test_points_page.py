@@ -665,11 +665,31 @@ class JobsTabTest(PageTest):
     expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.going}")
 
   def test_fits_a_narrow_page(self):
+    """Also a job of many nodes (its node list long), with an error naming a long path: broken, the table in its box."""
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        nodes = "nid[" + ",".join(f"{2400 + 2 * i:06d}" for i in range(40)) + "]"
+        path = "/scratch/somewhere/shipyard/studies/dp/shared/local@e3/b500/nodes=2x2x2x4_size=64x64x64x128/ktune_cache.dat"
+        k = y.x("INSERT INTO jobs (study, target, batch, kind, state, job, shape, nnodes, nodelist, error) VALUES (?, 'local%e3', ?, 'repeat', 'failed', '780', '[]', 40, ?, ?)",
+                (NAME, self.second, nodes, f"exit 15: Memory access fault (in {path})"))[0]
+      finally:
+        y.db.close()
+    self.addCleanup(self.drop_job, k)
     pg = self.jobs()
+    expect(pg.locator(f"#run-view tr[data-job='{k}']")).to_contain_text("40 nodes", timeout=20000)  # (written behind the server's back: once its answer is anew)
     pg.set_viewport_size({"width": 1024, "height": 900})
     pg.wait_for_timeout(200)
     self.assertFalse(pg.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"))
     self.assertLessEqual(*pg.evaluate("[document.querySelector('table.jobs').getBoundingClientRect().right, document.querySelector('details.jcollect').getBoundingClientRect().right]"))
+
+  def drop_job(self, k):
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        y.x("DELETE FROM jobs WHERE id=?", (k,))
+      finally:
+        y.db.close()
 
   def test_cancel_a_jobs_attempts(self):
     pg = self.jobs()

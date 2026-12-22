@@ -73,6 +73,7 @@ details.jcollect[open] > summary::before { content: '▾'; }
 details.jcollect > summary::-webkit-details-marker { display: none; }
 table.jobs { margin-top: 8px; width: 100%; }
 table.jobs td { vertical-align: top; }
+table.jobs td .meta, table.jobs tr.jatts td, table.jobs tr.jhist td { overflow-wrap: anywhere; }  /* (a long node list, a path in an error: broken, the table in its box) */
 table.jobs td.jshape { font-size: 12px; max-width: 260px; }
 table.jobs td.jshape .nobr, table.atthist td.nobr, table.jobs td.nobr { white-space: nowrap; }
 table.jobs tr.jatts td, table.jobs tr.jfiles td { border-top: 0; padding-top: 0; }
