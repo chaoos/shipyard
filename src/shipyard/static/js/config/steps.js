@@ -6,6 +6,7 @@ import {tabOn, tabsHtml} from '../lib/keys.js';
 import {buildMsgT, cT, mT, tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
 import {isPhone, onPhone, phoneFold} from '../lib/phone.js';
+import {stepInSight} from '../lib/reveal.js';
 import {cellHash, formatRoute} from '../lib/route.js';
 import {mdBlock} from '../lib/md.js';
 import {$, asBtn, esc, fileHtml, sortedJson} from '../lib/util.js';
@@ -63,7 +64,9 @@ export function cfgGoStep(k, quiet) {
   tabOn(ed.querySelector('.csteps'), 'cstep', k);
   if (k === 'summary') { cfgSummary(); cfgDraft.now(); }  // (checking… until the draft check's answer of the form as it is)
   syncRoute();
-  if (!quiet) ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
+  if (quiet) return;
+  if (isPhone()) stepInSight(ed.querySelector('.csteps'), ed.querySelector(`[data-cpanel="${k}"]`));
+  else ed.querySelector('.csteps').scrollIntoView({block: 'nearest'});
 }
 // A step's values as shown, in order (its fields, the names of its blocks, their checks): its tab's mark is on while
 // they differ from those it was drawn with (a build system's settings: their JSON's order is as touched, not compared)

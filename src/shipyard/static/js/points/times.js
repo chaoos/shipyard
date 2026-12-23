@@ -5,6 +5,7 @@
 // same (n, min, median, mean, 95th percentile, max, 1.5 × the longest: what Run… counts on; "use": that as the step's time of
 // the kinds ticked, in Settings). Of a data point: its own, or every data point of its step (a choice)
 import {tT} from '../lib/names.js';
+import {isPhone} from '../lib/phone.js';
 import {api, closeBtn, esc, q} from '../lib/util.js';
 import {openDialog} from '../lib/widgets.js';
 import {PLOT_INK, PLOT_PAL, plotDark} from '../plot/data.js';
@@ -29,8 +30,13 @@ export function openTimes(o) {
     else if (t.matches('[data-tmscope]')) { tmNow.scope = t.value; return tmLoad(); }
     tmDraw();
   });
+  const turned = new ResizeObserver(() => { if (tmNow && tmNow.data && tmW() !== tmNow.w) tmDraw(); });
+  turned.observe(dl);
+  dl.addEventListener('close', () => turned.disconnect());
   tmLoad();
 }
+// (a phone: the figure drawn as wide as the dialog, its texts at their size; 0: as wide as it is made, scaled)
+const tmW = () => { const b = isPhone() && document.querySelector('#times-dlg .tmbody'); return b ? Math.round(b.clientWidth) : 0; };
 async function tmLoad() {  // (the last answer shown meanwhile, its controls too: said to be loading)
   const o = tmNow;
   o.err = null; o.busy = true;
@@ -45,7 +51,7 @@ const tmTitle = o => o.scope === 'point' ? `Times of data point ${o.slug}` : `Ti
 function tmDraw() {
   const dl = document.getElementById('times-dlg'), o = tmNow;
   if (!dl || !o) return;
-  dl.querySelector('h4').textContent = tmTitle(o);
+  dl.querySelector('h4').textContent = tmTitle(o); o.w = tmW();
   const body = dl.querySelector('.tmbody'), was = document.activeElement && dl.contains(document.activeElement) ? tmFocusKey(document.activeElement) : null;
   body.innerHTML = o.err ? `<div class="err-inline">${esc(o.err)}</div>` : !o.data ? '<p class="meta pulse">loading…</p>' : tmHtml(o);
   const back = was && body.querySelector(was);
@@ -100,7 +106,7 @@ function tmTicks(top) {
 }
 const tmJit = id => ((id * 2654435761) % 1000) / 1000 - 0.5;  // (a dot's place across its lane: of its id, the same each time)
 function tmSvg(o, rows, lims, mode) {
-  const ink = PLOT_INK[mode], pal = PLOT_PAL[mode], W = 720, L = 170, R = 16, top = lims.length > 1 ? 36 : 22, lane = 34, H = top + rows.length * lane + 26;
+  const ink = PLOT_INK[mode], pal = PLOT_PAL[mode], small = !!o.w, W = o.w || 720, L = small ? 12 : 170, R = 16, top = lims.length > 1 ? 36 : 22, lane = small ? 48 : 34, H = top + rows.length * lane + 26;
   const most = Math.max(...lims.map(x => x.s), ...rows.map(r => r.st.longest)) || 60, ticks = tmTicks(most * 1.04), end = Math.max(most * 1.04, ticks[ticks.length - 1]);
   const X = s => L + (W - L - R) * s / end, n = x => Math.round(x * 10) / 10;
   const out = [`<svg class="tmplot" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(`${tmTitle(o)}: each attempt's time on each machine and environment (the table below has the same)`)}" style="background:${ink.bg}">`];
@@ -109,9 +115,9 @@ function tmSvg(o, rows, lims, mode) {
       `<text x="${n(X(s))}" y="${H - 10}" text-anchor="middle" font-size="11" fill="${ink.muted}">${s ? esc(tmDur(s)) : '0'}</text>`);
   }
   rows.forEach(({t, st}, i) => {
-    const y = top + i * lane + lane / 2, cut = s => s.length > 24 ? s.slice(0, 23) + '…' : s, name = tT(t.target);
-    out.push(`<text x="${L - 10}" y="${y + 4}" text-anchor="end" font-size="12" fill="${ink.ink}"${t.target === o.target ? ' font-weight="bold"' : ''}><title>${esc(name)}</title>${esc(cut(name))}</text>`);
-    if (i) out.push(`<line x1="${L}" x2="${W - R}" y1="${y - lane / 2}" y2="${y - lane / 2}" stroke="${ink.grid}"/>`);
+    const y = top + i * lane + (small ? 32 : lane / 2), fit = small ? Math.floor((W - L - R) / 7) : 24, cut = s => s.length > fit ? s.slice(0, fit - 1) + '…' : s, name = tT(t.target);
+    out.push(`<text ${small ? `x="${L}" y="${y - 17}"` : `x="${L - 10}" y="${y + 4}" text-anchor="end"`} font-size="12" fill="${ink.ink}"${t.target === o.target ? ' font-weight="bold"' : ''}><title>${esc(name)}</title>${esc(cut(name))}</text>`);
+    if (i) out.push(`<line x1="${L}" x2="${W - R}" y1="${top + i * lane}" y2="${top + i * lane}" stroke="${ink.grid}"/>`);  // (a phone's: its name above it, in its lane)
     if (!st.shown.length) {
       out.push(`<text x="${L + 6}" y="${y + 4}" font-size="11" fill="${ink.muted}">${t.samples.length ? 'none of the ticked' : 'never ran here'}</text>`);
       return;
@@ -131,7 +137,7 @@ function tmSvg(o, rows, lims, mode) {
   lims.forEach((x, k) => {  // (the warm-ups' their colour, its label a line above the other's)
     const c = x.warm && o.reps ? pal[1] : ink.ink, ty = top - 8 - (lims.length - 1 - k) * 14;
     out.push(`<line x1="${n(X(x.s))}" x2="${n(X(x.s))}" y1="${ty + 4}" y2="${H - 26}" stroke="${c}" stroke-width="1.5" stroke-dasharray="4 3"/>`,
-      `<text x="${n(X(x.s))}" y="${ty}" text-anchor="${X(x.s) > W - 90 ? 'end' : 'middle'}" font-size="11" fill="${c}">${x.label} ${esc(tmDur(x.s))}</text>`);
+      `<text x="${n(X(x.s))}" y="${ty}" text-anchor="${X(x.s) > W - 90 ? 'end' : X(x.s) < 50 ? 'start' : 'middle'}" font-size="11" fill="${c}">${x.label} ${esc(tmDur(x.s))}</text>`);
   });
   return out.join('') + '</svg>';
 }
@@ -146,6 +152,6 @@ function tmTable(o, rows) {
       <td class="num${st.out.length ? ' warnt' : ''}" title="${st.out.length ? `took at least: ${esc(st.out.map(x => tmDur(x.s)).join(', '))}` : ''}">${st.out.length || ''}</td>
       <td class="num"><span title="${TM_GROWTH} × the longest (${esc(tmDur(st.longest))}), whole minutes">${tmSlurm(want)}</span>${o.use ? ` <button type="button" class="small" data-tmuse="${tmSlurm(want)}" data-tmkind="${kind}" title="The time of ${TM_KINDS[kind]}: ${tmSlurm(want)}">use</button>` : ''}</td></tr>`;
   }).join('');
-  return `<table class="tmtable"><thead><tr><th>machine and environment</th><th class="num" title="its data points there">points</th><th class="num" title="attempts that completed">n</th><th class="num">min</th><th class="num">median</th><th class="num">mean</th>
+  return `<table class="tmtable" data-cards="nums"><thead><tr><th data-l="">machine and environment</th><th class="num" title="its data points there">points</th><th class="num" title="attempts that completed">n</th><th class="num">min</th><th class="num">median</th><th class="num">mean</th>
     <th class="num" title="95th percentile">95%</th><th class="num">max</th><th class="num" title="attempts that ran out of their time">ran out</th><th class="num" title="${TM_GROWTH} × the longest: what Run… counts on">${TM_GROWTH} × max</th></tr></thead><tbody>${body}</tbody></table>`;
 }

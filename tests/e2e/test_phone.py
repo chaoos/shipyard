@@ -577,7 +577,7 @@ class PhonePointsTest(PhoneBase):
           out = pg.evaluate("""() => { const W = innerWidth, said = e => getComputedStyle(e, '::before').content.slice(1, -1), box = e => e.getBoundingClientRect();
             const qs = [...document.querySelectorAll('.pgrid tbody tr:nth-child(-n+3) .q')], near = (a, b) => Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
             return {doc: document.documentElement.scrollWidth, small: qs.filter(q => box(q).width < 24 || box(q).height < 24).length, close: qs.slice(1).filter((q, i) => near(box(qs[i]), box(q)) < 6).length,
-              past: [...document.querySelectorAll('.pgrid *')].filter(e => box(e).right > W).length, names: [...document.querySelectorAll('.pgrid tbody tr:first-child td:is(.vals, .pc)')].map(said),
+              past: [...document.querySelectorAll('.pgrid > tbody *')].filter(e => box(e).right > W).length, names: [...document.querySelectorAll('.pgrid tbody tr:first-child td:is(.vals, .pc)')].map(said),
               missed: qs.slice(0, 20).filter(q => { const r = box(q), y = r.top + r.height / 2; return y > 100 && y < innerHeight - 10 && [[r.left - 3, y], [r.right + 3, y], [r.left + 12, r.bottom + 4]].some(p => document.elementFromPoint(...p) !== q); }).length}; }""")
           self.assertEqual((out["doc"], out["small"], out["close"], out["past"], out["missed"]), (size[0], 0, 0, 0, 0))
           self.assertEqual(out["names"][-targets:], [f"local {e}" for e in points.ENVS[:targets]])

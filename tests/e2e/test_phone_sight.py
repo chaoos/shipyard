@@ -75,6 +75,62 @@ class PhoneSightTest(phone.PhoneBase):
         pg.wait_for_timeout(500)
         expect(pg.locator("#sf-phfold")).to_have_attribute("open", "")
 
+  def test_an_attempt_in_sight(self):
+    """Tapped in Jobs, in the repeats, or opened from the bar: its head in sight; the page left alone by what is drawn after."""
+    for size in SIZES:
+      with self.subTest(size=size):
+        pg = self.phone(S + "jobs", size, "table.jobs")
+        page_modules(pg)
+        one = pg.locator(f"tr[data-job='{self.jobs[1]}']")
+        one.locator("[data-jatts]").tap()
+        pg.locator("tr.jatts [data-jatt]").first.tap()
+        head = pg.locator(".attview #att-head")
+        self.assertInSight(head)
+        was = head.inner_text()
+        other = pg.locator(".attbtn[aria-pressed='false']").first
+        self.middle(other)
+        other.tap()
+        expect(head).not_to_have_text(was)
+        self.assertInSight(head)
+        self.scroll(pg, 0)
+        pg.evaluate("shipyard.loadPoint(true).then(() => shipyard.renderRun())")
+        pg.wait_for_timeout(300)
+        self.assertEqual(pg.evaluate("scrollY"), 0)
+        pg = self.phone(S + "points", size, "table.pgrid")
+        pg.locator("table.pgrid .q.s-failed").first.tap()
+        pg.locator(".footbar [data-ptact='open']").tap()
+        self.assertInSight(pg.locator(".attview #att-head"))
+
+  def test_the_times_readable(self):
+    """Times…: the figure's texts at their size inside it, the table a card per machine; the phone turned: drawn for that."""
+    pg = self.phone(S + "point/local%25default/step=a_n=1", wait="[data-pttimes]")
+    pg.locator("[data-pttimes]").tap()
+    d, fig = pg.locator("dialog[open]"), pg.locator("dialog svg.tmplot")
+    expect(fig).to_be_visible()
+    for size in SIZES:
+      with self.subTest(size=size):
+        pg.set_viewport_size({"width": size[0], "height": size[1]})
+        pg.wait_for_function("document.querySelector('svg.tmplot').viewBox.baseVal.width === document.querySelector('.tmbody').clientWidth")
+        self.assertEqual(fig.evaluate("""s => { const f = s.getBoundingClientRect(), k = f.width / s.viewBox.baseVal.width; return [...s.querySelectorAll('text')].filter(t => { const r = t.getBoundingClientRect();
+          return r.left < f.left || r.right > f.right || k * t.getAttribute('font-size') < 10.5; }).map(t => t.textContent); }"""), [])
+        self.assertLessEqual(d.evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+        self.assertEqual(d.evaluate("d => [...d.querySelectorAll('.tmtable td')].filter(e => e.getBoundingClientRect().right > innerWidth).length"), 0)
+        self.assertEqual(d.locator(".tmtable tbody tr").first.locator("td").evaluate_all("tds => tds.map(e => e.dataset.l || '')")[1:4], ["points", "n", "min"])
+
+  def test_a_step_in_sight_in_landscape(self):
+    """A step tapped, what it shows begins on the screen, above the bar with Save: Settings, Configuration."""
+    for hash_, strip, attr, panel, steps, bar in ((S + "settings/where", "#study-form .stabs", "data-sftab", "data-sfpanel", ("repeats", "varies", "job"), "#study-form > .shead [data-ssave]"),
+                                                  ("#/config/codes/demo", "#cfg-editor .csteps", "data-cstep", "data-cpanel", ("build", "code"), "#cfg-editor .ehead [data-cfg=save]")):
+      with self.subTest(hash=hash_):
+        pg = self.phone(hash_, LANDSCAPE, strip)
+        for s in steps:
+          t = pg.locator(f'{strip} [{attr}="{s}"]')
+          t.tap()
+          expect(t).to_have_attribute("aria-selected", "true")
+          pg.wait_for_timeout(100)
+          self.assertInSight(t)
+          self.assertLess(self.top(pg.locator(f'[{panel}="{s}"]')), pg.locator(bar).bounding_box()["y"] - 60, s)
+
   def test_suggestions_beside_save(self):
     """A field's list opens above it where the bar with Save is below: Save takes the tap."""
     for size in SIZES:
@@ -108,6 +164,18 @@ class PhoneSightTest(phone.PhoneBase):
     pg = self.open(S + "settings/varies", wait="#study-form")
     expect(pg.locator("#study-form [data-srow][data-l]")).to_have_count(0)
 
+  def test_settings_head_stays(self):
+    """Form, TOML, History: each where it was under the finger."""
+    for size in (PORTRAIT, SMALL):
+      pg = self.phone(S + "settings/where", size, "#study-form")
+      at = "() => [...document.querySelectorAll('[data-stoml], [data-sdelete]')].map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; })"
+      was = pg.evaluate(at)
+      pg.locator("[data-stoml='history']").tap()
+      expect(pg.locator("#study-hist")).to_be_visible()
+      for a, b in zip(was, pg.evaluate(at), strict=True):
+        self.assertAlmostEqual(a[0], b[0], delta=2)
+        self.assertAlmostEqual(a[1], b[1], delta=8)
+
   def test_the_page_stays_as_it_is_drawn_anew(self):
     """Jobs, far down: a job's attempts tapped open, then each answer of a poll that differs: what was tapped stays there."""
     for size in (PORTRAIT, LANDSCAPE):
@@ -135,6 +203,31 @@ class PhoneSightTest(phone.PhoneBase):
           pg.wait_for_timeout(150)
           self.assertAlmostEqual(self.top(link), at, delta=2)
 
+  def test_a_dialogs_fields_above_its_buttons(self):
+    """Run…, from field to field in a low window: none under the row of buttons; turned: the one in focus in sight still."""
+    pg = self.phone(S + "points", wait="table.pgrid")
+    pg.locator(".svhead button.primary").tap()
+    d = pg.locator("dialog[open]")
+    expect(d.locator("table.pjobs")).to_be_visible()
+    note = d.locator("[data-pcnote]")
+    note.focus()
+    for size in (LANDSCAPE, (390, 430)):
+      pg.set_viewport_size({"width": size[0], "height": size[1]})
+      pg.wait_for_timeout(200)
+      self.assertTrue(note.evaluate(HIT), size)
+    for size in (LANDSCAPE, (390, 430)):
+      pg.set_viewport_size({"width": size[0], "height": size[1]})
+      d.evaluate("e => { e.scrollTop = 0; }")
+      seen = set()
+      for _ in range(40):
+        pg.keyboard.press("Tab")
+        pg.wait_for_timeout(30)
+        on = pg.locator("dialog[open] :focus")
+        if on.count() and on.evaluate("e => e.matches('input, select')"):
+          seen.add(on.evaluate("e => e.outerHTML.slice(0, 60)"))
+          self.assertTrue(on.evaluate(HIT), (size, on.evaluate("e => e.outerHTML.slice(0, 90)")))
+      self.assertGreater(len(seen), 4)
+
   def test_a_cell_closed(self):
     """Builds: a cell's detail opened below the matrix, closed: back at the cell."""
     pg = self.phone("#/builds", wait="#matrix td.cell a.cl")
@@ -149,6 +242,36 @@ class PhoneSightTest(phone.PhoneBase):
     expect(pg.locator("#detail .detail")).to_have_count(0)
     self.assertAlmostEqual(pg.evaluate("scrollY"), y, delta=2)
     self.assertInSight(pg.locator("#matrix td.cell a.cl").last)
+
+  def test_commands_scroll(self):
+    """Commands: all of it scrolls, its title and ✕ in sight; in landscape the choice of the build beside them."""
+    for size, most in ((PORTRAIT, 60), (LANDSCAPE, 60)):
+      with self.subTest(size=size):
+        pg = self.phone("#/config/codes/demo", size, "#cfg-editor [data-cmd-open]")
+        pg.locator("#cfg-editor [data-cmd-open]").tap()
+        panel = pg.locator("#cmdpanel")
+        expect(panel.locator("#cmd-body pre").first).to_be_visible()
+        panel.evaluate("e => { e.scrollTop = 150; }")
+        pg.wait_for_timeout(100)
+        self.assertGreater(panel.evaluate("e => e.scrollTop"), 100)
+        close = pg.locator("[data-cmd-close]")
+        self.assertTrue(close.evaluate(HIT))
+        self.assertLess(close.bounding_box()["y"] + close.bounding_box()["height"], panel.bounding_box()["y"] + most)
+        self.assertLess(self.top(panel.locator(".help").first), panel.bounding_box()["y"] + 10)
+
+  def test_the_first_data_point_on_the_first_screen(self):
+    for size in (PORTRAIT, SMALL):
+      with self.subTest(size=size):
+        pg = self.phone(S + "points", size, "table.pgrid")
+        self.assertInSight(pg.locator("table.pgrid .q").first)
+        how = pg.locator("#pt-how")
+        expect(how).not_to_have_attribute("open", "")
+        how.locator("summary").tap()
+        expect(how).to_contain_text("Tap a square to choose a repeat")
+        pg.locator("table.pgrid .q").first.tap()
+        expect(pg.locator(".footbar")).to_be_visible()
+        expect(how).to_have_attribute("open", "")
+
 
 class NotAPhoneTest(PageTest):
   """What is of a phone alone: not on paper, not on a tablet; and an attempt's output, on any page."""

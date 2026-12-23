@@ -5,6 +5,8 @@
 import {app} from '../app.js';
 import {inEditor, shortcut, tabBack, typing} from '../lib/keys.js';
 import {mT, tT} from '../lib/names.js';
+import {isPhone} from '../lib/phone.js';
+import {reveal} from '../lib/reveal.js';
 import {apiKept, cls, esc, q, tagOf, valText} from '../lib/util.js';
 import {toastError} from '../lib/toast.js';
 import {syncRoute, view} from '../nav.js';
@@ -47,6 +49,12 @@ export function routePoints(r, {exact = false, switched = false} = {}) {
   if (r.tab === 'point' && open.includes(r.point)) { app.ptPick = r.point; ptOf(r.point).att = r.att; }
   else { app.ptPick = null; if (r.tab === 'point') app.runTab = 'points'; }
 }
+// The attempt the user chose: on a phone, where it is below the repeats' cards, brought into sight (false: not drawn yet)
+function attInSight(on) {
+  const e = on && isPhone() && document.querySelector('#ptatt');
+  if (e) reveal(e, {block: 'start'});
+  return !!e;
+}
 // A data point's tab shown, opened after the others if it is not (a new entry of the history then); att: the attempt shown in it
 export async function showPoint(k, {att} = {}) {
   const fresh = !app.ptOpen.includes(k), same = app.runTab === 'point' && app.ptPick === k;
@@ -58,8 +66,10 @@ export async function showPoint(k, {att} = {}) {
   syncRoute({push: fresh});
   renderRun();
   if (!same) window.scrollTo(0, ptOf(k).scroll ?? 0);
+  const seen = attInSight(att);
   await loadPoint(true, k);
   renderRun();
+  if (!seen && app.ptPick === k) attInSight(att);
 }
 // Tabs closed (the one shown: the tab on its left shown, else Data points); Back does not open them again
 async function closePoints(ks) {
@@ -127,7 +137,7 @@ export function wirePointTabs() {
     if (b) {
       const S = ptOf(app.ptPick), id = +b.dataset.ptatt;
       S.att = S.att === id ? null : id;
-      syncRoute({push: false}); renderRun();
+      syncRoute({push: false}); renderRun(); attInSight(S.att);
       if (S.att) { await loadAttempt(id, true); renderRun(); }
       return;
     }

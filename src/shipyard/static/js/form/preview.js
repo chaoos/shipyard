@@ -5,7 +5,8 @@ import {tabOn, tabsHtml} from '../lib/keys.js';
 import {textView} from '../lib/log.js';
 import {cT, msgT, tT} from '../lib/names.js';
 import {paint, unpressed} from '../lib/paint.js';
-import {onPhone, phoneFold} from '../lib/phone.js';
+import {isPhone, onPhone, phoneFold} from '../lib/phone.js';
+import {stepInSight} from '../lib/reveal.js';
 import {$, api, asBtn, esc, fmtH, foldBtn, ico, itemsHtml, shPath} from '../lib/util.js';
 import {helpFold, langOf} from '../lib/widgets.js';
 import {syncRoute} from '../nav.js';
@@ -250,7 +251,8 @@ export function showFormTab(k) {  // (only shows another part of the form: the f
   if (['script', 'steps'].includes(app.runFormTab)) { const f = readStudyForm(); followUnit(f); $('#sf-ph').innerHTML = placeholdersHtml(f); }
   syncRoute();
   const g = $('#study-form .sgrid'), h = $('#study-form > .shead');  // (the tab's top, under the sticky head: in sight)
-  if (g.getBoundingClientRect().top < h.getBoundingClientRect().bottom) g.scrollIntoView({block: 'start'});
+  if (isPhone()) stepInSight($('#study-form .stabs'), g);
+  else if (g.getBoundingClientRect().top < h.getBoundingClientRect().bottom) g.scrollIntoView({block: 'start'});
 }
 function srcPrevHtml() {
   const o = app.runSrc.out, stale = o && app.runSrc.sent !== srcPrevKey();

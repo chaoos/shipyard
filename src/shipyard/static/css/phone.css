@@ -36,7 +36,7 @@
   .detail.sv .editor { padding: 0; border: 0; }
 
   /* the heads scroll away with the page (lib/reveal.js counts them 0 then) */
-  .svhead { position: relative; top: 0; margin: 0 -10px; padding: 10px 10px 0; }
+  .svhead { position: relative; top: 0; margin: 0 -10px 8px; padding: 10px 10px 0; }
   .svhead [data-working] { position: absolute; right: 10px; top: 0; font-size: 11px; }  /* (takes no line of its own) */
   #study-form > .shead, #study-toml > .shead, #cfg-editor .ehead { position: static; }
   .detail.sv .editor [data-scopy] { display: none; }  /* (Copy…: the study's head has it, just above) */
@@ -44,11 +44,13 @@
   .sph { max-height: none; }
 
   /* tabs and steps: one line that scrolls sideways, what goes on past its ends in a shadow there; the one shown is brought
-     into sight (lib/strips.js). The shadow also where a table goes on in its box */
+     into sight (lib/strips.js). The shadow also where a table goes on in its box, and the other lines that scroll sideways
+     (counts, chips, the menu: in what is left free around them) */
   .tabs[role="tablist"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
-  .tabs[role="tablist"], .wrap { background: linear-gradient(to right, var(--panel) 40%, transparent) 0 0 / 36px 100%, linear-gradient(to left, var(--panel) 40%, transparent) 100% 0 / 36px 100%,
+  .tabs[role="tablist"], .wrap, header nav, #conns, .svhead .chips.counts, .ptline > .chips, .pgrid.pgrid > thead, .mbar .chips { background: linear-gradient(to right, var(--behind, var(--panel)) 40%, transparent) 0 0 / 36px 100%, linear-gradient(to left, var(--behind, var(--panel)) 40%, transparent) 100% 0 / 36px 100%,
       linear-gradient(to right, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 0 0 / 12px 100%, linear-gradient(to left, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 100% 0 / 12px 100%;
     background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
+  .mbar { --behind: var(--bg); }
   .tabs[role="tablist"] > :is(button, .tsep) { flex: none; }
   .tabs[role="tablist"] > button[role="tab"] { white-space: nowrap; min-height: 36px; }
   .stabs { padding-bottom: 4px; }
@@ -66,7 +68,7 @@
   .shead [data-sfacts] .sep, [data-sfpanel] [data-ssave], [data-cpanel] [data-cfg="save"] { display: none; }  /* (the Summary's Save: the same, beside it) */
   #cfg-editor .ehead #cfg-out:not(:empty) { position: fixed; z-index: 3; left: 0; right: 0; bottom: 49px; max-height: 25vh; padding: 6px 10px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 12px rgb(0 0 0 / .1); }
   #cfg-out > .err-inline { margin-top: 0; }
-  .toasts { bottom: calc(12px + var(--foot, 0px)); }
+  .toasts { bottom: calc(12px + var(--foot, 0px)); } .toast .tx { margin: -8px -4px -8px 0; }  /* (its ✕ a finger's size, the toast its text's) */
 
   /* --- fields: 16 px, else iOS zooms the page in when one is tapped (!important: over the many that set theirs) --- */
   :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { font-size: 16px !important; }
@@ -79,7 +81,8 @@
 
   /* --- dialogs: as wide as the screen, at its bottom; what is in one scrolls, its buttons (or its ✕) in sight --- */
   dialog { --pad: 14px; inset: 0; width: auto !important; max-width: none !important; max-height: calc(100% - 20px); margin: auto 0 0; padding: var(--pad) !important; overflow: auto; overscroll-behavior: contain;
-    box-sizing: border-box; border-width: 1px 0 0 !important; border-radius: 14px 14px 0 0 !important; overflow-wrap: break-word; }
+    box-sizing: border-box; border-width: 1px 0 0 !important; border-radius: 14px 14px 0 0 !important; overflow-wrap: break-word; scroll-padding: 8px 0 64px; }  /* (a field gone to stops above the buttons, below a title that stays) */
+  dialog:has(> .row:first-child) { scroll-padding-top: 84px; }
   dialog > form > .row:last-child, dialog .oldact { position: sticky; z-index: 2; bottom: calc(-1 * var(--pad)) !important; flex-wrap: wrap; margin: 12px calc(-1 * var(--pad)) calc(-1 * var(--pad)) !important; padding: 8px var(--pad) !important;
     background: var(--panel); border-top: 1px solid var(--line); }
   dialog > form > .row:last-child > button, dialog .oldact > button { min-height: 36px; min-width: 72px; }
@@ -87,7 +90,7 @@
   dialog > .row:first-child > h4 { min-width: 0; overflow-wrap: anywhere; }
   dialog :is([data-flist], form > div[style*="max-height"], .picklist, .pcshdirs) { max-height: none !important; }  /* (one thing scrolls, not a box in it) */
   dialog .oldact > :first-child { margin-right: auto; }
-  dialog table.tmtable { display: block; overflow-x: auto; }
+  table.tmtable[data-cards][data-cards] > tbody > tr > td[data-lt]:not(.on) { font-weight: 400; } table.tmtable[data-cards][data-cards] > tbody > tr > td.num:last-child { grid-column: auto / span 2; }
   dialog th { white-space: normal; } dialog .cltab.cltab :is(th, td) { padding: 4px 6px; vertical-align: middle; } .pop > .row:last-child { margin-top: 8px; }
   dialog .pjt .pjtrow { flex-wrap: wrap; gap: 4px 10px; }
 
@@ -136,6 +139,7 @@
   table.mtest[data-cards][data-cards] > tbody > tr > td[data-l="problem, output"]::before { display: block; }
   .mtest .mtreq { margin: 0; padding-left: 0; list-style: none; } .mtest .mtreq > li { margin: 4px 0 8px; }
   .mtest pre { max-width: 100%; }
+  #ptatt:has(.attview, .pulse) { min-height: calc(100vh - var(--hdr, 52px) - 40px); }  /* (the attempt chosen: room to have its head at the top while it loads, a short one too) */
   .orphans[data-cards][data-cards] > * > tr.cgroup { display: block; margin-top: 14px; padding: 0 0 4px; border: 0; } .orphans[data-cards][data-cards] > * > tr.cgroup > th { display: block; padding: 0; border: 0; }
   .recent[data-cards][data-cards] > tbody > tr[data-id] > td { white-space: normal; }
   .recent[data-cards][data-cards] > tbody > tr > td:nth-child(3) { flex: 1 1 calc(100% - 150px); }
@@ -159,6 +163,7 @@
   #run-view .wrap > .row { padding: 0 8px; }
   .brlist td { overflow-wrap: anywhere; } .brlist :is(th, td) { padding: 5px 6px; }
   .flisting td { overflow-wrap: anywhere; }
+  table:not([data-cards]) th select.tfilter { max-width: 130px; text-overflow: ellipsis; }  /* (a machine's list at the head of its column: no wider than what is in it) */
   ul.attnl li .evs { flex-basis: calc(100% - 3em); }  /* (beside its mark, not below it) */
   #ov table.ptbyh td:first-child { white-space: normal; overflow-wrap: anywhere; width: auto; }
   /* (Builds: the codes' columns as builds/matrix.js counts them there) */
@@ -184,8 +189,8 @@
   .mband { overflow: visible; border: 0; background: none; padding: 0; }
   table.pgrid.runs.fit, table.pgrid.runs.fit > thead { display: block; } table.pgrid.runs.fit > colgroup, table.pgrid.runs.fit th:is(.vcol, .mh) { display: none; }
   table.pgrid.runs.fit > thead > tr { display: contents; }
-  table.pgrid.runs.fit > thead { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
-  table.pgrid.runs.fit > thead > tr > th { display: block; width: auto; padding: 0; border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
+  table.pgrid.runs.fit > thead { display: flex; gap: 6px; margin: 0 0 6px; padding: 3px 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  table.pgrid.runs.fit > thead > tr > th { display: block; flex: none; width: auto; padding: 0; border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
   table.pgrid.runs.fit th.eh { display: flex; align-items: center; } table.pgrid.runs.fit th.eh .badge { flex: none; width: 8px; height: 8px; margin: 0 9px 0 -4px; padding: 0; border-radius: 50%; background: var(--err); font-size: 0; }  /* (not connected: a dot, as in the header) */
   .pgrid .tk { display: flex; align-items: center; cursor: pointer; } .pgrid .tk > input { margin: 0; }
   .pgrid th .tk { gap: 6px; min-height: 36px; padding: 0 9px 0 6px; color: var(--fg); font-size: 12.5px; font-weight: 500; }
@@ -204,8 +209,8 @@
   .pgrid td.pc[data-pc]:active:not(:has(.q:active)) { background: var(--code); }  /* (a machine's name pressed; without a look of its own then the browser takes a tap on the first for one on the tick above it) */
   .pgrid { touch-action: manipulation; -webkit-tap-highlight-color: transparent; } .pgrid :is(.pc, .ck, th) { user-select: none; -webkit-user-select: none; }  /* (quick taps: no zoom, no text chosen) */
   .pgrid .q.from, .pgrid td.pc.from, .pgrid tr.from { outline: 3px dashed var(--warn); outline-offset: 2px; }  /* (Select range's first) */
-  .ptline > select.tfilter { flex: 1 1 130px; min-width: 0; max-width: none; } .ptline > .chips { order: 1; gap: 6px; } .ptline > .meta { order: 2; } .ptline > .chips > button.badge { min-height: 36px; padding: 0 9px; border-radius: 18px; }
-  .cmdbar.still { flex-wrap: nowrap; align-items: center; } .cmdbar.still > button { flex: none; } .cmdbar.still.kept > .cmds { visibility: hidden; }
+  .ptline > select.tfilter { flex: 1 1 130px; min-width: 0; max-width: none; } .ptline > .chips { order: 1; flex: 1 1 100%; min-width: 0; flex-wrap: nowrap; gap: 6px; padding: 3px 0; margin: -3px 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; } .ptline > .meta { order: 2; } .ptline > .chips > button.badge { min-height: 36px; padding: 0 9px; border-radius: 18px; }
+  .cmdbar.still { flex-wrap: nowrap; align-items: center; } .cmdbar.still:has(#pt-how) { padding-block: 0; border: 0; background: none; } #pt-how > summary { cursor: pointer; } #pt-how[open] { padding-bottom: 6px; } .cmdbar.still:has(#pt-how[open]) { align-items: flex-start; } .cmdbar.still > button { flex: none; } .cmdbar.still.kept > .cmds { visibility: hidden; }
 
   /* --- the commands on what is chosen, of Data points and of a study's Builds: at the bottom of the screen (lib/footbar.js):
      what is chosen and the button that ends it, below them the commands, scrolling sideways --- */
@@ -218,17 +223,19 @@
   html:has(main:not([hidden]) .footbar) { --foot: 92px; } html:has(main:not([hidden]) .footbar.one) { --foot: 50px; }
 
   /* --- Commands beside the form: over it, all of the page below the header --- */
-  #cmdpanel { width: 100%; border-left: 0; box-shadow: none; padding: 8px 10px 0; }
+  /* (all of it scrolls, its title and its ✕ in sight; in landscape the choice of the build beside them) */
+  #cmdpanel { width: 100%; border-left: 0; box-shadow: none; padding: 0 10px 12px; flex-flow: row wrap; align-content: flex-start; align-items: center; overflow: hidden auto; overscroll-behavior: contain; }
   .cmdgrip { display: none; }
-  #cmdpanel #cmd-body { overscroll-behavior: contain; padding-bottom: 12px; }
+  #cmdpanel #cmd-body { flex: 1 0 100%; min-width: 0; max-width: 100%; overflow: visible; } #cmdpanel > .help { flex: 1 0 100%; order: 3; margin: 6px 0; } #cmdpanel > #cmd-body { order: 4; }
+  #cmdpanel > .row { display: contents; } #cmdpanel > .row > :is(b, span:last-child) { position: sticky; z-index: 2; top: 0; height: 46px; display: flex; align-items: center; background: var(--panel); } #cmdpanel > .row > b { flex: 1; }
   #cmdpanel > .row > span:last-child { order: 1; } #cmdpanel > .row > :is(#cmd-target, .meta) { order: 2; } #cmdpanel > .row > #cmd-target { flex: 1 0 100%; max-width: none; }
 
-  /* --- a finger's size: what is pressed at least 36 px high, a tick 24. In a line of text: the text's own size, and where it
+  /* --- a finger's size: what is pressed at least 36 px high, a tick 24. In a line of text, of badges: the text's own size, and where it
      is an action of its own (.badge, a fold) its place around it, ::after --- */
   button, a.btn, select, input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), .mval > summary, .cmore > summary, .segs > a { min-height: 36px; }
   :is(input[type="checkbox"], input[type="radio"])[type] { flex: none; width: 24px; height: 24px; margin: 0 2px 0 0; vertical-align: middle; accent-color: var(--accent); }
   button.small { padding: 1px 11px; font-size: 13px; } button.icon, button.icon.small { min-width: 36px; padding: 0 8px; }
-  button:is(.lnk, .subtog), .ced button, #matrix button.tw { min-height: 0; }
+  button:is(.lnk, .subtog, .missb), .ced button, #matrix button.tw { min-height: 0; }
   a.btn, .segs > a { display: inline-flex; align-items: center; } .mval > summary { display: flex; align-items: center; }
   label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: 36px; } label:not(.choice, .tk, .askopt, .pcshdirs > *, .jpick-list *, .mval-list *, .picklist *):has(> input:is([type="checkbox"], [type="radio"])) { display: inline-flex; align-items: center; gap: 6px; }
   summary { min-height: 36px; align-content: center; } details:is(.more, .hint) > summary { min-height: 0; }
@@ -239,8 +246,8 @@
   .badge:is(a, button, [role="button"]), a:has(> .badge), a.phfrom { position: relative; } .badge:is(a, button, [role="button"])::after, a:has(> .badge)::after { content: ''; position: absolute; inset: -9px -3px; }
 
   /* --- chips and counts: a line that scrolls sideways, not a block of lines --- */
-  .svhead .chips.counts, #ov .ptbym .chips.counts, .mbar .chips { display: flex; flex-wrap: nowrap; align-items: center; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; } .chips > * { flex: none; }
-  .svhead .chips.counts, #ov .ptbym .chips.counts { padding: 9px 0; margin: -3px 0; }
+  .svhead .chips.counts, .mbar .chips { display: flex; flex-wrap: nowrap; align-items: center; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; } .chips > * { flex: none; }
+  .svhead .chips.counts { padding: 9px 0; margin: -3px 0; } #ov .ptbym .chips.counts { display: flex; flex-wrap: wrap; gap: 10px 6px; padding: 4px 0 6px; }  /* (a machine's: all of them seen) */
   .mbar { gap: 6px; } .mbar.mfilt { flex-wrap: nowrap; } .mbar .chips { min-width: 0; margin-right: -8px; padding-right: 8px; } .mbar > .chips { flex: 1 1 100%; } .mbar .mflabel { min-width: 0; padding-right: 4px; }
   :is(.mbar, .vhshow) .chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; font-size: 13px; }
   .mbar input:not([type="checkbox"]) { flex: 1 1 100%; min-width: 0; } :is(.mbar, .batchbar) .seg button { padding: 0 9px; font-size: 13px; } #mopts { margin: 0 !important; gap: 6px; }
@@ -254,12 +261,12 @@
   /* --- a study's head: its name, its counts in a line, its buttons over the width (Settings', an editor's: the same) --- */
   .svhead > .row { gap: 6px 8px; } .svhead > .row > .chips.counts { flex: 1 1 100%; order: 1; }
   .svhead > .row > .row { flex-wrap: nowrap; }
-  #study-form:has([data-sdelete]) > .shead h3, #study-toml > .shead h3 { display: none; } .shead .segs { margin: 0 !important; } .shead .segs :is(a, button) { padding: 0 14px; font-size: 13.5px; }
+  #study-form:has([data-sdelete]) > .shead h3, #study-toml > .shead h3, #study-hist > .row > h3, #study-hist > .row [data-scopy] { display: none; } :is(.shead, #study-hist) .segs { margin: 0 !important; } :is(.shead, #study-hist) .segs :is(a, button) { padding: 0 14px; font-size: 13.5px; }
   .ehead > .row { gap: 6px 8px; } .ehead > .row > .row { margin-left: 0 !important; } .ehead .idchip + button { margin-right: auto; } .ehead > .row + .meta { margin-top: 6px; }
 
   /* --- Activity: what needs you, its buttons on its last line where there is room --- */
   ul.attnl li { display: flow-root; position: relative; padding: 6px 0 6px 22px; border-bottom: 1px solid var(--line); } ul.attnl li:last-child { border-bottom: 0; }
-  ul.attnl li .evmark { position: absolute; left: 2px; } ul.attnl li .evs { display: inline; } ul.attnl .attnacts { float: right; margin: -2px 0 0 10px; gap: 6px; } ul.attnl ul.attnb { clear: both; margin-left: 0; }
+  ul.attnl li .evmark { position: absolute; left: 2px; } ul.attnl li .evs { display: inline; } ul.attnl .attnacts { float: right; margin: 4px 0 0 10px; gap: 6px; } ul.attnl ul.attnb { clear: both; margin-left: 0; }
 
   /* --- the forms: a row of fields as a card, one field a line; what names its columns, not above them (each says it itself) --- */
   .srow.head { display: none; }
@@ -307,6 +314,8 @@
   header nav { grid-area: auto; max-width: calc(100vw - 180px); }
   #conns { grid-column: 4; justify-self: end; max-width: 100%; }
   #theme { grid-column: 5; }
+  .svhead:has([data-rtab="settings"][aria-selected="true"]) .chips.counts { display: none; }  /* (its form begins on the first screen) */
+  #cmdpanel > .row > b { flex: none; } #cmdpanel > .row > #cmd-target { flex: 0 1 460px; margin: 0 10px; } #cmdpanel > .row > span:last-child { order: 2; }
   .cmdbar.footbar { grid-template: "said cmds end" minmax(0, 1fr) / auto minmax(0, 1fr) auto; } .footbar > .said { max-width: 34vw; }
   .cmdbar.footbar > .cmds { margin: 0; }
   html:has(main:not([hidden]) .footbar) { --foot: 50px; }

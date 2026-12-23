@@ -1,6 +1,6 @@
 // What was opened brought into sight, clear of the sticky header: --hdr is the header's height (it wraps on a narrow
 // page), html's scroll-padding-top keeps scrollIntoView below it.
-import {onPhone} from './phone.js';
+import {isPhone, onPhone} from './phone.js';
 // (smooth unless the system asks for less motion)
 export const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
@@ -8,6 +8,13 @@ export function wireHeader() {
   const h = document.querySelector('header'), set = () => document.documentElement.style.setProperty('--hdr', h.offsetHeight + 'px');
   set();
   new ResizeObserver(set).observe(h);
+  let w = innerWidth;  // (a phone turned: the field in focus in a dialog in sight again)
+  window.addEventListener('resize', () => {
+    if (innerWidth === w) return;
+    w = innerWidth;
+    const e = document.activeElement;
+    if (isPhone() && e && e.closest('dialog')) requestAnimationFrame(() => e.scrollIntoView({block: 'nearest'}));
+  });
 }
 
 // (whether it stays where it is as the page scrolls: a phone's heads scroll away with the page, css/phone.css)
@@ -45,6 +52,13 @@ export function reveal(el, {block = 'nearest', focus = false} = {}) {
     if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.tabIndex = -1;
     el.focus({preventScroll: true});
   }
+}
+
+// A step chosen (strip: the steps, body: what the one chosen shows) on a phone, whose heads take most of a low screen: the
+// strip just below the header, if what is shown begins above that or far down
+export function stepInSight(strip, body) {
+  const t = body.getBoundingClientRect().top;
+  if (t < document.querySelector('header').getBoundingClientRect().bottom || t > innerHeight * .6) reveal(strip, {block: 'start'});
 }
 
 // The matrix's selected cell (or another of its cells) into its box's sight: right of the sticky code columns, below

@@ -155,7 +155,7 @@ class PhoneScreensTest(phone.PhoneBase):
     for size in SIZES:
       with self.subTest(size=size):
         pg.set_viewport_size({"width": size[0], "height": size[1]})
-        pg.wait_for_function("w => Math.abs(document.querySelector('.plotfig > svg').getBoundingClientRect().width - w) < 24", arg=size[0])
+        pg.wait_for_function("w => (s => Math.abs(s.getBoundingClientRect().width - w) < 24 && Math.abs(s.viewBox.baseVal.width - s.getBoundingClientRect().width) < 4)(document.querySelector('.plotfig > svg'))", arg=size[0])
         self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), size[0])
         self.assertEqual(fig.evaluate("""s => { const f = s.getBoundingClientRect(), k = f.width / s.viewBox.baseVal.width; return [...s.querySelectorAll('text')].filter(t => { const r = t.getBoundingClientRect();
           return r.left < f.left - 1 || r.right > f.right + 1 || k * t.getAttribute('font-size') < 10; }).map(t => t.textContent); }"""), [])
