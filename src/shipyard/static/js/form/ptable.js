@@ -51,12 +51,12 @@ function ptView() {
     `<tr>${r.cells.slice(0, given.length).map(td).join('')}${whereTd(r)}${r.problem && nd ? `<td class="pd" colspan="${nd + 1}">${bad(r)}</td>`
       : `${r.cells.slice(given.length).map((x, i) => td(x, i + given.length)).join('')}<td>${r.problem ? bad(r) : ''}</td>`}</tr>`).join('')}</table></div>
     ${!shown.length ? `<p class="meta">No point is as the filter asks.</p>` : ''}`;
-  const pgBtn = (i, label, name, off = false) => `<button type="button" data-ptpage="${i}" aria-label="${name}"${i === S.page ? ' class="on" aria-current="page"' : ''}${off ? ' disabled' : ''}>${label}</button>`;
+  const pgBtn = (i, label, name, off = '') => `<button type="button" data-ptpage="${i}" aria-label="${name}"${i === S.page ? ' class="on" aria-current="page"' : ''}${off ? ` disabled data-off="${off}"` : ''}>${label}</button>`;
   let last = -1;
   const nums = pageNums(S.page, pages).map(i => { const gap = i > last + 1 ? '<span class="meta">…</span>' : ''; last = i; return gap + pgBtn(i, i + 1, `page ${i + 1}`); }).join('');
   const bar = rows.length > SIZES[0] ? `<div class="mbar ptpages notform"><span class="seg" role="group" aria-label="points on a page">${SIZES.map(n =>
     `<button type="button" data-ptsize="${n}" class="${S.size === n ? 'on' : ''}" aria-pressed="${S.size === n}">${n || 'all'}</button>`).join('')}</span>
-    ${pages > 1 ? `<nav class="seg" aria-label="pages of the points">${pgBtn('prev', '‹', 'the page before', S.page === 0)}${nums}${pgBtn('next', '›', 'the next page', S.page === pages - 1)}</nav>` : ''}</div>` : '';
+    ${pages > 1 ? `<nav class="seg" aria-label="pages of the points">${pgBtn('prev', '‹', 'the page before', S.page === 0 && 'This is the first page')}${nums}${pgBtn('next', '›', 'the next page', S.page === pages - 1 && 'This is the last page')}</nav>` : ''}</div>` : '';
   const head = rows.length > 1 ? `<div class="mbar ptbar notform"><input type="search" id="sf-ptq" value="${esc(S.q)}" placeholder="filter: words, n>=2, SOLVER=cg,gmres" aria-label="filter the points" title="words, each somewhere in a row; a value by its name: NAME=a,b (one of them), !=, <, >, <=, >= (n>=2 n<=8)" spellcheck="false" autocomplete="off">
     ${bads ? `<label class="meta"><input type="checkbox" data-ptbad ${S.bad ? 'checked' : ''}> only with a problem</label>` : ''}
     <span class="meta" role="status" aria-live="polite" data-ptcount>${esc(count)}</span></div>` : '';

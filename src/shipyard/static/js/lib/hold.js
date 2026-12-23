@@ -1,7 +1,8 @@
 // What a mouse is told by a title, by touch: a finger held on something with one (on it or on the nearest around it) shows it
-// in a box beside it, and the tap that would follow does nothing; a disabled button tapped says its title the same way. A tap
-// elsewhere, Escape, scrolling or another page closes it. By a finger on any screen, never by a mouse: the browser shows
-// titles then. Text to choose stays so: in a log, a script (but a word of it with a title of its own), a field with text
+// in a box beside it, and the tap that would follow does nothing; a disabled button tapped says why it is the same way (its
+// data-off, which a mouse is not shown, else its title). A tap elsewhere, Escape, scrolling or another page closes it. By a
+// finger on any screen, never by a mouse: the browser shows titles then. Text to choose stays so: in a log, a script (but a
+// word of it with a title of its own), a field with text
 import {isTextEntry} from './paint.js';
 const HOLD_MS = 500, SLOP = 10, OFF = ':disabled, [aria-disabled="true"]';
 const KEEP = ['-webkit-touch-callout', '-webkit-user-select', 'user-select'];  // (iOS asks these of what is held once it is held as long: no menu of the link, no text chosen)
@@ -25,9 +26,11 @@ function titleAt(el) {
   }
   return null;
 }
-// ... of a disabled control: its own, or its label's
+// ... of a disabled control: why it is (data-off; busy: not for that), else its own title, or its label's
 function whyOff(el) {
-  const d = el.closest(OFF), t = d && titleAt(d);
+  const d = el.closest(OFF);
+  if (d && d.dataset.off && !d.matches('.busy')) return {el: d, text: d.dataset.off};
+  const t = d && titleAt(d);
   return t && (t.el === d || t.el === d.closest('label')) ? t : null;
 }
 
@@ -80,7 +83,7 @@ function fingerDown(ev) {
   if (tipBox && tipBox.contains(ev.target)) return;
   closeTip();
   if (!finger || !ev.isPrimary) return;
-  const el = document.elementFromPoint(ev.clientX, ev.clientY) || ev.target, tip = titleAt(el), a = tip && tip.el.closest('a[href]');  // (what is there, also of a browser that passes over a disabled button)
+  const el = document.elementFromPoint(ev.clientX, ev.clientY) || ev.target, tip = whyOff(el) || titleAt(el), a = tip && tip.el.closest('a[href]');  // (what is there, also of a browser that passes over a disabled button)
   if (tip) held = {id: ev.pointerId, x: ev.clientX, y: ev.clientY, el, tip, shown: false, timer: setTimeout(holdShown, HOLD_MS), undo: isTextEntry(tip.el) ? () => { } : hush(a || tip.el)};
 }
 function fingerUp(ev) {

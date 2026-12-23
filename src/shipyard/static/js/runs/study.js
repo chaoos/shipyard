@@ -288,7 +288,7 @@ export function studyTomlHtml() {
   return `<div class="editor" id="study-toml" style="margin-top:8px">
     <div class="shead"><div class="row"><h3>${ico('study')}Settings</h3>${studyTomlSeg('toml')}<span class="unsaved" data-stomlstate>${dirty ? NOT_SAVED : ''}</span>
       <span style="margin-left:auto" class="row"><button data-scopy title="A new study of its settings as saved and its pinned commits, nothing else: no runs, results or history (asks first)">Copy…</button><button class="danger" data-sdelete title="Remove the study, its results and collected outputs">Delete</button>
-        <button data-stomlrevert ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave ${dirty ? '' : 'disabled'}>Save</button></span></div></div>
+        <button data-stomlrevert data-off="Nothing changed since it was saved" ${dirty ? '' : 'disabled'}>Revert</button><button class="primary" data-stomlsave data-off="Nothing changed since it was saved" ${dirty ? '' : 'disabled'}>Save</button></span></div></div>
     ${restoreBanner()}${conflictBox()}
     ${T.fromForm && dirty ? '<div class="banner info" style="margin-top:8px">The form\'s changes, as TOML: the file\'s comments are not in it. <b>Revert</b>: the file as it is.</div>' : ''}
     ${app.runFormErr ? `<div class="banner err" style="margin-top:8px">${errHtml(app.runFormErr)}</div>` : ''}

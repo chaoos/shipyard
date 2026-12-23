@@ -89,7 +89,7 @@ export function fetchDialog(ids, given = null, name = app.runSel) {
       const f = k && list.querySelector(`[data-fkey="${CSS.escape(k)}"] > summary`); if (f) f.focus();
       const xs = todo(), files = xs.reduce((a, x) => a + nOf(x), 0), bytes = xs.reduce((a, x) => a + sizeOf(x), 0), runs = xs.filter(nOf).length;
       const busy = [...by].filter(([, g]) => !g.got && !g.error).map(([m]) => mT(m)), go = at('[data-fgo]');
-      go.disabled = !files; go.textContent = files ? `Fetch ${files} file${files > 1 ? 's' : ''} (${fmtSize(bytes)}) of ${manyN(runs)}` : 'Fetch';
+      go.disabled = !files; go.dataset.off = busy.length ? 'Still looking on the machines' : 'Nothing to copy'; go.textContent = files ? `Fetch ${files} file${files > 1 ? 's' : ''} (${fmtSize(bytes)}) of ${manyN(runs)}` : 'Fetch';
       at('[data-fsum]').textContent = busy.length ? `still looking on ${busy.join(', ')}…` : files ? '' : 'Nothing to copy';
     };
     const look = m => {

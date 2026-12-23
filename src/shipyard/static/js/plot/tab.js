@@ -48,8 +48,8 @@ export function plotTabHtml() {
     return '<p class="meta pulse" style="padding:8px">loading…</p>';
   }
   const o = app.runPlot.out, dirty = plotDirty();
-  const head = `<div class="row" style="margin:8px 0"><button class="primary${app.runPlot.saving ? ' busy' : ''}" data-plsave title="Save (Ctrl+S)" ${dirty && !app.runPlot.saving ? '' : 'disabled'}>Save</button>
-    <button data-plrevert ${dirty ? '' : 'disabled'}>Revert</button>
+  const head = `<div class="row" style="margin:8px 0"><button class="primary${app.runPlot.saving ? ' busy' : ''}" data-plsave data-off="Nothing changed since it was saved" title="Save (Ctrl+S)" ${dirty && !app.runPlot.saving ? '' : 'disabled'}>Save</button>
+    <button data-plrevert data-off="Nothing changed since it was saved" ${dirty ? '' : 'disabled'}>Revert</button>
     <span class="meta">${plotSaid()}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
     ${repsHtml(o && o.warmup)}${app.runPlot.plots.length ? '<button class="small" data-plpdf title="All plots in one PDF, a page each (those without points left out)">PDF of all</button>' : ''}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>

@@ -118,13 +118,14 @@ async function collectAsk() {
     <label style="display:block;margin-top:10px">Note <input type="text" data-pcnote maxlength="200" placeholder="what it is for (shown with it)" style="width:100%"></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary" data-pcgo disabled>Run</button></div></form>`, {cls: 'ask wide'});
   const at = s => dl.querySelector(s);
+  const off = why => { at('[data-pcgo]').disabled = !!why; at('[data-pcgo]').dataset.off = why; };  // (why it is: said when it is tapped)
   const draw = async () => {
     const mine = ++seq;
-    at('[data-pcgo]').disabled = true; at('[data-pcplan]').innerHTML = '<p class="meta pulse">working out the plan…</p>';
-    if (ks.length && !states.length) { plan = null; at('[data-pcplan]').innerHTML = '<p class="meta">No state ticked: nothing to run.</p>'; return; }
+    off('The plan is still being worked out'); at('[data-pcplan]').innerHTML = '<p class="meta pulse">working out the plan…</p>';
+    if (ks.length && !states.length) { plan = null; off('No state ticked: nothing to run'); at('[data-pcplan]').innerHTML = '<p class="meta">No state ticked: nothing to run.</p>'; return; }
     let p;
     try { p = await api(`/api/study/${encodeURIComponent(name)}/plan`, {sel, ...whichArg(), job_time: jt}); }
-    catch (e) { if (mine === seq) plan = null; if (dl.open && mine === seq) at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; return; }
+    catch (e) { if (mine === seq) plan = null; if (dl.open && mine === seq) { off('No plan: why is said above'); at('[data-pcplan]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; } return; }
     if (!dl.open || mine !== seq) return;  // (an older plan, a field changed since)
     plan = p;
     const n = plan.repeats + plan.warmups;
@@ -132,7 +133,7 @@ async function collectAsk() {
     hmPlaceholder(at('.pjt [data-hm]'), one || ''); at('[data-pcjth]').innerHTML = timeLimitHint(plan);
     at('[data-pcplan]').innerHTML = planHtml(plan);
     rsLook(dl, name, plan.machines || []);  // (the shared data still on its machines: to delete first)
-    at('[data-pcgo]').disabled = !n; at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
+    off(n ? '' : 'Nothing to run'); at('[data-pcgo]').textContent = n ? `Run ${n}` : 'Run';
   };
   const whichArg = () => ({next: which === 'next', up_to: which === 'upto' ? upTo : null, states: ks.length ? states : null});
   const setUpTo = i => {

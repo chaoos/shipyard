@@ -18,13 +18,15 @@ export function cleanAsk(name, sel) {
     const dl = openDialog(`<form method="dialog"><h4>${ico('study')}Clean up${sel ? ' of the chosen' : ''}</h4>
       <p class="meta">The attempts ${sel ? 'of the repeats chosen' : 'of the study'} that ended and do not count go: their files here, their rows and history. It cannot be undone. Never the attempt that counts, nor one under way.</p>
       <div data-clbody><p class="meta pulse">looking…</p></div>
-      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary danger" data-clgo disabled>Clean up</button></div></form>`, {cls: 'ask wide'});
+      <div class="row" style="justify-content:flex-end;margin-top:12px"><button value="no">Cancel</button><button value="ok" class="primary danger" data-clgo data-off="Still looking for what there is" disabled>Clean up</button></div></form>`, {cls: 'ask wide'});
     const at = s => dl.querySelector(s);
     let look = null;
     const pick = () => ({kinds: [...dl.querySelectorAll('[data-clkind]:checked')].map(i => i.dataset.clkind), open: !!(at('[data-clopen]') || {}).checked,
       gone: !!(at('[data-clgone]') || {}).checked, there: !!(at('[data-clthere]') || {}).checked});
     const sum = () => {  // (how many it deletes, and their size here, as ticked)
       if (!look) return;
+      at('[data-clgo]').dataset.off = look.kinds.length ? 'Nothing ticked to clean up' : 'Nothing to clean up';
+      if (!look.kinds.length) return;  // (said in its place: no ticks, no sum)
       const c = pick(), bs = ['fixed', ...(c.open ? ['open'] : []), ...(c.gone ? ['gone'] : [])];
       let n = 0, b = 0;
       for (const k of look.kinds) if (c.kinds.includes(k.kind)) for (const x of bs) { n += k[x].n; b += k[x].bytes; }
@@ -37,7 +39,7 @@ export function cleanAsk(name, sel) {
       if (!dl.open) return;
       at('[data-clbody]').innerHTML = clBodyHtml(o);
       sum();
-    }).catch(e => { if (dl.open) at('[data-clbody]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
+    }).catch(e => { if (!dl.open) return; at('[data-clgo]').dataset.off = 'What there is could not be looked up'; at('[data-clbody]').innerHTML = `<div class="banner err">${esc(e.message)}</div>`; });
     dl.addEventListener('change', sum);
     dl.addEventListener('close', async () => {
       if (dl.returnValue !== 'ok' || !look) return res(null);

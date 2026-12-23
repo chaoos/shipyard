@@ -16,6 +16,27 @@ PINNED = """() => { const rows = new Set(); for (const e of document.querySelect
   if (r.width && r.height && (s.position === 'fixed' || Math.abs(r.top - parseFloat(s.top)) < 2)) for (let y = Math.max(0, Math.floor(r.top)); y < Math.min(innerHeight, r.bottom); y++) rows.add(y); }
   return rows.size; }"""
 
+# (a study never run, its data points more than a page of them, each with a
+# problem: a computed value of a name there is not; some never run)
+ODD = """\
+name = "odd"
+code = "demo"
+targets = ["local%default"]
+repeats = 1
+[axes]
+n = [""" + ", ".join(map(str, range(1, 31))) + """]
+[computed]
+m = "n * nobody"
+[[step]]
+name = "a"
+time = "00:05:00"
+script = "{launcher} {prefix}/bin/demo --n {n}"
+[[never]]
+machine = "local"
+when = "n > 20"
+why = "more processors requested than permitted"
+"""
+
 
 class PhoneBase(PageTest):
   def phone(self, hash_="", size=PORTRAIT, wait="#nav-builds", setup=None):

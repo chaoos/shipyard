@@ -1,6 +1,8 @@
 """What a title says, by touch (lib/hold.js): a finger held on something, a disabled button tapped. Touches as the browser
 gets them from a screen (CDP), on a phone and on a tablet; a mouse sees nothing new."""
 
+import re
+
 from tests.e2e import test_phone as phone
 from tests.e2e import test_points_page as points
 from tests.e2e.base import expect, page_modules
@@ -17,6 +19,7 @@ class TouchTitlesTest(phone.PhoneBase):
   @classmethod
   def prepare(cls, sb):
     points.PointsGridTest.prepare.__func__(cls, sb)
+    sb.add_study("odd", phone.ODD)
 
   def grid(self, size=phone.PORTRAIT, setup=None):
     pg = self.phone(self.HASH, size, "table.pgrid", setup)
@@ -173,6 +176,58 @@ class TouchTitlesTest(phone.PhoneBase):
         self.hold(off, 40)
         self.assertNone(pg)
 
+  def assertWhy(self, loc, why):
+    """Off, and why it is said, tapped and held; nothing of it to a mouse."""
+    expect(loc).to_be_disabled()
+    for ms in (40, 700):
+      self.hold(loc, ms)
+      self.assertSaid(loc, why)
+    self.assertNotIn(why, loc.get_attribute("title") or "")
+
+  def test_why_a_button_is_off(self):
+    """Nothing changed, nothing ticked, still at it, the first page: said by the button itself, not its title (Save's: its key)."""
+    pg = self.phone(f"#/runs/{points.NAME}/process", wait="#pp-editor")
+    for tab, bs in (("process", ("[data-ppsave]", "[data-pprevert]")), ("plot", ("[data-plsave]", "[data-plrevert]"))):
+      pg.goto(f"{self.url}/#/runs/{points.NAME}/{tab}")
+      for b in bs:
+        self.assertWhy(pg.locator(b), "Nothing changed since it was saved")
+    pg.goto(f"{self.url}/#/runs/{points.NAME}/settings/where")
+    pg.locator('[data-stoml="toml"]').tap()
+    for b in ("[data-stomlsave]", "[data-stomlrevert]"):
+      self.assertWhy(pg.locator(b), "Nothing changed since it was saved")
+    pg.goto(f"{self.url}/#/runs/odd/settings/varies")
+    self.assertWhy(pg.locator("[data-ptpage='prev']"), "This is the first page")
+    pg.locator("[data-ptpage='next']").tap()
+    self.assertWhy(pg.locator("[data-ptpage='next']"), "This is the last page")
+
+  def test_why_run_is_off(self):
+    pg = self.grid()
+    wait = []
+    pg.route("**/plan", lambda r: wait.append(r))
+    pg.locator(".svhead [data-ptact='collect']").tap()
+    go = pg.locator("dialog [data-pcgo]")
+    self.assertWhy(go, "The plan is still being worked out")
+    wait.pop().continue_()
+    expect(go).to_be_enabled()
+    pg.unroute("**/plan")
+    for t in pg.locator("dialog [data-pcstate]").all():
+      t.set_checked(False)
+    self.assertWhy(go, "No state ticked: nothing to run")
+
+  def test_why_clean_up_is_off(self):
+    """Nothing ticked; a study never run: nothing there, said in the dialog too (not an error)."""
+    pg = self.grid()
+    go = pg.locator("dialog [data-clgo]")
+    pg.locator(".svhead [data-ptact='clean']").tap()
+    expect(pg.locator("dialog [data-clkind]").first).to_be_visible()
+    for t in pg.locator("dialog [data-clkind]").all():
+      t.set_checked(False)
+    self.assertWhy(go, "Nothing ticked to clean up")
+    pg = self.phone("#/runs/odd/points", wait="table.pgrid")
+    pg.locator(".svhead [data-ptact='clean']").tap()
+    expect(pg.locator("dialog [data-clbody]")).to_have_text(re.compile("^Nothing to clean up: every attempt"))
+    self.assertWhy(pg.locator("dialog [data-clgo]"), "Nothing to clean up")
+
   def test_no_effect_here_tapped(self):
     """Delete of a machine that codes name (aria-disabled): said beside it, not in a toast as well."""
     pg = self.phone("#/config/machines/local", wait="#cfg-editor [data-cfg=delete]")
@@ -188,6 +243,7 @@ class TouchTitlesTest(phone.PhoneBase):
     pg.locator(".svhead [data-scopy]").tap()
     d = pg.locator("dialog[open]")
     expect(d).to_be_visible()
+    expect(d.locator("[data-cid]")).to_be_enabled()  # (what it copies is in: its buttons drawn anew by then)
     b = d.locator("button[value=no]")
     b.evaluate("e => { e.title = Array.from({length: 90}, (_, i) => `line ${i}`).join('\\n'); }")
     self.down(b)

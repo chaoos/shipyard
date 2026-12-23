@@ -7,6 +7,7 @@
    lib/phone.js isPhone() asks the same. --foot: how high the bar at the bottom is (Save), 0 without one. */
 
 @media screen and (max-width: 700px), screen and (max-height: 500px) and (pointer: coarse) {
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }  /* (turned, Safari on an iPhone enlarges some texts by itself, not others) */
   /* --- the frame: only the header stays, in as few lines as can be; its menu and its machines scroll sideways --- */
   header { display: grid; align-items: center; gap: 1px 8px; padding: 3px 8px 2px; }
   header .cfg { display: none; }  /* (the configuration's file: on Configuration) */
@@ -47,7 +48,7 @@
      into sight (lib/strips.js). The shadow also where a table goes on in its box, and the other lines that scroll sideways
      (counts, chips, the menu: in what is left free around them) */
   .tabs[role="tablist"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
-  .tabs[role="tablist"], .wrap, header nav, #conns, .svhead .chips.counts, .ptline > .chips, .pgrid.pgrid > thead, .mbar .chips { background: linear-gradient(to right, var(--behind, var(--panel)) 40%, transparent) 0 0 / 36px 100%, linear-gradient(to left, var(--behind, var(--panel)) 40%, transparent) 100% 0 / 36px 100%,
+  .tabs[role="tablist"], .wrap, header nav, #conns, .svhead .chips.counts, .ptline > .chips, .pgrid.pgrid > thead, .mbar .chips, .ptscroll { background: linear-gradient(to right, var(--behind, var(--panel)) 40%, transparent) 0 0 / 36px 100%, linear-gradient(to left, var(--behind, var(--panel)) 40%, transparent) 100% 0 / 36px 100%,
       linear-gradient(to right, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 0 0 / 12px 100%, linear-gradient(to left, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 100% 0 / 12px 100%;
     background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
   .mbar { --behind: var(--bg); }
@@ -161,6 +162,7 @@
   .atthist > tbody > tr { padding: 4px 0; } .atthist > tbody > tr:last-child { border: 0; }
   .vhlist tr:is(:hover, .on) { background: var(--code); }
   #run-view .wrap > .row { padding: 0 8px; }
+  .ptable td > :is(span.meta, .bad) { display: inline-block; width: max-content; max-width: 320px; }  /* (a point's problem, out of sight at the right: not a narrow column that makes every row high) */
   .brlist td { overflow-wrap: anywhere; } .brlist :is(th, td) { padding: 5px 6px; }
   .flisting td { overflow-wrap: anywhere; }
   table:not([data-cards]) th select.tfilter { max-width: 130px; text-overflow: ellipsis; }  /* (a machine's list at the head of its column: no wider than what is in it) */
@@ -234,6 +236,7 @@
      is an action of its own (.badge, a fold) its place around it, ::after --- */
   button, a.btn, select, input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), .mval > summary, .cmore > summary, .segs > a { min-height: 36px; }
   :is(input[type="checkbox"], input[type="radio"])[type] { flex: none; width: 24px; height: 24px; margin: 0 2px 0 0; vertical-align: middle; accent-color: var(--accent); }
+  .mbar.ptbar input[type="checkbox"] { width: 24px; }
   button.small { padding: 1px 11px; font-size: 13px; } button.icon, button.icon.small { min-width: 36px; padding: 0 8px; }
   button:is(.lnk, .subtog, .missb), .ced button, #matrix button.tw { min-height: 0; }
   a.btn, .segs > a { display: inline-flex; align-items: center; } .mval > summary { display: flex; align-items: center; }

@@ -15,6 +15,7 @@ SCREENS = [("#/activity", "#v-activity h2"), ("#/builds", "#matrix td.cell"), ("
            (N + "verify", "#run-view table"), (R + "process", "#pp-live [data-ppin]"), (R + "plot", "#pl"), (R + "results", "#run-view .wrap table.runs")]
 SCREENS += [(N + "settings/" + s, f'#study-form [data-sftab="{s}"][aria-selected="true"]') for s in ("where", "varies", "repeats", "build", "files", "steps", "job", "preview", "outputs", "summary")]
 SCREENS += [(N + "settings/where", w, f'[data-stoml="{s}"]') for s, w in (("toml", "#study-raw"), ("history", "#run-view .vhist"))]  # (tapped to: no address of their own)
+SCREENS += [("#/runs/odd/settings/varies", "#study-form [data-ptbad]")]
 SCREENS += [("#/config", "#cfg-list a.item"), ("#/config/cleanup", "#cfg-cleanup")]
 SCREENS += [(f"#/config/{x}{t}", "#cfg-editor h3") for x, ts in (("machines/local", ("/machine", "/envs", "/run", "/toml", "/test", "/history")), ("codes/demo", ("/code", "/build", "/by", "/variants", "/toml", "/history"))) for t in ts]
 # (buttons, choices, chips, fields under 36 px high, ticks under 24; not what is of a text's size there: a word of it, a fold's mark)
@@ -27,6 +28,7 @@ class PhoneScreensTest(phone.PhoneBase):
   @classmethod
   def prepare(cls, sb):
     points.PointsResultsTest.prepare.__func__(cls, sb)
+    sb.add_study("odd", phone.ODD)
     ssh = sb.slow_ssh() / "ssh"  # (one that refuses at once)
     ssh.write_text(f'#!/bin/sh\necho login >> "{ssh.parent}/calls"\necho "x@far.invalid: Permission denied (publickey)." >&2\nexit 255\n')
     sb.write("machines/far.toml", '[machines.far]\nhost = "far.invalid"\nroot = "/x"\n[machines.far.envs.default]\n')
@@ -60,6 +62,17 @@ class PhoneScreensTest(phone.PhoneBase):
           pg.set_viewport_size({"width": size[0], "height": size[1]})
           pg.wait_for_timeout(60)
           self.assertScreen(pg, size)
+
+  def test_points_of_what_varies(self):
+    """Its table goes on past the screen, in its own box; a point's problem, out of sight there, does not make its row high.
+    Safari does not enlarge texts by itself there; a wide window's page says nothing of it."""
+    adjust = "getComputedStyle(document.documentElement).webkitTextSizeAdjust"
+    pg = self.phone("#/runs/odd/settings/varies", wait="#study-form [data-ptbad]")
+    self.assertGreater(pg.locator(".ptscroll").evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+    self.assertLess(pg.locator(".ptable tr", has=pg.locator(".bad, td .meta")).first.bounding_box()["height"], 60)
+    self.assertEqual(pg.evaluate(adjust), "100%")
+    pg.set_viewport_size({"width": 1200, "height": 900})
+    self.assertEqual(pg.evaluate(adjust), "auto")
 
   def test_connect(self):
     """A machine's button in the header, Connect in what it opens: it logs in, and why it could not is said there."""

@@ -133,7 +133,7 @@ function askName(d, was) {
     const inp = dl.querySelector('[data-dname]'), ok = dl.querySelector('button.primary'), named = () => inp.value.trim().replace(/\s+/g, ' ');
     const upd = () => {
       const n = named(), there = (d.selections || []).some(x => x.name === n), spec = isSpec(n);
-      ok.disabled = !n || spec;
+      ok.disabled = !n || spec; ok.dataset.off = spec ? 'That is a choice itself: another name' : 'A name first';
       dl.querySelector('[data-dnsay]').textContent = spec ? 'That is a choice itself: another name' : there ? `It replaces the one saved as “${n}”` : '';
     };
     dl.addEventListener('input', upd);
