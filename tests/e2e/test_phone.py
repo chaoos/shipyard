@@ -254,5 +254,136 @@ class PhoneSaveTest(PhoneBase):
         self.assertLessEqual(r[1], top, r[0])
 
 
+class PhoneDialogTest(PhoneBase):
+  """Dialogs, Commands and an attempt's view as wide as the screen; the fields of a size that iOS does not zoom at."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.write("machines/local.toml", f"""\
+      [machines.local]
+      root = "{sb.root}"
+      jobs = 2
+      run = {{ scheduler = "slurm", launch = "srun" }}
+      [machines.local.envs.default]
+      """)
+    sb.add_study("many", """\
+      name = "many"
+      code = "demo"
+      targets = ["local%default"]
+      repeats = 3
+      warmup = 1
+      [axes]
+      n = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+      [[step]]
+      name = "strong_scaling_of_the_whole_solver_on_every_node_and_every_gpu"
+      time = "00:05:00"
+      script = "{launcher} {prefix}/bin/demo --n {n}"
+      """)
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        cls.att = sb.add_attempt(y, "many", "step=strong_scaling_of_the_whole_solver_on_every_node_and_every_gpu_n=1", 1, "failed", exit_code="3:0")
+        d = y.attempt_local(y.study("many"), y.one("SELECT * FROM attempts WHERE id=?", (cls.att,)))
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "stdout").write_text("hello out " * 60 + "\n")
+      finally:
+        y.db.close()
+
+  def dialog(self, pg, button):
+    button.tap()
+    d = pg.locator("dialog[open]")
+    expect(d).to_be_visible()
+    return d
+
+  def assertSheet(self, pg, d):
+    """As wide as the screen, within its height, nothing past its sides."""
+    b, size = d.bounding_box(), pg.viewport_size
+    self.assertEqual((b["x"], b["width"]), (0, size["width"]))
+    self.assertGreaterEqual(b["y"], 0)
+    self.assertLessEqual(b["y"] + b["height"], size["height"] + 1)
+    self.assertLessEqual(d.evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+
+  def assertTapped(self, loc):
+    """In the window, and what a finger there would hit."""
+    self.assertTrue(loc.evaluate("e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 1 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }"), str(loc))
+
+  def test_run_its_buttons_in_sight(self):
+    """Run…, longer than the screen: it scrolls, the page behind does not; its buttons in sight all along."""
+    for size in (PORTRAIT, SMALL, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.phone("#/runs/many/points", size, "table.pgrid")
+        d = self.dialog(pg, pg.locator(".svhead button.primary"))
+        go, cancel = d.locator("form > .row:last-child button.primary"), d.locator('form > .row:last-child button[value="no"]')
+        expect(go).to_be_enabled()
+        self.assertSheet(pg, d)
+        d.evaluate("e => { const p = document.createElement('p'); p.style.height = '1500px'; e.querySelector('form').prepend(p); }")  # (a longer one)
+        for y in (0, 400, 1e6):
+          d.evaluate("(e, y) => { e.scrollTop = y; }", y)
+          pg.wait_for_timeout(100)
+          self.assertTapped(go)
+          self.assertTapped(cancel)
+        self.assertSheet(pg, d)
+        cancel.tap()
+        expect(d).to_have_count(0)
+
+  def test_copy_typed_and_made(self):
+    pg = self.phone("#/runs/demo/settings", wait="#study-form")
+    d = self.dialog(pg, pg.locator("#run-view .svhead [data-scopy]"))
+    expect(d.locator("[data-ctitle]")).to_be_enabled()
+    self.assertSheet(pg, d)
+    d.locator("[data-ctitle]").fill("Made on a phone")
+    go = d.locator("[data-cgo]").first
+    self.assertTapped(go)
+    go.tap()
+    expect(d).to_have_count(0)
+    self.assertTrue(any("Made on a phone" in p.read_text() for p in self.sb.studies.glob("*/study.toml")))
+
+  def test_commands_over_the_page(self):
+    for size in (PORTRAIT, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.phone("#/config/codes/demo", size, "#cfg-editor [data-cmd-open]")
+        pg.locator("#cfg-editor [data-cmd-open]").tap()
+        panel, close = pg.locator("#cmdpanel"), pg.locator("[data-cmd-close]")
+        expect(panel).to_be_visible()
+        pg.wait_for_timeout(400)
+        b = panel.bounding_box()
+        self.assertEqual((b["x"], b["width"]), (0, size[0]))
+        self.assertTrue(close.evaluate("e => { const r = e.getBoundingClientRect(); return r.right <= innerWidth && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }"))
+        self.assertTrue(pg.evaluate("!!document.elementFromPoint(innerWidth / 2, innerHeight - 10).closest('#cmdpanel')"))  # (over the bar with Save)
+        close.tap()
+        expect(panel).to_have_count(0)
+        self.assertInSight(pg.locator("#cfg-editor .ehead [data-cfg=save]"))
+
+  def test_attempt_whole_width(self):
+    pg = self.phone(f"#/runs/many/point/local%25default/step=strong_scaling_of_the_whole_solver_on_every_node_and_every_gpu_n=1?att={self.att}", wait=".attview #att-head")
+    v = pg.locator(".attview")
+    expect(v.locator("pre").first).to_contain_text("hello out", timeout=15000)  # (asked for twice at once: drawn by the next poll)
+    self.assertGreater(v.bounding_box()["width"], 390 - 45)
+    past = v.evaluate("v => [...v.querySelectorAll('*')].filter(e => !e.closest('pre *, .tabs') && e.getBoundingClientRect().right > innerWidth).map(e => e.outerHTML.slice(0, 80))")
+    self.assertEqual(past, [])  # (a log scrolls in its own box)
+
+  def test_fields_do_not_zoom(self):
+    """iOS zooms the page in at a field under 16 px: none is, in no form, list or dialog."""
+    small = """() => [...document.querySelectorAll('input, select, textarea')].filter(e => !['checkbox', 'radio'].includes(e.type) && e.getClientRects().length)
+      .map(e => [e.outerHTML.slice(0, 90), parseFloat(getComputedStyle(e).fontSize)])"""
+    seen = 0
+    for hash_, wait in (("#/builds", "#v-builds input"), ("#/runs", "#nav-run"), ("#/runs/demo/settings/where", "#study-form"), ("#/runs/demo/settings/varies", "#study-form"),
+                        ("#/runs/demo/settings/toml", "#nav-run"), ("#/runs/many/points", "table.pgrid"), ("#/config/codes/demo/build", "#cfg-editor .ehead"), ("#/config/codes/demo/toml", "#cfg-raw")):
+      with self.subTest(hash=hash_):
+        fields = self.phone(hash_, wait=wait).evaluate(small)
+        seen += len(fields)
+        self.assertEqual([f for f in fields if f[1] < 16], [])
+    self.assertGreater(seen, 20)
+
+  def test_code_editor_layers(self):
+    """The coloured copy and the field over it: the same text at the same places, also as a line wraps or is typed."""
+    pg = self.phone("#/config/codes/demo/toml", wait="#cfg-raw.ced-ta")
+    ta, props = pg.locator("#cfg-raw"), ["fontSize", "fontFamily", "lineHeight", "letterSpacing", "whiteSpace", "overflowWrap", "wordBreak", "tabSize", "paddingLeft", "paddingRight", "paddingTop"]
+    ta.fill(ta.input_value() + "# " + "a long remark " * 20 + "\n" + "x" * 200 + "\n# end")
+    pg.wait_for_timeout(200)
+    of = "(e, ps) => [...ps.map(p => getComputedStyle(e)[p]), e.scrollHeight, e.clientWidth, Math.round(e.getBoundingClientRect().left)]"
+    self.assertEqual(ta.evaluate(of, props), pg.locator(".ced:has(#cfg-raw) .ced-hl").evaluate(of, props))
+
+
 if __name__ == "__main__":
   unittest.main()

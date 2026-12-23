@@ -26,7 +26,7 @@
 
   /* (no frame in a frame: their room for what is in them) */
   main { padding: 8px 8px calc(12px + var(--foot, 0px)); }
-  main { overflow-wrap: break-word; } .row > .mono { min-width: 0; overflow-wrap: anywhere; }  /* (a long path: broken, not past the screen) */
+  main { overflow-wrap: break-word; } .row > :is(.meta, .mono) { min-width: 0; overflow-wrap: anywhere; }  /* (a long path or name: broken, not past the screen) */
   .cfg-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .cfg-grid > .list { position: static; max-height: 35vh; }
   .detail, .editor, .eframe { padding: 10px; }
@@ -65,12 +65,45 @@
   #cfg-editor .ehead #cfg-out:not(:empty) { position: fixed; z-index: 3; left: 0; right: 0; bottom: 49px; max-height: 25vh; padding: 6px 10px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 12px rgb(0 0 0 / .1); }
   #cfg-out > .err-inline { margin-top: 0; }
   .toasts { bottom: calc(12px + var(--foot, 0px)); }
+
+  /* --- fields: 16 px, else iOS zooms the page in when one is tapped (!important: over the many that set theirs) --- */
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { font-size: 16px !important; }
+  /* (a code editor's two layers, the coloured copy and the field over it: the same to the pixel; less room for the numbers) */
+  .ced .ced-hl, .ced .ced-ta { font-size: 16px !important; line-height: 24px; padding: 6px 8px 6px 38px; }
+  .ced .ced-hl { background: linear-gradient(to right, var(--line) 0 32px, transparent 32px); }
+  .ced .ced-hl .l { min-height: 24px; } .ced .ced-hl .l::before { left: -38px; width: 28px; font-size: 11px; line-height: 24px; }
+
+  /* --- dialogs: as wide as the screen, at its bottom; what is in one scrolls, its buttons (or its ✕) in sight --- */
+  dialog { --pad: 14px; inset: 0; width: auto !important; max-width: none !important; max-height: calc(100% - 20px); margin: auto 0 0; padding: var(--pad) !important; overflow: auto; overscroll-behavior: contain;
+    box-sizing: border-box; border-width: 1px 0 0 !important; border-radius: 14px 14px 0 0 !important; overflow-wrap: break-word; }
+  dialog > form > .row:last-child, dialog .oldact { position: sticky; z-index: 2; bottom: calc(-1 * var(--pad)) !important; flex-wrap: wrap; margin: 12px calc(-1 * var(--pad)) calc(-1 * var(--pad)) !important; padding: 8px var(--pad) !important;
+    background: var(--panel); border-top: 1px solid var(--line); }
+  dialog > form > .row:last-child > button, dialog .oldact > button { min-height: 36px; min-width: 72px; }
+  dialog > .row:first-child { position: sticky; z-index: 2; top: calc(-1 * var(--pad)); flex-wrap: nowrap; margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 8px; padding: 8px var(--pad); background: var(--panel); border-bottom: 1px solid var(--line); }
+  dialog > .row:first-child > h4 { min-width: 0; overflow-wrap: anywhere; }
+  dialog :is([data-flist], form > div[style*="max-height"], .picklist, .pcshdirs) { max-height: none !important; }  /* (one thing scrolls, not a box in it) */
+  dialog .oldact > :first-child { margin-right: auto; }
+  dialog table.tmtable { display: block; overflow-x: auto; }
+  dialog th { white-space: normal; } dialog .cltab :is(th, td) { padding: 4px 6px; }
+  dialog .pjt .pjtrow { flex-wrap: wrap; gap: 4px 10px; }
+
+  /* --- Commands beside the form: over it, all of the page below the header --- */
+  #cmdpanel { width: 100%; border-left: 0; box-shadow: none; padding: 8px 10px 0; }
+  .cmdgrip { display: none; }
+  #cmdpanel #cmd-body { overscroll-behavior: contain; padding-bottom: 12px; }
+  #cmdpanel > .row > span:last-child { order: 1; } #cmdpanel > .row > :is(#cmd-target, .meta) { order: 2; } #cmdpanel > .row > #cmd-target { flex: 1 0 100%; max-width: none; }
 }
 
 /* in portrait: the name, the machines and the theme, the menu below */
 @media (max-width: 700px) {
   header { grid-template-columns: minmax(22px, 1fr) auto minmax(0, max-content) auto; }
   header nav { grid-area: 2 / 1 / 3 / -1; }
+  /* (the jobs Run… would submit: what a job is, its five numbers below it, their names in sight at the top) */
+  dialog table.pjobs, dialog table.pjobs :is(thead, tbody) { display: block; }
+  dialog table.pjobs tr { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 4px 0; border-bottom: 1px solid var(--line); }
+  dialog table.pjobs :is(th, td) { padding: 1px 4px; border: 0; }
+  dialog table.pjobs :is(th, td):is(:first-child, :last-child) { grid-column: 1 / -1; overflow-wrap: anywhere; } dialog table.pjobs td:empty { display: none; }
+  dialog table.pjobs thead { position: sticky; top: calc(-1 * var(--pad)); background: var(--panel); } dialog table.pjobs thead th:is(:first-child, :last-child) { display: none; }
 }
 
 /* in landscape (last: a small phone's is under 700 px too): one low line */
