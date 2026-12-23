@@ -7,6 +7,7 @@ import {pointTabItems} from '../points/ptab.js';
 
 // The tab shown left: where it was scrolled to (a data point's tab: its own)
 export function leaveTab() {
+  app.ptRange = null;  // (a phone's Select range: ended)
   if (app.runTab === 'point' && app.ptTabs.has(app.ptPick)) { app.ptTabs.get(app.ptPick).scroll = window.scrollY; return; }
   app.tabScroll[app.runTab] = window.scrollY;
 }

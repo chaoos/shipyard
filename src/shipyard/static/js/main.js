@@ -26,6 +26,7 @@ import {wireCards} from './lib/cards.js';
 import {wireHm} from './lib/hm.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
 import {focusBack, headOf, inEditor, shortcut, typing, wireActKeys, wireKeys, wireShortcuts} from './lib/keys.js';
+import {openList, wireListLines} from './lib/listline.js';
 import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
@@ -55,6 +56,7 @@ import {loadVerify, wireVerify} from './runs/verify.js';
 wireHeader();  // (--hdr: the header's height, kept)
 wireCards();  // (a phone's tables, a card per row: each value's column, their roles)
 wireStrips();  // (a phone's menu and tabs, a line each: the one shown in sight)
+wireListLines();  // (a phone's lists, folded to a line once one of them is shown)
 wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();
@@ -71,7 +73,7 @@ wireActKeys();  // (Enter and space on what is clicked but no button; after the 
 wireShortcuts();  // (after the combo box: an open list keeps its keys)
 wireKeys();  // (the arrows in tabs, lists and the matrix)
 shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $('#mq').select(); });
-shortcut('/', () => view === 'run' && !typing(), () => $('#run-q').focus());
+shortcut('/', () => view === 'run' && !typing(), () => { openList($('#run-list')); $('#run-q').focus(); });
 shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#cfg-editor .editor [data-cfg=save]'),
   () => $('#cfg-editor .editor [data-cfg=save]').click());  // (as a click: busy, its errors in sight)
 wireFormKeys();  // (Mod+s: the study form's Save, the TOML's, Post-process's, Plot's)

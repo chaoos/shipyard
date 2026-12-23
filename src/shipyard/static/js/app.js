@@ -67,6 +67,7 @@ export const app = {
   ptWhere: {},  // (its conditions chosen: {a value's name: [the values shown, each JSON.stringify]})
   ptChosen: new Set(),  // (the repeats chosen on it: points/choose.js)
   ptLast: null,  // (the one clicked last there: {row, target, rep}, Shift's anchor)
+  ptRange: null,  // (a phone's Select range, on: {from: the first one tapped, as ptLast; null: not yet}; points/grid.js)
   ptOpen: [],  // (the data points' tabs open, in their order: 'TARGET/SLUG'; points/ptab.js)
   ptPick: null,  // (the one shown, tab 'point')
   ptTabs: new Map(),  // (each one's own: {data, failed, att: the attempt shown in it}; of the study shown)

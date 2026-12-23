@@ -128,6 +128,7 @@
   table.jobs > tbody > tr > td.jacts { display: flex !important; grid-column: 1 / -1; gap: 8px; padding-top: 6px !important; }
   /* (of those in a line: what is long, on lines of its own) */
   table[data-cards~="line"][data-cards] > tbody > tr > td:is([data-l="why"], .atts, .jacts, [data-l="changes"], [data-l="programs"], [data-l="problem, output"]), table.blist[data-cards][data-cards] > tbody > tr > td:is([data-lt], [data-l="state"]), .orphans[data-cards][data-cards] > tbody > tr > td[data-lt] { flex-basis: 100%; }
+  .attbtn { min-height: 34px; }
   table.ptreps[data-cards][data-cards] > tbody > tr > td.atts { display: flex; align-items: center; gap: 6px; }
   table.mtest[data-cards][data-cards] > tbody > tr > td[data-l="problem, output"]::before { display: block; }
   .mtest .mtreq { margin: 0; padding-left: 0; list-style: none; } .mtest .mtreq > li { margin: 4px 0 8px; }
@@ -165,6 +166,52 @@
   #matrix td.code { padding: 6px; overflow-wrap: anywhere; } #matrix.compact td.code { padding: 3px 4px; }
   #matrix :is(td.code, th.envh) .nic { display: none; } #matrix .cline > a.focus { flex-shrink: 0; max-width: calc(100% - 14px); } #matrix .cline > .cellerr { min-width: 0; }
 
+  /* --- a list (the studies; the machines and codes) folded to a line that says the one shown, open on a tap (lib/listline.js) --- */
+  .listline { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+  .listline > b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .listline > .meta { flex: none; font-size: 12px; }
+  .listline::after { content: '▾'; color: var(--muted); font-size: 15px; } .listline[aria-expanded="true"]::after { content: '▴'; }
+  .cfg-grid > .list.folded { display: none; }
+  .listline + .list { margin-top: -4px; max-height: 60vh; }
+  .cfg-grid > .list:first-child { max-height: none; }  /* (none open: the list is what there is to see) */
+
+  /* --- Data points: a card per data point (points/grid.js), its tick, its values, then a line per machine: its name, its
+     squares, a finger's place around each (the lines between them too: ::after). Above them: every one, and those of a machine --- */
+  .mband { overflow: visible; border: 0; background: none; padding: 0; }
+  table.pgrid.runs.fit, table.pgrid.runs.fit > thead { display: block; } table.pgrid.runs.fit > colgroup, table.pgrid.runs.fit th:is(.vcol, .mh) { display: none; }
+  table.pgrid.runs.fit > thead > tr { display: contents; }
+  table.pgrid.runs.fit > thead { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
+  table.pgrid.runs.fit > thead > tr > th { display: block; width: auto; padding: 0; border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
+  table.pgrid.runs.fit th.eh { display: flex; align-items: center; } table.pgrid.runs.fit th.eh .badge { flex: none; width: 8px; height: 8px; margin: 0 9px 0 -4px; padding: 0; border-radius: 50%; background: var(--err); font-size: 0; }  /* (not connected: a dot, as in the header) */
+  .pgrid .tk { display: flex; align-items: center; cursor: pointer; } .pgrid .tk > input { flex: none; width: 20px; height: 20px; margin: 0; }
+  .pgrid th .tk { gap: 6px; min-height: 34px; padding: 0 9px 0 8px; color: var(--fg); font-size: 12.5px; font-weight: 500; }
+  table.pgrid.runs.fit > tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-items: start; gap: 8px; }
+  table.pgrid.runs.fit > tbody > tr { display: block; position: relative; padding: 9px 10px 5px 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  table.pgrid.runs.fit > tbody > tr > td { padding: 0; border: 0; }
+  table.pgrid.runs.fit > tbody > tr > td.ck { position: absolute; left: 0; top: 0; width: auto; } .pgrid td .tk { width: 44px; height: 42px; justify-content: center; }
+  table.pgrid.runs.fit > tbody > tr > td.vals { display: inline-block; margin: 0 12px 4px 0; line-height: 20px; vertical-align: top; } table.pgrid.runs.fit > tbody > tr > td.vals:empty { display: none; }
+  table.pgrid td.vals::before { content: attr(data-l); margin-right: 5px; color: var(--muted); font: 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  table.pgrid.runs.fit > tbody > tr > td.pc { display: flex; align-items: center; min-height: 36px; margin-left: -34px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  table.pgrid.runs.fit > tbody > tr > td.pc.none { display: none; }
+  table.pgrid td.pc::before { content: attr(data-l); flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; align-items: center; padding-right: 8px; color: var(--muted); font-size: 12.5px; line-height: 15px; overflow-wrap: anywhere; }
+  .pgrid .sqs { flex: 0 1 auto; max-width: 70%; gap: 12px 8px; padding: 6px 4px; }
+  .pgrid .sqs .q { position: relative; flex: none; width: 24px; height: 24px; border-radius: 4px; } .pgrid .sqs .q::after { content: ''; position: absolute; inset: -6px -4px; }
+  .pgrid .sqs .wsep { height: 22px; margin: 0 -2px; }
+  .pgrid { touch-action: manipulation; -webkit-tap-highlight-color: transparent; } .pgrid :is(.pc, .ck, th) { user-select: none; -webkit-user-select: none; }  /* (quick taps: no zoom, no text chosen) */
+  .pgrid .q.from, .pgrid td.pc.from, .pgrid tr.from { outline: 3px dashed var(--warn); outline-offset: 2px; }  /* (Select range's first) */
+  .ptline > select.tfilter { flex: 1 1 130px; min-width: 0; max-width: none; } .ptline > .chips { order: 1; gap: 6px; } .ptline > .meta { order: 2; } .ptline > .chips > button.badge { min-height: 30px; padding: 0 9px; }
+  .cmdbar.still { flex-wrap: nowrap; align-items: center; } .cmdbar.still > button { flex: none; } .cmdbar.still.kept > .cmds { visibility: hidden; }
+
+  /* --- the commands on what is chosen, of Data points and of a study's Builds: at the bottom of the screen (lib/footbar.js):
+     what is chosen and the button that ends it, below them the commands, scrolling sideways --- */
+  .cmdbar.footbar { position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; height: var(--foot); margin: 0; padding: 4px 10px; box-sizing: border-box; display: grid; grid-template: "said end" minmax(0, 1fr) "cmds cmds" auto / minmax(0, 1fr) auto; gap: 4px 10px; align-items: center;
+    border-width: 1px 0 0; border-radius: 0; box-shadow: 0 -4px 14px rgb(0 0 0 / .12); }
+  .footbar > .said { grid-area: said; font-size: 13px; line-height: 16px; max-height: 32px; overflow: hidden; } .footbar > .fend { grid-area: end; }
+  .cmdbar.footbar > .cmds { grid-area: cmds; flex-wrap: nowrap; margin: 0 -10px; padding: 2px 10px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .footbar button { flex: none; min-height: 38px; white-space: nowrap; }
+  .cmdbar.footbar.one { grid-template: "said cmds end" minmax(0, 1fr) / minmax(0, 1fr) auto auto; } .cmdbar.footbar.one > .cmds { margin: 0; padding: 0; }
+  html:has(main:not([hidden]) .footbar) { --foot: 92px; } html:has(main:not([hidden]) .footbar.one) { --foot: 50px; }
+
   /* --- Commands beside the form: over it, all of the page below the header --- */
   #cmdpanel { width: 100%; border-left: 0; box-shadow: none; padding: 8px 10px 0; }
   .cmdgrip { display: none; }
@@ -184,4 +231,7 @@
   header nav { grid-area: auto; max-width: calc(100vw - 180px); }
   #conns { grid-column: 4; justify-self: end; max-width: 100%; }
   #theme { grid-column: 5; }
+  .cmdbar.footbar { grid-template: "said cmds end" minmax(0, 1fr) / auto minmax(0, 1fr) auto; } .footbar > .said { max-width: 34vw; }
+  .cmdbar.footbar > .cmds { margin: 0; }
+  html:has(main:not([hidden]) .footbar) { --foot: 50px; }
 }

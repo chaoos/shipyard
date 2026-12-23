@@ -11,8 +11,10 @@ import {formDirty, updateFormHead} from '../form/read.js';
 import {buildBadge, deletedHtml, oldBadge} from '../history.js';
 import {logFollow, logPlaces, logsTo} from '../lib/log.js';
 import {cT, msgT, nameHtml, shownVal, shownNames, tT, valueTitle} from '../lib/names.js';
+import {listLine} from '../lib/listline.js';
 import {failedHtml, isFailed, loadingHtml, placeholder} from '../lib/load.js';
 import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
+import {isPhone} from '../lib/phone.js';
 import {headWatcher, listReveal} from '../lib/reveal.js';
 import {DATA_TABS, formatRoute} from '../lib/route.js';
 import {$, cls, esc, fmtH, fmtSecs, ico, shPath, sumOf, valText} from '../lib/util.js';
@@ -81,9 +83,10 @@ export function renderRunList({poll = false} = {}) {
   const stop = shown.find(st => st.name === app.runSel) || shown[0];  // (where Tab stops in it: the arrows from there, lib/keys.js)
   paint($('#run-items'), `${ph ?? shown.map(st => runItemHtml(st, st === stop)).join('') + none}${deletedHtml((runMeta.deleted || []).filter(x => studyMatch(x, q)), {kind: false})}`,
     {poll, again: () => renderRunList()});
+  const list = $('#run-list'), h = app.runSel && headNow(runList);
+  listLine(list, app.runNew ? {key: '+', html: '<b>New study</b>'} : h ? {key: h.name, html: `<span class="meta">Study</span> <b>${esc(h.title)}</b>`} : null);
   // (the study chosen, in the list's sight: once it is listed and shown; one not in the list asked for before, e.g.
   // made or restored since: when a later one lists it)
-  const list = $('#run-list');
   if (app.runListReveal && list.querySelector('a.item.on') && list.offsetParent) {
     app.runListReveal = false;
     listReveal(list, {top: (list.querySelector('.lhead') || {}).offsetHeight || 0});
@@ -118,7 +121,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
     if (f && lk.a != null && f !== document.activeElement) try { f.setSelectionRange(lk.a, lk.b, lk.dir || 'none'); } catch { }
   };
   const logs = logPlaces(v);
-  if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk, stay: '.svhead > .row > h3'})) return false;
+  if (!paint(v, runInnerHtml(), {poll, force: !poll, again: () => renderRunInnerKeep(), after, focus: fk, differ: isPhone() && app.runTab === 'points' && !!v.querySelector('#pg'), stay: '.svhead > .row > h3'})) return false;
   formOf = formKey(); formSt = studyKey(); formCfg = cfgKey();
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   svhWatch(document.documentElement, v.querySelector('.svhead'));  // (the study's head and tabs: --svh)

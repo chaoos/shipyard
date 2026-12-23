@@ -74,9 +74,9 @@ export function refocus(root, k, e = findByKey(root, k)) {
 
 // el.innerHTML = html, kept as the user has it; whether it wrote. poll: wait while the user is busy there (again: what
 // draws it then, else this HTML); force: even the same HTML; after(el): right after the write (before the focus);
-// focus: the key of the field to focus (default: the one in focus now); stay: what this selector finds (a heading) is left in
-// its place when it is the same there (in focus it stays so: not read out again)
-export function paint(el, html, {poll = false, force = false, again = null, after = null, focus, stay = ''} = {}) {
+// focus: the key of the field to focus (default: the one in focus now); differ: only what differs written
+// (writeDiff); stay: what this selector finds (a heading) is left in its place when it is the same there (in focus it stays so: not read out again)
+export function paint(el, html, {poll = false, force = false, again = null, after = null, focus, differ = false, stay = ''} = {}) {
   if (!el) return false;
   const was = last.get(el);
   if (!force && was && was.html === html && el.firstChild === was.first) { pending.delete(el); return false; }
@@ -88,7 +88,7 @@ export function paint(el, html, {poll = false, force = false, again = null, afte
   const detailKey = d => d.id ? '#' + d.id : 'k:' + d.dataset.k;
   for (const [k, e] of scrollKeys()) scrolls.set(k, {top: e.scrollTop, left: e.scrollLeft, end: e.scrollTop > 0 && e.scrollTop + e.clientHeight >= e.scrollHeight - 4});
   el.querySelectorAll('details[id], details[data-k]').forEach(d => opened.set(detailKey(d), d.open));
-  if (!stay || !writeAround(el, html, stay)) el.innerHTML = html;
+  if (differ) writeDiff(el, html); else if (!stay || !writeAround(el, html, stay)) el.innerHTML = html;
   last.set(el, {html, first: el.firstChild});
   if (after) after(el);
   el.querySelectorAll('details[id], details[data-k]').forEach(d => { const o = opened.get(detailKey(d)); if (o !== undefined && d.open !== o) d.open = o; });  // (as the user left it)
@@ -96,6 +96,36 @@ export function paint(el, html, {poll = false, force = false, again = null, afte
   for (const [k, e] of scrollKeys()) { const s = scrolls.get(k); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } }  // (at its end: follows it)
   if (fk) refocus(el, fk);
   return true;
+}
+// el as html says it, its nodes kept and only what differs in them written: a long part of which little changed (a phone's
+// cards, one square chosen) is not laid out anew, nor does it move under the finger. Boxes as html has them (ticked, some)
+function writeDiff(el, html) {
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  const fields = [...t.content.querySelectorAll('input, select')];
+  sameKids(el, t.content);
+  el.querySelectorAll('input, select').forEach((x, i) => { const y = fields[i]; if (x === y) return; if (x.type === 'checkbox') { x.checked = y.checked; x.indeterminate = false; } else if (x.value !== y.value) x.value = y.value; });
+}
+function sameKids(was, now) {
+  let a = [...was.childNodes], b = [...now.childNodes];
+  if (a.length !== b.length || a.some((x, i) => x.nodeName !== b[i].nodeName)) {  // (one more, or gone: those before and after it stay)
+    const like = (x, y) => !!x && !!y && x.nodeName === y.nodeName && x.className === y.className;
+    let i = 0, k = 0;
+    while (like(a[i], b[i])) i++;
+    while (k < Math.min(a.length, b.length) - i && like(a[a.length - 1 - k], b[b.length - 1 - k])) k++;
+    const next = a[a.length - k] || null;
+    for (const x of a.slice(i, a.length - k)) x.remove();
+    for (const y of b.slice(i, b.length - k)) was.insertBefore(y, next);
+    a = [...a.slice(0, i), ...a.slice(a.length - k)]; b = [...b.slice(0, i), ...b.slice(b.length - k)];
+  }
+  a.forEach((x, i) => {
+    const y = b[i];
+    if (x.isEqualNode(y)) return;
+    if (x.nodeType !== 1) { x.data = y.data; return; }
+    for (const n of x.getAttributeNames()) if (!y.hasAttribute(n)) x.removeAttribute(n);
+    for (const n of y.getAttributeNames()) if (x.getAttribute(n) !== y.getAttribute(n)) x.setAttribute(n, y.getAttribute(n));
+    sameKids(x, y);
+  });
 }
 // el.innerHTML = html, but for what sel finds there, the same in both: that and the boxes it is in stay, what is around them is
 // put anew; false: nothing written (not in both, another text, not as deep)

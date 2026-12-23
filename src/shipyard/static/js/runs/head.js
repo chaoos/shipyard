@@ -3,7 +3,9 @@
 // known (h: headNow), the buttons off: nothing moves then. One its study.toml did not convert at the start: Convert…, Settings
 import {app} from '../app.js';
 import {errHtml} from '../form/fields.js';
+import {footBarHtml} from '../lib/footbar.js';
 import {tT} from '../lib/names.js';
+import {isPhone} from '../lib/phone.js';
 import {formatRoute} from '../lib/route.js';
 import {esc, ico, itemsHtml} from '../lib/util.js';
 import {DONE_CHIP, buildMark} from './chips.js';
@@ -43,11 +45,18 @@ const chosenText = () => app.runOn ? 'on ' + tT(app.runOn) : '';
 export function buildsBarHtml(d) {
   for (const k of [...runBuildSel]) if (!d.builds.some(b => bselKey(b) === k)) runBuildSel.delete(k);  // (no longer the study's)
   const chosenB = d.builds.filter(b => runBuildSel.has(bselKey(b)) && bOn(b)), sel = chosenText(d);
-  const rel = chosenB.length ? chosenB : buildsOf(d, r => !r.problem && bOn(r)), toBuild = rel.filter(needsBuild).length;
   const building = d.builds.filter(b => (b.active || []).length).length;
-  const said = chosenB.length ? `<b>${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen</b>: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a>`
-    : `<span class="meta">Build builds what the data points need${sel ? ` (${esc(sel)})` : ''}: tick some for those only</span>`;
-  return `<div class="cmdbar${chosenB.length ? ' on' : ''}"><span class="said">${said}</span><span class="cmds">
-      ${toBuild || runBusy.has('build') ? btn('build', `Build${toBuild ? ` ${toBuild}` : ''}`, chosenB.length ? `Build the ${chosenB.length} chosen (those not up to date), without running them` : `Build what the data points need${sel ? ` (${sel})` : ''} (not up to date), without running them: check the builds, then Run…, which uses them; to build only some, tick them`, false)
-    : buildMark(rel, chosenB.length ? chosenB : buildsOf(d, bOn), building, chosenB.length)}</span></div>`;
+  const cmds = chosen => {  // (Build of these; none: of what the data points need)
+    const rel = chosen.length ? chosen : buildsOf(d, r => !r.problem && bOn(r)), toBuild = rel.filter(needsBuild).length;
+    return toBuild || runBusy.has('build') ? btn('build', `Build${toBuild ? ` ${toBuild}` : ''}`, chosen.length ? `Build the ${chosen.length} chosen (those not up to date), without running them` : `Build what the data points need${sel ? ` (${sel})` : ''} (not up to date), without running them: check the builds, then Run…, which uses them; to build only some, tick them`, false)
+      : buildMark(rel, chosen.length ? chosen : buildsOf(d, bOn), building, chosen.length);
+  };
+  const n = `<b>${chosenB.length} build${chosenB.length > 1 ? 's' : ''} chosen</b>`;
+  const bar = (chosen, said, more = '') => `<div class="cmdbar${more || (chosen.length ? ' on' : '')}"><span class="said">${said}</span><span class="cmds">
+      ${cmds(chosen)}</span></div>`;
+  const all = `<span class="meta">Build builds what the data points need${sel ? ` (${esc(sel)})` : ''}: tick some for those only</span>`;
+  if (!chosenB.length) return bar([], all, isPhone() ? ' still' : '');
+  // (a phone: at the bottom of the screen; its place here kept, the cards stay where they are under the finger)
+  if (isPhone()) return bar([], all, ' still kept') + footBarHtml(n, '<button type="button" data-run="clearbuilds">Clear</button>', cmds(chosenB), {cls: 'one'});
+  return bar(chosenB, `${n}: Build builds ${chosenB.length > 1 ? 'them' : 'it'} · <a href="#" data-run="clearbuilds">clear</a>`);
 }

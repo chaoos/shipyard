@@ -52,3 +52,8 @@ export function rectKeys(g, from, to) {
   const ps = g.rows.slice(r0, r1 + 1).flatMap(r => g.targets.slice(t0, t1 + 1).map(t => r.by[t]).filter(Boolean));
   return ps.flatMap(p => p.slots.filter(x => !reps || (x.rep >= reps[0] && x.rep <= reps[1])).map(x => sqKey(p.target, p.slug, x.rep)));
 }
+// ... of a phone's Select range, from the first tapped to the last: whole data points when one of them is a data point's tick
+export function rangeKeys(g, a, b) {
+  if (a.target && b.target) return rectKeys(g, a, b);
+  return rectKeys(g, {row: a.row, target: g.targets[0], rep: null}, {row: b.row, target: g.targets[g.targets.length - 1], rep: null});
+}

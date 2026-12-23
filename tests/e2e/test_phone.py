@@ -83,11 +83,9 @@ class PhoneFrameTest(PhoneBase):
   def test_heads_stay_in_a_wide_window(self):
     """The same page drawn wider than a phone: the heads stay, and count; narrow again: not."""
     pg = self.open("#/runs/demo/settings/steps", wait="#study-form")
-    height = "() => document.querySelector('.svhead').offsetHeight + 'px'"
     for w, stays in ((1200, True), (600, False), (1200, True)):
       pg.set_viewport_size({"width": w, "height": 800})
-      want = pg.evaluate(height) if stays else "0px"
-      pg.wait_for_function("w => document.documentElement.style.getPropertyValue('--svh') === w", arg=want)
+      pg.wait_for_function("s => document.documentElement.style.getPropertyValue('--svh') === (s ? document.querySelector('.svhead').offsetHeight : 0) + 'px'", arg=stays)  # (its height as it is then: a phone's line of the studies goes a moment later)
       pg.wait_for_function("s => (document.querySelector('#run-view').style.getPropertyValue('--ehead') !== '0px') === s", arg=stays)
 
   def test_menu_and_machines(self):
@@ -518,6 +516,342 @@ class PhoneTablesTest(PhoneBase):
           pg.set_viewport_size({"width": size[0], "height": size[1]})
           pg.wait_for_timeout(150)
           self.assertFits(pg)
+
+
+class PhonePointsTest(PhoneBase):
+  """Data points by touch: a card per data point, what a tap chooses, Open and Select range, the bar at the bottom of the
+  screen (a study's Builds have it too), the lists folded to a line."""
+  HASH = f"#/runs/{points.NAME}/points"
+
+  @classmethod
+  def prepare(cls, sb):
+    points.PointsGridTest.prepare.__func__(cls, sb)
+    sb.add_study("many", """\
+      name = "many"
+      code = "demo"
+      targets = ["local%default", "local%e2"]
+      repeats = 12
+      warmup = 1
+      [axes]
+      n = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+      [[step]]
+      name = "strong_scaling_of_the_whole_solver_on_every_node_and_every_gpu"
+      time = "00:05:00"
+      script = "{launcher} {prefix}/bin/demo --n {n}"
+      """)
+
+  def cards(self, size=PORTRAIT, hash_=HASH):
+    pg = self.phone(hash_, size, "table.pgrid")
+    page_modules(pg)
+    return pg
+
+  def sq(self, pg, slug, rep, env="default"):
+    i = pg.evaluate(f"shipyard.app.ptData.data.points.findIndex(p => p.slug === {slug!r} && p.target === 'local%{env}')")
+    return pg.locator(f"table.pgrid .q[data-sq='{i}:{rep}']")
+
+  def bar(self, pg):
+    return pg.locator(".footbar")
+
+  def chosen(self, pg):
+    return pg.evaluate("shipyard.app.ptChosen.size")
+
+  def assertBar(self, pg, end):
+    """At the bottom of the screen, as wide as it; the button that ends it in sight."""
+    b, size = self.bar(pg).bounding_box(), pg.viewport_size
+    self.assertEqual((b["x"], b["width"], round(b["y"] + b["height"])), (0, size["width"], size["height"]))
+    self.assertLess(b["height"], 100 if size["height"] > 500 else 60)
+    self.assertInSight(end)
+    self.assertTrue(end.evaluate("e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }"))
+
+  def test_a_card_per_data_point(self):
+    """Its values each with its name, each of its machines with its name and its squares, in one table; the page no wider."""
+    for hash_, rows, targets, reps in ((self.HASH, 6, 5, 3), ("#/runs/many/points", 12, 2, 12)):
+      for size in (PORTRAIT, SMALL, LANDSCAPE):
+        with self.subTest(hash=hash_, size=size):
+          pg = self.cards(size, hash_)
+          expect(pg.locator("table.pgrid")).to_have_count(1)
+          cards = pg.locator("table.pgrid tbody tr")
+          expect(cards).to_have_count(rows)
+          expect(cards.first.locator("td.pc")).to_have_count(targets)
+          expect(cards.first.locator(".q")).to_have_count(targets * reps)
+          out = pg.evaluate("""() => { const W = innerWidth, said = e => getComputedStyle(e, '::before').content.slice(1, -1), box = e => e.getBoundingClientRect();
+            const qs = [...document.querySelectorAll('.pgrid tbody tr:nth-child(-n+3) .q')], near = (a, b) => Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+            return {doc: document.documentElement.scrollWidth, small: qs.filter(q => box(q).width < 24 || box(q).height < 24).length, close: qs.slice(1).filter((q, i) => near(box(qs[i]), box(q)) < 6).length,
+              past: [...document.querySelectorAll('.pgrid *')].filter(e => box(e).right > W).length, names: [...document.querySelectorAll('.pgrid tbody tr:first-child td:is(.vals, .pc)')].map(said),
+              missed: qs.slice(0, 20).filter(q => { const r = box(q), y = r.top + r.height / 2; return y > 100 && y < innerHeight - 10 && [[r.left - 3, y], [r.right + 3, y], [r.left + 12, r.bottom + 4]].some(p => document.elementFromPoint(...p) !== q); }).length}; }""")
+          self.assertEqual((out["doc"], out["small"], out["close"], out["past"], out["missed"]), (size[0], 0, 0, 0, 0))
+          self.assertEqual(out["names"][-targets:], [f"local {e}" for e in points.ENVS[:targets]])
+          self.assertIn("n", out["names"][:-targets])
+    expect(pg.get_by_role("row").filter(has=pg.get_by_role("cell"))).to_have_count(12)  # (a table still, to a screen reader)
+
+  def test_nothing_of_it_in_a_wide_window(self):
+    pg = self.open(self.HASH, wait="table.pgrid")
+    pg.set_viewport_size({"width": 1500, "height": 1000})
+    pg.locator("table.pgrid .q").first.click()
+    expect(pg.locator(".ptbar.on")).to_be_visible()
+    expect(pg.locator(".footbar, .still, .listline, .folded, .pgrid .tk, .pgrid [data-l], .pgrid [role], [data-ptact='open'], [data-ptact='range']")).to_have_count(0)
+
+  def test_a_tap_chooses(self):
+    """A square, a machine's name, a data point's tick, a machine's, all, a state; the cards stay where they are."""
+    pg = self.cards()
+    q = self.sq(pg, "step=a_n=2", 2)
+    self.scroll(pg, 500)
+    q.evaluate("e => { e.scrollIntoView({block: 'center'}); e.mine = true; }")
+    y = q.bounding_box()["y"]
+    q.tap()
+    expect(self.bar(pg)).to_contain_text("1 repeat chosen of 1 data point")
+    expect(q).to_have_class(re.compile(r"\bon\b"))
+    self.assertAlmostEqual(q.bounding_box()["y"], y, delta=1)
+    self.assertTrue(q.evaluate("e => e.mine"))  # (the same square: not drawn anew under the finger)
+    q.tap()
+    expect(self.bar(pg)).to_have_count(0)
+    self.assertAlmostEqual(q.bounding_box()["y"], y, delta=1)
+    cell = q.locator("xpath=ancestor::td")
+    cell.tap(position={"x": 20, "y": 18})  # (the machine's name)
+    expect(self.bar(pg)).to_contain_text("3 repeats chosen of 1 data point")
+    tick = pg.locator("[data-ptrow='2']")
+    self.assertTrue(tick.evaluate("e => e.indeterminate"))
+    b = pg.locator("table.pgrid tbody tr").nth(2).bounding_box()
+    pg.touchscreen.tap(b["x"] + 6, b["y"] + 6)  # (beside the tick, in the card's corner)
+    expect(self.bar(pg)).to_contain_text("15 repeats chosen of 5 data points")
+    self.assertTrue(tick.evaluate("e => e.checked && !e.indeterminate"))
+    tick.tap()
+    expect(self.bar(pg)).to_have_count(0)
+    self.assertFalse(tick.evaluate("e => e.checked || e.indeterminate"))
+    pg.locator("table.pgrid th", has_text="local e2").tap()
+    expect(self.bar(pg)).to_contain_text("18 repeats chosen of 6 data points")
+    pg.locator("table.pgrid th", has_text="all").tap()
+    expect(self.bar(pg)).to_contain_text("90 repeats chosen of 30 data points")
+    pg.locator(".footbar [data-ptact='clear']").tap()
+    expect(self.bar(pg)).to_have_count(0)
+    pg.locator(".ptline [data-ptstate='not run']").tap()
+    expect(self.bar(pg)).to_contain_text("2 repeats chosen of 1 data point")
+
+  def test_quick_taps_open_nothing(self):
+    """Two quick taps on squares beside each other choose both: a double click is the mouse's; there it opens still."""
+    pg = self.cards()
+    a, b = self.sq(pg, "step=a_n=1", 1), self.sq(pg, "step=a_n=1", 2)
+    a.scroll_into_view_if_needed()
+    boxes = [x.bounding_box() for x in (a, b)]
+    for r in boxes:
+      pg.touchscreen.tap(r["x"] + 12, r["y"] + 12)
+    expect(self.bar(pg)).to_contain_text("2 repeats chosen of 1 data point")
+    pg.touchscreen.tap(boxes[0]["x"] + 12, boxes[0]["y"] + 12)
+    pg.touchscreen.tap(boxes[0]["x"] + 12, boxes[0]["y"] + 12)
+    pg.wait_for_timeout(200)
+    expect(self.bar(pg)).to_contain_text("2 repeats chosen of 1 data point")
+    self.assertEqual(pg.evaluate("shipyard.app.runTab"), "points")
+    a.dblclick()
+    expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=1")
+
+  def test_open(self):
+    """Open, of the only data point chosen: its tab, the attempt of the square; Data points again: where it was."""
+    for back in ("tab", "close", "history"):
+      with self.subTest(back=back):
+        pg = self.cards(SMALL)
+        expect(pg.locator("[data-ptact='open']")).to_have_count(0)
+        q = self.sq(pg, "step=a_n=1", 3)
+        q.evaluate("e => e.scrollIntoView({block: 'center'})")
+        q.tap()
+        self.sq(pg, "step=a_n=1", 2, "e3").evaluate("e => e.scrollIntoView({block: 'center'})")
+        self.sq(pg, "step=a_n=1", 2, "e3").tap()
+        expect(self.bar(pg)).to_contain_text("2 repeats chosen of 2 data points")
+        expect(pg.locator("[data-ptact='open']")).to_have_count(0)
+        self.sq(pg, "step=a_n=1", 2, "e3").tap()
+        y = pg.evaluate("scrollY")
+        self.assertGreater(y, 100)
+        pg.locator(".footbar [data-ptact='open']").tap()
+        expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=1")
+        expect(pg.locator(f"[data-ptatt='{self.failed}']")).to_have_attribute("aria-pressed", "true")
+        expect(self.bar(pg)).to_have_count(0)
+        {"tab": lambda: pg.locator("[data-rtab='points']").tap(), "close": lambda: pg.locator("[data-ptclose]").tap(), "history": pg.go_back}[back]()
+        expect(self.bar(pg)).to_contain_text("1 repeat chosen")
+        pg.wait_for_function("y => Math.abs(scrollY - y) < 3", arg=y)
+
+  def test_select_range(self):
+    """Tap the first, tap the last: what Shift chooses; then it is over. Stop selecting, Escape and another tab end it."""
+    pg = self.cards()
+    start = pg.locator(".still [data-ptact='range']")
+    start.tap()
+    expect(self.bar(pg)).to_contain_text("tap the first one")
+    self.assertBar(pg, self.bar(pg).get_by_role("button", name="Stop selecting"))
+    first, last = self.sq(pg, "step=a_n=1", 2, "e2"), self.sq(pg, "step=b_n=2", 3, "e3")
+    first.tap()
+    expect(self.bar(pg)).to_contain_text("tap the last one")
+    expect(first).to_have_class(re.compile(r"\bfrom\b"))
+    self.assertEqual(self.chosen(pg), 0)
+    last.tap()
+    expect(self.bar(pg)).to_contain_text("16 repeats chosen of 8 data points")
+    expect(pg.locator(".pgrid .from")).to_have_count(0)
+    self.sq(pg, "step=b_n=3", 1).tap()  # (over: a tap is a tap)
+    expect(self.bar(pg)).to_contain_text("17 repeats chosen of 9 data points")
+    self.bar(pg).locator("[data-ptact='clear']").tap()
+    self.sq(pg, "step=a_n=1", 1).tap()
+    self.bar(pg).locator("[data-ptact='range']").tap()  # (from the bar; a tick one of the two: whole data points)
+    pg.locator("[data-ptrow='3']").tap()
+    expect(pg.locator(".pgrid tr.from")).to_have_count(1)
+    self.sq(pg, "step=b_n=1", 3, "e5").tap()
+    expect(self.bar(pg)).to_contain_text("46 repeats chosen of 16 data points")  # (rows 1 to 3: 45, and the one before)
+    for end in (lambda: pg.get_by_role("button", name="Stop selecting").tap(), lambda: pg.keyboard.press("Escape"),
+                lambda: (pg.locator("[data-rtab='jobs']").tap(), pg.locator("#jt").wait_for(), pg.locator("[data-rtab='points']").tap())):
+      self.bar(pg).locator("[data-ptact='range']").tap()
+      self.sq(pg, "step=a_n=1", 3).tap()
+      expect(self.bar(pg)).to_contain_text("tap the last one")
+      end()
+      expect(self.bar(pg)).to_contain_text("46 repeats chosen")
+      expect(pg.locator(".pgrid .from")).to_have_count(0)
+
+  def test_the_bar(self):
+    """At the bottom, Clear in sight; its commands scroll sideways and stay there; those that do nothing last; what is at the
+    page's end and what is said are above it; Run… of the chosen."""
+    for size in (PORTRAIT, SMALL, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.cards(size)
+        self.sq(pg, "step=a_n=1", 3).tap()
+        bar, clear = self.bar(pg), pg.locator(".footbar [data-ptact='clear']")
+        self.assertBar(pg, clear)
+        acts = bar.locator(".cmds button")
+        offs = [b.is_disabled() for b in acts.all()]
+        self.assertEqual(offs, sorted(offs))
+        self.assertIn(True, offs)
+        cmds = bar.locator(".cmds")
+        self.assertGreater(cmds.evaluate("e => e.scrollWidth - e.clientWidth"), 50)
+        self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), size[0])
+        cmds.evaluate("e => { e.scrollLeft = 40; }")
+        self.sq(pg, "step=a_n=1", 2).tap()
+        expect(bar).to_contain_text("2 repeats chosen")
+        self.assertEqual(cmds.evaluate("e => e.scrollLeft"), 40)
+        self.assertBar(pg, clear)
+        self.scroll(pg, 1e6)
+        self.assertLessEqual(pg.locator("table.pgrid tbody tr").last.bounding_box()["y"] + pg.locator("table.pgrid tbody tr").last.bounding_box()["height"], bar.bounding_box()["y"])
+        bar.locator("[data-ptact='dont_count']").tap()
+        toast = pg.locator("#toasts .toast").first
+        expect(toast).to_be_visible()
+        self.assertLessEqual(toast.bounding_box()["y"] + toast.bounding_box()["height"], bar.bounding_box()["y"])
+        expect(bar.locator("[data-ptact='count']")).to_be_enabled()
+        bar.locator("[data-ptact='count']").tap()
+        expect(bar.locator("[data-ptact='dont_count']")).to_be_enabled()
+        bar.locator("[data-ptact='collect']").tap()
+        expect(pg.locator("dialog h4")).to_have_text("Run of the 2 chosen")
+        pg.locator("dialog button[value='no']").tap()
+        clear.tap()
+        expect(bar).to_have_count(0)
+        self.assertEqual(self.var(pg, "--foot"), "")
+
+  def test_drawn_in_place_as_drawn_anew(self):
+    """What a tap changes in the cards there is what the whole drawn anew says."""
+    pg = self.cards()
+    seen = """() => { const v = document.querySelector('#run-view'); 
+      const html = e => e.nodeType !== 1 ? e.data : `<${e.nodeName}${[...e.attributes].map(a => ` ${a.name}="${a.value}"`).sort().join('')}>${[...e.childNodes].map(html).join('')}\n`; return [html(v), JSON.stringify([...v.querySelectorAll('input')].map(i => [i.checked, i.indeterminate]))]; }"""
+    anew = "() => { document.querySelector('#pg').id = ''; shipyard.renderRunInnerKeep(); }"
+    for i, tap in enumerate((lambda: self.sq(pg, "step=a_n=1", 3).tap(), lambda: self.sq(pg, "step=b_n=3", 1, "e5").tap(), lambda: pg.locator("[data-ptrow='1']").tap(),
+                             lambda: pg.locator(".ptline [data-ptstate='to do']").tap(), lambda: pg.locator(".footbar [data-ptact='range']").tap(), lambda: self.sq(pg, "step=a_n=2", 3, "e2").tap(),
+                             lambda: pg.get_by_role("button", name="Stop selecting").tap(), lambda: pg.select_option("#pt-add", "n"), lambda: pg.locator("#pt-w-n input").first.tap(),
+                             lambda: pg.locator("[data-pwrm='n']").tap(), lambda: pg.select_option("select[data-ptcollect]", str(self.batch)), lambda: pg.locator(".footbar [data-ptact='clear']").tap())):
+      with self.subTest(step=i):
+        tap()
+        pg.wait_for_timeout(50)
+        was = pg.evaluate(seen)
+        pg.evaluate(anew)
+        now = pg.evaluate(seen)
+        self.assertEqual(was[1], now[1])
+        self.assertEqual(was[0], now[0])
+
+  def test_builds_the_same_bar(self):
+    for size in (PORTRAIT, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.phone(f"#/runs/{points.NAME}/builds", size, "table.blist")
+        tick = pg.locator("table.blist [data-bsel]").first
+        expect(self.bar(pg)).to_have_count(0)
+        tick.evaluate("e => e.scrollIntoView({block: 'center'})")
+        y = tick.bounding_box()["y"]
+        tick.tap()
+        expect(self.bar(pg)).to_contain_text("1 build chosen")
+        self.assertAlmostEqual(tick.bounding_box()["y"], y, delta=1)
+        self.assertBar(pg, pg.locator(".footbar [data-run='clearbuilds']"))
+        self.assertInSight(pg.locator(".footbar [data-run='build']"))
+        expect(pg.locator(".still [data-run='build']")).to_be_hidden()
+        self.scroll(pg, 1e6)
+        self.assertLessEqual(pg.locator("table.blist").bounding_box()["y"] + pg.locator("table.blist").bounding_box()["height"], self.bar(pg).bounding_box()["y"])
+        pg.locator(".footbar [data-run='clearbuilds']").tap()
+        expect(self.bar(pg)).to_have_count(0)
+
+  def test_the_studies_in_a_line(self):
+    """With a study open its list is a line; open on a tap, also over a poll; the one chosen: a line again."""
+    for size in (PORTRAIT, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.cards(size)
+        line, list_ = pg.locator("#v-run .listline"), pg.locator("#run-list")
+        expect(line).to_have_text("Study Points study")
+        self.assertInSight(line)
+        self.assertLess(line.bounding_box()["height"], 50)
+        expect(list_).to_be_hidden()
+        poll = "shipyard.runMeta.deleted = []; shipyard.app.runQ = shipyard.app.runQ ? '' : 'o'; shipyard.renderRunList({poll: true})"
+        pg.evaluate(poll)
+        expect(list_).to_be_hidden()
+        line.tap()
+        expect(list_).to_be_visible()
+        expect(line).to_have_attribute("aria-expanded", "true")
+        pg.evaluate(poll)
+        expect(list_).to_be_visible()
+        list_.locator("a.item.on").tap()  # (the one shown)
+        expect(list_).to_be_hidden()
+        line.tap()
+        list_.locator("a.item", has_text="many").tap()
+        expect(line).to_have_text("Study many")
+        expect(list_).to_be_hidden()
+        line.tap()
+        line.tap()
+        expect(list_).to_be_hidden()
+        pg.set_viewport_size({"width": 1200, "height": 900})
+        expect(list_).to_be_visible()
+        expect(line).to_have_count(0)
+    pg = self.phone("#/runs", wait="#run-list a.item")
+    expect(pg.locator(".listline")).to_have_count(0)
+    pg.locator("#run-list [data-rnew]").tap()
+    expect(pg.locator("#v-run .listline")).to_have_text("New study")
+
+  def test_the_configuration_in_a_line(self):
+    pg = self.phone("#/config", wait="#cfg-list a.item")
+    line, list_ = pg.locator("#v-config .listline"), pg.locator("#cfg-list")
+    expect(line).to_have_count(0)
+    list_.locator("a.item[href='#/config/machines/local']").tap()
+    expect(line).to_have_text("Machine local")
+    expect(list_).to_be_hidden()
+    self.assertInSight(pg.locator("#cfg-editor h3").first)
+    page_modules(pg)
+    line.tap()
+    pg.evaluate("shipyard.loadConfig(true)")
+    pg.wait_for_timeout(300)
+    expect(list_).to_be_visible()
+    list_.locator("a.item[href='#/config/codes/demo']").tap()
+    expect(line).to_have_text("Code demo")
+    expect(list_).to_be_hidden()
+    for do, said in ((lambda: list_.locator("[data-cfg-new='codes']").tap(), "New code"), (lambda: list_.locator("a.item[href='#/config/cleanup']").tap(), "Clean up")):
+      line.tap()
+      do()
+      expect(line).to_have_text(said)
+      expect(list_).to_be_hidden()
+
+  def test_turned(self):
+    """Turned and back, drawn wide and narrow again: the cards, what is chosen and the bar right each time."""
+    pg = self.cards()
+    self.sq(pg, "step=b_n=2", 2, "e4").tap()
+    card = pg.locator("table.pgrid tbody tr").first
+    for size in (LANDSCAPE, PORTRAIT, LANDSCAPE, SMALL):
+      pg.set_viewport_size({"width": size[0], "height": size[1]})
+      pg.wait_for_timeout(200)
+      self.assertBar(pg, pg.locator(".footbar [data-ptact='clear']"))
+      self.assertEqual(pg.evaluate("document.documentElement.scrollWidth"), size[0])
+      self.assertEqual(card.evaluate("e => getComputedStyle(e).display"), "block")
+      expect(pg.locator(".pgrid .q.on")).to_have_count(1)
+    pg.set_viewport_size({"width": 1200, "height": 900})
+    expect(self.bar(pg)).to_have_count(0)
+    expect(pg.locator(".ptbar")).to_contain_text("1 repeat chosen")
+    self.assertEqual(card.evaluate("e => getComputedStyle(e).display"), "table-row")
+    expect(pg.locator(".pgrid [data-l]")).to_have_count(0)
+    pg.set_viewport_size({"width": 390, "height": 844})
+    self.assertBar(pg, pg.locator(".footbar [data-ptact='clear']"))
 
 
 if __name__ == "__main__":

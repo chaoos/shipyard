@@ -14,6 +14,7 @@ import {addRefValue} from '../form/summary.js';
 import {tabBack} from '../lib/keys.js';
 import {mT, tT} from '../lib/names.js';
 import {findByKey, focusKey, isTextEntry, pressing, unpressed} from '../lib/paint.js';
+import {isPhone} from '../lib/phone.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api} from '../lib/util.js';
 import {cedPaint} from '../lib/widgets.js';
@@ -77,7 +78,7 @@ export async function showRunTab(tab, {push = false} = {}) {  // (push: a new en
     renderRun(); await (there ? loadPlotData() : loadPost());
     return true;
   }
-  if (tab === 'points') { renderRun(); await loadPoints(true); renderRun(); return true; }
+  if (tab === 'points') { renderRun(); if (isPhone() && app.tabScroll.points != null) window.scrollTo(0, app.tabScroll.points); await loadPoints(true); renderRun(); return true; }
   if (tab === 'jobs') { renderRun(); await loadJobs(true); renderRun(); return true; }
   if (tab === 'runs') { renderRun(); if (app.tabScroll.runs != null) window.scrollTo(0, app.tabScroll.runs); return true; }
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }

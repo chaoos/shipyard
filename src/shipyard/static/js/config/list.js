@@ -2,6 +2,7 @@
 // checks; Clean up below them (config/cleanup.js)
 import {app} from '../app.js';
 import {deletedHtml} from '../history.js';
+import {listLine} from '../lib/listline.js';
 import {failedHtml, isFailed, loadingHtml} from '../lib/load.js';
 import {inOrder, mT, nameHtml, setTitles, specWord} from '../lib/names.js';
 import {isTextEntry, paint} from '../lib/paint.js';
@@ -51,8 +52,14 @@ export async function loadConfig(poll = false, got = null) {  // (poll: from a p
 // loadConfig), their frame before the first
 export function showConfig() { renderCfgList(); renderCfgEditor(); }
 let listKey = null;  // (the one chosen when the list was last brought to it: another chosen, the list is again)
+// (the one shown, as a phone's line above it says it)
+function cfgNow(d) {
+  const s = app.cfgSel, page = {cleanup: 'Clean up'}[app.cfgPage], e = s && s.name && d && !isFailed(d) && (d[s.kind] || {})[s.name];
+  return page ? {key: page, html: `<b>${page}</b>`} : s ? {key: `${s.kind}/${s.name || '+'}`, html: s.name ? `<span class="meta">${KINDS[s.kind]}</span> <b>${esc(e && e.title || s.name)}</b>` : `<b>New ${KINDS[s.kind].toLowerCase()}</b>`} : null;
+}
 export function renderCfgList(poll) {
   const d = cfgData;
+  listLine($('#cfg-list'), cfgNow(d));
   if (!d) return paint($('#cfg-list'), `<h4>${ico('machine')}Machines <button class="small" disabled>+ New</button></h4>${loadingHtml('the machines and codes')}
     <div class="sep"></div><h4>${ico('code')}Codes <button class="small" disabled>+ New</button></h4>`);  // (the banner: once it is known, not 'nothing yet' meanwhile)
   if (isFailed(d)) { $('#cfg-banner').innerHTML = ''; return paint($('#cfg-list'), failedHtml(d.failed, 'config'), {poll, again: () => renderCfgList()}); }

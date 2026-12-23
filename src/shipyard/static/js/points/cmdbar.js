@@ -4,6 +4,8 @@
 // still on its machines: points/shared.js); of the states ticked
 // (to do, failed, not run, outdated; of the chosen also collected, files missing: again)
 import {app} from '../app.js';
+import {footBarHtml} from '../lib/footbar.js';
+import {isPhone} from '../lib/phone.js';
 import {toast, toastError} from '../lib/toast.js';
 import {hmHtml, hmPlaceholder, hmSet} from '../lib/hm.js';
 import {api, esc, ico} from '../lib/util.js';
@@ -15,6 +17,7 @@ import {ptAccept} from './accept.js';
 import {chosenOf, ptChosenSave} from './choose.js';
 import {AGAIN, TO_COLLECT, askKeys, cmdCounts, pBadge, slotName} from './facts.js';
 import {loadPoints, pointsNow} from './grid.js';
+import {ptTabKey, showPoint} from './ptab.js';
 import {planHtml, studyLimits, timeLimitHint} from './plan.js';
 import {RS_BOX, rsLook} from './shared.js';
 import {cleanAsk} from './clean.js';
@@ -36,16 +39,31 @@ const ofText = (n, of) => `${n} ${n === 1 ? of.replace(/s$/, '').replace(/ie$/, 
 const ptLeftText = left => Object.entries(left).map(([w, n]) => `${n} ${w}`).join('; ');
 // The bar above the grid: P the points view, g what the grid shows (points/grid.js gridOf)
 export function pointsBarHtml(P, g) {
-  const chosen = chosenOf(P), n = chosen.length;
-  if (!n) return `<div class="cmdbar ptbar"><span class="said meta">Choose repeats: a square, a cell, a row's or a machine's tick, a state above, a Run; Shift: from the one clicked last. The commands then act on them.</span></div>`;
+  const chosen = chosenOf(P), n = chosen.length, ph = isPhone();
+  if (!n && !ph) return `<div class="cmdbar ptbar"><span class="said meta">Choose repeats: a square, a cell, a row's or a machine's tick, a state above, a Run; Shift: from the one clicked last. The commands then act on them.</span></div>`;
   const shown = new Set(g.rows.flatMap(r => g.targets.map(t => r.by[t]).filter(Boolean)));
   const hidden = chosen.filter(([p]) => !shown.has(p)).length, pts = new Set(chosen.map(([p]) => p)).size, c = cmdCounts(P, chosen);
   const btn = ([act, label, tip]) => {
     const x = c[act], n = x.n || x.again || 0, dis = !n || ptBusy.has(act), left = ptLeftText(x.left);  // (Run… of collected ones only: of them, again)
     return `<button data-ptact="${act}" class="${act === 'collect' ? 'primary' : ['delete', 'clean'].includes(act) ? 'danger' : ''}${ptBusy.has(act) ? ' busy' : ''}" ${dis ? 'disabled' : ''} title="${esc(`${tip}.\n${n ? `Of the chosen: ${ofText(n, x.of)}${x.n ? '' : ' (again)'}` : `None of the chosen`}${left ? `; left out: ${left}` : ''}`)}">${esc(labelOf(label, n))}</button>`;
   };
-  return `<div class="cmdbar ptbar on"><span class="said"><b>${ofText(n, 'repeats')} chosen</b> of ${ofText(pts, 'data points')}${hidden ? ` <span class="meta">(${hidden} not shown: the filter)</span>` : ''} · <a href="#" data-ptact="clear">clear</a></span>
+  const said = `<b>${ofText(n, 'repeats')} chosen</b> of ${ofText(pts, 'data points')}${hidden ? ` <span class="meta">(${hidden} not shown: the filter)</span>` : ''}`;
+  if (ph) return phoneBarsHtml(n ? said : '', n ? c : null, pts === 1, btn);
+  return `<div class="cmdbar ptbar on"><span class="said">${said} · <a href="#" data-ptact="clear">clear</a></span>
     <span class="cmds">${CMDS.map(btn).join('')}</span></div>`;
+}
+// ... on a phone: how to choose, said where the bar would be (always, so that the cards stay where they are under the finger);
+// once something is chosen, or a range is, the bar at the bottom of the screen (lib/footbar.js): Open of the only data point
+// chosen (a double click is the mouse's), Select range (Shift's), the commands, those that do nothing of the chosen last
+function phoneBarsHtml(said, c, one, btn) {
+  const range = '<button type="button" data-ptact="range" title="Choose all between two: tap the first, then the last">Select range</button>', R = app.ptRange;
+  const still = `<div class="cmdbar ptbar still"><span class="said meta">Tap a square to choose a repeat, a machine's name for all of its repeats there, a tick for the whole data point.</span>${range}</div>`;
+  if (R) return still + footBarHtml(`<b>Select range</b>: tap the ${R.from ? 'last' : 'first'} one <span class="meta">(${R.from ? 'the first is marked' : 'a square, a machine\'s name or a tick'})</span>`,
+    '<button type="button" data-ptact="range">Stop selecting</button>', '', {cls: 'ptbar'});
+  if (!said) return still;
+  const open = one ? '<button type="button" data-ptact="open" title="The data point chosen in a tab of its own: its repeats, their attempts">Open</button>' : '';
+  const does = ([act]) => c[act].n || c[act].again ? 0 : 1;
+  return still + footBarHtml(said, '<button type="button" data-ptact="clear">Clear</button>', open + range + [...CMDS].sort((a, b) => does(a) - does(b)).map(btn).join(''), {cls: 'ptbar', keep: 'ptcmds'});
 }
 // Run… of the head: of the chosen (those to run of them), else of all to run; off until the data points are in
 export function collectBtnHtml() {
@@ -176,10 +194,19 @@ export async function ptFetch(name, sel) {
   toast(`Fetch: ${got.done} attempt${got.done === 1 ? '' : 's'}`);
   return got.done;
 }
+// Open: the tab of the only data point chosen; the attempt shown in it: of the only repeat chosen, else of the square tapped last
+function openChosen(P) {
+  const chosen = chosenOf(P), L = app.ptLast, p = chosen.length && chosen[0][0];
+  if (!p || chosen.some(([q]) => q !== p)) return;
+  const x = (chosen.length === 1 ? chosen[0] : chosen.find(([, s]) => L && L.row === p.key && L.target === p.target && L.rep === s.rep) || [])[1];
+  showPoint(ptTabKey(p.target, p.slug), {att: x ? x.attempt || x.newest || null : null});
+}
 // a command of the bar on the chosen
 async function ptAct(act, b) {
   const P = pointsNow(), name = app.runSel;
   if (!P) return;
+  if (act === 'range') { app.ptRange = app.ptRange ? null : {from: null}; return renderRun(); }  // (a phone's)
+  if (act === 'open') return openChosen(P);
   if (act === 'clear') { app.ptChosen.clear(); ptChosenSave(); return renderRun(); }
   const chosen = chosenOf(P), x = cmdCounts(P, chosen)[act];
   if (act === 'collect') return collectAsk();

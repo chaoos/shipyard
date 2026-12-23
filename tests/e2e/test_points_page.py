@@ -149,7 +149,8 @@ class PointsGridTest(PageTest):
   def test_bands_of_whole_machines_when_narrow(self):
     pg = self.grid()
     self.assertEqual(pg.locator("#pg .mband").count(), 1)
-    pg.set_viewport_size({"width": 420, "height": 900})
+    pg.set_viewport_size({"width": 900, "height": 900})
+    pg.add_style_tag(content="#run-view { max-width: 380px }")  # (a narrow pane; a window as narrow as a phone: cards, test_phone)
     expect(pg.locator("#pg .mband")).not_to_have_count(1)
     n = pg.locator("#pg .mband").count()
     self.assertEqual(pg.locator("table.pgrid th.eh").count(), 5)  # (each environment once, in one band or another)

@@ -2,10 +2,13 @@
 // repeats as small squares (the warm-ups apart), coloured by state; hover: the repeat, why, its attempt. It fits the page as
 // Runs' table does (runs/matrix.js: bands of whole machines under one another, never sideways; the values the same in every
 // row said above it); the conditions chosen (+ Filter…: a value's or the machines', those ticked of it) show some rows and
-// columns only
+// columns only. On a phone the same table, a card per data point (css/phone.css): its values, below them a line per machine,
+// its name and its squares; no bands; what a finger does there beside a tap: Select range and Open of the bar (cmdbar.js)
 import {app} from '../app.js';
 import {mT, shownVal, tT, valueTitle} from '../lib/names.js';
 import {failedHtml, loadingHtml} from '../lib/load.js';
+import {isPhone, onPhone} from '../lib/phone.js';
+import {shortcut} from '../lib/keys.js';
 import {apiKept, closeBtn, esc, fmtWhen, tagOf, valText} from '../lib/util.js';
 import {dropHtml} from '../lib/widgets.js';
 import {view} from '../nav.js';
@@ -13,7 +16,7 @@ import {bandsOf, colPx, roomOf} from '../runs/matrix.js';
 import {machineOf, targetShort} from '../runs/glance.js';
 import {worked} from '../runs/study.js';
 import {renderRun} from '../runs/view.js';
-import {sqKeysOf, ptChosenGone, ptChosenSave, ptTick, rectKeys, chooseSqs} from './choose.js';
+import {sqKeysOf, ptChosenGone, ptChosenSave, ptTick, rangeKeys, rectKeys, chooseSqs} from './choose.js';
 import {pointsBarHtml, ptAsked} from './cmdbar.js';
 import {ptTabKey, showPoint} from './ptab.js';
 import {gridRows, slotTip, sqCls, sqKey, sqMove, stateChips} from './facts.js';
@@ -69,6 +72,8 @@ function whereHtml(P, all) {
   return drops + (more.length ? `<select id="pt-add" class="tfilter" aria-label="add a condition" title="Only the data points with some values (of one of the values of the study) or on some machines"><option value="">+ Filter…</option>${more.map(n => `<option value="${esc(n)}">${esc(n === MACH ? 'machine' : valueTitle(n))}</option>`).join('')}</select>` : '');
 }
 let gridDrawn = null;  // ({targets, left, floor, key}: the bands drawn last; the pane resized: drawn anew when they would be others)
+// (on a phone: every machine in each card, no bands)
+const ptBands = (targets, left, floor) => !targets.length ? [[]] : isPhone() ? [targets] : bandsOf(targets, roomOf(left), floor);
 const floorOf = P => Math.max(64, Math.min(150, Math.max(1, ...P.points.map(p => p.slots.length)) * SQ + 22));
 // The tab's body: the line above (what is the same, + Filter… and its conditions, the counts of those shown), the grid in bands
 export function pointsTabHtml() {
@@ -86,29 +91,34 @@ export function pointsTabHtml() {
   if (!P.points.length) return `${line}<p class="meta">The study has no data points: Settings → What varies, Steps.</p>`;
   if (!g.rows.length) return `${line}${bar}<p class="meta">No data point matches the conditions chosen.</p>`;
   const left = [PT_TICK, ...g.names.map(k => colPx(valueTitle(k), g.texts.map(t => t[k])))], leftPx = left.reduce((a, w) => a + w, 0), floor = floorOf(P);
-  const bands = g.targets.length ? bandsOf(g.targets, roomOf(leftPx), floor) : [[]];
+  const bands = ptBands(g.targets, leftPx, floor);
   gridDrawn = {targets: g.targets, left: leftPx, floor, key: JSON.stringify(bands)};
   const short = targetShort(g.targets), idx = new Map(P.points.map((p, i) => [p, i]));
   // (the square the keyboard is on: tabbed to, the others by the arrows; none yet, or not shown: the first)
   const r0 = g.rows[0], p0 = r0 && g.targets.map(t => r0.by[t]).find(p => p && p.slots.length), on = g.rows.some(r => g.targets.some(t => r.by[t] && app.ptFocus && app.ptFocus.startsWith(`${t}\t${r.by[t].slug}\t`)))
     ? app.ptFocus : p0 ? sqKey(p0.target, p0.slug, p0.slots[0].rep) : null;
   const offTip = t => { const o = (P.offline || {})[machineOf(t)]; return o ? `${o.state === 'disconnected' ? 'disconnected' : 'not connected'}${o.since ? ` since ${fmtWhen(o.since)}` : ''}` : ''; };
+  // (a phone's cards: a table still to a screen reader, each value's name and each machine's before it, a tick's label: more
+  // to tap; the one Select range begins at marked)
+  const ph = isPhone(), role = r => ph ? ` role="${r}"` : '', named = l => ph ? ` data-l="${esc(l)}"` : '', full = t => [mT(machineOf(t)), short[t]].filter(Boolean).join(' ');
+  const tick = (box, l = '') => ph ? `<label class="tk">${box}${l}</label>` : box, from = ph && app.ptRange && app.ptRange.from;
+  const isFrom = (r, t, rep) => !!from && from.row === r.key && from.target === t && from.rep === rep ? ' from' : '';
   const cell = (r, t) => {
     const p = r.by[t];
-    if (!p) return '<td class="pc none"></td>';
-    const off = offTip(t), sq = x => `<i tabindex="${sqKey(p.target, p.slug, x.rep) === on ? 0 : -1}" class="${sqCls(x.state)}${app.ptChosen.has(sqKey(p.target, p.slug, x.rep)) ? ' on' : ''}${off && ['queued', 'running'].includes(x.state) ? ' stale' : ''}" data-sq="${idx.get(p)}:${x.rep}" title="${esc(slotTip(P, p, x, warmup) + (off && ['queued', 'running'].includes(x.state) ? `\n${off}, last known: ${x.state}` : ''))}"></i>`;
+    if (!p) return `<td class="pc none"${role('cell')}></td>`;
+    const off = offTip(t), sq = x => `<i tabindex="${sqKey(p.target, p.slug, x.rep) === on ? 0 : -1}" class="${sqCls(x.state)}${app.ptChosen.has(sqKey(p.target, p.slug, x.rep)) ? ' on' : ''}${isFrom(r, t, x.rep)}${off && ['queued', 'running'].includes(x.state) ? ' stale' : ''}" data-sq="${idx.get(p)}:${x.rep}" title="${esc(slotTip(P, p, x, warmup) + (off && ['queued', 'running'].includes(x.state) ? `\n${off}, last known: ${x.state}` : ''))}"></i>`;
     const warm = p.slots.filter(x => x.warm), reps = p.slots.filter(x => !x.warm);
-    return `<td class="pc" data-pc="${idx.get(p)}"${p.problem ? ` title="${esc(p.problem)}"` : ''}><span class="sqs">${warm.map(sq).join('')}${warm.length && reps.length ? '<span class="wsep" aria-hidden="true"></span>' : ''}${reps.map(sq).join('')}</span>${p.problem ? '<span class="cellerr">!</span>' : ''}</td>`;
+    return `<td class="pc${isFrom(r, t, null)}" data-pc="${idx.get(p)}"${role('cell')}${named(full(t))}${p.problem ? ` title="${esc(p.problem)}"` : ''}><span class="sqs">${warm.map(sq).join('')}${warm.length && reps.length ? '<span class="wsep" aria-hidden="true"></span>' : ''}${reps.map(sq).join('')}</span>${p.problem ? '<span class="cellerr">!</span>' : ''}</td>`;
   };
   const band = ts => {
     const ms = [];
     for (const t of ts) { const m = machineOf(t); if (ms.length && ms[ms.length - 1][0] === m) ms[ms.length - 1][1]++; else ms.push([m, 1]); }
     const firstOf = new Set(ts.filter((t, i) => !i || machineOf(ts[i - 1]) !== machineOf(t)));
     const head = `<colgroup>${left.map(w => `<col style="width:${w}px">`).join('')}${ts.map(t => `<col${firstOf.has(t) ? ' class="m1"' : ''}>`).join('')}</colgroup>
-      <thead><tr><th class="ck" rowspan="2">${ptTick(sqKeysOf(g.rows.flatMap(r => ts.map(t => r.by[t]).filter(Boolean))), 'data-ptall title="Choose every repeat shown (or none)" aria-label="every repeat shown"')}</th>${g.names.map(k => `<th class="vcol" rowspan="2">${esc(valueTitle(k))}</th>`).join('')}${ms.map(([m, k]) => `<th class="mh" colspan="${k}">${esc(mT(m))}</th>`).join('')}</tr>
-      <tr>${ts.map(t => { const c = P.by_target[t] || {}, off = offTip(t); return `<th class="eh" data-t="${esc(t)}" title="${esc([tT(t), ...Object.entries(c).map(([k, v]) => `${v} ${k}`), off].filter(Boolean).join('\n'))}"><span class="el">${ptTick(sqKeysOf(g.rows.map(r => r.by[t]).filter(Boolean)), `data-ptcol="${esc(t)}" title="Choose every repeat on ${esc(tT(t))} shown (or none)" aria-label="${esc(`choose every repeat on ${tT(t)}`)}"`)}${esc(short[t] || '')}</span>${off ? `<span class="badge s-disconnected">${esc(off)}</span>` : ''}</th>`; }).join('')}</tr></thead>`;
-    const body = g.rows.map((r, i) => `<tr><td class="ck">${ptTick(sqKeysOf(g.targets.map(t => r.by[t]).filter(Boolean)), `data-ptrow="${i}" title="Choose this data point's repeats on every machine shown (or none)" aria-label="choose ${esc(r.slug)}"`)}</td>${g.names.map(k => `<td class="vals mono">${esc(g.texts[i][k])}</td>`).join('')}${ts.map(t => cell(r, t)).join('')}</tr>`).join('');
-    return `<table class="runs fit pgrid" aria-label="${esc(`the data points${bands.length > 1 ? ` on ${[...new Set(ts.map(machineOf))].map(mT).join(', ')}` : ''}: a row per data point, a column per machine, a square per repeat`)}">${head}<tbody>${body}</tbody></table>`;
+      <thead${role('rowgroup')}><tr${role('row')}><th class="ck" rowspan="2"${role('columnheader')}>${tick(ptTick(sqKeysOf(g.rows.flatMap(r => ts.map(t => r.by[t]).filter(Boolean))), 'data-ptall title="Choose every repeat shown (or none)" aria-label="every repeat shown"'), 'all')}</th>${g.names.map(k => `<th class="vcol" rowspan="2">${esc(valueTitle(k))}</th>`).join('')}${ms.map(([m, k]) => `<th class="mh" colspan="${k}">${esc(mT(m))}</th>`).join('')}</tr>
+      <tr${role('row')}>${ts.map(t => { const c = P.by_target[t] || {}, off = offTip(t); return `<th class="eh" data-t="${esc(t)}"${role('columnheader')} title="${esc([tT(t), ...Object.entries(c).map(([k, v]) => `${v} ${k}`), off].filter(Boolean).join('\n'))}"><span class="el">${tick(ptTick(sqKeysOf(g.rows.map(r => r.by[t]).filter(Boolean)), `data-ptcol="${esc(t)}" title="Choose every repeat on ${esc(tT(t))} shown (or none)" aria-label="${esc(`choose every repeat on ${tT(t)}`)}"`), ph ? esc(full(t)) : '')}${ph ? '' : esc(short[t] || '')}</span>${off ? `<span class="badge s-disconnected">${esc(off)}</span>` : ''}</th>`; }).join('')}</tr></thead>`;
+    const body = g.rows.map((r, i) => `<tr${isFrom(r, null, null) ? ' class="from"' : ''}${role('row')}><td class="ck"${role('cell')}>${tick(ptTick(sqKeysOf(g.targets.map(t => r.by[t]).filter(Boolean)), `data-ptrow="${i}" title="Choose this data point's repeats on every machine shown (or none)" aria-label="choose ${esc(r.slug)}"`))}</td>${g.names.map(k => `<td class="vals mono"${role('cell')}${named(valueTitle(k))}>${esc(g.texts[i][k])}</td>`).join('')}${ts.map(t => cell(r, t)).join('')}</tr>`).join('');
+    return `<table class="runs fit pgrid"${ph ? ' role="table" data-nosort' : ''} aria-label="${esc(`the data points${bands.length > 1 ? ` on ${[...new Set(ts.map(machineOf))].map(mT).join(', ')}` : ''}: a row per data point, a column per machine, a square per repeat`)}">${head}<tbody${role('rowgroup')}>${body}</tbody></table>`;
   };
   return line + bar + bands.map((ts, i) => `${i ? `<div class="bandh">${[...new Set(ts.map(machineOf))].map(m => esc(mT(m))).join(' · ')}</div>` : ''}<div class="mband">${band(ts)}</div>`).join('');
 }
@@ -116,15 +126,17 @@ export function pointsTabHtml() {
 export function wirePointGrid() {
   const refit = () => {
     if (!gridDrawn || view !== 'run' || app.runTab !== 'points' || !document.querySelector('#run-view table.pgrid')) return;
-    if (JSON.stringify(gridDrawn.targets.length ? bandsOf(gridDrawn.targets, roomOf(gridDrawn.left), gridDrawn.floor) : [[]]) !== gridDrawn.key) renderRun();
+    if (JSON.stringify(ptBands(gridDrawn.targets, gridDrawn.left, gridDrawn.floor)) !== gridDrawn.key) renderRun();
   };
   const v = document.querySelector('#run-view');
   if (v) new ResizeObserver(refit).observe(v);
   window.addEventListener('resize', refit);
+  onPhone(() => { app.ptRange = null; if (view === 'run') renderRun(); });  // (its cards, the bars at its bottom; a table again)
+  shortcut('Escape', () => view === 'run' && app.runTab === 'points' && isPhone() && !!app.ptRange, () => { app.ptRange = null; renderRun(); });
   let before = new Set(), onSq = false;  // (the choice before a first click; whether that click was on a square or a cell)
   v.addEventListener('click', ev => {
     if (view !== 'run' || app.runTab !== 'points') return;
-    if (ev.detail === 2 && !ev.shiftKey && onSq && openPoint(before)) return;  // (a double click on a square or a cell: its data point's tab; the grid is drawn anew between the clicks, no dblclick; elsewhere: nothing)
+    if (ev.detail === 2 && !ev.shiftKey && onSq && !(isPhone() && ev.pointerType === 'touch') && openPoint(before)) return;  // (two quick taps on a phone: two squares; a double click on a square or a cell: its data point's tab; the grid is drawn anew between the clicks, no dblclick; elsewhere: nothing)
     if (ev.detail === 1) { before = new Set(app.ptChosen); onSq = !!ev.target.closest('table.pgrid .q[data-sq], table.pgrid td.pc[data-pc]'); }
     const rm = ev.target.closest('[data-pwrm]');
     if (rm) {  // (a condition gone: any value of it again)
@@ -216,20 +228,30 @@ function ptClick(ev) {
   const box = t.matches('input') ? t : null;
   if (box && box.dataset.ptall !== undefined) chooseSqs(sqKeysOf(g.rows.flatMap(r => g.targets.map(x => r.by[x]).filter(Boolean))), box.checked);
   else if (box && box.dataset.ptcol !== undefined) chooseSqs(sqKeysOf(g.rows.map(r => r.by[box.dataset.ptcol]).filter(Boolean)), box.checked);
-  else if (box && box.dataset.ptrow !== undefined) {
+  else if (box && isPhone() && app.ptRange) rangeTap(g, {row: g.rows[+box.dataset.ptrow].key, target: null, rep: null});
+  else if (box) {
     const i = +box.dataset.ptrow, j = ev.shiftKey && app.ptLast ? g.rows.findIndex(r => r.key === app.ptLast.row) : -1;
     chooseSqs(sqKeysOf((j < 0 ? [g.rows[i]] : g.rows.slice(Math.min(i, j), Math.max(i, j) + 1)).flatMap(r => g.targets.map(x => r.by[x]).filter(Boolean))), box.checked);
     app.ptLast = {row: g.rows[i].key, target: null, rep: null};
-  } else {
+  } else if (!box) {
     const sq = at.dataset.sq, p = P.points[+(sq ?? at.dataset.pc).split(':')[0]], rep = sq ? +sq.split(':')[1] : null;
     if (!p) return false;
     const here = {row: p.key, target: p.target, rep};
+    if (rep) app.ptFocus = sqKey(p.target, p.slug, rep);  // (the keyboard goes on from there)
+    if (isPhone() && app.ptRange) { rangeTap(g, here); return true; }
     if (ev.shiftKey && app.ptLast && app.ptLast.target) chooseSqs(rectKeys(g, app.ptLast, here), true);
     else chooseSqs(rep ? [sqKey(p.target, p.slug, rep)] : sqKeysOf([p]));
     app.ptLast = here;
-    if (rep) app.ptFocus = sqKey(p.target, p.slug, rep);  // (the keyboard goes on from there)
   }
   return true;
+}
+// a tap while a phone's Select range is on: the first, marked; the last: all between them chosen (as Shift does it), the
+// mode ended. (The first no longer shown: this one is)
+function rangeTap(g, here) {
+  const keys = app.ptRange.from ? rangeKeys(g, app.ptRange.from, here) : [];
+  if (!keys.length) { app.ptRange = {from: here}; return; }
+  chooseSqs(keys, true);
+  app.ptRange = null; app.ptLast = here;
 }
 // the repeats of a Run: those with an attempt of it
 const keysOfCollect = (P, id) => P.points.flatMap(p => p.slots.filter(x => [x.attempt, x.newest, ...(x.attempts || [])].some(a => a && (P.attempts[a] || {}).collect === id)).map(x => sqKey(p.target, p.slug, x.rep)));
