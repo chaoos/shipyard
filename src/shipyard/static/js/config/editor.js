@@ -7,6 +7,7 @@ import {onTab, tabBack, tabOn, tabsHtml} from '../lib/keys.js';
 import {failedHtml, isFailed, loadingHtml} from '../lib/load.js';
 import {cT, titleOf} from '../lib/names.js';
 import {focusKey, refocus} from '../lib/paint.js';
+import {isPhone} from '../lib/phone.js';
 import {formatRoute, parseRoute} from '../lib/route.js';
 import {belowHead, headWatcher, reveal} from '../lib/reveal.js';
 import {toast, toastError, toastGone} from '../lib/toast.js';
@@ -274,7 +275,9 @@ export function gatherForm() {
 const namedIn = (e, html) => e.named_in.map(r => html ? `<span title="codes.${esc(r.code)}${esc(r.where)}">${esc(cT(r.code))} (${esc(r.where)})</span>` : `${cT(r.code)} (${r.where})`).join(', ');
 // the head (title, buttons, file line, what Save or Delete said) sticks below the page's header: its height, --ehead,
 // keeps the Placeholders aside clear of it
-const eheadAt = headWatcher(), eheadWatch = ed => eheadAt(ed, ed.querySelector('.ehead'));
+const eheadAt = headWatcher(), outAt = headWatcher('--cfgout');
+// (on a phone the head scrolls away, Save is in a bar at the bottom, what it says above it: --cfgout its height there)
+const eheadWatch = ed => { eheadAt(ed, ed.querySelector('.ehead')); outAt(document.documentElement, ed.querySelector('#cfg-out')); };
 // what Save and Delete say: in the head (#cfg-out), in sight (Test's, below the form: config/test.js)
 function cfgShowOut(html) { app.cfgOut = html; const o = $('#cfg-out'); if (o) o.innerHTML = html; }
 
@@ -318,7 +321,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
       const t = titleOf(kind, name), e = cfgData[kind][name];
       if (e.named_in && e.named_in.length) {  // (refused: not asked first)
         cfgShowOut(`<div class="err-inline">${esc(t)} is named in ${namedIn(e, true)}: change those first</div>`); reveal('#cfg-out');
-        toast(`${t} is named in ${namedIn(e)}: change those first`, {kind: 'error'});
+        if (!isPhone()) toast(`${t} is named in ${namedIn(e)}: change those first`, {kind: 'error'});
         return;
       }
       const runs = e.studies && e.studies.length ? ` Studies ${e.studies.map(s => s.title).join(', ')} run there: they no longer plan without it.` : '';
@@ -330,7 +333,7 @@ async function cfgAction(what, force = false) {  // (force: Save mine anyway, ov
     if (app.cfgSel !== sel) return toastError(e, `${titleOf(kind, name || '')}${name ? ': ' : ''}not ${what === 'save' ? 'saved' : 'deleted'}: `);  // (left meanwhile: not in what is shown now)
     const err = `<div class="err-inline">${esc(e.message)}</div>`;
     if (what === 'save' && e.status === 409) { cfgShowOut(conflictHtml(CHANGED)); reveal('#cfg-out'); return; }  // (nothing written)
-    cfgShowOut(err); toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: ');  // (an error toast: until closed)
+    cfgShowOut(err); if (!isPhone()) toastError(e, what === 'save' ? 'Not saved: ' : 'Not deleted: ');  // (an error toast: until closed; a phone's bar has it in sight already)
     const el = what === 'save' && markCfgErrors(e);  // (a value's: at its field, on its step, the cursor in it)
     if (!el) { reveal('#cfg-out'); return; }
     if (app.cfgTab === 'test') { app.cfgTab = app.cfgEditTab; cfgTabShow(); syncRoute(); }  // (saved from Test: the form, at it)

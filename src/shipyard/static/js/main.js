@@ -29,6 +29,7 @@ import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
 import {wireHeader} from './lib/reveal.js';
+import {wireStrips} from './lib/strips.js';
 import {$, wireCopy} from './lib/util.js';
 import {wireCombo, wireDrops, wireEditors, wireHelpFold, wireMdFields} from './lib/widgets.js';
 import {refresh, startLive, wireLive} from './live.js';
@@ -51,6 +52,7 @@ import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
 wireHeader();  // (--hdr: the header's height, kept)
+wireStrips();  // (a phone's menu and tabs, a line each: the one shown in sight)
 wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();

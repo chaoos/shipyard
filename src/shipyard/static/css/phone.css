@@ -1,0 +1,82 @@
+/* A phone (docs: the page in a narrow window too). Loaded last, over all the others, which know nothing of it: every rule
+   here is inside of one of two conditions, and the page of a wide window is as if this file were not there
+   (tests/unit/test_phone_css.py holds it):
+     (max-width: 700px)                               a phone in portrait, a window as narrow
+     (max-height: 500px) and (pointer: coarse)        a phone in landscape; a low window of a computer has a mouse
+   lib/phone.js isPhone() asks the same. --foot: how high the bar at the bottom is (Save), 0 without one. */
+
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
+  /* --- the frame: only the header stays, in as few lines as can be; its menu and its machines scroll sideways --- */
+  header { display: grid; align-items: center; gap: 4px 8px; padding: 5px 8px 4px; }
+  header .cfg { display: none; }  /* (the configuration's file: on Configuration) */
+  /* (the name, where there is room for all of it: else its second line, cut off, the sign alone) */
+  header .brand { flex-wrap: wrap; gap: 0 7px; height: 22px; line-height: 22px; overflow: hidden; }
+  header nav { gap: 0; overflow-x: auto; scrollbar-width: none; }
+  nav > a { flex: none; display: inline-flex; align-items: center; min-height: 34px; padding: 0 5px; font-size: 13.5px; white-space: nowrap; }
+  nav > a .nic { display: none; }
+  nav .acount { margin-left: 4px; padding: 0 5px; }
+  nav .nact { flex: none; gap: 2px; min-height: 34px; align-items: center; margin-left: 0; padding: 0 2px; font-size: 11px; white-space: nowrap; }
+  .nact > span { padding: 0 4px; }
+  #conns { flex-wrap: nowrap; gap: 5px; margin: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .conn { flex: none; gap: 5px; min-height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+  #notoken .chip { padding: 2px 6px; font-size: 11px; }
+  #theme { min-width: 32px; min-height: 28px; }
+  #conn-banner { grid-column: 1 / -1; } #conn-banner .banner { padding: 6px 10px; max-height: 25vh; overflow: auto; }
+  .pop { --top: calc(var(--hdr, 52px) + 6px); left: 8px; right: 8px; width: auto; max-height: calc(100vh - var(--top) - 8px); }
+
+  /* (no frame in a frame: their room for what is in them) */
+  main { padding: 8px 8px calc(12px + var(--foot, 0px)); }
+  main { overflow-wrap: break-word; } .row > .mono { min-width: 0; overflow-wrap: anywhere; }  /* (a long path: broken, not past the screen) */
+  .cfg-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .cfg-grid > .list { position: static; max-height: 35vh; }
+  .detail, .editor, .eframe { padding: 10px; }
+  .detail { margin-top: 10px; }
+  .detail.sv .editor { padding: 0; border: 0; }
+
+  /* the heads scroll away with the page (lib/reveal.js counts them 0 then) */
+  .svhead { position: relative; top: 0; margin: 0 -10px; padding: 10px 10px 0; }
+  .svhead [data-working] { position: absolute; right: 10px; top: 0; font-size: 11px; }  /* (takes no line of its own) */
+  #study-form > .shead, #study-toml > .shead, #cfg-editor .ehead { position: static; }
+  .detail.sv .editor [data-scopy] { display: none; }  /* (Copy…: the study's head has it, just above) */
+  .cmdbar.rbar, #bt .runs th, .sph { position: static; }
+  .sph { max-height: none; }
+
+  /* tabs and steps: one line that scrolls sideways, what goes on past its ends in a shadow there; the one shown is brought
+     into sight (lib/strips.js) */
+  .tabs[role="tablist"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
+    background: linear-gradient(to right, var(--panel) 40%, transparent) 0 0 / 36px 100%, linear-gradient(to left, var(--panel) 40%, transparent) 100% 0 / 36px 100%,
+      linear-gradient(to right, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 0 0 / 12px 100%, linear-gradient(to left, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 100% 0 / 12px 100%;
+    background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
+  .tabs[role="tablist"] > :is(button, .tsep) { flex: none; }
+  .tabs[role="tablist"] > button[role="tab"] { white-space: nowrap; min-height: 34px; }
+  .stabs { padding-bottom: 4px; }
+
+  /* Save, of Settings, of Configuration and of their TOML: a bar at the bottom of the screen (Revert at its left, what is not
+     saved between), what Save says above it; the page ends above it, what is scrolled or tabbed to stops above it, the toasts too */
+  html:has(main:not([hidden]) :is(#study-form, #study-toml, [data-cfg="save"])) { --foot: calc(49px + var(--cfgout, 0px)); }
+  html { scroll-padding-bottom: calc(var(--foot, 0px) + 8px); }
+  :is(#study-form > .shead, #study-toml > .shead, #cfg-editor .ehead:has([data-cfg="save"]))::after { content: ''; position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; height: 49px;
+    background: var(--panel); border-top: 1px solid var(--line); }
+  .shead :is([data-ssave], [data-stomlsave], [data-srevert], [data-stomlrevert]), .ehead [data-cfg="save"] { position: fixed; z-index: 4; bottom: 6px; min-width: 84px; height: 36px; }
+  .shead :is([data-ssave], [data-stomlsave]), .ehead [data-cfg="save"] { right: 10px; }
+  .shead :is([data-srevert], [data-stomlrevert]) { left: 10px; }
+  .shead .unsaved, #cfg-unsaved { position: fixed; z-index: 4; left: 0; right: 0; bottom: 6px; line-height: 36px; text-align: center; pointer-events: none; }
+  .shead [data-sfacts] .sep, [data-sfpanel] [data-ssave], [data-cpanel] [data-cfg="save"] { display: none; }  /* (the Summary's Save: the same, beside it) */
+  #cfg-editor .ehead #cfg-out:not(:empty) { position: fixed; z-index: 3; left: 0; right: 0; bottom: 49px; max-height: 25vh; padding: 6px 10px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 12px rgb(0 0 0 / .1); }
+  #cfg-out > .err-inline { margin-top: 0; }
+  .toasts { bottom: calc(12px + var(--foot, 0px)); }
+}
+
+/* in portrait: the name, the machines and the theme, the menu below */
+@media (max-width: 700px) {
+  header { grid-template-columns: minmax(22px, 1fr) auto minmax(0, max-content) auto; }
+  header nav { grid-area: 2 / 1 / 3 / -1; }
+}
+
+/* in landscape (last: a small phone's is under 700 px too): one low line */
+@media (max-height: 500px) and (pointer: coarse) {
+  header { grid-template-columns: 22px min-content auto minmax(0, 1fr) auto; padding: 3px 8px; }
+  header nav { grid-area: auto; max-width: calc(100vw - 180px); }
+  #conns { grid-column: 4; justify-self: end; max-width: 100%; }
+  #theme { grid-column: 5; }
+}

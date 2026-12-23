@@ -1,5 +1,6 @@
 // What was opened brought into sight, clear of the sticky header: --hdr is the header's height (it wraps on a narrow
-// page), html's scroll-padding-top keeps scrollIntoView below it. No imports.
+// page), html's scroll-padding-top keeps scrollIntoView below it.
+import {onPhone} from './phone.js';
 // (smooth unless the system asks for less motion)
 export const motion = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
@@ -9,24 +10,28 @@ export function wireHeader() {
   new ResizeObserver(set).observe(h);
 }
 
+// (whether it stays where it is as the page scrolls: a phone's heads scroll away with the page, css/phone.css)
+const stays = e => ['sticky', 'fixed'].includes(getComputedStyle(e).position);
 // A sticky head's height as --ehead (or the property name) on its box (what sticks or is scrolled to below it: clear of
-// it): a watch of the head given, as drawn (none: gone)
+// it; one that scrolls away: 0): a watch of the head given, as drawn (none: gone)
 export function headWatcher(name = '--ehead') {
-  let obs = null, seen = null;
+  let obs = null, seen = null, set = null;
   return (box, head) => {
     if (head && head === seen) return;
     if (obs) { obs.disconnect(); obs = null; }
+    if (!set) onPhone(() => set());
     seen = head;
-    if (!head) { box.style.removeProperty(name); return; }
-    obs = new ResizeObserver(() => box.style.setProperty(name, head.offsetHeight + 'px'));
+    set = () => { if (head) box.style.setProperty(name, (stays(head) ? head.offsetHeight : 0) + 'px'); else box.style.removeProperty(name); };
+    if (!head) return set();
+    obs = new ResizeObserver(set);
     obs.observe(head);
   };
 }
 // a textarea t focused under the sticky head h (the scroll to its caret sees no scroll-margin): below it (wholly
-// when it fits below the head, else when it is barely in sight)
+// when it fits below the head, else when it is barely in sight); a head that scrolls away: below the page's header
 export function belowHead(t, h) {
   requestAnimationFrame(() => {
-    const hb = h.getBoundingClientRect().bottom, r = t.getBoundingClientRect();
+    const hb = (stays(h) ? h : document.querySelector('header')).getBoundingClientRect().bottom, r = t.getBoundingClientRect();
     if (r.top < hb && (r.bottom < hb + 24 || r.height < innerHeight - hb - 16)) window.scrollBy(0, r.top - hb - 8);
   });
 }
