@@ -72,6 +72,8 @@
   :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { font-size: 16px !important; }
   /* (a code editor's two layers, the coloured copy and the field over it: the same to the pixel; less room for the numbers) */
   .ced .ced-hl, .ced .ced-ta { font-size: 16px !important; line-height: 24px; padding: 6px 8px 6px 38px; }
+  /* (a list of suggestions: under the bars at the window's end; above its field where it ends too soon below: lib/widgets.js) */
+  .combo-pop { z-index: 2; } .combo-pop.up { top: auto; bottom: calc(100% + 2px); }
   .ced .ced-hl { background: linear-gradient(to right, var(--line) 0 32px, transparent 32px); }
   .ced .ced-hl .l { min-height: 24px; } .ced .ced-hl .l::before { left: -38px; width: 28px; font-size: 11px; line-height: 24px; }
 
@@ -233,7 +235,7 @@
   /* (the links that do or open something, beside a text: their place around them) */
   :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw) { position: relative; } :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw)::after { content: ''; position: absolute; inset: -9px -6px; }
   #matrix .tw { z-index: 1; } #matrix a.focus::after { left: 0; }  /* (the fold's mark beside the name: each its own place) */
-  .subtog { position: relative; } .subtog::after, .phfrom::after { content: ''; position: absolute; inset: -11px -10px; }
+  .subtog { position: relative; } .subtog::after, a.phfrom::after { content: ''; position: absolute; inset: -11px -10px; }
   .badge:is(a, button, [role="button"]), a:has(> .badge), a.phfrom { position: relative; } .badge:is(a, button, [role="button"])::after, a:has(> .badge)::after { content: ''; position: absolute; inset: -9px -3px; }
 
   /* --- chips and counts: a line that scrolls sideways, not a block of lines --- */
@@ -261,7 +263,9 @@
 
   /* --- the forms: a row of fields as a card, one field a line; what names its columns, not above them (each says it itself) --- */
   .srow.head { display: none; }
-  .srow.never { grid-template-columns: minmax(0, 1fr) auto; } .srow.never > :is([data-r="machine"], [data-r="when"], .fielderr) { grid-column: 1 / -1; }
+  .srow.never[data-l] { grid-template-columns: auto minmax(0, 1fr) auto; } .srow.never[data-l]::before { content: attr(data-l); grid-area: 1 / 1 / 4 / 2; white-space: pre; color: var(--muted); font-size: 12px; line-height: 44px; margin: -4px 0; }  /* (a column's name beside each field, lib/cards.js: 36 px and the gap a line) */
+  .srow.never > :is([data-r="machine"], [data-r="when"]) { grid-column: 2 / -1; } .srow.never > .fielderr { grid-column: 1 / -1; }
+  .vrow > span[data-l]::before { content: attr(data-l); flex: 0 0 74px; color: var(--muted); font-size: 12px; } .vrow > .vfield[data-l] [data-rng] { padding-left: 80px; }
   .srow.outfile { grid-template-columns: minmax(0, 1fr) auto; } .srow.outfile > :is(input, .combo, .fielderr) { grid-column: 1 / -1; }
   .srow.outfile.builtin { grid-template-columns: auto minmax(0, 1fr) auto; }
   :is(.hm, dialog, .plotctl) input[type="number"] { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 64px; }

@@ -7,7 +7,8 @@
 const last = new WeakMap();  // el → {html, first: its first node then (another node now: written by someone else)}
 const pending = new Map();  // el → what draws it once the user is done there: a function (drawn anew) or its HTML
 let down = null;  // (where a pointer button is held down)
-// A button, a link or a box pressed with the mouse, not let go yet: a part drawn anew now, or moved, would take it away
+// A button, a link or a box pressed, not let go yet (a finger: until its click, which comes after it is let go, as does the
+// change of the field just left): a part drawn anew now, or moved, would take it away
 // from under the mouse, its click lost. What draws by itself then (a change of the field just left, a timer, the answer
 // of a call: api) waits until after the click: unpressed(fn), else fn() at once
 let press = false;
@@ -72,6 +73,9 @@ export function refocus(root, k, e = findByKey(root, k)) {
   return e;
 }
 
+const written = [];
+// fn(el) right after each write of a part (lib/cards.js: a phone's cards), before anything is put back in it
+export const onWritten = fn => { written.push(fn); };
 // el.innerHTML = html, kept as the user has it; whether it wrote. poll: wait while the user is busy there (again: what
 // draws it then, else this HTML); force: even the same HTML; after(el): right after the write (before the focus);
 // focus: the key of the field to focus (default: the one in focus now); differ: only what differs written
@@ -91,6 +95,7 @@ export function paint(el, html, {poll = false, force = false, again = null, afte
   if (differ) writeDiff(el, html); else if (!stay || !writeAround(el, html, stay)) el.innerHTML = html;
   last.set(el, {html, first: el.firstChild});
   if (after) after(el);
+  for (const fn of written) fn(el);
   el.querySelectorAll('details[id], details[data-k]').forEach(d => { const o = opened.get(detailKey(d)); if (o !== undefined && d.open !== o) d.open = o; });  // (as the user left it)
   el.scrollTop = top; el.scrollLeft = left;
   for (const [k, e] of scrollKeys()) { const s = scrolls.get(k); if (s) { e.scrollTop = s.end ? e.scrollHeight : s.top; e.scrollLeft = s.left; } }  // (at its end: follows it)
@@ -152,6 +157,7 @@ export function paintAround(el, html, keep) {
   for (const n of [...keep.parentNode.childNodes]) if (n !== keep) n.remove();
   keep.before(...all.slice(0, i)); keep.after(...all.slice(i + 1));
   last.delete(el);
+  for (const fn of written) fn(el);
   if (fk) refocus(el, fk);
   return true;
 }
@@ -167,10 +173,13 @@ function flush() {  // (the renders that waited: drawn, where the user is done)
   }
 }
 export function wirePaint() {
-  const up = () => { down = null; press = false; setTimeout(flush, 0); };  // (after its click)
-  document.addEventListener('pointerdown', ev => { down = ev.target; press = ev.button === 0 && !isTextEntry(ev.target); }, true);
-  for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, up, true);
-  document.addEventListener('pointermove', ev => { if (press && !ev.buttons) up(); }, true);  // (let go unseen: a scroll bar, a menu of the browser)
+  let late = 0;  // (a finger let go, its click yet to come; none comes: after a while)
+  const up = () => { clearTimeout(late); late = 0; down = null; press = false; setTimeout(flush, 0); };  // (after its click)
+  document.addEventListener('pointerdown', ev => { clearTimeout(late); late = 0; down = ev.target; press = ev.button === 0 && !isTextEntry(ev.target); }, true);
+  document.addEventListener('pointerup', ev => { if (ev.pointerType === 'touch') late = setTimeout(up, 400); else up(); }, true);
+  document.addEventListener('click', () => { if (late) up(); }, true);
+  document.addEventListener('pointercancel', up, true);
+  document.addEventListener('pointermove', ev => { if (press && !ev.buttons && !late) up(); }, true);  // (let go unseen: a scroll bar, a menu of the browser)
   window.addEventListener('blur', () => { if (press) up(); });
   document.addEventListener('focusout', () => setTimeout(flush, 0));  // (once the focus has moved)
   document.addEventListener('selectionchange', () => { if (pending.size && document.getSelection().isCollapsed) flush(); });

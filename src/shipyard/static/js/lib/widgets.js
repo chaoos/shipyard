@@ -3,6 +3,7 @@ import {TAB_EDITORS, tabOn, tabsHtml} from './keys.js';
 import {lnOptsHtml, logOpt} from './log.js';
 import {mdHtml} from './md.js';
 import {findByKey, focusKey} from './paint.js';
+import {isPhone} from './phone.js';
 import {sortCmp, textSortVal} from './sorting.js';
 import {$, esc} from './util.js';
 // A field of a form with its label: tied to its one control (by its id, else one it gets: fl-…); with none or several
@@ -46,6 +47,17 @@ function comboMatches(id) {
   if (q) hits.sort((a, b) => (a[0].toLowerCase().startsWith(q) ? 0 : 1) - (b[0].toLowerCase().startsWith(q) ? 0 : 1));
   return hits;
 }
+// A phone's list: above its field where the window, less the bar at its bottom (html's scroll-padding: css/phone.css), ends too
+// soon below it and there is more room above; no higher than that room
+function comboPlace(pop, inp) {
+  pop.classList.remove('up');
+  if (pop.style.maxHeight) pop.style.maxHeight = '';
+  if (!isPhone()) return;
+  const r = inp.getBoundingClientRect(), s = getComputedStyle(document.documentElement);
+  const below = innerHeight - parseFloat(s.scrollPaddingBottom) - r.bottom, above = r.top - parseFloat(s.scrollPaddingTop), up = pop.offsetHeight > below && above > below;
+  pop.classList.toggle('up', up);
+  pop.style.maxHeight = `${Math.max(72, Math.min(340, up ? above : below))}px`;
+}
 const COMBO_MAX = 300;
 export function comboRender() {
   if (!combo) return;
@@ -64,6 +76,7 @@ export function comboRender() {
   if (!hits.length && none && !comboList(combo.id).length) html += `<div class="cnone">${esc(none)}</div>`;
   else if (!hits.length) html += `<div class="cnone">no suggestion matches${q ? ` <code>${esc(q)}</code>` : ''}: Enter takes the text as it is</div>`;
   pop.innerHTML = html; pop.hidden = false; inp.setAttribute('aria-expanded', 'true'); combo.pop = pop;
+  comboPlace(pop, inp);
   const h = pop.querySelector('.co.hi');
   if (h) { h.scrollIntoView({block: 'nearest'}); inp.setAttribute('aria-activedescendant', h.id); } else inp.removeAttribute('aria-activedescendant');
 }
@@ -335,7 +348,7 @@ function sortTable(table, h) {
   if (order.every((g, i) => g === groups[i])) return;
   for (const g of order) for (const tr of g) tr.parentNode.appendChild(tr);
 }
-function sortTables(root = document) {
+export function sortTables(root = document) {
   for (const table of root.querySelectorAll('table:not([data-nosort])')) {
     const head = table.rows[0];
     if (!head || head.dataset.sortkey === '') continue;  // (looked at: not sortable)

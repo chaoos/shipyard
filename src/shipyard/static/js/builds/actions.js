@@ -2,6 +2,8 @@
 import {app} from '../app.js';
 import {focusBack, focusIn, linkSel} from '../lib/keys.js';
 import {buildMsgT, cT, tT} from '../lib/names.js';
+import {isPhone} from '../lib/phone.js';
+import {reveal} from '../lib/reveal.js';
 import {cellHash} from '../lib/route.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, ACTIVE, KIND, api, esc, pulse} from '../lib/util.js';
@@ -90,11 +92,15 @@ async function remRefresh() {  // (one refresh at a time: one more after it if a
   remRefreshing = (async () => { do { remRefreshAgain = false; await refresh(false, true); } while (remRefreshAgain); })();
   try { await remRefreshing; } finally { remRefreshing = null; }
 }
+let cellFrom = null;  // (where the page was scrolled to as a cell was opened: a phone's, back there once closed)
 // The cell detail closed (✕, Escape): the focus back on its cell, or its row in Recent (false: not shown)
 export function closeCell() {
   const at = cellHash(app.sel);
   app.sel = null; app.cellData = null; syncRoute(); renderDetail(); renderMatrix();
-  return focusBack('detail', `#matrix a.cl[href="${CSS.escape(at)}"]`);
+  const back = focusBack('detail', `#matrix a.cl[href="${CSS.escape(at)}"]`);
+  if (isPhone()) { if (cellFrom !== null) window.scrollTo(0, cellFrom); else if (back) reveal(document.activeElement); }  // (the matrix is a screen above its detail there)
+  cellFrom = null;
+  return back;
 }
 export function wireActions() {
   document.addEventListener('click', async ev => {
@@ -118,6 +124,7 @@ export function wireActions() {
     if (cell) {
       const lk = cell.querySelector('a.cl'), sel = linkSel(lk);
       if (t.closest('a.cl')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (in another tab: the browser's)
+      if (!app.sel || cell.closest('#matrix')) cellFrom = window.scrollY;
       const opened = openCell({code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant}, cell.dataset.id ? +cell.dataset.id : null);
       focusIn($('#detail'), {opener: lk, sel});  // (in sight once loaded: applyReveal)
       return opened;

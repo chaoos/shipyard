@@ -1,7 +1,7 @@
 // The form read back from the page, and what changed: the tabs marked, the diffs, the matches of files
 import {app} from '../app.js';
 import {buildT, cT, tT} from '../lib/names.js';
-import {paint, pressing} from '../lib/paint.js';
+import {paint, pressing, unpressed} from '../lib/paint.js';
 import {$, asBtn, esc, same} from '../lib/util.js';
 import {flushRender} from '../runs/events.js';
 import {runToml} from '../runs/study.js';
@@ -146,13 +146,15 @@ export function updateFormHead(ch) {  // (• not saved, Revert and a green Save
   const title = saveTitle(app.runNew, dirty), on = app.runNew || dirty || title === SAVE_CONV;  // (the Summary's Save: green, and its title, as the head's)
   sf.querySelectorAll('[data-sfpanel] [data-ssave]').forEach(b => { b.classList.toggle('primary', on); if (title) b.title = title; else b.removeAttribute('title'); });
 }
+function paintPlaceholders(f = readStudyForm()) { const ph = $('#sf-ph'); if (ph && f) paint(ph, placeholdersHtml(f), {force: true}); }
+const phLater = () => paintPlaceholders();
 export function updateFormTabs() {  // (the marks of the changed tabs, the head and the summary, as the form is edited)
   if (!$('#study-form')) return;
   const chs = formChanges(), ch = new Set(chs.map(([k]) => formTab(k)));
   document.querySelectorAll('#study-form [data-sftab] .chg').forEach(d => { d.hidden = !ch.has(d.parentNode.dataset.sftab); });
   const f = readStudyForm();
   if (app.runFormTab === 'summary') { const e = $('#sf-summary'); if (e) paint(e, summaryHtml(f), {force: true}); }
-  const ph = $('#sf-ph'); if (ph) paint(ph, placeholdersHtml(f), {force: true});
+  if (pressing()) unpressed(phLater); else paintPlaceholders(f);  // (a field left by a click there: after it, of the form as it is then)
   paintUsedIn(f);
   for (const k of ['varies', 'build']) { const e = $('#sf-flow-' + k); if (e) e.innerHTML = phFlowHtml(k, f); }
   updateFormHead(chs);
