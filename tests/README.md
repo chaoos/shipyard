@@ -31,6 +31,7 @@ take about 4–5 minutes (without Playwright, about 3: the page tests are skippe
   without href is a button by keyboard, `index.html` links what is there, the package data takes every file. `unit/test_page_logic.py`: the modules' pure logic in
   node (`jsrun.py`: `run_js('lib/names.js', "m.titleOf('machines', '3')")`, no DOM). `unit/test_layout.py`: no source file in `src/`
   over 1000 lines. `unit/test_phone_css.py`: `css/phone.css`
-  has no rule outside of its two conditions, `lib/phone.js` asks the same; `e2e/test_phone.py`: the page on a phone. `e2e/test_static.py`: how the files are served. In the browser tests (`e2e/base.py`)
+  has no rule outside of its two conditions, `lib/phone.js` asks the same; `e2e/test_phone.py`: the page on a phone
+  (`test_phone_screens.py`: every screen; `test_phone_sight.py`: what a tap opens in sight; `test_touch.py`: a finger held). `e2e/test_static.py`: how the files are served. In the browser tests (`e2e/base.py`)
   `page_modules(pg)` gives a test the modules' exports as `window.shipyard` (`shipyard.readStudyForm()`,
   `shipyard.app.runFormOrig`).

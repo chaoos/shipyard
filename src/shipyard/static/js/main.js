@@ -31,6 +31,7 @@ import {openList, wireListLines} from './lib/listline.js';
 import {onRetry, wireRetry} from './lib/load.js';
 import {wireLogOptions} from './lib/log.js';
 import {wirePaint} from './lib/paint.js';
+import {wireViewport} from './lib/phone.js';
 import {wireHeader} from './lib/reveal.js';
 import {wireStrips} from './lib/strips.js';
 import {$, wireCopy} from './lib/util.js';
@@ -55,6 +56,7 @@ import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
 wireHold();  // (by touch: what a title says, a finger held on it; before every other listener)
+wireViewport();  // (a phone's: not zoomed out)
 wireHeader();  // (--hdr: the header's height, kept)
 wireCards();  // (a phone's tables, a card per row: each value's column, their roles)
 wireStrips();  // (a phone's menu and tabs, a line each: the one shown in sight)

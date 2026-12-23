@@ -7,13 +7,14 @@ import unittest
 from tests.support import SRC
 
 STATIC = SRC / "shipyard" / "static"
-PHONE = ("(max-width: 700px)", "(max-height: 500px) and (pointer: coarse)")
+PHONE = ("screen and (max-width: 700px)", "screen and (max-height: 500px) and (pointer: coarse)")  # (screen: a sheet of paper is as narrow)
 NARROWER = {"(pointer: coarse)", "(hover: none)"}  # (what may be added to one of them)
 
 
 def blocks(css):
   """The top level of a stylesheet: [(prelude, line, has a block)], comments left out; ValueError: it does not end as it
-  should (a brace, a comment or a string open, a brace too many)."""
+  should (a brace, a comment or a string open, a brace too many), or has an url( without quotes, in which a /* begins no
+  comment (as a browser reads it: it would see an end of a block where this does not)."""
   out, text, depth, start, line, i = [], [], 0, 0, 1, 0
   while i < len(css):
     c, n = css[i], 1
@@ -27,6 +28,8 @@ def blocks(css):
       if not m:
         raise ValueError(f"line {line}: a string not closed")
       n, c = m.end() - i, m.group()
+    elif re.compile(r"url\(\s*[^\s\"']", re.I).match(css, i):
+      raise ValueError(f"line {line}: an url( without quotes")
     elif c == "\\":
       n, c = 2, css[i:i + 2]
     if c == "{":
@@ -79,11 +82,12 @@ class PhoneCssTest(unittest.TestCase):
         self.assertEqual(outside(css), [])
     for css, line in ((f"@media {one} {{ a {{}} }}\nb {{ color: red }}", 2), ("a { b: c }", 1), ("@media (max-width: 701px) { a {} }", 1), ("@media (max-width: 900px) { a {} }", 1),
                       (f"@media {one}, (hover: none) {{ a {{}} }}", 1), (f"@media not {one} {{ a {{}} }}", 1), ("@media (max-height: 500px) { a {} }", 1), ("@media screen { a {} }", 1),
-                      (f"@media {one} and (min-width: 1px) {{ a {{}} }}", 1), ("@import 'x.css';", 1), ("@keyframes k { from { a: b } }", 1), (f"@supports (a: b) {{ @media {one} {{ a {{}} }} }}", 1),
+                      (f"@media {one} and (min-width: 1px) {{ a {{}} }}", 1), ("@media (max-width: 700px) { a {} }", 1), (f"@media {one}, (max-width: 700px) {{ a {{}} }}", 1), ("@import 'x.css';", 1), ("@keyframes k { from { a: b } }", 1), (f"@supports (a: b) {{ @media {one} {{ a {{}} }} }}", 1),
                       (f"/* @media {one} {{ */ a {{ b: c }} /* }} */", 1), (f"@media {one} {{ a {{}} }}\n\n:root {{ --x: 1 }}", 3), (f"@media {one} {{}} b {{}}", 1), ("@media { a {} }", 1)):
       with self.subTest(css=css):
         self.assertEqual([n for n, _ in outside(css)], [line])
-    for css in (f"@media {one} {{ a {{}} }} }} b {{}}", f"@media {one} {{ a {{}} ", "/* a", f"@media {one} {{ a {{ content: 'x }} }}"):
+    for css in (f"@media {one} {{ a {{}} }} }} b {{}}", f"@media {one} {{ a {{}} ", "/* a", f"@media {one} {{ a {{ content: 'x }} }}",
+                f"@media {one} {{ a {{ background: url(/*) }} }}\nheader {{ background: red }} /* */ }} }}", f"@media {one} {{ a {{ background: URL( x.png) }} }}"):
       with self.subTest(css=css), self.assertRaises(ValueError):
         outside(css)
 
