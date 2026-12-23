@@ -538,7 +538,7 @@ is kept while the page refreshes, and in the browser.
 - **From a phone** (or any other computer of yours): the server stays on 127.0.0.1 of the computer it runs on, and
   [Tailscale](https://tailscale.com), on it and on the phone, passes the page on, encrypted, to your own devices only:
   ```
-  shipyard serve --allow-host pc.tail1234.ts.net   # the name the phone opens it by (tailscale status shows it)
+  shipyard serve --allow-host pc.tail1234.ts.net   # the name the phone opens it by (tailscale serve prints it)
   tailscale serve --bg 8766                        # https://pc.tail1234.ts.net → 127.0.0.1:8766; stays on (off: tailscale serve --https=443 off)
   ```
   Without `--allow-host` that name is refused (*Forbidden host*). The first time open
