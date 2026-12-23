@@ -18,7 +18,9 @@ const AT_WHY = {local: 'its files copied back (here)', machine: 'its directory o
   shared: 'its shared directory on the machine ({shared_dir}: shared with other attempts, never copied back)'};
 const AT_UNDER_WAY = ['waiting', 'submitting', 'queued', 'running'];  // (an attempt's states under way: runs/repeats.py)
 const attOf = id => { if (!app.ptAtts.has(id)) app.ptAtts.set(id, {pane: 'stdout', dir: '', files: {}}); return app.ptAtts.get(id); };
-export const attTag = id => { const A = id && app.ptAtts.get(id); return A ? [tagOf(A.data), A.failed && String(A.failed.message)] : null; };
+// (what its pane shows is in, or not yet: in the tag, so that a page drawn as loading… is drawn again once it is)
+const paneIn = A => A.pane === 'files' ? !!(A.ls || A.lsErr) : (f => !!f && (f.text !== undefined || !!f.binary || !!f.err))(A.files[`${A.where}:${A.pane === 'file' ? A.open : A.pane}`]);
+export const attTag = id => { const A = id && app.ptAtts.get(id); return A ? [tagOf(A.data), A.failed && String(A.failed.message), paneIn(A)] : null; };
 
 // The attempt as it is now (each poll while it is shown; now: after an action), and its pane: stdout and stderr (their ends)
 // the first time and when it changed since, Files when it is shown

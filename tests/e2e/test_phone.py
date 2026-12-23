@@ -357,7 +357,7 @@ class PhoneDialogTest(PhoneBase):
   def test_attempt_whole_width(self):
     pg = self.phone(f"#/runs/many/point/local%25default/step=strong_scaling_of_the_whole_solver_on_every_node_and_every_gpu_n=1?att={self.att}", wait=".attview #att-head")
     v = pg.locator(".attview")
-    expect(v.locator("pre").first).to_contain_text("hello out", timeout=15000)  # (asked for twice at once: drawn by the next poll)
+    expect(v.locator("pre").first).to_contain_text("hello out")
     self.assertGreater(v.bounding_box()["width"], 390 - 45)
     past = v.evaluate("v => [...v.querySelectorAll('*')].filter(e => !e.closest('pre *, .tabs') && e.getBoundingClientRect().right > innerWidth).map(e => e.outerHTML.slice(0, 80))")
     self.assertEqual(past, [])  # (a log scrolls in its own box)

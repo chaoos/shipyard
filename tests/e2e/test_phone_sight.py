@@ -60,3 +60,42 @@ class NotAPhoneTest(PageTest):
         pg.evaluate("document.body.insertAdjacentHTML('beforeend', '<div style=\"width: 1300px; height: 1px\"></div>')")
         pg.wait_for_timeout(200)
         self.assertEqual(pg.evaluate("innerWidth") > size[0], not held)
+
+  def test_output_drawn_once_it_is_in(self):
+    """An attempt opened by its address, the page drawn by the data points' answer while its stdout is under way: drawn again
+    once that is in."""
+    points_, file_ = [], []
+
+    def hold(pg):
+      pg.route(re.compile(r"/api/study/[^/]+/points"), lambda r: points_.append(r))
+      pg.route(re.compile(r"/api/attempt/\d+/file"), lambda r: file_.append(r))
+    pg = self.open(S + f"point/local%25default/step=a_n=1?att={self.failed}", wait=None, setup=hold)
+    for _ in range(100):
+      if points_ and file_:
+        break
+      pg.wait_for_timeout(50)
+    pg.route("**/api/**", lambda r: r.abort())  # (no poll draws it)
+    points_[0].continue_()
+    expect(pg.locator(".attview")).to_contain_text("loading…")
+    file_[0].continue_()
+    expect(pg.locator(".attview pre")).to_contain_text("hello out", timeout=1500)
+
+  def test_output_asked_for_twice_at_once(self):
+    """An attempt's stdout asked for again while its first answer is under way: drawn once that is in, not at the next poll."""
+    held = []
+    pg = self.open(S + f"point/local%25default/step=a_n=1?att={self.failed}", wait=None, setup=lambda pg: pg.route(re.compile(r"/api/attempt/\d+/file"), lambda r: held.append(r)))
+    page_modules(pg)
+    for _ in range(100):
+      if held:
+        break
+      pg.wait_for_timeout(50)
+    self.assertEqual(len(held), 1)
+    pg.evaluate("() => { window.again = shipyard.loadPoint(true).then(() => { window.drawn = true; shipyard.renderRun(); }); }")
+    pg.wait_for_timeout(300)
+    self.assertEqual((len(held), pg.evaluate("window.drawn")), (1, None))  # (not asked twice, and not drawn as loading till the next poll: waited for)
+    pg.route(re.compile(r"/api/attempt/\d+$"), lambda r: r.abort())  # (no poll draws it)
+    t = time.time()
+    held[0].continue_()
+    pg.evaluate("window.again")
+    expect(pg.locator(".attview pre")).to_contain_text("hello out", timeout=1500)
+    self.assertLess(time.time() - t, 2)
