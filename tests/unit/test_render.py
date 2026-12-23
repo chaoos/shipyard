@@ -8,13 +8,17 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from contextlib import contextmanager
+from unittest import mock
+from contextlib import closing, contextmanager
 
 from tests.support import GIT_ENV, Sandbox, git
 
 from shipyard import render as R  # (tests.support puts src/ on the path)
+from shipyard.common import ACTIVE
+from shipyard.runs.helpers import run_layer_name
 
 RECIPE = "abcdef012345"  # (a study's changes to a build, kept in the recipes table: +RECIPE)
+PATCHED = "0123456789ab"  # (one with a patch)
 
 
 class HelpersTest(unittest.TestCase):
@@ -226,6 +230,54 @@ CODES = """\
   build = "make all"
   targets = ["a", "b"]
 
+  [codes.lib]
+  path = "{code}"
+  machines = ["local"]
+  vars = {{ libopt = "-O2", libs = ["m", "z"] }}
+  env = ["export LIB_OPT={{libopt}}", "export LIB_HOME={{prefix}}", "export OF={{code}}:{{variant}}", "export MACH=1",
+         "export LIBS='{{libs|-l*}}' P=${{PATH}}"]
+  build = "make"
+  [codes.lib.variants.debug]
+  vars = {{ libopt = "-O0" }}
+  [codes.uselib]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["lib"]
+  env = "export OF={{code}}:{{variant}}"
+  build = "make L={{lib.prefix}}"
+  [codes.uselib.variants.debug]
+  [codes.uselib2]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["uselib"]
+  build = "make"
+  [codes.plainlib]
+  path = "{code}"
+  machines = ["local"]
+  envs = ["default"]
+  env = "export PATH=/opt/plain/bin:${{PATH}}"
+  build = "make"
+  [codes.useplain]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["plainlib"]
+  build = "make"
+
+  [codes.7]
+  path = "{code}"
+  machines = ["local"]
+  build = "make"
+  [codes.num]
+  path = "{code}"
+  machines = ["local"]
+  needs = ["7"]
+  configure = "./configure -DX={{7.prefix}} -DF='{{0.real}}'"
+  build = "make"
+  [codes.numbad]
+  path = "{code}"
+  needs = ["7"]
+  build = "make {{7.prefx}}"
+
   [codes.pin]
   path = "{code}"
   machines = ["local"]
@@ -266,6 +318,8 @@ class RenderTest(unittest.TestCase):
       cls.y.x("INSERT INTO recipes (hash, data, created) VALUES (?, ?, 0)", (RECIPE, json.dumps(
         [{"as": "cmake", "arg": "-DSTUDY=1"}, {"as": "make", "arg": "V=1"},
          {"as": "template", "file": "in.txt.in", "marker": "@N@", "value": "4"}])))
+      cls.y.x("INSERT INTO recipes (hash, data, created) VALUES (?, ?, 0)", (PATCHED, json.dumps(
+        [{"as": "patch", "file": "a.c", "diff": "--- a/a.c\n+++ b/a.c\n@@ -1 +1 @@\n-int n = 1;\n+int n = 2;\n"}])))
 
   @classmethod
   def tearDownClass(cls):
@@ -421,15 +475,52 @@ class RenderTest(unittest.TestCase):
     self.assertEqual(env, ["export MACH=1", "export TOOL_HOME=/opt/tool", "export APP=1",
                            f"export APP_TOOL={self.dirs('default', 'tool', 'default')['prefix']}"])
 
+  def test_env_lines_of_a_code_needed_filled_in_as_its_own(self):
+    # (its {prefix}, {code}, {variant}, its vars: its own build's, not those of the code that needs it)
+    for v in ("default", "debug"):
+      lib, d = self.render("lib", variant=v), self.dirs("default", "lib", v)
+      own = ["export MACH=1", f"export LIB_OPT={'-O2' if v == 'default' else '-O0'}", f"export LIB_HOME={d['prefix']}",
+             f"export OF=lib:{v}", "export LIBS='-lm -lz' P=${PATH}"]  # (its lists too)
+      self.assertEqual([ln for ln in lib["env_sh"].splitlines() if not ln.startswith(("#", "export SHIPYARD_"))], own)
+      r = self.render("uselib", variant=v)
+      self.assertEqual([ln for ln in r["env_sh"].splitlines() if not ln.startswith(("#", "export SHIPYARD_"))],
+                       own + [f"export OF=uselib:{v}"])  # (the same template, another line: both)
+      self.assertEqual(self.last_line(r["build_sh"]), f"make L={d['prefix']}")
+      self.assertIn(f"SHIPYARD_PREFIX={self.dirs('default', 'uselib', v)['prefix']}", r["env_sh"])
+    # all levels, each filled in as its own; explain: each with the code it is of
+    env = self.render("uselib2", explain=True)["explain"]["environment"]["lines"]
+    d = self.dirs("default", "lib", "default")
+    self.assertEqual([(l["template"], l["text"], l["layer"], l["of"]) for l in env],
+                     [("export MACH=1", "export MACH=1", 0, None),
+                      ("export LIB_OPT={libopt}", "export LIB_OPT=-O2", None, "lib"),
+                      ("export LIB_HOME={prefix}", f"export LIB_HOME={d['prefix']}", None, "lib"),
+                      ("export OF={code}:{variant}", "export OF=lib:default", None, "lib"),
+                      ("export LIBS='{libs|-l*}' P=${PATH}", "export LIBS='-lm -lz' P=${PATH}", None, "lib"),
+                      ("export OF={code}:{variant}", "export OF=uselib:default", None, "uselib")])
+    # a root given: the codes needed in it too
+    r = self.render("uselib", root="/elsewhere")
+    self.assertIn("export LIB_HOME=/elsewhere/envs/default/install/lib/default", r["env_sh"].splitlines())
+    # lines without placeholders (${VAR} a shell variable): as they are, the code needed not rendered for them
+    self.assertIn("export PATH=/opt/plain/bin:${PATH}", self.render("useplain", target="local%gnu")["env_sh"].splitlines())
+
   def test_needs_with_a_variant_given(self):
     r = self.render("pin", variant="x")
     self.assertEqual(r["needs"], {"tool": "debug"})  # (needs = {tool = "debug"}: that one, whatever the variant)
     self.assertEqual(self.last_line(r["build_sh"]), f"make T={self.dirs('default', 'tool', 'debug')['prefix']}")
     self.assertEqual(self.render("pin")["needs"], {"tool": "debug"})
 
+  def test_a_code_needed_by_a_numbered_id(self):
+    r = self.render("num", explain=True)
+    self.assertEqual(r["needs"], {"7": "default"})
+    # {7.prefix}: code 7's (needed); '{0.real}': no code 0 needed, as written (a Python format, not a placeholder)
+    self.assertEqual(self.last_line(r["configure_sh"]), f"./configure -DX={self.dirs('default', '7', 'default')['prefix']} -DF='{{0.real}}'")
+    ph = r["explain"]["placeholders"]
+    self.assertEqual(ph["7.prefix"]["source"], "of a code it needs")
+    self.assertNotIn("0.real", ph)
+
   def test_errors(self):
     cases = [("unk", {}, "unknown placeholder {nope}"), ("hide", {}, "vars.src would hide the built-in {src}"),
-             ("cyc1", {}, "circular needs"), ("nostar", {}, "needs a *"),
+             ("cyc1", {}, "circular needs"), ("nostar", {}, "needs a *"), ("numbad", {}, "unknown placeholder {7.prefx}"),
              ("prei", {}, "pre_install, but no install step"), ("nob", {}, "no build command"),
              ("tgt", {}, "codes.tgt.build_target"),  # (targets, but no command to build only some)
              ("tool", {"test": "t1"}, "codes.tool.test_target"),
@@ -501,6 +592,17 @@ class RenderTest(unittest.TestCase):
     self.assertNotEqual(r["recipe"], self.render("demo")["recipe"])
     r = self.render("cm", variant=v)  # (configure written by hand: the flags at its cmake call)
     self.assertTrue(self.last_line(r["configure_sh"]).endswith(" -G Ninja -DSTUDY=1"))
+
+  def test_patch_recipe_as_before(self):
+    """The text of a build's patch says where to edit it now (study: Build); its recipe and configure key are those of
+    before, when it said Patch: the builds there are stay as they are, not made anew."""
+    r = self.render("demo", variant=f"default[+{PATCHED}]")
+    self.assertIn("edit the file again (study: Build)", r["prepare_sh"])
+    old = R.prepare_body
+    with mock.patch.object(R, "prepare_body", lambda rec: old(rec).replace("(study: Build)", "(study: Patch)")):
+      was = self.render("demo", variant=f"default[+{PATCHED}]")
+    self.assertIn("(study: Patch)", was["prepare_sh"])
+    self.assertEqual((r["recipe"], r["configure_key"]), (was["recipe"], was["configure_key"]))
 
   def test_recipe_hash(self):
     a = self.render("tool", build_id=7)
@@ -604,6 +706,56 @@ class RenderTest(unittest.TestCase):
     r = self.sb.cli("show", "nosuch@local%default", check=False)
     self.assertNotEqual(r.returncode, 0)
     self.assertIn("nosuch", r.stdout + r.stderr)
+
+
+class TitlesTest(unittest.TestCase):
+  """The configuration of RenderTest with local titled Box and tool titled Toolkit: what is shown of a build (its
+  layers, where its vars come from) names them by title; tables and errors by id."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = sb = Sandbox(study=False)
+    cls.addClassCleanup(sb.close)
+    sb.write("machines/local.toml", MACHINE.format(root=sb.root))
+    sb.write("codes/demo.toml", CODES.format(code=sb.code))
+    sb.set_title("machines", "local", "Box")
+    p = sb.cfg_dir / "codes" / "demo.toml"
+    p.write_text(p.read_text().replace("[codes.tool]\n", '[codes.tool]\ntitle = "Toolkit"\n', 1))
+    with sb.patched_env():
+      cls.y = sb.yard()
+    cls.addClassCleanup(cls.y.db.close)
+
+  def render(self, code, target="local%default", variant="default", **kw):
+    with self.sb.patched_env():
+      return self.y.render(code, target, variant, **kw)
+
+  def test_layers_and_var_sources_by_title(self):
+    cfg = self.y.config()
+    info, inactive = cfg.layer_info("tool", "local%gnu", "debug")
+    self.assertEqual([l["name"] for l in info], ["machine Box, environment gnu", "code Toolkit", "by gpu=nvidia", "on Box", "on Box%gnu", "variant debug"])
+    self.assertEqual([l["table"] for l in info][:2], ["machines.local.envs.gnu", "codes.tool"])  # (tables and refs: by id)
+    self.assertEqual(info[3]["ref"], ["on", "local"])
+    self.assertIn("environment gnu has vars.gpu", info[2]["why"])
+    _, inactive = cfg.layer_info("tool", "local%default", "default")
+    self.assertEqual(next(l["why"] for l in inactive if l["name"] == "on Box%gnu"), "another machine than Box%default")
+    self.assertEqual(cfg.layer_names("tool", "local%gnu", "default"), ["code", "by gpu=nvidia", "on Box", "on Box%gnu"])
+    r = self.render("tool", "local%gnu", explain=True)
+    self.assertEqual(r["var_src"]["site"], "environment gnu of machine Box")
+    self.assertEqual(r["var_src"]["opt"], "code Toolkit, on Box%gnu")
+    self.assertEqual(self.render("tool")["var_src"]["site"], "machine Box")
+    self.assertEqual(r["layers"], ["code", "by gpu=nvidia", "on Box", "on Box%gnu"])
+    self.assertIn("var site of environment gnu of machine Box (machines.local.envs.gnu.vars)", r["explain"]["available"]["site"]["source"])
+    self.assertIn("of the build of Toolkit", self.render("app", explain=True)["explain"]["available"]["tool.prefix"]["source"])
+    # a render error: by id (check_renders compares them as text)
+    with self.assertRaises(ValueError) as e:
+      self.render("nob", "local%gnu")
+    self.assertIn("nob@local%gnu:default: no build command", str(e.exception))
+
+  def test_run_layers_by_title(self):
+    """The run layers as the Preview names them (where a run var comes from): by title."""
+    cfg = self.y.config()
+    self.assertEqual([run_layer_name(cfg, w) for w in ("machines.local.run", "machines.local.envs.gnu.run", "codes.tool.run", "codes.demo.run")],
+                     ["machine Box", "environment gnu of machine Box", "code Toolkit", "code demo"])
 
 
 DEMO = """\
@@ -755,6 +907,38 @@ class StatusTest(unittest.TestCase):
     self.assertIn("-  -DCMAKE_BUILD_TYPE=Release \\", diff)
     self.assertIn("+  -DCMAKE_BUILD_TYPE=Debug \\", diff)
 
+  def test_host_changed(self):
+    """A machine whose host was changed: its root forgotten, not asked again yet. What is built is stale by what else
+    changed only, and that is what is said."""
+    f = self.sb.cfg_dir / "machines/local.toml"
+    text = f.read_text()
+    with self.yard() as y:
+      key = f"root:local:{y.machine('local').root_expr}"
+      root = y.setting(key)
+      y.set_setting(key, "/as/resolved")
+      self.assertEqual(y.cell("demo", "local%default", "default")["reasons"], ["recipe changed"])
+      y.set_setting(key, root)
+      f.write_text(text.replace("[machines.local]\n", '[machines.local]\nhost = "box.invalid"\nroot = "${SCRATCH}"\n').replace(f'root = "{root}"\n', ""))
+      y.set_setting("root:local:${SCRATCH}", root)
+      try:
+        y._config = None
+        y.config()
+        self.assertIsNone(y.root(y.machine("local"), resolve=False))
+        c = y.cell("demo", "local%default", "default")
+        self.assertEqual((c["state"], c["reasons"], c["plan"].split(" → ")[0]), ("up to date", [], "configure only if needed"))
+        self.demo_with(bt="Debug")
+        self.assertEqual(y.cell("demo", "local%default", "default")["reasons"], ["recipe changed"])
+        [item] = y.stale_detail("demo", "local%default", "default")["items"]
+        self.assertEqual([f["name"] for f in item["files"]], ["configure.sh"])  # (not env.sh, by its root)
+        self.assertFalse([x for x in item["files"][0]["diff"] if "SCRATCH" in x])
+        y.set_setting("root:local:${SCRATCH}", "/elsewhere")  # (asked again: another one there)
+        self.assertEqual(len(y.stale_detail("demo", "local%default", "default")["items"][0]["files"]), 4)
+      finally:
+        f.write_text(text)
+        y._config = None
+        y.config()
+        y.set_setting(key, root)
+
   def test_env_line_changed(self):
     self.demo_with('env = "export DEMO_X=1"')
     c = self.cell()
@@ -838,6 +1022,38 @@ class StatusTest(unittest.TestCase):
                               ("demo", "bad"): {"local%default": "failed"}, ("lib", "default"): {"local%default": "never built"}})
     self.assertEqual([m["name"] for m in mx["machines"]], ["local%default"])
 
+  def test_matrix_code_and_machine_deleted_meanwhile(self):
+    """A code and a machine deleted while the matrix is made: there in all of this answer, gone in the next one."""
+    self.sb.write("machines/going.toml", f"""\
+      [machines.going]
+      root = "{self.sb.tmp / 'going-root'}"
+      [machines.going.envs.default]
+      """)
+    self.sb.write("codes/going.toml", f"""\
+      [codes.going]
+      path = "{self.sb.code}"
+      build = "true"
+      machines = ["going"]
+      """)
+    files = [self.sb.cfg_dir / d / "going.toml" for d in ("codes", "machines")]
+    self.addCleanup(lambda: [f.unlink(missing_ok=True) for f in files])
+    with self.yard() as y:
+      remote_info = y.remote_info
+
+      def deleted(code, *a, **kw):
+        for f in files:
+          f.unlink(missing_ok=True)
+        return remote_info(code, *a, **kw)
+      y.remote_info = deleted
+      mx = y.matrix()
+      cell = next(r for r in mx["rows"] if r["code"] == "going")["cells"]["going%default"]
+      self.assertEqual((cell["state"], cell["error"]), ("never built", None))
+      self.assertIn("going", mx["titles"]["codes"])
+      mx = y.matrix()
+      self.assertNotIn("going", [r["code"] for r in mx["rows"]])
+      self.assertNotIn("going", mx["titles"]["codes"])
+      self.assertRaisesRegex(ValueError, "No machine 'going'", y.machine, "going")
+
   def test_cli_status_filters(self):
     def rows(*args):
       out = self.sb.cli("status", *args).stdout
@@ -850,6 +1066,45 @@ class StatusTest(unittest.TestCase):
     self.assertIn("Nothing matches.", self.sb.cli("status", "--stale").stdout)
     self.demo_with(bt="Debug")
     self.assertEqual(rows("--stale"), {"demo": "stale"})
+
+
+class EndedTest(unittest.TestCase):
+  def test_as_the_matrix(self):
+    """Each cell's newest finished job (the counts of a hidden page) as the page takes it of the matrix's cells."""
+    with closing(Sandbox(study=False)) as sb, sb.patched_env():
+      y = sb.yard()
+      self.addCleanup(y.db.close)
+      add = lambda state, kind="build", target=None: y.x(  # noqa: E731
+        "INSERT INTO builds (code, machine, variant, state, kind, target, finished) VALUES ('demo', 'local%default', 'default', ?, ?, ?, ?)",
+        (state, kind, target, None if state in ACTIVE else 5))[0]
+
+      def check(*want):
+        got = y.ended()
+        self.assertEqual(got["demo@local%default:default"], list(want))
+        for r in y.matrix()["rows"]:
+          for m, c in r["cells"].items():
+            jobs = [b for b in (c["ok"], c["last"], c["partial"]) if b and b["finished"]]
+            b = max(jobs, key=lambda b: b["id"], default={"id": 0, "state": None})
+            self.assertEqual(got.pop(f"{r['code']}@{m}:{r['variant']}"), [b["id"], b["state"]])
+        self.assertEqual(got, {})
+      check(0, None)
+      run = add("running")
+      check(0, None)
+      y.x("UPDATE builds SET state='done', finished=5 WHERE id=?", (run,))
+      check(run, "done")
+      add("queued")  # (what is built, while the last one is under way)
+      check(run, "done")
+      some = add("done", "compile", "one")
+      check(some, "done")
+      bad = add("cancelled", "configure")
+      check(bad, "cancelled")
+      add("done", "test")  # (a test run: no build)
+      check(bad, "cancelled")
+      add("done", "clean")
+      add("running")  # (cleaned: nothing built)
+      check(0, None)
+      sb.config.write_text(sb.config.read_text() + "\nnot toml")
+      self.assertEqual(y.ended(), {})
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ vars = { gpu = "none", kokkos_arch = ["ZEN3"] }   # facts about the machine: cod
 [machines.local.envs.system]     # (nothing to load: what is installed)
 
 [machines.gpu7]
-host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this machine
+host = "gpu7"                    # ssh host (as in ~/.ssh/config); no host: this computer
 root = "/scratch/roman/shipyard"
 vars = { gpu = "nvidia", gpu_arch = "sm_80", kokkos_arch = ["ZEN2", "AMPERE80"] }   # (host and GPU)
 [machines.gpu7.envs.gcc12]
@@ -56,6 +56,7 @@ module load gcc/12 openmpi/4.1 cuda/12.4
 '''
 
 [machines.daint]
+# title = "Daint GPU"            # the name shown (none: daint); files name it by its id, daint
 host = "daint"
 root = "$SCRATCH/shipyard"       # expanded on the machine
 # uenv start opens a shell of its own: enter the uenv as a wrapper around the whole build. To build
@@ -84,6 +85,7 @@ env = ["module load rocm/6.2 openmpi", "export HIPCC_COMPILE_FLAGS_APPEND=-O3"]
 
 
 [codes.quda]
+# title = "QUDA"                 # (as a machine's: none, quda)
 path = "~/projects/quda"         # the local clone: what is checked out there is built, with uncommitted changes
                                  # (or: branch = "a branch, tag or commit", or current = true: with untracked files too)
 description = "QUDA (cmake)"

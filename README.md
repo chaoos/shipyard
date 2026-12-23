@@ -25,10 +25,14 @@ shipyard configure quda@daint      # one stage alone: configure, build, install,
 shipyard show openqcd@mi300        # the env.sh and build.sh it would run (--resolve: ask for the root)
 shipyard explain kronos@daint       # how each command came about: layers, flags, values and why
 shipyard remote -v                 # new commits on the remotes? not pushed, uncommitted (--fetch)
-shipyard study plan strong-daint   # a study: its runs, the builds they need, node-hours, problems
-shipyard study try strong-daint --point nodes=1 --on daint --repeats 1  # trial runs first (study trials --delete)
-shipyard study submit strong-daint # builds what is missing, then submits the job arrays (--again, --point)
-shipyard study status strong-daint # where each run is (pending, running, failed …); results: the table
+shipyard study plan strong-daint   # a study: what Run would do, its jobs, the builds they need, node-hours, problems
+shipyard study verify strong-daint # its step scripts on the machines: run env loads, programs there, ldd finds their libraries
+shipyard study run strong-daint --next --on daint  # a repeat of each data point first: does it run, do its values come back?
+shipyard study run strong-daint # the rest: builds what is missing, then submits the jobs (--point, --state, --values …)
+shipyard study status strong-daint # its repeats by state, by machine; each data point's attempt that counts (--all)
+shipyard study runs strong-daint # its Runs: their attempts by state, when, their notes (--note, --dont-count)
+shipyard activity --since last     # what happened since you last looked (--study, --machine, --code; --outcomes; --seen)
+shipyard attention                 # what needs you, numbered, each with its command (--dismiss N)
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
 ```
 
@@ -43,7 +47,8 @@ and `codes/` next to it and `include = [globs]` (best in a git repository of its
 again whenever it changes and can be edited by hand or on the page. Unknown keys and placeholders are
 errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
 
-- **`[machines.M]`:** `host` (ssh host; none: this machine), `root`, `wrapper` (a command prefix the
+- **`[machines.M]`:** `title` (the name shown; none: M, its id, which files and the directories go by),
+  `host` (ssh host; none: this computer), `root`, `wrapper` (a command prefix the
   whole build runs inside, e.g. `uenv run --view=default prgenv-gnu/24.11:v1 --`, optionally after
   `srun …` to build on a compute node), `vars`, `jobs`, `max_builds` (default 1), `description`,
   `flags` (below).
@@ -56,7 +61,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   the machine, environment and code) that fails, e.g. a command not found (a missing `\` in a
   `module load` over several lines) or a module that does not load, is shown with its line number and what
   it printed. Lines of a script it sources are left to that script.
-- **`[codes.C]`:** `path` (the local clone), `configure`, `build`, `install`, `test`, `test_wrapper`,
+- **`[codes.C]`:** `title` (as a machine's), `path` (the local clone), `configure`, `build`, `install`, `test`, `test_wrapper`,
   `test_on_build`, `env`, `vars`, `needs` (`["quda"]` or `{quda = "debug"}`), `build_type`,
   `requires_env` (variables the environment must set, e.g. `["MPI_HOME", "GCC"]`; checked after
   loading it, before configuring), `machines`/`envs` (where it is built), `branch`/`current`,
@@ -224,7 +229,7 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   Likewise machine flags that a command written by hand does not use. A changed `env` makes the builds
   stale, but make and ninja do not notice a changed variable: *Clean* to recompile everything.
 - **Study builds:** a study that changes what is compiled (its patches, CMake flags, make variables,
-  markers, scripts on the source: e.g. the local lattice in `include/global.h`, see *Patch* under
+  markers, scripts on the source: e.g. the local lattice in `include/global.h`, see *Build* under
   Studies) or pins a commit gets builds of its own: *instances* `default[+HASH]#COMMIT`, in
   `<root>/params/{src,build,install}/C/V/p-HASH`, built like any other build and listed in their
   variant's cell (`+3 study builds`), not as rows of the matrix.
@@ -233,15 +238,19 @@ errors. See [`shipyard.example.toml`](src/shipyard/shipyard.example.toml).
   runs share it, so nothing runs beside a timed run; *runs at once* (`parallel`, default 1) allows more),
   the *launcher*, the launch command a job script gets as `{launcher}` (`launch = "…"`: default `srun` with
   Slurm, none without; e.g. `mpirun -n {ntasks}`, with `{nodes}` and `{ntasks}` of the job script's
-  `#SBATCH` lines; plus a rank wrapper), env lines before a run,
-  sbatch options that come before the job script's own (`--account=s1234`), variables the run must
-  have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
-  job script, input files and run settings; they may use the build's and the run's placeholders, win
-  over a build var of the same name, and may not have the name of one of shipyard's).
+  `#SBATCH` lines and these sbatch options; plus a rank wrapper), env lines before a run,
+  sbatch options that come before the job script's own (`--account=s1234`; `{sbatch:account}` in the job
+  script is its value; `--nodes`, `--ntasks-per-node`, `--time` … count for the run's `{nodes}`, `{ntasks}` and
+  node-hours where the script sets none), variables the run must have, and run vars (`vars = { ranks_per_gpu = 2, input = "{root}/inputs" }`: placeholders of the
+  job script, input files and run settings; they may use the build's and the run's placeholders, also the sbatch
+  options, `{ntasks}` and arithmetic (`threads = "{sbatch:cpus_per_task * 2}"`; a text in braces that is nothing of
+  the run, `{print}`, stays as it is, `{{n}}` is `{n}`), win over a build var of the same name, and may not have the name of one of shipyard's).
   With Slurm, Slurm places the jobs: `--exclusive` in the sbatch options gives each one whole nodes,
   so no other job shares them. Machine, environment, the codes it
   needs, then the code: env lines and sbatch options add up, run vars are merged (the more specific
-  wins), the others are replaced.
+  wins), the others are replaced. In a run group (several codes in one job) the codes' sbatch options are over the
+  machine's whichever code comes first, and what a code sets is filled with its own run and build vars; the job script
+  itself has the first code's.
 - **`studies = ["~/studies/*/study.toml"]`:** where the studies are (set from the page the first
   time; relative to the configuration).
 - **Names** of variants and environments may contain `/` and `:` (`[codes.C.variants."feature/x"]`);
@@ -312,28 +321,89 @@ of the build. Without an install step, studies run the build directory (`{build}
 - **Logs** are split into *Preparation*, *Configure*, *Build*, *Install*, *Test*; a part the shown
   job did not run comes from the last job that did, older versions can be chosen, and outdated parts
   are marked. Colors are forced (`CLICOLOR_FORCE`, `CMAKE_COLOR_DIAGNOSTICS`, `FORCE_COLOR`; plain
-  make needs `-fdiagnostics-color=always`).
+  make needs `-fdiagnostics-color=always`). The view links the part shown and the whole log as plain text
+  (`/api/build/ID/log.txt`, `?part=build`) and says where the file is.
 - **config.log** (autotools): the one a configure step writes (in the build directory, or the source's),
   also of one that failed, is copied back with the log; the build view shows it in its own tab (from its
   end, why configure stopped in red), for a build whose configure was skipped the last one before it.
 - **Warnings and errors** (gcc, clang, gfortran, nvcc, the linker, CMake) are counted per part,
   distinct and new ones (against the last successful job), in badges and the *Warnings & errors*
-  tab; `shipyard warnings quda@daint [-p build] [--new]`.
+  tab, each with its line in the log (a click; *first error* in the log itself);
+  `shipyard warnings quda@daint [-p build] [--new]`.
 - **Progress:** from cmake's `[ 48%]` or ninja's `[123/456]`, with the time remaining, plus the
   build's memory (and its peak) and the machine's free memory; not when it builds on another node.
 
 ## The page
 
-`shipyard serve`: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
+`shipyard serve`'s address opens **Activity**, the start page (the nav: *Activity · Builds · Runs · Configuration*;
+links of before, `#?q=…`, `#code@machine`, `#/build/ID`, go where they went). *Needs attention* first: a Run that
+ended with attempts that failed (that count: each until a later attempt of its repeat is there; *Open*, *Run…*: those
+repeats chosen, its dialog then), one done and not looked at (*Open*), a build that failed or was lost (*Log*; until that cell is built
+again), the builds done and not looked at in one line (each of them folded out, *All looked at*), a study's outdated data
+points (*Plan*), files *Fetch* could copy back (its dialog), Verify failed or outdated where attempts wait (*Verify*), a machine
+not connected with attempts or builds under way there (*Connect*), attempts pending for over a day, a machine whose last test of its
+saved settings failed (*Test again*). Worked out each time from what shipyard knows (a study's: its last summary; *not worked
+out yet* for some seconds after a start), no machine asked; each goes by itself once dealt with. Looked at: a Run once
+its study's Data points showed it, a build once its log was shown (also `shipyard log`),
+or by *Open*; the matrix's *Mark as unread* undoes it. *Dismiss* hides one until it changes (another attempt of it failed, more
+outdated …), *N dismissed* shows them, *Show again*. Kept by the server, the same in every browser (`GET /api/attention`,
+`POST /api/attention/dismiss`, `/api/activity/looked`). What ended before this version is no item. The number beside
+*Activity* counts them; a study's, machine's or code's number in its list is red while it has one (none new: a red *!*).
+
+*Under way now*: each Try and Run with a run under way, by its study (a link to its runs of that one), how far
+(*12 of 32 runs: 3 running, 17 pending, 10 ✓, 2 failed*), its machines, Slurm's estimated start of those pending, and under
+it each run running with its point, machine, since when and at which job step; the builds under way, each a link to its log
+(`GET /api/active`, of the database: no machine is asked).
+
+*Since you last looked*: the log of everything (the History's actions, outcomes and changes of every study, machine
+and code), newest first, by day, a line *where you left off*; *Mark all as seen* moves it to the top. Where you left off is
+kept by the server, the same in every browser; your own actions are never new. Filtered by a study, machine or code and by
+whom (*you*, *shipyard*, *outside*), in the URL (`#/activity?study=2&who=shipyard`); *older…* the ones before. Nothing
+configured yet: the first steps there. Beside each study (the list of Runs), machine and code (Configuration) a small number:
+its events in the log since you last looked; the study's Overview (once you leave it, or its *Mark as seen*), or the machine's
+or code's editor, takes them as seen, in every browser (`POST /api/activity/seen`); opening Activity takes nothing as seen by
+itself. A study's Overview has its own *Since you last looked*: its events, those new bold above the line where you left off
+(until you leave it: what was new stays bold while you read), a few seen before them, *All of the study's history →*
+(Settings → History).
+
+*Notify me on this computer* (Activity's head) asks the browser for desktop notifications, then is a toggle, per browser:
+while a shipyard tab is open, also in the background, a Run done, a build done or failed, something new in *Needs
+attention* (not what one of these said already) pop up; never what you did (nor what is new of a study, machine or code you
+just did something to: its attempts outdated by your save). More than three at once are one (*4 builds done, 1 failed*); a click
+opens what it is about. What was there when the page came is no news, and another tab or a reload does not say it again. A tab in the
+background says it with its counts, up to a minute late. The browser allows them on localhost or https only: shipyard on
+another computer through a tunnel, `ssh -L 8766:localhost:8766 HOST`, then `http://localhost:8766`.
+
+From a terminal: `shipyard activity` is the log, newest last, a line each (when, who, what it is about, what happened), the
+newest 50 (`-n`); `--since last` (after where you left off, your own too), `2h`, `1d`, `2026-12-16`, `"2026-12-16 14:00"`;
+`--study`, `--machine`, `--code` (an id or title); `--changes`, `--actions`, `--outcomes` (none: all); a line where you left
+off; `--seen` moves it to now, the same the page has (alone: nothing shown). `shipyard attention` is *Needs attention*,
+numbered, each with the command that deals with it (`shipyard study status 2 --batch 82`, `shipyard connect beverin`,
+`shipyard machine test beverin`), outdated data points, files to fetch and Verify worked out there and then (a second or so);
+`--dismiss 2 3` hides those of the list it printed last, also when it changed since.
+
+*Builds*: the matrix (codes × machines or swapped), *Update* per cell and *Update all stale*.
 A cell opens its live log, scripts, fingerprint, warnings and history. A cell where a build finished since you last
 clicked it has a yellow border (done or failed) until you click it (kept in the browser).
 The tabs *Builds* and *Runs* show what is running (▶) and queued (◷), and how many finished since you
 last looked (✓ done, ✕ failed): for builds, the cells with a yellow border; for runs, the studies marked in
-the list of studies until you open them. A study with all the data it asks for is marked green, *✓ done*, in
-the list and its header: each point on each machine has its repeats (but the warm-up ones) of completed runs
-that are not outdated (*Run…* would add none; runs under way do not count).
+the list of studies until you look at their Overview (kept by the server, as where you left off: *Mark all as seen* counts them seen too).
+A click on these numbers shows *Under way now*. A study with all the data it asks for is marked *✓* in the list,
+*✓ done* in its header: each data point has its repeats (but the warm-up ones) collected
+(*Run…* would add none; attempts under way do not make it done).
 The page updates when something changes: the server tells it (server-sent events, `/api/events`; a proxy in
 between must pass them through unbuffered) and it fetches the new state. Without them it asks every 2.5 s.
+A commit or an edit in a code's clone shows within some seconds: while a page is open, the server looks at the
+clones in the background; what a build or a run is made from is looked at when it is asked for, as ever.
+Whether the connection to each machine is open is looked at in the background too, every 5 s (a pale dot: not
+looked at yet); no page waits for a machine to know it.
+What the page asks a machine (a run's output and files, a running build's log, Verify, Connect, Cancel, Delete …)
+is asked in the background: the pane says whom it waits for (*asking eiger… 4s*) and the rest of the page goes on;
+what it showed before stays, the error above it. A pane waits 20 s for the machine; one that did not answer is asked
+again by what only shows a minute later (*asked again at …*; *Retry now* asks at once), an action of yours always asks.
+The browser tab's title starts with what runs and what failed since you last looked (*▶2 ✕1 …*), also while
+the tab is in the background: it then asks for these counts alone, once a minute (no machine is asked for
+them), and nothing counts as looked at until you are back.
 Every text box, the script editors too (job script, input files, scripts, TOML), can be made taller or
 smaller by its corner, as a textarea; it keeps that height while the page is open, and a double click on the
 corner makes it as tall as its text again.
@@ -350,19 +420,31 @@ is kept while the page refreshes, and in the browser.
   machine and per code (with how many builds each has within the other filters): click some to see
   only them (none: all), kept in the browser like the rest of the view. Codes' variants and
   machines' environments can be collapsed; *compact* shows a square per build. `description`s are
-  tooltips on the names. The description of a machine, a code and a study is Markdown (several
-  lines, `**bold**`, `` `code` ``, lists, tables, links), written in the form with a preview below
-  it, shown so in the Summary and on the study's page (as plain text in tooltips, its first line in
-  lists and the CLI).
-- **Configuration:** add, change, rename and delete machines and codes, as a form or as TOML (which
+  tooltips on the names. The description of a machine, a code and a study is Markdown, GitHub
+  flavored (a line break stays one; `**bold**`, `~~struck~~`, `` `code` ``, nested lists, `- [ ]` tasks, `>` quotes,
+  tables, fenced code, rules, links; no HTML of its own, an image a link to it, no formulas), written in the form under the tab
+  *text*, seen under *preview* in its place (the tab is no change of the form), shown so in the
+  Summary and on the study's page (as plain text in tooltips, its first line in lists and the CLI).
+- **Configuration:** add, change and delete machines and codes, as a form or as TOML (which
   keeps comments). The form goes in steps, as a study's: a machine's *Machine* (host, root),
-  *Builds* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the
+  *Build settings* (wrapper, jobs, build vars, flags), *Build environments*, *Runs*, *Run environments* (the
   build environments again, each with how runs start in it); a code's *Code* (path, commit), *Where*,
   *Environment*, *Build* (the build system and its settings, the commands, tests), *Tunnel*, *By property*
   (machines whose var has a value), *On a machine*, *Variants*, *Runs*; each ends with a *Summary*: what it will be, what is
-  still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/NAME.toml` or `codes/NAME.toml`; every change is
-  checked against the whole configuration first. A machine's *Test*
-  checks ssh, the root, `git`, and that each environment loads.
+  still missing, and the TOML it is saved as (checked against the whole configuration). Each is kept in its own `machines/ID.toml` or `codes/ID.toml`; every change is
+  checked against the whole configuration first. A new one's id is the next number (one made as TOML:
+  the table's key); the form asks for its *title*, the name shown, any text, unique among machines
+  (codes), changed any time: nothing moves. The id is shown read-only beside the heading (*Copy*). A machine's tab *Test*
+  (Form · TOML · Test · History; *Test* in its header goes there and starts it) checks ssh, the root, `git`, that each
+  environment loads, and the variables the codes built there require, of the settings as they are in the form or TOML
+  (saved or not; a new one's before *Add*): on the server, in the background (the page may go elsewhere meanwhile, or be
+  reloaded; *Cancel*), each check ✓ or ✗ as it comes, with its output and time. The tab's title says how it went (*Test …*,
+  *Test ✓*, *Test ✗*); a result of other settings than those shown says so (*From before your changes*, *Test again*).
+  The last test of the saved settings is kept as the machine's status (a restart too): beside each machine in the list
+  (`✓ 2 h`, `✗ 1 d`, `–` never, `✓?` of older settings, `…` while tested; a click: its *Test* tab), and *disconnected:
+  Connect* for one not connected. *Test all* there tests every machine with its saved settings, on the server, 4 at a
+  time; one not connected is not tested (nor connected). The same from a terminal: `shipyard machine test NAME…` or
+  `--all`, a block per machine as it ends (exit 1: one failed or was not tested).
 - **History:** each save of a machine, code or study is a version of it, kept in shipyard's
   database (`versions`, the texts in `blobs`, each once): a machine's or code's TOML; a study's
   study.toml, job scripts and the files it names (not its results). Whenever shipyard reads them
@@ -373,11 +455,12 @@ is kept while the page refreshes, and in the browser.
   study's *Settings* → *History*) lists them, newest first: when, how (form, TOML, Post-process,
   Plot, build type, restored, …) and what changed, key by key (`targets: + benchmarks`,
   `vars.n: "4" → "8"`, `job.sh: +2 −0 lines`); a version shows what it changed (against the one
-  before it) or itself against now, as diffs (long lines wrapped; *line numbers*: the file's, the same
+  before it), itself against now or against any other version (*against v…*), as diffs (long lines wrapped; *line numbers*: the file's, the same
   choice as the logs'). *Restore…* loads a version into the TOML tab (a
   study: into its form; into its TOML if only study.toml differs, its comments stay), not saved:
-  *Save* makes it the current one, checked as a whole as any change. A renamed machine or code
-  takes its history along (a version from before is restored under its name now). A removed one's
+  *Save* makes it the current one, checked as a whole as any change. A *note for History* beside a
+  machine's or code's Save (Summary, the TOML tab) is kept with the version it makes. A machine or code renamed by
+  hand takes its history along with `shipyard renamed` (a version from before is restored under its id now). A removed one's
   history ends with *deleted*; *Deleted* at the end of the configuration's list (machines, codes)
   and of the studies' list shows it, and *Restore…* there loads a version into a new one, not
   saved: creating it makes it again, its history going on. A machine or code made again under its
@@ -385,190 +468,175 @@ is kept while the page refreshes, and in the browser.
   What was made from them says which versions: a build (as it starts) the versions of its code,
   machine and the codes it is built against (the build's details: *made from code grid v7 (now
   v9), machine qbig18 v3*); a run (as it is submitted) its study's (the run's details: *study v5
-  (now v7)*); a kept trial the study's then (instead of a copy of its study.toml and job scripts;
-  older ones keep theirs). A click shows that version against now, *Open in History* goes there.
-- **Renaming** a code, variant, machine or environment takes its builds along; the next build of a
-  renamed code or variant starts in the new directories. After renaming by hand in the TOML:
+  (now v7)*). A click shows that version against now, *Open in History* goes there. A study's version
+  can be given a name (*added Q*, in its History), shown wherever its runs say which they ran with.
+  The History tab is the log of that study, machine or code: between its versions what was done (*Actions*: *Run… → #5:
+  2 attempts on local (with v14 added Q)*, Cancel, Delete, Build, Test, Connect, Clean up, …) and what came of it (*Outcomes*:
+  *#5 done: 10 ✓, 2 failed (exit 15), 3 h 12 min, 41 node-hours*, once its last attempt ended, its files copied back or not;
+  *update 521 on beverin%mi200 failed: configure step failed: exit code 2*, done, skipped, a test run's tests; *Fetch from
+  beverin: 3 files copied, 1 not there*; *Verify failed on jureca: not set: QUDA_HOME*; a machine's connection lost for a
+  minute and back, while runs or builds are under way there; *grid rebuilt on beverin%mi200: 31 runs outdated* (not after a
+  save: the save says it); runs pending for over a day. Noted by the server every few seconds, also what ended while it was
+  stopped, at its start (*(ended 03:12)*); with the command line beside it each is written once), newest first, each Run
+  under the version it ran with; a study's version says what ran with it (*2 Runs · 64 attempts*). The toggles *Changes ·
+  Actions · Outcomes* on top choose what is shown (all on, kept in the browser; only *Changes*: the versions alone). A machine's or code's History has the actions of the
+  studies on it too, said whose (*study 2: Run… → #82*). A click on one shows its detail (counts, what was deleted,
+  its runs and builds); its link goes to its Run (the study's Data points, that Run chosen), build, attempt or version, to
+  the study once that is deleted; *older actions and outcomes…* the ones before. The arrows go over all of them.
+- **Renaming** a variant or environment takes its builds along; the next build of a renamed variant
+  starts in the new directories. An environment takes its runs along too, and the codes and studies
+  that name it (`daint%gnu`, `envs = ["gnu"]`) are rewritten in the same Save, their comments kept
+  (the Summary lists every file; not while builds or runs are under way there). A code or machine is
+  renamed by its title (its id stays). After
+  renaming by hand in the TOML (a code's or machine's id too, and every file that names it):
   `shipyard renamed quda:old quda:new`, `renamed old new`, `renamed @old @new`,
   `renamed @daint @daint%gnu`.
-- **Cleaning up:** directories a machine no longer builds stay until *Clean up…* or
-  `shipyard prune MACHINE` lists them with sizes and file counts and removes the chosen ones. On the
-  page it runs in the background: looking (the sizes take a while) and removing go on while the page
-  shows something else, and the machine shows it as it is when you come back (what was found stays
-  until *✕ Close*). Removing shows a bar, the files and directories removed of those found (and
-  about how much of the size), and the path it is at; *Cancel* stops it (what is removed by then is
-  gone, the rest stays: *Look again* for the sizes now).
+- **Cleaning up:** directories a machine no longer builds stay until you remove them. *Configuration* →
+  *Clean up* (beside Machines and Codes) is one page for all machines: a table grouped by machine of what
+  is there (codes and variants renamed, removed or not on it any more, study builds, snapshots, the core dumps
+  of a study), its paths,
+  size, files and last build, the totals per machine and overall. Opening it looks at every connected
+  machine not looked at yet, side by side, on the server in the background (the page may show something
+  else meanwhile); one not connected says *disconnected: Connect* and is not looked at; *Look again* per
+  machine or for all. **Nothing is ticked**: tick what goes, or *Select all of beverin*; *Remove selected
+  (4, 41 GB on 2 machines)…* lists them by machine first. A machine where builds are queued or running
+  refuses (said in its group, the others go on). Removing shows a bar, the files and directories removed
+  of those found (and about how much of the size), and the path it is at; *Cancel* stops it (what is
+  removed by then is gone, the rest stays: *Look again* for the sizes now). A machine's *Clean up…* opens
+  the page for that machine only (`#/config/cleanup?machine=NAME`). From a terminal: `shipyard prune
+  MACHINE` lists them and removes all of them (asked first, or `-y`); `shipyard prune --all` lists every
+  connected machine's, each with the name to give (`beverin:kronos:v12`, `beverin:kronos` the whole code,
+  `beverin:b312` a snapshot, `beverin%gpu:kronos:v12` in an environment), and removes only what
+  `--only NAME…` names or what is typed at its question (`-y --all` only with `--only`).
 - **Remotes:** *⟳ Check remotes* (`shipyard remote`) asks each code's remote with `git ls-remote`,
   on demand: commits on the remote (↓), not pushed (↑), local changes (✎). While it runs, each code's
   badge says *checking…* until its remote has answered (a few codes at once; *checking remotes: 2 of
   5…* beside the button), then what it found. *Fetch* fetches that branch
   only. git logs in as in your terminal; https logins fall back to `gh` or `glab` (hosts in
   `[forges]`).
+- **Keyboard:** Tab stops once in a list, a row of tabs and the matrix, the arrows go on from there (*Home*, *End*),
+  Enter opens. `/` goes to the filter (Builds) or the search of the studies (Runs), Ctrl+S saves (a machine, a code, a
+  study's Settings, Post-process, Plot), Escape closes what is open (in a text editor it leaves it: then Tab goes on).
+  What is open is in the address: Back, Forward and a link kept show it again. *◐* in the header: as the system's
+  colours, light or dark.
+- **While it loads:** every view is there at once, its headings, filter and tabs; each part says *loading…* until it is in
+  (the first time, and right after `shipyard serve` started, when nothing is known yet). A study opened: its title, what it
+  is, its tabs. One seen before shows its runs as they were then, *being worked out…* beside its title (since when: hover
+  it), then the new ones; so does the list, its counts as last known dimmed, *…* where none are known yet. Builds: the
+  chips off until the matrix is in; a cell opened shows what the matrix knows of it (its state, why, its buttons), one seen
+  before its builds as they were, each of its parts (log, scripts, remote, builds of studies) with its own *loading…*; a
+  link to a build *loading build 12* until its cell is known. Configuration: the list and the machine or code as last seen,
+  drawn anew when it changed meanwhile (not over what you typed).
+- **What is kept, what is looked at when:** what the page shows is kept by the server while nothing it was made from
+  changed (the database, the files, the clones, the connections), and given again as it is: a page that polls costs next
+  to nothing. One answer is worked out at a time, the last known given meanwhile. Kept in memory only: after a start the
+  first answer of a large study takes a second or two. A commit or an edit in a clone shows within about 5 s; a machine
+  that does not answer is asked again after a minute. A browser has six connections to one server for all its tabs, and
+  each window shown keeps one open for the updates: more than five windows of shipyard side by side wait for each other.
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
+- **From a phone** (or any other computer of yours): the server stays on 127.0.0.1 of the computer it runs on, and
+  [Tailscale](https://tailscale.com), on it and on the phone, passes the page on, encrypted, to your own devices only:
+  ```
+  shipyard serve --allow-host pc.tail1234.ts.net   # the name the phone opens it by (tailscale serve prints it)
+  tailscale serve --bg 8766                        # https://pc.tail1234.ts.net → 127.0.0.1:8766; stays on (off: tailscale serve --https=443 off)
+  ```
+  Without `--allow-host` that name is refused (*Forbidden host*). The first time open
+  `https://pc.tail1234.ts.net/?token=…` with the token `shipyard serve` prints, or type it where the page asks for it (`cat
+  ~/.shipyard/token`): the browser keeps it for a year (`shipyard serve --new-token`: a new one, every browser asked again).
+  Whoever has the token runs commands as you: no `--no-token` there, and not `tailscale funnel`, which is for everyone.
+- **On a phone** (a window up to 700 px wide, or a phone held sideways) the page is the same, everything in it, laid out for the
+  screen: only the header stays as it scrolls, tabs and commands are lines that scroll sideways, *Save* and the commands on
+  what is chosen are at the bottom of the screen. The list of the studies (the machines, the codes) is a line, open on a tap.
+  Tables are cards, a row each (sorted by the strip above them); the Builds matrix and Results scroll sideways in their box.
+  Data points: a card each, a line per machine; tap a square, a machine's name or a tick to choose, *Select range* for what
+  Shift does (the first, then the last), *Open* for what a double click does. **What the mouse is told by hovering, a finger held half a second
+  on it is told** (a tablet too), of a button that is off a tap. In Settings and Configuration the placeholders are folded below the form; in *Plot* a plot's
+  settings and downloads are below its figure, and a tap on a point lists its attempts.
 
 ## Studies
 
-A study runs a program many times, once per *point*, and collects what the runs print: a strong or
-weak scaling, a parameter scan, a comparison of variants or machines. It is made and changed on the
-page (*Runs* → *+ New*, then *Settings*); shipyard keeps it as a directory of its own (the files the
-form writes, later the outputs and results), under the directory chosen the first time
+A study measures a program many times and collects what it prints: a strong or weak scaling, a parameter scan, a
+comparison of variants or machines. It is a set of **data points**: each is one value of everything that varies × a code
+and its variant × a **step script** × a machine (`M%E`), and runs as one job step (one `{launcher}` line) in a directory of
+its own. Its **repeats** are its slots: the warm-up repeats first (`w1`), then `r1` … `rN`. One execution of a repeat is an
+**attempt** (`#8812`); shipyard packs attempts into Slurm **jobs** (one shape of allocation each, its steps one after
+another), and each request to run some is a **Run** (`#106`).
+
+How one goes: **+ New** and its *Settings* (what runs where, what varies, the step scripts, the files to copy back);
+**Verify** (do the step scripts find their programs and libraries there); **Run…** with *only the next of each* (a
+repeat of each data point, to try); *Post-process* (take the values from their output); change what is wrong and run
+again; **Run…** the rest; *Plot*. Change the study later and *Run…* again: the attempts that are still as they would
+run now count, the others stay, marked outdated. Every attempt is kept until you delete it (*Running*, below).
+
+It is made and changed on the page (*Runs* → *+ New*, then *Settings*); shipyard keeps it as a directory of its
+own (the files the form writes, later the outputs and results), under the directory chosen the first time
 (`studies = ["~/studies/*/study.toml"]` in the configuration), numbered: `~/studies/3/`. The number
-is its id (the directory, its runs, its paths on the machines, `shipyard study submit 3`, the
+is its id (the directory, its runs, its paths on the machines, `shipyard study run 3`, the
 page's address) and never changes; its *name* is only what is shown (`title = "…"` in study.toml),
-any text, changed whenever you like, runs or not. The study's page and *What runs where* show its
-directory, with *Copy* (to the clipboard). *Settings* is a form, or (*Form* | *TOML* | *History*, as a
+any text, changed whenever you like, attempts or not. The study's page and *What runs where* show its
+directory, with *Copy* (to the clipboard). Paths, on the page and in what the CLI prints, are escaped as Tab in
+a shell types them (`runs/beverin\@gpu/n\=2/7`; one with a newline `$'…'`), shown and copied: pasted into a shell,
+it is the file's (`shipyard study results` so in its first line; the filter of an attempt's *Files* takes a name pasted so). *Settings* is a form, or (*Form* | *TOML* | *History*, as a
 machine's and a code's) its study.toml as text: comments stay, *Save* checks it as a whole first (nothing is
-written if it is wrong; its id stays) and takes the values anew from the runs' files; a study.toml
+written if it is wrong; its id stays) and takes the values anew from the attempts' files; a study.toml
 that does not read as TOML opens there, to put it right. Older studies keep their directory's name as their id.
+**Copy…** (in a study's header and beside its Settings' *Delete*; `shipyard study copy 2 [--id 4] [--title "…"] [--location DIR]`)
+makes a new study of one's settings as saved and its pinned commits, nothing else: study.toml (its title *… (copy)*, its
+comments kept) and the files it names (a file outside its directory: named, not copied); the commits pinned, so it builds
+and measures the same code, with the builds there are. No attempts, Runs, results, saved selections (a plot that takes one:
+the current attempts), nothing on the machines; its history starts anew, *copied from 2 (v14)*, a link to that version. The
+dialog asks its title, id (the next free one) and location, and says what it copies; the copy's Settings open then. With
+changes not saved it asks first: *Save first*, or *Copy saved v14* (the changes stay, and so does the page: the toast opens the copy).
 The form is a row of numbered tabs
 (*← / →* go through them in order; a dot marks a tab changed since the study was saved), with
 examples:
 
 1. **What runs where:** the code, its variants, the machines (or `M%E`) where they are built, and the
-   commit: *pinned* (the one at the first submit) or *follow* the code. A pinned study whose clone has moved
+   commit: *pinned* (the one at the first Run) or *follow* the code. A pinned study whose clone has moved
    on since says so by its commit (*the clone has moved on: SHA*); *Run…* and *Build* then offer, per code
-   and variant, to use the clone's newer commit (pinned anew: the runs of the older one are then outdated,
+   and variant, to use the clone's newer commit (pinned anew: the attempts of the older one are then outdated,
    kept; *Run…* fills them with the newer one, and Plot can set them side by side by `commit`). *Advanced:* the scheduler (Slurm or none; the launcher, `{launcher}`, is per machine), an
    array limit, Python hooks (skip or check points, extract more).
 
    **Several codes** (tick several under *codes*; `code = ["kronos", "quda"]` in study.toml): each code
-   gets its own runs, as a value of the points (`{code}`, a column of the results, `code=kronos_…` in
-   the run's directory); several variants (of one code or more) are a value `variant` the same way.
+   gets its own data points, as a value of them (`{code}`, a column of the results, `code=kronos_…` in
+   a data point's name); several variants (of one code or more) are a value `variant` the same way.
    Each code has its variants (`variant = { kronos = "benchmarking", quda = ["a", "b"] }`; a code
-   left out: its `default`) and its own job script (`script = { kronos = "job.kronos.sbatch", quda =
-   "job.quda.sbatch" }`, so two codes may ask for different `#SBATCH` options; one `script = "…"` is
-   for all codes). `code = "…"` on a `[[use]]`, `[[patch]]`, `[[files]]`, `[[extract]]` or `[[derive]]` makes it
+   left out: its `default`) and step scripts of its own where they differ (`code = "kronos"` on a `[[step]]`; a
+   step without one runs with every code's builds; tab Steps). `code = "…"` on a `[[patch]]`, `[[files]]`, `[[extract]]` or `[[derive]]` makes it
    that code's only (a value taken, or a derived column, under the same name of each code is one column when they are
    all in the same unit in the results (`show`, below): `unit = "MFlop/s"` of grid with `show = "GFlop/s"`, read
    in MFlop/s, `× 0.001`, is one column with kronos's in `GFlop/s`; in different units, one column of each,
-   `Gflops_M [GFlop/s]` and `Gflops_M [MFlop/s]`, a run's in its code's, the others `-`); a use compiled
-   in and a patch must name their code. Each run builds and runs only its own code. On the form: the
-   variants of each code under *variants*; *Job script* has a tab per code (*Copy from* another);
-   a use, a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
-   *Patch* edits the source of the code chosen above its file list, and each edit shows its code.
+   `Gflops_M [GFlop/s]` and `Gflops_M [MFlop/s]`, a run's in its code's, the others `-`); a patch must name
+   its code. Each data point builds and runs only its own code. On the form: the
+   variants of each code under *variants*; *Steps* has a code select on each step script;
+   a file of *Input* and a value taken (Post-process) have a *code* (every code by default);
+   *Build* has the changes to the build of each code, a section each, and one list of patches (the source of the
+   code chosen above its file list; each edit shows its code).
 
-   **Run groups** (*Where*, under the codes and variants, once the study has two builds or more):
-   the builds are each code with each of its variants, `CODE:VARIANT`; each has a run group (–, 1,
-   2 …), and builds of the same run group share a run (one job, one job script that runs each), –
-   runs alone. The line below counts them: `3 builds in 2 runs per point: [A:a1 + A:a2], [B:b1]`.
-   In study.toml: `run_groups = [["kronos:default", "quda:default"]]`, or with a job script of its
-   own per group, `run_groups = [{ builds = ["quda:a", "quda:b"], script = "job.group1.sbatch" }]`
-   (a build is in one run group at most; one of `one_run = ["code"]`, of before, is all the builds
-   in one). A run of a group is named after its builds (`run_group=quda-a+quda-b_…`). *Job script*
-   has one job script for all of them (*one job script for all*, see below; the default while the study
-   has one), or a tab per code with builds that run alone and one per group, *run group 1*, *run group 2* …
-   (*Copy from* another of the same kind). A group's job script runs each of its builds:
-   `{kronos.env}`, `{quda.env}` load each code's environment (its build's env.sh and run settings; each on a line of its own, before
-   that code's first launch), `{kronos.prefix}`, `{quda.build}`, `{quda.src}` are each code's build
-   (`{env}`, `{prefix}`, `{build}` alone: an error, which one's?). Each environment best goes in a
-   subshell of its own, so the second does not mix with the first (the plan warns otherwise):
-   ```bash
-   #SBATCH --nodes=1
-   set -e
-   (
-     {kronos.env}
-     {launcher} {kronos.prefix}/bin/bench --size {n}
-   )
-   (
-     {quda.env}
-     {launcher} {quda.prefix}/bin/invert_test --dim {n}
-   )
-   ```
-   Several builds of one code in a group (`quda:a` and `quda:b`): each by name, `{quda:a.env}`,
-   `{quda:a.prefix}`, `{quda:a.build}`, `{quda:a.src}`, `{quda:a.variant}` (the same rules: each
-   `{quda:a.env}` on a line of its own, before that build's launch, best in a subshell of its own):
-   ```bash
-   (
-     {quda:a.env}
-     {launcher} {quda:a.prefix}/bin/invert_test --dim {n} > out_a.txt
-   )
-   (
-     {quda:b.env}
-     {launcher} {quda:b.prefix}/bin/invert_test --dim {n} > out_b.txt
-   )
-   ```
-   or, for many of them, a block written once per build of quda; it has no loop variable of its
-   own: in each copy `{quda.env}`, `{quda.prefix}`, `{quda.build}`, `{quda.src}`, `{quda.variant}`
-   are that build's (one or the other for a code, not both):
-   ```bash
-   # shipyard: for quda
-   (
-     {quda.env}
-     {launcher} {quda.prefix}/bin/invert_test --dim {n} > out_{quda.variant}.txt
-   )
-   # shipyard: end
-   ```
-   is written as `# quda:a` ( … ), then `# quda:b` ( … ). A code with one build in the group needs no
-   block (`{quda.env}`, `{quda.prefix}`), nor does a study of one code (`{env}`, `{prefix}`).
-
-   **One job script for all runs** (*one job script for all*, or *a job script per code and run group*: a
-   switch under the run groups and in the tab Job script, once the study has two kinds of runs; `script = "job.sbatch"`
-   with run groups, or builds that run alone beside them): each code's lines in a block
-   `# shipyard: for CODE` … `# shipyard: end`, written into the runs that have a build of the code
-   and left out of the others. In a run group a copy per build (`{code}`, `{variant}`, `{CODE.env}`,
-   `{CODE.prefix}` that build's, a comment `# CODE:VARIANT` before it); in the runs of a build alone
-   written once, `{CODE.env}`, `{CODE.prefix}`, `{CODE.build}` its `{env}`, `{prefix}`, `{build}`.
-   Lines outside the blocks go into every run; another code's `{CODE.env}` there is a problem of the
-   study (its runs have no build of it). Grouping the builds differently, or adding a code that runs
-   alone, then needs no change to the script:
-   ```bash
-   # shipyard: for kronos
-   (
-     {kronos.env}
-     # shipyard: for L
-     {launcher} {kronos.build}/benchmarks/WilsonDirac --nx {L} > kronos_{L}.out
-     # shipyard: end
-   )
-   # shipyard: end
-   # shipyard: for quda
-   (
-     {quda.env}
-     # shipyard: for L
-     {launcher} {quda.prefix}/bin/dslash_test --dim {L} {L} {L} {L} > quda_{L}.out
-     # shipyard: end
-   )
-   # shipyard: end
-   ```
-   Unticked: a job script per code (its builds that run alone) and per run group, `script = { CODE = "…" }`
-   and `run_groups = [{ builds = […], script = "…" }]`. Give each build its own output file; the
-   placeholders on the right list each build's. Each build is a point of the run (a row of the
-   results, `code` and `variant` its columns); a value taken with `code = …` comes from that code's
-   lines (two builds writing to one stdout: patterns that tell them apart, or a file of each). The run
-   waits for each of its builds and runs on the machines where all of them are built; the record
-   `shipyard-run.txt` has each build's environment (the first in the job script begins it, the others add theirs). Not yet: flags or files of one code only.
-2. **Patch:** edits of the code's files. Choose a file of the source at the commit the study's builds
-   use (its first variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a
-   part of its path. Edit it in the page, *Save edit*: the edit is its
-   `git diff`, listed with its diff to edit again or remove. Each build of the study applies them to
-   the checkout (`git apply`) before anything else changes it (markers, scripts); one that no longer
-   applies (the code changed) stops the build with a message. Kept in the study's `patches/`
-   (`[[patch]]` in study.toml); a build with edits is a build of its own. A value of the study in a
-   line the edit adds or changes, `{N}` or a part of one like `8x4x2`: `{size[1]}`, is filled in for
-   each point (the chips above the editor insert them): a build per value, so a value varies at
-   compile time without a use of its own (*What varies* lists it as used by the patch); with a use
-   *patch the code* it is filled only into the edits that use names (`patches = [...]` in its
-   `[[use]]`), and left as it is in the others. Only those
-   lines are filled, and only the names of the study's values; other braces stay as they are. A
-   marker in a file of the code (`@NAME@`) is the other way, for text already in the code.
-3. **What varies between runs:**
+2. **What varies between runs:**
    - *Strong scaling* (the same problem on more resources) or *weak scaling* (the problem grows with
      them): the scaled resource (`nodes`, `ntasks`, `gpus`, `threads`, any name; renaming it, or one
-     of your values, renames what uses it: the uses, `{nodes}`, `{nodes_grid[0]}`, `$nodes` in the
-     job script, files and output paths), how many
+     of your values, renames what uses it: `{nodes}`, `{nodes_grid[0]}`, `$nodes` in the
+     step scripts, files and output paths), how many
      (`1, 2, 4, 8`, or grids `1x1x1, 2x1x1, 2x2x1` for a problem split per direction), and the
      problem size: the whole problem (strong) or per one of the resource (weak), one or several
-     (a curve each). Shipyard works out the other: `{size}` and `{local_size}`
-     (= size / count, per direction for grids; it must divide), and the count under the resource's
+     (a curve each): `{global_size}` (strong) or `{local_size}` (weak), the one you give. Shipyard
+     works out the other, shown below it as *derived*: `{local_size}` = global size / count (per
+     direction for grids; it must divide), or `{global_size}` = local size × count; `{size}` is
+     `{global_size}` too (its name of before: the points' keys, run names and the columns of
+     results.csv keep `size`), and the count under the resource's
      name (`{nodes}`, and `{nodes_grid}`: the grid, `2x2x1`, or the count alone). The parts of a
      value like `2x3x4` (a grid, a size `64x64x32`, a value of your own) are `{NAME[0]}`,
      `{NAME[1]}`, … counted from 0, wherever placeholders are filled in (`--px {nodes_grid[0]}`);
      the placeholders panel lists them under the value. A placeholder can also be arithmetic of
      values and their parts, worked out for each run: `{nodes_grid[0] * node_ranks[0]}`,
-     `{size[3] / nodes_grid[3]}`, `{max(nodes, 2)}` (`+ - * / // % **`, `( )`, min, max, round …).
+     `{global_size[3] / nodes_grid[3]}`, `{max(nodes, 2)}` (`+ - * / // % **`, `( )`, min, max, round …).
      Grids go part by part: `2x3x4 * 3` = `6x9x12`, `2x3x4 * 5x6x7` = `10x18x28` (grids of
      different lengths: an error); `/` must divide (`//` rounds down); `prod(g)`, `sum(g)`,
      `len(g)`, `mean(g)` give one number, `min`, `max` of a grid or part by part, `g[0]` a part.
+     They nest as deep as needed: `{max(1, min(ntasks, prod(node_ranks)) // (gpus + 1))}`.
      The same arithmetic works in output file paths and the files values are taken from
      (`out_{prod(lattice)}.txt`), plot titles and labels (`V = {prod(lattice)}`) and derived
      columns (Post-process: `volume = prod(lattice)`, there `/` as usual).
@@ -583,8 +651,22 @@ examples:
      local_lattice = "size / ranks_grid"   # (a point where it does not divide: a problem, in red)
      ranks = "prod(ranks_grid)"
      ```
-     with `--rx {ranks_grid[0]}` … in the job script. One computed from `{ntasks}` (which the
-     `#SBATCH` lines give) cannot be used in those lines.
+     with `--rx {ranks_grid[0]}` … in the step script. One may use `{nodes}` and `{ntasks}`.
+   - The table of the points at the end of the tab: what varies, then, set apart under *derived*, what
+     is worked out of it (the scaling's other size and `{nodes_grid}`, each computed value: its expression
+     in the tip of its head); one not known before the attempt runs says why (`{repeat}`, `{run_dir}`).
+     Computed values that differ by machine (a run var of each): a row per machine, with it. A point
+     with a problem: its values, and the problem. Above it a filter: words, each somewhere in a row
+     (`cg 16x16`), and a value by its name, `NAME=a,b` (one of them), `!=`, `<`, `>`, `<=`, `>=`
+     (`n>=2 n<=8`; `size` is `global_size`; grids part by part, against a number by their product);
+     *only with a problem*; how many points it leaves. A head sorts by its column (again: down, a
+     third time: as the study has them); numbers as numbers, grids part by part. More than 25 rows:
+     pages, of 25, 50, 100 or all (kept in this browser). How you look at it is not the study's:
+     nothing to save, kept while you edit the study.
+   - Under each value (the scaling's, yours, each computed value) where it is used, as links: a line of a step
+     script, *Build: CMake arguments (kronos)*, *patch of solver.cpp* …, each to its line or field (a change to the build:
+     its block opened); at most three, *and 4 more* to its row in the Summary; *used via {C}* (a link to C's row);
+     *not used*. One used in a change to the build has the badge *a build per value*.
    - Other values: a description (optional: what it is, shown with it), a name and its values
      (`SOLVER`: `cg, gmres`); every combination is a point. Whole numbers also as a range,
      `start:stop:step` or `start:stop` (step 1), the stop included: `L`: `4:16:4` is 4, 8, 12, 16,
@@ -594,233 +676,212 @@ examples:
      *paired B* …) go through their values together (1st with 1st …), and the groups are crossed
      with each other and with the rest: `v1, v2` in A and `v3, v4` in B run each pair of v1, v2 with
      each pair of v3, v4. In `study.toml`: `[zip]` (one group) or `[zip.A]`, `[zip.B]`. The scaling's fields are rows of the same table: description, placeholder, values.
-   - **In one run** (a box per value; `one_run = ["lattice"]` in study.toml; for paired values, their
-     group): its values do not make runs of their own. Each run has all of them, and so is several
-     points: `solver = cg, bicg` and `lattice = 4x4, 8x8, 16x16` in one run is 2 runs (per target and
-     repeat) of 3 points each. The job script goes through them, either with a block that shipyard writes
-     once per value, its placeholders that value's (also the computed values worked out of it, and
-     `{args}` for one used as a flag):
-     ```sh
-     # shipyard: for lattice
-     {launcher} {prefix}/bin/app --lattice {lattice} > out.{lattice}.txt
-     # shipyard: end
-     ```
-     (blocks nest; `# shipyard: for a, b` goes through both; each copy starts with a comment naming its
-     value; a block of a value not in one run is written once, with the run's value, so ticking or
-     unticking *in one run* needs no change to the script), or with a loop of your own: outside a block `{lattice}` is all its values, separated by
-     spaces (`for L in {lattice}; do …; done`). `{lattice[0]}`, arithmetic of it and `{args}` only where
-     it has one value; the `#SBATCH` lines, *tasks per run* and the input files cannot use it (the job,
-     its size and its files are the run's), nor can a use at compile time, as an environment variable or
-     as a line of a file. A job script that goes through none of its values is a problem of the study
-     (its runs are not submitted). Repeats are always runs of their own (each may land on other nodes).
-     Each point is a row of the results, Post-process and Plot: its values are taken from the files of
-     its run, the output paths filled with its values, so each needs its own (`out.{lattice}.txt` as an
-     output file; the plan warns of a value taken from a file without it, e.g. stdout). Files kept whole
-     that all the points share (stdout) are kept once per run. Post-process's file view shows one point
-     (pick it as run `ID.N`, a point of run ID, or click its row): by default a point of the code of
-     the value being written (a value of `kronos` reading `{point_dir}/bench_out/*.csv`: a kronos
-     point's file). Elapsed time and node-hours are the run's
-     (the plot warns of them over such a value). The Runs table has a row per run, with its number of
-     points.
-   - **How each value gets into the runs** (a value can be used several ways, e.g. a CMake flag
-     and a flag of the program; `{}` is the value):
-     - at run time, with one build for every value: a *command-line flag* (`--solver {}`; all
-       flags go to `{args}` of the job script), a *line in an input file* (`steps = {}`: it
-       replaces the file's lines that begin with `steps =`, else it is added at the end), an *environment variable* (exported before the job script);
-     - at compile time, with a build per value: a *CMake flag* (`-DPROBLEM_SIZE={}`, added to the
-       cmake call of the code's configure command, or where it has `{study_cmake_args}`), a *make
-       variable* (`PROBLEM_SIZE={}`, given to make by `MAKEFLAGS`, or where the build command has
-       `{study_make_args}`), a *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`,
-       written to `include/config.h`; other files are changed in place), *patch the code* (filled
-       into the edits chosen of the tab Patch, one or more: `{NAME}` or `{NAME[i]}` in the lines they
-       add; the lines with it are shown), a *script on the source*
-       (shell or Python, run in the checkout before configuring, in the build's environment, the
-       value in `$VALUE`): written in the form, or a script of the code itself, its path in the
-       repository (`tools/set_size.py`) and its arguments, as on a command line, `{}` or `{NAME}` the
-       value (`--size {} --verbose`: `--size 16 --verbose`; empty: the value alone). *How it is
-       called* under it shows the call for each value. A script can set several values in one go
-       (its first field is a multiple choice: `nodes_grid`, `size`, `local_size`): it gets each by
-       its name (`$size`), `$VALUE` and `{}` are the first, and its arguments can use all of them
-       (`--grid {} --size {size} --local {local_size}`). Shipyard looks for the script at
-       the commit the study builds (a missing one keeps the runs from being submitted);
-       a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
-       performance regression; *+ Compare branches* adds it, and the form lists the clone's branches
-       and tags): each is a build of its own commit (the local branch, else `origin/…`), pinned
-       when the study is first submitted (`commit = pin`) or as it is at each submit (`follow`); the
-       results table has the commit of each run;
-     - neither: a placeholder `{NAME}`, wherever you write it.
+   - **How each value gets into the data points:** by its placeholder `{NAME}`, wherever you write it: at run time,
+     with one build for every value, in the step scripts (`--solver {solver}`; an environment variable: `export
+     SOLVER={solver}` before the launch, or in *setup*) and the input files (`steps = {steps}`); at compile time, with a build per value,
+     in the changes to the build (tab *Build*, below): a *CMake argument* (`-DPROBLEM_SIZE={size}`, added to the
+     cmake call of the code's configure command, or where it has `{study_cmake_args}`), a *make argument*
+     (`PROBLEM_SIZE={size}`, given to make by `MAKEFLAGS`, or where the build command has `{study_make_args}`), a
+     *marker in a file of the code* (`@BLOCK@` in `include/config.h.in`, written to `include/config.h`; other files
+     are changed in place), the lines a *patch* adds (tab Build: `{NAME}` or `{NAME[i]}`), a *script on the source*
+     (shell or Python, run in the checkout before configuring, in the build's environment, each value it is given
+     as `$NAME`, the first also `$VALUE`): written in the form, or a script of the code itself, its path in the
+     repository (`tools/set_size.py`) and its arguments, as on a command line, with the values filled in
+     (`--size {size} --verbose`: `--size 16 --verbose`). *How it is called* under it shows the call for each value.
+     Shipyard looks for the script at the commit the study builds (a missing one keeps the data points from being
+     collected); a *branch, tag or commit of the code* (`BRANCH` = `main, feature-a, v1.2`, e.g. for a
+     performance regression; *+ Compare branches* adds it, and the form lists the clone's branches and tags): each
+     is a build of its own commit (the local branch, else `origin/…`), pinned when the study is first collected
+     (`commit = pin`) or as it is at each Run (`follow`); the results table has the commit of each attempt.
      The study's changes to a build are kept by their hash: its build is
      `VARIANT[+HASH]`, shared by every study
-     that changes the build the same way. A compile-time use takes only its own value (another
-     would make a build of every point).
+     that changes the build the same way.
+     In study.toml the changes to the build are `[build]` (several codes: `[build.CODE]`, `[[build.CODE.marker]]` …):
+     `ref = "release/{V}"` (the branch, tag or commit), `cmake_args = ["-DPROBLEM_SIZE={size}"]`, `make_args =
+     ["BLOCK={block}"]`, `target = ["check2"]`, `[[build.marker]]` `file`, `marker`, `text = "{block}"`, `[[build.script]]`
+     `text` (or `file` of the code and its `args`) and `values = ["size", "block"]` (`$size`, `$block`, `$VALUE` the first);
+     `values = ["N"]` on a `[[patch]]`: only these are filled into it (`[]`: none). A value in any of them is a build per
+     value; they take the study's values and the computed ones worked out of them, not the code, the variant, the
+     repeat or what a run has of its own (`{nodes}` of its `#SBATCH` lines): what is built is the same for each.
+     A study of before (`[[use]]`, `build_target`, `{args}` in the job script) runs as it did. Opened in the page it is
+     converted, each to its placeholders (the Summary says where each went: `{args}` becomes the flags, an
+     environment variable an `export` after `{env}`, a line of a file that line, the others `[build]`), and *Save*
+     writes it so: the same builds and runs, but for a value that was an environment variable (its runs become
+     outdated). `{args}` left where the flags of the codes differ (a job script of some machines, the profiler's
+     command) is for you to write: *Save* refuses it until then.
    - A table shows the points with every value they have, and how many builds they need.
-4. **Repeats:** how many times each point runs (`{repeat}`: 1, 2, …), and the *warm-up repeats* (e.g.
-   1, when the first run tunes and writes what the others use): the first repeats of each point run
-   first, the other repeats of the point start once those completed (Slurm: an array per repeat,
-   `--dependency=aftercorr`, so each point waits only for its own warm-up; one that fails cancels the
-   runs waiting for it, *Run* then runs both; the shell launcher just runs them first), and they
-   are left out of `summary.csv` (still in `results.csv`, column `warmup`). Each run records whether it is a
-   warm-up run: of each batch of runs of a point (*Run…*) the first ones. The page marks them *warm-up* (a tinted row in
-   Runs, a badge by their repeat there, in a run's details, Results and Post-process → Runs).
+3. **Repeats:** how many repeats each data point has (`repeats`; `{repeat}`: 1, 2, …), and the *warm-up repeats*
+   (`warmup`, e.g. 1, when the first tunes and writes what the others use). A Run puts the warm-ups of a shape (a
+   machine and its sbatch options) into its *warm-up job*, each followed there by its `r1` only if the warm-up's step
+   exited 0; `r2` … `rN` go into one Slurm array submitted with it (`--dependency=afterany`), task k a repeat of every
+   data point, and each step there runs only if its data point's warm-up exited 0 (else *not run: warm-up failed*). A
+   data point whose warm-up is collected and current is not warmed up again; one whose build changed gets a new warm-up.
+   The shell launcher runs a machine's jobs one after another, in that order. Warm-ups are left out of `summary.csv`
+   (still in `results.csv`, column `warmup`); the page shows them apart (`w1`, `▪|▪▪▪▪`).
    Plot, Results and Post-process have two boxes, *warm-up runs* and *repeat runs* (the same for the
-   three; by default repeat runs only): the runs they use, e.g. to plot the warm-up runs alone or
-   together with the others (each point then combines them; the summary in Post-process too). Plot's
+   three; by default repeat runs only): the attempts they use, e.g. to plot the warm-ups alone or
+   together with the others (each data point then combines them; the summary in Post-process too). Plot's
    *Save* keeps the choice with the plots (`show_repeats = "repeats" | "warmup" | "both"` in study.toml;
    repeats, the default, is not written); `summary.csv` and `results.csv` stay as they are.
-   Each repeat runs in a directory of its own (`…/POINT/rN`, emptied when it is submitted). What runs
-   pass on to each other (a tune cache) goes into `{shared_dir}`: by default the directory the repeats
-   of a point share on its machine, a new one for each build
-   (`<root>/studies/NAME/shared/TARGET/b<build>/POINT`), e.g.
-   `export KTUNE_CACHE_FILE={shared_dir}/ktune_cache.dat` in the job script, with `warmup = 1` (the
-   first repeat writes it, the others read it; without warm-up repeats the page warns). `[shared]`
-   `scope = "point" | "target" | "study"` (who shares it: the repeats of a point, the points of a
-   machine, the study's runs there) and `per_build = false` (one for every build). The job makes it
-   (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it
-   back. *On the machines…* (Repeats) lists them with their sizes, to delete old ones.
-   **Runs no longer in the study** (below the Runs table, real runs and trials): the runs kept of a point,
-   a machine or a run group the study does not have now (it changed since they ran: e.g. a run of
-   grid, kronos and quda together, the study now running each code alone; `L = 6` no longer one of
-   the values of `L`; a machine no longer a target; a trial: a repeat past the repeats), each with why. A
-   trial's stay in its results while they are kept; real ones are outdated (not in results.csv; Results,
-   Post-process and Plot: when ticked); a click
-   shows them as any run (output, files), with *Delete* (*Delete trial data*), not *Run again* (*Try
-   again*): the study has no such run now. A run's details
-   (click it; under the Runs tab, there again on going back to it) have tabs for stdout, stderr, the files opened (a failed run whose reason is in a file of
-   it: that file, opened at first) and **Files** (a tab as the others): a browser of the run's files, one directory at a time (its directories
-   first, each with how many entries; each file with its size and when it changed, marked as the tabs
-   are: *output* (an output file of the study), *shared* (of its shared directory); a path to go back
-   up, and the directory's full path with *Copy* (copied back: here, on this computer); a filter of the names, *below too*: the names below it, the first 500), *copied back* (the files
-   here; a finished run's default; what shipyard did not copy back marked *made here* (a script of yours
-   wrote it there after the run; a directory: nothing in it copied back) and a file copied back but changed since
-   *changed here*: shipyard keeps the size and time of each file it copies back; of runs copied back before it
-   did, a file is *made here* when it was last written here, as its change time says), *on the machine* (its directory there: all it wrote, those not
-   copied back marked *machine only*; a running run's default, listed anew while it runs) or its *shared
-   directory* (read from the machine, as it is now). A file opened is a tab of its own (✕ closes it):
-   a text file its end (20 kB; *the start*, *more*), another what it is (as `file` says); a file copied
-   back can be downloaded (*Download*). The tabs stdout and stderr are that file opened (copied back,
-   or on the machine while it is not), with all of it: its size, *the start*, *more*, *Download*;
-   opening one in Files goes to its tab. A kept trial's runs: only what was copied back.
-5. **Build:** the builds the runs need on each machine, one per combination of
+   Each attempt has a directory of its own, named by its number. What attempts pass on to each other (a tune cache)
+   goes into `{shared_dir}`: by default the directory the attempts of a data point share on its machine, a new one for
+   each build (`<root>/studies/NAME/shared/TARGET/b<build>/POINT`), e.g. `export KTUNE_CACHE_FILE={shared_dir}/ktune_cache.dat`
+   in *setup*, with `warmup = 1` (the warm-up writes it, the others read it; without warm-up repeats the page warns).
+   `[shared]` `scope = "point" | "target" | "study"` (who shares it: the attempts of a data point, the data points of a
+   machine, the study's attempts there) and `per_build = false` (one for every build). The job makes it
+   (`$SHIPYARD_SHARED_DIR`, also in `shipyard.env.sh`); shipyard never empties it and does not copy it back. *On the
+   machines…* (Repeats) lists them with their sizes, to delete old ones; so does *Run…* (*Shared data*: those on the
+   machines it runs on, ticked ones deleted first), and an attempt's *shared directory* in Files (*Delete…*: the directory
+   shown). Not while attempts of the study are under way on that machine: they may use it.
+4. **Build:** the changes to the build and the builds they give, in one place. At the top what they come to:
+   the values compiled in and how many each has (`size (2) × solver (2) → 4 builds per machine`), or *No changes*.
+   Then each code's changes (a section of each code, its name, for several codes), each a block that is open when it
+   has something: *the branch, tag or commit* (`{BRANCH}`: a build per branch; *+ Compare branches* fills it in),
+   *markers in files of the code*, *scripts on the source* (the values each gets, its call per value), *CMake
+   arguments*, *make arguments* and *targets to build*; beside each field what it gives per value, the chips of the
+   study's values above them (a click puts `{NAME}` where the cursor is). They are `[build]` in study.toml (above, under
+   *How each value gets into the runs*). *Patches* (the tab Patch of before; its address, `…/settings/patch`, opens
+   Build): edits of the code's files. Choose a file of the source at the commit the study's builds use (its first
+   variant's, pinned or as it is now): *Browse…* its tree of folders, or find it by a part of its path. Edit it in the page, *Save edit*: the edit is its
+   `git diff`, listed with its diff to edit again or remove. Each build of the study applies them to
+   the checkout (`git apply`) before anything else changes it (markers, scripts); one that no longer
+   applies (the code changed) stops the build with a message. Kept in the study's `patches/`
+   (`[[patch]]` in study.toml); a build with edits is a build of its own. A value of the study in a
+   line the edit adds or changes, `{N}` or a part of one like `8x4x2`: `{size[1]}`, is filled in for
+   each point (the chips above the editor insert them): a build per value (*Where each value is used* lists the
+   patch); `values = ["N"]` on its `[[patch]]` fills only these into it. Only those
+   lines are filled, and only the names of the study's values; other braces stay as they are. A
+   marker in a file of the code (`@NAME@`) is the other way, for text already in the code.
+   *The builds:* the builds the runs need on each machine, one per combination of
    the values used at compile time (and per commit, for branches), or one per machine: their state
    (up to date, building with its progress, stale and why, failed with the error), warnings, a log
-   each and a link to the build view. *List of targets to build* (if the code has `build_target`): the targets to
-   build instead of all (`build_target = ["check2"]` in `study.toml`; empty: the code's `targets`, if any), much faster for a study that
+   each and a link to the build view. *Build target* (if the code has `build_target`): the targets to
+   build instead of all (`[build] target = ["check2"]` in study.toml; empty: the code's `targets`, if any), much faster for a study that
    runs one program; such a build is a build of its own, without an install step unless the code has
    `install_target` (run the programs from `{build}`). A study of several codes has a list per
-   code, a field each (`build_target = { demo = ["check2"] }`, a code left out
-   builds everything; a plain list is an error there); the table has a row per code. *Build* builds what is not up to date (all, or one), with the
-   codes it needs, while you go on editing; the study need not be saved. Submitting later uses
-   these builds (a build is named by its compile-time values and its commit). Once the build of the
-   run picked in the preview is done, *Job script* shows its programs by itself.
-6. **Input:** input files the program reads, written into the run's directory, with
+   code, a field each (`[build.demo] target = ["check2"]`, a code left out
+   builds everything); the table has a row per code. *Build* builds what is not up to date (all, or one), with the
+   codes it needs, while you go on editing; the study need not be saved. Collecting later uses
+   these builds (a build is named by its compile-time values and its commit); once one is done, *Programs in the
+   build* (tab Steps) lists its programs.
+5. **Input:** input files the program reads, written into the attempt's directory, with
    the placeholders filled in (or exactly as written). The Summary warns of an input file nothing names (the job
-   script, a use's text, another input file).
-7. **Job script:** the script of one run, with `#SBATCH` lines for what it needs (nodes, tasks, time,
-   partition) and the commands, e.g. `{launcher} {prefix}/bin/app input.txt`. A new study starts with
-   one that fits it, as does *Example* (and it follows the study while it is not edited): only the
-   `{launcher} … PROGRAM` line is yours to fill in. With one code and no value in one run:
-   ```bash
-   {env}
-   {launcher} {prefix}/bin/PROGRAM --var1 {var1} --var2 {var2} > out.txt
-   ```
-   otherwise (several codes, builds that share runs, values in one run) a block of each code and of
-   each value, each point in its own directory, right however the runs are made:
-   ```bash
-   # shipyard: for kronos
-   (
-     {kronos.env}
-     # shipyard: for var1
-     # shipyard: for var2
-     cd {point_dir}
-     {launcher} {kronos.prefix}/bin/PROGRAM --var1 {var1} --var2 {var2} > out.txt
-     # shipyard: end
-     # shipyard: end
-   )
-   # shipyard: end
-   ```
-   (values used as flags: `{args}` instead; the output file then `{point_dir}/out.txt`). *Programs in the build*
-   looks on the machine what the build of the run picked has in `{prefix}` (without an install
-   step: `{build}`); a click writes `{prefix}/bin/app` into the script. It runs in the run's own
-   directory. **`{env}`** loads its environment, on a line of its own before the first launch: the
-   build's `env.sh` (of its snapshot), the run settings of machine, environment, code and study
-   (Configuration → *Runs*, values used as environment variables, the profiler's
-   setup lines), a stop if a variable they must set is not (`requires_run_env`), and a record of the
-   environment as it then is (`shipyard-run.txt`). Nothing else loads it, so the run's `job.sh` is
-   whole: `sbatch job.sh` (or `bash job.sh`) in its directory runs it as the job did. A script
-   without `{env}`, with it in the `#SBATCH` lines, not on a line of its own, or after a line that
-   launches (`{launcher}`, a program of a build) is a problem of the study: its runs are not
-   submitted until it is fixed. Indented (`( {env} … )`, a subshell), each of its lines is. The
-   environment's name (`MACHINE%ENV`) is `{env_name}` in the job script (`{env}` in the
-   configuration's texts). The configuration's sbatch options come first: the script's win.
-   Shipyard sets `--array`, `--job-name` and `--output` itself; its exit code is the run's.
-   *Tasks per run* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`): the
-   number of tasks (MPI ranks) of a run, `{ntasks}`, the same on every machine, e.g. in a launch command
-   `mpirun -n {ntasks}` on one and `srun` on another; with Slurm shipyard asks for `--ntasks` unless the
-   script does (if the script's `#SBATCH` lines give another number, that is an error). A strong scaling
-   over GPUs fills in `{gpus}` (one task per GPU). Empty: from the `#SBATCH` lines, as Slurm counts:
-   `--ntasks`, `--nodes × --ntasks-per-node`, `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`,
-   or one per node with `--nodes` alone. When nothing gives it and the launch command, a rank wrapper or
-   the script uses `{ntasks}`, the runs are not submitted (the preview says why) — never a guess.
-   What differs between machines (an account, a partition, modules, the launch command: `mpirun -n
-   {ntasks}` on a machine without Slurm) goes in the configuration, the machine's or its environment's run
-   settings (Configuration → *Runs*), or in the script by `{machine}` (`case {machine} in …`), or in a
-   job script of its own for some machines (below); a study's
-   own `[on."MACHINE"]` tables are no longer read (a study.toml with one is an error saying so). With several machines, the
-   Summary warns about `--account`, `--partition`, `--qos`, `--constraint`, `--reservation` in the
-   job script (every machine gets them), and about a launcher chosen for the study that a machine is
-   not configured for.
-   Before submitting, shipyard looks on the machine whether what the script names in a build
-   (`{prefix}/bin/app`, `{build}/…`, `{CODE.prefix}/…`, with the run's values) is in the build used:
-   a program in a `bin/` an executable file, anything else there at all. A run whose script names
-   one that is not fails before it is submitted, with what the directory has instead (a path
-   with a shell variable, `$EXE`, is not checked); the other runs are submitted.
-   *Profiling* (optional): NVIDIA Nsight Systems (`nsys`), Nsight Compute (`ncu`), AMD ROCprofiler
-   (`rocprofv3`, ROCm 6.2 and later), the ROCm Systems Profiler (`rocprof-sys`, was Omnitrace) and Compute
-   Profiler (`rocprof-compute`, was Omniperf), or another tool, and
-   its *command*, the tool and its options (`perf record -o perf.data --`; choosing one of those fills
-   in its usual one, to adjust; `[profile] command`, before `options`: still read). `{profile}` is the
-   command in a profiled run, empty in the others: `{launcher} {profile} {prefix}/bin/app {args}`; the form
-   shows it as the job script has it (and the placeholders beside it). A report per MPI rank: `%p` in
-   its name, the process's id (the default of `nsys` and `ncu`: `--output=profile.%p`; of `rocprofv3`:
-   `-d rocprof/%h.%p`, a directory per host and process; `rocprof-sys` and `rocprof-compute` name theirs per
-   rank themselves), with any launcher; `%q{SLURM_PROCID}` (the rank) only with `srun`. Warned of: a command
-   that names `SLURM_PROCID` (only `srun` sets it) on a machine without Slurm, and runs of several tasks
-   whose report has no part per rank in its name (the ranks would write one report, over each other).
-   By default only repeat 1 is profiled; the results table says
-   which runs were (`profiled`). Setup lines make the tool available (`module load nsight-systems`);
-   *Check on the machines* looks for it on a login node of each machine, in the environment a profiled run
-   of the study has there before its launch (the build's `env.sh`, the run settings of machine,
-   environment, codes and study, the setup lines), inside its uenv (`#SBATCH --uenv`, `--view`) if it
-   runs in one. The
-   reports (`*.nsys-rep`, `*.ncu-rep`; the AMD tools' directories: `rocprof/`, `rocprof-sys/`, `workloads/`) are copied back with the outputs.
-   *Job script for other machines* (with several machines): another job script, for the machines ticked
-   above it, each its own script, *tasks per run* and *Profiling* (e.g. `nsys` on the NVIDIA machines,
-   `rocprofv3` on the AMD one); the first job script is that of the machines no other has (ticking a machine
-   in one takes it from the one that had it; *Remove*: its machines run the first again). With several, each opens and
-   closes by its caret (or its title): all closed at first, a new one open; the only one always open. In study.toml:
+   script, another input file).
+6. **Steps:** the step scripts, a tab each (*+ Step*, *Copy from* another). A step script is what one data point runs:
+   its program's launch, one job step. Its *name* is `{step}`, a value of the data points (a column of the results,
+   `step=NAME` in a data point's name), its *time* the limit of one data point (`srun --time`; hours, minutes and seconds, as every time limit in the
+   page: seconds and minutes past 59 carried over), of its repeats and of its warm-ups (*as the repeats*, or *their own*:
+   `warm_time`; a first run can take longer). **limit** not ticked (`00:00:00` in study.toml): **no limit of its own**,
+   no `srun --time`: it runs as long as its job lets it, and *Run…* counts on it taking 1.5 × what it took the last time
+   (a warm-up: what a warm-up took, else a repeat; a repeat likewise), else as long as the longest job, else a job without
+   `--time`, the machine's limit. **Times…** beside it: what the step's data points took on each
+   machine and environment it ran on, a lane each (each attempt that completed a dot, warm-ups and repeats each ticked or
+   not, one that ran out of its time a ✕, the middle half a box, the limits dashed lines) and a row each (n, min, median,
+   mean, 95th percentile, max, how many ran out of time, 1.5 × the longest with *use*: that as the time of the kinds
+   ticked: the repeats', the warm-ups' own, or both), its *code*
+   (optional: only that code's builds run it; none: every code's), its own *tasks* (else the study's, tab Job), *only if*
+   (optional: `when = "L % 4 == 0"`, a condition of the point's values, its code and variant, as an output file's: the
+   step's data points are only the points where it holds, the others are none of it; one it cannot be worked out for,
+   a division by zero, stays, with that problem), the script (or a file of the study: `file = "steps/WilsonDirac.sh"`), its outputs (of this step only; those of *Output* are
+   of every step) and *versions for other machines* (another script for the machines ticked, where the program differs
+   there). *Setup*, above the steps, runs before every step: what all of them share.
    ```toml
-   script = "job.sh"            # the machines no [[job]] names
+   setup = '''
+   export KTUNE_CACHE_FILE={shared_dir}/ktune_cache.dat
+   '''
 
-   [[job]]
-   machines = ["beverin%rocm"]  # as in targets
-   script = "job.beverin.sh"    # a file of the study (the form names a new one job.MACHINE.sh)
-   tasks = "{gpus}"             # optional: else the study's
+   [[step]]
+   name = "WilsonDirac"
+   time = "00:10:00"
+   code = "kronos"
+   script = '''
+   shipyard_capture -f WilsonDirac.log -t -- {launcher} {build}/benchmarks/WilsonDirac \
+     --nx {global_grid[0]} --ny {global_grid[1]} --nz {global_grid[2]} --nt {global_grid[3]}
+   '''
 
-   [job.profile]                # optional: as [profile], for these machines only
+   [[step.output]]
+   name = "wd"
+   path = "WilsonDirac.log"
+
+   [[step.machines]]
+   machines = ["qbig18%gpu"]
+   script = '''…'''
+   ```
+   Exactly one line launches (`{launcher}`: `srun` with the step's own name, `sy<ATTEMPT>`, and time limit); none or two
+   is a problem of the study (its data points are not collected). Lines before it run first (`export`, `mkdir`); a line
+   after it is allowed and warned of (its failure is not the data point's). Shipyard writes the rest: no `{env}`, no
+   `#SBATCH` lines, no `# shipyard: for` blocks, no `cd`. Before each step the job loads the data point's build
+   environment (its build's `env.sh`, of its snapshot; the run settings of machine, environment, code and study,
+   Configuration → *Runs*; the profiler's setup lines; a stop if a variable of `requires_run_env` is not set; a record of
+   the environment, `shipyard-run.txt`), then *setup*, then the step script, in the attempt's own directory (`{point_dir}`;
+   `{run_dir}` is the same). `bash step.sh` there runs it again by hand. A study of several codes needs no `{kronos.env}`:
+   a data point is one code's. *Programs in the build* looks on the machine what the build of the data point picked has
+   in `{prefix}` (without an install step: `{build}`); a click writes `{prefix}/bin/app` into the script. A value a step
+   script does not use (nor its outputs, the input files, setup, the build) is warned of: *{P} is not used in step
+   sendrecv: its data points with P = 1, 2 are the same*. Values taken, derived columns and input files may have `step =
+   "…"`: of that step's data points only (the same name in several steps is one column). What differs between machines
+   (an account, a partition, modules, the launch command: `mpirun -n {ntasks}` on a machine without Slurm) goes in the
+   configuration (the machine's or its environment's run settings, Configuration → *Runs*), in a version of the step for
+   those machines, or in *What some machines have instead* (tab Job).
+   Before running, shipyard looks on the machine whether what a step script names in a build (`{prefix}/bin/app`,
+   `{build}/…`, with the data point's values) is in the build used: a program in a `bin/` an executable file, anything
+   else there at all. An attempt whose script names one that is not fails before it is submitted, with what the
+   directory has instead (a path with a shell variable, `$EXE`, is not checked); the others go in.
+7. **Job:** what the jobs ask for. *Longest job* (`job_time = "04:00:00"`; hours, minutes and seconds): shipyard puts as many data points of a shape (a
+   machine and one set of filled-in sbatch options) into a job as fit (each step's time, or 1.5 × what it last took), more
+   into further jobs (each with its warm-ups and repeats); empty: no limit (the machine's is yours to know). A data point
+   longer alone is left out of a Run, said; *Run…* can give a Run a time limit of its own. *Core dumps*
+   (`core_dumps = "all"`): off, the default, a job's steps run after `ulimit -c 0` (srun gives its tasks the same), so a
+   step that crashes writes no core file (one per rank, gigabytes each); all: as the machine has them. Those written are
+   listed in *Configuration* → *Clean up*, a study each. *Tasks per
+   data point* (`tasks = "{gpus}"`, a number or arithmetic with the values: `{nodes} * 4`, `min({n}, prod({grid}))`): the
+   tasks (MPI ranks) of a data point's step, `{ntasks}` (`srun --ntasks`). Empty: from the sbatch options (the study's and
+   the configuration's: machine, environment, codes), as Slurm counts them: `--ntasks`, `--nodes × --ntasks-per-node`,
+   `--gpus` (or `--gpus-per-node × --nodes`) / `--gpus-per-task`, or one per node with `--nodes` alone. When nothing gives it
+   and something uses `{ntasks}`, the data points are not collected (the preview says why) — never a guess. *Sbatch
+   options* (one per line, with placeholders; `sbatch = ["--nodes={nodes}", "--gpus-per-node=4"]`): what every job asks for;
+   the configuration's come first and these win. Shipyard sets `--time` (the sum of its steps', at most the longest job),
+   `--job-name`, `--output` and `--array` itself. `{sbatch:NAME}` is the value of an sbatch option of the configuration
+   (machine, environment, codes; the more specific wins), the `-` of its name as `_`: `{sbatch:ntasks_per_node}`,
+   `{sbatch:cpus_per_task}`, `{sbatch:account}`, wherever placeholders go, in arithmetic too; an option the machine does
+   not set, or one without a value (`--exclusive`), is an error. With several machines the Summary warns about
+   `--account`, `--partition`, `--qos`, `--constraint`, `--reservation` among the study's options (every machine gets them).
+   *What some machines have instead* (`[[machine]]`, `machines = ["beverin"]`: targets, or a machine and so each of its
+   environments): their own longest job, core dumps, tasks, sbatch options, setup or profiler; each one given replaces the study's
+   there, the others stay.
+   ```toml
+   [[machine]]
+   machines = ["beverin"]
+   setup = "export HSA_XNACK=1\n"
+   tasks = "prod(grid)"
+   [machine.profile]
    tool = "rocprofv3"
    ```
-   A machine in two `[[job]]`, or not among the targets, is an error. The preview, Try, submitting,
-   *Check on the machines* and the results' `profiled` column each take the job script of the run's
-   machine; a run is outdated only when its own job script changes.
-   **`shipyard_capture`** (optional; a script that does not use it runs as written): a command's stdout
+   *Profiling* (optional; the study's `[profile]`, or of some machines): NVIDIA Nsight Systems (`nsys`), Nsight Compute
+   (`ncu`), AMD ROCprofiler (`rocprofv3`, ROCm 6.2 and later), the ROCm Systems Profiler (`rocprof-sys`, was Omnitrace)
+   and Compute Profiler (`rocprof-compute`, was Omniperf), or another tool, and its *command*, the tool and its options
+   (`perf record -o perf.data --`; choosing one of those fills in its usual one, to adjust). `{profile}` is the command in
+   every attempt, warm-ups too (empty without a profiler): `{launcher} {profile} {prefix}/bin/app --n {n}`. A report per
+   MPI rank: `%p` in its name, the process's id (the default of `nsys` and `ncu`: `--output=profile.%p`; of `rocprofv3`:
+   `-d rocprof/%h.%p`, a directory per host and process; `rocprof-sys` and `rocprof-compute` name theirs per rank
+   themselves), with any launcher; `%q{SLURM_PROCID}` (the rank) only with `srun`. Warned of: a command that names
+   `SLURM_PROCID` on a machine without Slurm, and steps of several tasks whose report has no part per rank in its name.
+   A study that profiles and has repeats, or a plot of times (strong, weak, throughput, speedup, efficiency), has a note
+   in the Summary and the plan's warnings: "every attempt is profiled: its times include the profiler's overhead" (times
+   to measure: a study of their own, without a profiler); the results' `profiled` column says which attempts had one.
+   Setup lines make the tool available (`module load nsight-systems`); *Check on the machines* looks for it on a login
+   node of each machine, in the environment an attempt has there before its launch, inside its uenv if it runs in one.
+   The reports (`*.nsys-rep`, `*.ncu-rep`; the AMD tools' directories: `rocprof/`, `rocprof-sys/`, `workloads/`) are
+   copied back with the outputs.
+   **`shipyard_capture`** (in a step script; optional: one that does not use it runs as written): a command's stdout
    and/or stderr into a file, each line marked as one or the other and, if asked, timed:
    ```bash
    shipyard_capture -f FILE [-o | -e | -b] [-a] [-t] [-u] -- COMMAND [ARGS…]
-   shipyard_capture -f {point_dir}/binary1.log -t -- {launcher} {prefix}/bin/binary1 {args}
+   shipyard_capture -f {point_dir}/binary1.log -t -- {launcher} {prefix}/bin/binary1 --n {n}
    ```
    `-f`/`--file` (required): the file, relative to where the script is (or `{point_dir}/…`); `-o`/`--out`,
    `-e`/`--err`, `-b`/`--both` (the default): which streams; `-a`/`--append`: as `>>`; `-t`/`--timestamp`:
-   each line begins with its time, in seconds since the job script started; `-u`/`--unbuffered`: asks
+   each line begins with its time, in seconds since the start; `-u`/`--unbuffered`: asks
    the program to write line by line (`PYTHONUNBUFFERED`, `GFORTRAN_UNBUFFERED_PRECONNECTED`, and
    `stdbuf -oL -eL` for a program file; a program's own buffering decides). Its exit code is the
    command's. The file:
@@ -835,192 +896,364 @@ examples:
    With both streams a line one of them had begun when the other wrote is written as a line of its
    own, its rest on the next (`out+|`, `err+|`); lines the two write within the same moment (well under
    a millisecond) may come in either order: two streams have no common order. Shipyard puts the function
-   into the run's `job.sh` below the `#SBATCH` lines when the script calls it (it does not count for
-   whether a run is outdated); a small perl program (`IO::Select`, `Time::HiRes`, in any perl 5.8 or
+   into the attempt's `step.sh` when the step script calls it (it does not count for
+   whether an attempt is outdated); a small perl program (`IO::Select`, `Time::HiRes`, in any perl 5.8 or
    newer) writes the file. Without perl on the node it is a plain redirect (`> FILE 2>&1`, `>>` with
-   `-a`): no marks, no times. Each call is recorded in the run's `shipyard.capture` (copied back, one of
-   the run's files: its start and end in seconds, exit code, file and flags), and the run view shows a
+   `-a`): no marks, no times. Each call is recorded in the attempt's `shipyard.capture` (copied back, one of
+   its files: its start and end in seconds, exit code, file and flags), and the attempt's view shows a
    capture file with its streams (stderr red), its times under the timestamps box and the call above
    it (flags, exit code, how long). It is an ordinary file otherwise: an output (Output), read by
    Post-process with a regex like any other (`^([0-9.]+) out\| solve done` for a time; a derived column
    for the time between two lines). A call without `-f`, with an unknown option, two of `-o -e -b` or
    no `--` before the command is a problem of the study, as is a function of that name of its own.
-8. **Preview and test:** any run's job script and files with the values filled in, the node-hours,
+8. **Preview and test:** an attempt's `step.sh` and the job it would be in, its files with the values filled in, the node-hours,
    and *Test with Slurm*: `sbatch --test-only` on the machine (whether Slurm accepts it and when it
-   would start; nothing runs). *Job script* is the one view of what is submitted, for the run picked,
-   on each of the study's machines (switch above it), and how it comes about, like a build's
-   *Commands*: shipyard's own `#SBATCH` lines, then the options of the machine, its environment, the
-   codes, the job script and the study's own on the machine, each in the colour of where it comes
-   from (hover: how; *replaces* what an earlier one set); the run's directory; then the run's own
-   script with its placeholders (click one: its value and where it comes from); with *placeholders
-   filled in*, its `{env}` is the build's `env.sh` and the run environment line by line. Below: the layers in their order, each option's history, the
-   placeholders, and the files exactly as written on the machine (the array's script, the run's task
-   file, its `job.sh`). Copying the script leaves out the badges and notes. *Changes to the source* (a
-   patch, a marker or a script on the source; also *Preview the change* beside one) tries them for the run
+   would start; nothing runs). It is what is submitted, for the data point picked, on each of the study's
+   machines: the job (as if the attempt were alone in it) with its sbatch options, each in the colour of where it
+   comes from (the machine, its environment, the codes, the study; hover: how), and the attempt's `step.sh`: its
+   environment, setup and step script with its placeholders (click one: its value and where it comes from), and its
+   files exactly as written on the machine. Copying the script leaves out the badges and notes. *Changes to the source* (a
+   patch, a marker or a script on the source; also *Preview the change* beside one) tries them for the data point
    picked on a throwaway copy of the code at the commit its build uses (a shared clone, in a
    temporary directory: the code's clone is not changed), here, not on the machine, and without the
    build's environment: a marker's file before and after, a script's output and its `git diff`.
-9. **Output:** the files each run writes that you want (they don't exist yet): a name, what
-   is in it, and its path relative to the run's own directory (where its job script runs, one per
-   run: `<root>/studies/NAME/runs/MACHINE/POINT/rN`): `out/timings.json`, with wildcards
+9. **Output:** the files each attempt writes that you want (they don't exist yet): a name, what
+   is in it, and its path relative to the attempt's own directory (where its step runs, one per
+   attempt: `<root>/studies/NAME/runs/MACHINE/POINT/ID`, ID its number): `out/timings.json`, with wildcards
    as bash has them (`bench_out/*.csv`: `*` and `?` within a directory; `**/*.csv`: in any
-   directory; `*`: every file the run writes), a directory (`bench_out`: all of it) and the run's
-   values (`out_{N}.json`). **`{point_dir}`**, the point's own directory: in a run of several points
-   (values *in one run*, a run group) a directory of each point in the run's, named after the point
-   (`code=kronos_L=8`), made before the job script runs; in a run of one point the run's own directory.
-   The job script writes `> {point_dir}/WilsonDirac.out` (inside the `# shipyard: for` blocks that
-   make the copy a point's: there `{point_dir}` is that point's; outside them it is all of them,
-   separated by spaces), or `cd {point_dir}` in the block for a program that writes into its current
-   directory; the output's path is `{point_dir}/WilsonDirac.out`, and each point reads its own. So
-   the paths, and Post-process, stay the same however the runs are made: values in one run or not,
-   builds grouped or alone. A file kept in `results/` lands in the point's folder there. Shipyard's own files (`job.sh`, `shipyard.*`) and hidden ones are not
-   taken. Under each path the page shows what it matches in a run (the last finished, or the one
+   directory; `*`: every file the attempt writes), a directory (`bench_out`: all of it) and the attempt's
+   values (`out_{N}.json`). **`{point_dir}`** (and `{run_dir}`) is the attempt's own directory, where its step runs.
+   A file kept in `results/` lands in the point's folder there. Shipyard's own files (`job.sh`, `shipyard.*`) and hidden ones are not
+   taken. Under each path the page shows what it matches in an attempt (the last finished, or the one
    picked: its files copied back, or *look on the machine*: its directory there, also of a running
    run), and marks files of 100 MB or more
-   (copied back after every run). In Post-process, a value is read from stdout, stderr, an output file
-   whose path names one file per run (`run.log`, `out_{N}.json`), or one of the files a path with
-   wildcards (or a directory) captured in the finished runs, listed by the output's name and the
-   file's (`bench: bench_out/schur_4.csv`); or any path in the run's directory typed into the field,
-   with wildcards and the run's values (`bench_out/*.csv`, `out_{N}/*.json`): then a second select says which of the files it matches, in order of their names,
+   (copied back after every attempt). In Post-process, a value is read from stdout, stderr, an output file
+   whose path names one file per attempt (`run.log`, `out_{N}.json`), or one of the files a path with
+   wildcards (or a directory) captured in the ended attempts, listed by the output's name and the
+   file's (`bench: bench_out/schur_4.csv`); or any path in the attempt's directory typed into the field,
+   with wildcards and the attempt's values (`bench_out/*.csv`, `out_{N}/*.json`): then a second select says which of the files it matches, in order of their names,
    the value is read from: the first, the last, the n-th (from 0) or all (`files = "first"`,
    `"last"`, `2` or `"all"` in study.toml; *if several* then picks among the values of those
-   files). A run with fewer files has the problem *matches 2 files, so there is no number 2*, and
+   files). An attempt with fewer files has the problem *matches 2 files, so there is no number 2*, and
    the file shown below says which files a value reads when it is not one of them. A file a value reads is
    copied back even when no output captures it (no longer made an output of its own: the Output tab
-   names it, with the values reading it; it is not in `results/`). Not an absolute path: a file
-   written elsewhere (`$SCRATCH`) is copied into the run's directory at the end of the job script
-   (`cp "$SCRATCH/out.json" .`). Each is copied back after the run, with `stdout`, `stderr` (always)
-   and the profiler's reports. *In results/* (default: each): also in the results folder
-   (`files/MACHINE/POINT/rN/…`, hard links where it can), its path a column of `results.csv`
+   names it, with the values reading it; it is not in `results/`). **Written elsewhere** (a path that
+   begins with `/`, `~/` or a shell variable: `$SCRATCH/out_{N}.json`, wildcards and a directory too): when the
+   step ends, however it ends, shipyard copies what the attempt wrote there into its directory, by the
+   file's name (`out_4.json`), from where it is
+   copied back as any other; its exit code stays, and a `trap … EXIT` of the script's own runs after the
+   copy. The path is as the step script has it at its end (its shell variables; `{repeat}` too). Not taken: a file
+   older than the attempt, one whose name another file of the attempt's directory has (said in the attempt's stderr); two
+   outputs whose names may be the same are an error. The plan warns of attempts that write the same file (the
+   repeats of a point: `{repeat}` in the path and in the step script gives each its own) and of a step script
+   that ends in `exec PROGRAM` (nothing runs after it). The copy is made by lines shipyard adds to the attempt's
+   `step.sh` (`# shipyard: outputs` … `# shipyard: end`): what is copied back is not what runs, so adding, changing
+   or removing such an output does not outdate an attempt. Each is copied back once the attempt ended (completed, failed, timeout,
+   out of memory: at once, its job still running; cancelled, not run: once the job ended), with `stdout`, `stderr` (always)
+   and the profiler's reports; one added later, from the attempts there are: *Fetch*, below. **Only if** a condition
+   holds (*only if* under the file's row, `when = "code == kronos and nodes > 10"` in study.toml; empty: always;
+   while it is typed, the names it can read below it, a click writes one; then *expected of 12 of 40 attempts* of the
+   plan, or what is wrong, at the field; a value renamed is renamed in it too): of a point where it is false
+   the file is not copied back, not fetched, not missing, and a value taken from it is none without a problem;
+   It has `and`, `or`, `not`, `( )`, `=` (the same as `==`),
+   `!=`, `<`, `>`, `<=`, `>=` (`1 < nodes <= 16`), `in [1, 2]`, `not in (…)` and on each side the arithmetic
+   of the placeholders (`prod(lattice) == 256`, `lattice[0] * 2 > 8`; `/` as usual), of the names: the
+   study's values (and computed ones), `code`, `variant`, `branch`, `machine`, `target` (`daint%gpu`),
+   `env`, `nodes`, `ntasks` (of the job; a run of before: of its sbatch options) and `repeat`; a value of
+   the study of one of these names is that value. A code or machine by its id or title (one that is not
+   there, renamed in the configuration: an error of the study's settings, not of its loading: its head says
+   to put it right, with a link to the field, red there and in the Summary; Run… refuses until then,
+   and nothing is worked out of the condition: expected of each attempt, never missing); a word that is no
+   name is a text opposite a name (`code == kronos`, `code in [kronos, tmlqcd]`), in quotes where it has
+   `-`, `/`, `:`, `%` or spaces (`env == "prgenv-gnu/25.07"`). Numbers compare as numbers, grids whole
+   (`lattice == 8x8x8x8`), the rest as texts; `<` of a text or a grid is an error. A name an attempt has not
+   (a run of before without its nodes): the file is expected there but never missing; a point where it
+   cannot be worked out (a division by zero): expected, and the plan says so, as it says of a condition no
+   run fits. It is read as the study is now: changed, it outdates nothing, an attempt it is now true of misses
+   the file (*not asked for then*: Fetch), and a file copied back before stays (the attempt's files mark it
+   *output, not expected*; what a path matches, below it, is of the newest run it is expected of: *not expected
+   here* of the attempt picked). *In results/* (default: each): also in the results folder
+   (`files/MACHINE/POINT/ID/…`, hard links where it can), its path a column of `results.csv`
    (`keep = [...]` in study.toml). The values are taken from these files afterwards, in the study's
    *Post-process* tab. The results folder (default `results`) is chosen here too. *▾* beside a path
-   lists the files the job script (and the input files) write: each `shipyard_capture -f FILE` and
+   lists the files the step script (and the input files) write: each `shipyard_capture -f FILE` and
    each redirect (`> FILE`, `2> FILE`, `>> FILE`, `2>> FILE`, `&> FILE`; not `/dev/…`, a shell
    variable's or an absolute path), with its line, in the directory the script is in there as its `cd`
    lines have it: after `cd {point_dir}` a `> out.txt` is `{point_dir}/out.txt` (`cd out`, `cd ..`,
    `cd {run_dir}` too; a subshell's `( … )` its own), not after a `cd` to an absolute path or a
    variable's (not known).
-10. **Summary:** the study as it will be saved (what runs where, how many runs, the `#SBATCH` lines
-   and node-hours of a run, files, results), what is still missing or wrong, and the changes since
+10. **Summary:** the study as it will be saved (what runs where, how many data points, the sbatch options
+   and node-hours of a job, files, results), what is still missing or wrong, and the changes since
    it was saved (the scripts and files as line diffs); a click on a line goes to its tab. A warning
-   lists the study's placeholders that nothing uses (its values, the scaling's: no use in *What
-   varies*, and not in the job script, an input file, a use's text, an output path, a build
-   parameter, profiling or the hooks): runs that would differ only in their names. Each is listed;
-   for `{nodes_grid}` or `{size}` (or `{nodes}`, `{local_size}`) a note says when the other of the
+   lists the study's placeholders that nothing uses (its values, the scaling's: not in a step script,
+   an input file, an output path, a build
+   parameter, profiling or the hooks): data points that would differ only in their names. Each is listed;
+   for `{nodes_grid}` or `{global_size}` (or `{nodes}`, `{local_size}`; `{size}` counts as `{global_size}`) a note says when the other of the
    pair is used (enough if the program needs only that). Another warning lists values like
    `1x2x3x4` of which only some parts are used (`{NAME[1]}`), never the whole value nor all parts.
-   And a value chosen in a use that its text does not use (no `{}`, `{NAME}`, `{NAME[i]}`; in a
-   script written in the form no `$NAME`) is a warning there and beside the use; such a value
-   counts as not used. *Where each value is used* lists, for each of the study's values (its own and
-   the scaling's), every place that uses it: the uses in *What varies*, the lines of the job
-   script and input files, output paths, profiling and hooks (each a link to
-   its tab), or that it is not used.
+   *Where each value is used* lists, for each of the study's values (its own and
+   the scaling's), every place that uses it: the lines of the step
+   scripts and input files, output paths, profiling, the changes to the build and hooks (each a link to
+   its line or field), or that it is not used. A value in a computed value is *used via {C}* (a link to C's row;
+   A → B → C: A via B, B via C), beside its own places: used if C is. If C is not used, neither is
+   it (*via {C}, which is not used*, and in the warning).
+   With several step scripts (or versions of one for some machines) a value of two or more values that one of them does
+   not use, nor anything else its data points get (an input file, an output written elsewhere, a patch, the hooks, the
+   run settings of its machines), is said of that one: *{P} is not used in step sendrecv: its data points with P = 1, 2,
+   4 are the same*, a link to it, here and in the tab *Steps*. One used in none: once, as above. `shipyard study plan`
+   says it too.
 
-**Problems and warnings** (in the study's Runs, Builds, Preview, or when it is saved or does not load) end with a
-link to where they are: *→ job script, line 7*, *→ env lines on daint*, *→ output file out*, *→ computed value vol*,
+**Problems and warnings** (in the study's Data points, Builds, Preview, or when it is saved or does not load) end with a
+link to where they are: *→ env lines on daint*, *→ output file out*, *→ computed value vol*,
 *→ shared directory*, *→ warm-up repeats*; an unknown `{placeholder}`: the field that has it. It opens Settings at
-that field, the line or the placeholder selected (from the TOML: the form); a value read from the same file by each
-point of a run: *→ value t (Post-process)*, that value opened. One in the configuration (a machine's or code's run
+that field, the line or the placeholder selected (from the TOML: the form); a One in the configuration (a machine's or code's run
 settings) says so.
 
 **Placeholders**, listed beside every tab with the tab that defines each and the values of the
-previewed run (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the `#SBATCH` lines, unless a value
-of yours has the name), `{launcher}`, the run's `{study}`, `{target}`, `{repeat}`, `{point}`,
-`{run_dir}`, `{point_dir}` (the point's own directory: Output), the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags, the build vars and the
+previewed attempt (click one to insert it; each tab says which it defines and which it can use): the scaling's and your values, `{nodes}` and `{ntasks}` (from the sbatch options, the study's and the configuration's, and tasks per data point, unless a value
+of yours has the name), `{launcher}`, the attempt's `{study}`, `{target}`, `{repeat}`, `{point}`, `{step}`,
+`{run_dir}`, `{point_dir}` (the attempt's own directory: Output), the build's `{prefix}`, `{src}`, …, the machine's `{machine}`, `{root}`, flags and sbatch options (`{sbatch:NAME}`), the build vars and the
 run vars (each with where it is set). `{NAME[0]}` is the first part of
 a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `{NAME}` itself, `${VAR}` is the shell's.
 
-- **Submitting** (`shipyard study submit`, *Run…* on the page) requests the builds each
-  point needs (with the codes they need), and, once a build is done, freezes it into a snapshot
-  (`<root>/snapshots/b<id>`, with an `env.sh` pointing at its dependencies' snapshots) so that later
-  builds don't change what queued jobs run. Each is made in a directory of its own and moved in whole (one
-  submission at a time makes a build's snapshot, the others wait for it), and a snapshot that lacks a program
-  the build itself has (one cut short) is made again before the runs go in. A run cancelled while it is
-  being submitted (or tried anew) stays so: that submission goes on without it (its array task, if it
-  went in already, cancelled). While *submitting*, a run shows what the submission does and for how long:
-  connecting, the snapshot of its build (copying the install, or the whole build directory of a build without
-  an install step: on a parallel file system the step that takes long; waiting for one another submission
-  makes; there already), checking the programs, writing the job scripts, submitting (`sbatch`). Then one Slurm array per target, build and set of
-  `#SBATCH` options (an array limit throttles it), each task in
-  `<root>/studies/NAME/runs/TARGET/POINT/rN` with its `job.sh` and files (`$SLURM_ARRAY_TASK_ID`
-  picks the task) and a `shipyard.env.sh`: the environment the job had before its launch (the
-  snapshot's `env.sh`, then the run environment), to `source` by hand on the machine, on a login
-  node or in an allocation of your own (it runs nothing; a uenv the job ran in, `#SBATCH --uenv`, is
-  named in it: start it first). The run's panel on the page shows the line to source, with *Copy*. A run
-  *waiting* for its builds says for which (in its cell and its panel): each build of it, linked to Builds,
-  how far it is (building 45% · ~7m left; queued, after the build of a code it needs; built: it goes in
-  next). Without options each point up to the study's repeats of current runs;
-  `--again` a batch more of each (*Run…* below); `--repin` takes the clone's commit
-  as it is now (all the study's pins; the runs of the older ones are then outdated).
-- **Trials first:** to check that a study runs and its values come back before it runs as a whole
-  (e.g. overnight): *Trials* (next to *Real runs*, above the tabs) → **Try…** asks each time, nothing chosen
-  beforehand, for the points, the machines and the repeats (and warm-up repeats) of trial runs, with how many runs
-  and node-hours that is (`shipyard study try NAME --point P --on M --repeats N`). Its **Values** narrow it: each
-  value the points go through (the code and the variant of several, the scaling's, the study's own, those in one
-  run), all ticked at first (each with *all* · *none*); unticked ones are not tried: the points only of those ticked, and a run of values in
-  one run (`one_run`) has only those of them, its job script written for them; a run of a run group only the builds
-  ticked (code, variant), the `# shipyard: for CODE` blocks of the others not written (a code whose placeholders
-  the job script uses outside its block cannot be left out: said). The trial is of those values (said in its
-  banner; `--values NAME=V,V`): its runs, Post-process, Plot and Results only of them. A Try of other values than
-  the trial now's keeps it first (a kept trial, below) and begins it anew (not while runs of it are under way);
-  a kept trial's *Try again* is of its values. They are runs as any other
-  (built, submitted, followed, copied back, their values taken), but of their own: in `trial/runs/` here and
-  `<root>/studies/NAME/trial/` on the machines, their results in `trial/results/`, never in the study's.
-  With *Trials* chosen, every tab shows and acts on them: Runs (*Try…* is the one way to try runs, again too: its
-  *as tried* ticks the points and machines of the trial now, with its repeats, *failed* those of its failed runs;
-  *Cancel*),
-  Post-process (tried live, *Save*), Plot and Results (*Download*) as for the real runs; *Real runs* goes back.
-  The counts beside the study's title are then of all its trial runs: the trial now's and those of the
-  kept trials (a kept trial chosen: its runs). A study that has only trial runs opens on them. Trying runs again never loses the ones before: the trial as
-  it is (its ended runs, their files copied back, as hard links, with the study.toml and job scripts of then) is
-  kept first, as a **kept trial** (`trial/kept/K/`, here only; the directories on the machines are the trial's
-  again). The choice beside *Trials* (*the trial now*, *kept K · when · runs*) shows one: its Runs, Post-process
-  (tried live with the post-processing as it is now), Plot and Results (*Download*), as it is, nothing runs in it;
-  its runs of points the study no longer has are under *Runs no longer in the study*, and *the study.toml then* is in its banner. Its *Try
-  again* (of the ticked points, or all; in a run's view: that run) tries its runs again as trial runs of the trial
-  now, with the study as it is now and the repeats and warm-up of then (the trial now kept first, if they replace
-  some of its runs); the kept trial stays as it is, and the page shows the trial now. Trial
-  data stays until **Delete trial data…**: it lists the trial now (its runs, files and results here, its
-  directories on each machine) and each kept trial, with sizes, each ticked, and deletes those ticked (the trial
-  now not while some of its runs are under way; `shipyard study trials NAME [--delete]`: all). In a run's view,
-  *Delete trial data* opens the same list with that run first, ticked alone: its data only (of a kept trial: only
-  from it); tick its trial too and the run goes with it. The shared directories (`{shared_dir}`) are the
-  same for trial and real runs: a tune cache a trial run made is there for the real ones.
-  **Make real runs…** (a trial's, the trial now or a kept one; in a run's view: *Make real run*) makes trial
-  runs that ended real runs: each the next repeat of its point there, in the results (as any real run: not
-  when outdated), counted by *Run…*; it keeps its id, state, values, log and warm-up flag, and its directory on
-  the machine and its files copied back move along (a kept trial's: only its files here; its directory there
-  is the trial's now). **Make trial runs…** (*Make trial run*) is the other way: real runs that ended become
-  trial runs of the trial now, the first repeat of their point free there, out of the results. A run whose
-  directory cannot move (the machine not reached, the place taken) stays as it is, said. Outdated compares
-  with the repeat a run ran as (a job script with `{repeat}`).
-  Each run records what it was submitted with (its job script and files, run environment, sbatch options, its
-  build); one that would be submitted differently now is marked **outdated**, with why (*the job script or its
-  files changed*, *built anew since*, …). Next to the switch, each machine shows how its trials went, as the study
-  is now: *✓ ok* (completed, values found), *no values*, *outdated*, *failed*, *under way* or *none*. *Run…*
-  asks first, with the runs and node-hours, the builds still to make,
-  how the trials went on those machines, and the shared data still on them (sizes; tick and delete it there,
-  or run with it). A study's job script or patch changed by hand (not through the page) is read anew.
-- **Following:** `squeue`/`sacct` per machine, every 20 s while something runs and 90 s while
-  pending (pending reason and expected start shown); node-hours from the elapsed time and nodes.
-  `serve` does it, else `shipyard study submit -d` keeps a process at it until all runs are final.
-  `shipyard study cancel` (scancel), `study log [-f]` (stdout and stderr).
-- **Results:** a finished run's directory is copied back to `<study>/runs/…` (stdout, stderr, the
-  output files; meanwhile the run says so, *completed · copying back*, its files shown as they are on
-  the machine; a copy cut short, shipyard stopped, is done again), the values are extracted there, and the results folder (`<study>/results/`, or the
-  folder chosen) gets them: `results.csv` has a row per finished run: target, point values, repeat,
-  state, build, commit, parameters, environment fingerprint, job, nodes, elapsed, node-hours and
-  metrics (rewritten only when it changes); `files/MACHINE/POINT/rN/…` has the files kept whole
-  (hard links to the copied-back ones where it can). When the values taken change (saving the
-  study, `shipyard study results`), they are taken anew from the finished runs' copied-back files.
-- **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its runs as
-  points × targets with their state and metrics, their output, the results table and its settings;
-  *Post-process* takes the values from the finished runs' copied-back files: text patterns (a
+- **Running** (*Run…* on the page, of the repeats chosen, or of the whole study with nothing chosen; `shipyard study
+  run NAME [SEL] [--next | --up-to N] [--job-time TIME] [--note TEXT] [-d]`): the repeats that are *to do*, *failed* or *not run*; the others are left
+  out, each said with why (collected already, under way, never run). *Only the next of each* (`--next`, what a Try was): the
+  first missing repeat of each data point, its warm-up first. *Up to N repeats of each* (`--up-to N`, 1 to the study's
+  repeats, its warm-ups among them as Settings counts them: up to 2 of w1 r1 r2 is w1 r1): those past them are left out. It shows its plan first (`shipyard study plan NAME [SEL]`;
+  nothing goes in):
+  ```
+  Run 1,395 repeats of 186 data points on 3 machines: 18 warm-ups, 1,377 repeats; 24 jobs; ~38 node-hours; 2 builds
+  jureca%a100 · P=2 (16 nodes): 93 data points
+    job 1    warm-up + r1    186 steps  ~1h40
+    job 2-6  r2 … r6         93 steps   ~50m each, after job 1
+  left out: 12 never run · 40 collected already
+  ```
+  each shape's jobs, steps, time and node-hours, what is left out and why, the builds still to make, the problems, and
+  the machines not verified (*Verify first* / *Run anyway*). Above the plan, the *time limit of each job* of this Run
+  (hours, minutes and seconds; `--job-time TIME` for `study plan` and `study run`): every job and array task gets it as its `--time`, as many data
+  points in each as fit; changed, the plan is made again (longer: fewer jobs). Empty: the study's longest job of each
+  machine (Settings → Job), each job its steps' sum. A data point that alone needs more than a job may take is left out,
+  said, with *raise to …* (what it needs); a warm-up and its r1 longer together, each not, run apart (r1 in the array
+  after it). Beside it the time from which there are fewest jobs, a link. The study keeps its own. Data points of different codes, variants, builds and step
+  scripts share a job when their shape is the same; a warm-up collected and current is not run again, and one queued or
+  running in another Run's job is waited for. Then it requests the builds the data points need (with the codes they
+  need), and, once a build is done, freezes it into a snapshot (`<root>/snapshots/b<id>`, with an `env.sh` pointing at
+  its dependencies' snapshots) so that later builds don't change what queued jobs run. Each is made in a directory of its
+  own and moved in whole, and a snapshot that lacks a program the build itself has (one cut short) is made again before
+  the attempts go in. Meanwhile its attempts are *waiting* (for which build: each linked to Builds, how far it is:
+  building 45% · ~7m left), then *submitting*. Each job has its directory, `<root>/studies/NAME/jobs/jID` with its
+  `job.sh`, and each attempt its own, `<root>/studies/NAME/runs/MACHINE/POINT/ID`, with its `step.sh` (its step script
+  filled in) and `shipyard.env.sh`: the environment it had before its launch, to `source` by hand on the machine, on a
+  login node or in an allocation of your own (it runs nothing; a uenv it ran in, `--uenv` among the sbatch options, is
+  named in it: start it first). The attempt's view shows the line to source, with *Copy*. The job script is shipyard's:
+  ```bash
+  #SBATCH --nodes=16 --ntasks=16 --time=01:40:00 --job-name=… --output=…
+  # attempt 8812: code=kronos step=WilsonDirac L=4 P=2, warm-up
+  … its step (srun --job-name=sy8812 --time=10 …) in 8812/, its exit and times into 8812/shipyard.step
+  # attempt 8813: its r1, only after its warm-up
+  [ "$(cut -d' ' -f1 …/8812/shipyard.step)" = 0 ] && { … sy8813 … }
+  ```
+  A submission refused (sbatch's error) fails its attempts: *submission failed*, with sbatch's message. A submission goes
+  in once: cut off (shipyard stopped, ssh broke), its job is looked for on the machine first, and only if it is not there
+  are its attempts submitted anew. A directory there already that is another shipyard's is never written into: the
+  attempt fails and says so. Nothing goes in by itself: a failed, not run or outdated repeat is run again by *Run…* of it.
+  *Run…* takes the repeats **to do, failed, not run and outdated** (of the chosen, else of the study), in one Run; its
+  dialog has a tick per state, with how many (one unticked: left out, e.g. outdated ones you would rather *Accept…*). Of
+  the chosen it also offers **collected** and **files missing**, not ticked: ticked, a new attempt of each that replaces
+  the one that counts once it succeeds (if it fails, the old one still counts, *rerun failed* beside it; `shipyard study
+  rerun NAME SEL` the same in a terminal). **N more…**
+  (`shipyard study more NAME SEL -n N`): N more repeats of each data point chosen, run at once.
+  Each Run has a number, `#106` (going on from the Tries and Runs of before), and a note of yours (*after the OpenMP
+  fix*); *Since you last looked* on the Overview has each, and `shipyard study runs NAME` lists them (`--note K TEXT`,
+  `--dont-count K`, `--count K`).
+- **Verify** (the study's tab between *Builds* and *Post-process*; `shipyard study verify NAME [--on M]`, `--show` only
+  shows it): a row per machine, build and step script (its version there), checked on the machine as an attempt runs it,
+  once what it runs is built, without running it. On a login node, in the attempt's uenv (`--uenv`, `--view`): the build's
+  env.sh and the run environment are loaded, the variables of `requires_run_env` checked, *setup* and the step script
+  read, and every program of a line with `{launcher}` found and `ldd` run on it: a library *not found* (or a `version …
+  not found`) fails it, of a script its interpreter. After the launcher's options the program, what it goes through
+  (`env`, `bash -c '…; exec "$@"' --`, `numactl`, `nsys profile …`, a wrapper script; `a : b` of `srun` both) and the words
+  that are the path of an executable file there (another, an input, is an argument, no error); lines continued with `\`
+  as one; the script's own variables and functions followed, each value one may have (`if`, `&&`). Also of a line that
+  begins with `{prefix}/…`, `{build}/…`. Nothing of it is run. Libraries often only on compute nodes (`libcuda`,
+  `libnvidia-*`, `libcxi`, `libpmi`) are noted, not failed. The launcher (the first word of `{launcher}`: `srun`, `mpirun`
+  …) must be found there, and Slurm is asked whether it accepts the job (`sbatch --test-only`, outside the uenv; nothing is
+  submitted; the shell launcher: not asked). Each build's environment is compared with the one it was built with
+  (`shipyard check`): a change is a warning (⚠). The state is a badge (checking …, verified, failed, outdated, not
+  verified, disconnected: the machine not connected); clicking it shows all of the check. A program given by a path
+  relative to the attempt's directory is not checked (said so); a `{launcher}` with no program to be found (`{launcher}
+  $(which x)`) is said with its line, and never verified. What was verified is remembered per machine, build and step
+  script, until what it launches, the environment, the uenv, the sbatch options, the launcher or the build changes
+  (*outdated*). Below a check, *In a shell there* (open if it failed; `study verify` prints it for those that fail,
+  `--commands` for all) says how to do it by hand, numbered, each with its *Copy* and *Copy all*: `ssh`, the uenv,
+  `source` of its `env.sh`, `command -v` of the launcher, `ldd` of each program (those that failed first), `sbatch
+  --test-only`, and on a compute node `salloc` with the job's options, then the program as the step launches it. Verify
+  leaves these files on the machine, `<root>/studies/NAME/verify/MACHINE@ENV/…`, written over by each check. **Run…**
+  asks first while a machine it runs on is not verified (*Verify first*, *Run anyway* or *Cancel*); `study run`
+  prints a notice and goes on.
+- **The state of a repeat** is the same everywhere (the Overview, Data points, Results, the CLI, Needs attention):
+
+  | state | when | look |
+  |---|---|---|
+  | collected | the attempt that counts exited 0, its outputs are here, it is current | green |
+  | files missing | it exited 0, but an output is not here (*Fetch*) | green, marked |
+  | outdated | collected, but what it ran changed since: the step script, setup, an input file, the run environment, the sbatch options, its build | striped |
+  | failed | its newest attempt failed: exit ≠ 0, out of memory, its step's time ran out, cancelled not by you, submission failed | red |
+  | not run | its attempt never started: its warm-up failed, the job's time ran out before it, a node failed, the job cancelled by you | grey-red, with why |
+  | queued | its job pending (the reason, the expected start) | blue |
+  | running | its step running (*step 12 of 93* of the job) | purple |
+  | to do | no attempt, or none that counts | empty |
+  | never run | a `[[never]]` rule catches its data point (an attempt there stays shown) | grey |
+
+- **Which attempt counts:** of each repeat the newest that exited 0 and is current (or accepted), unless you say *Don't
+  count* (of the attempts chosen, or in an attempt's view; unticked in Post-process; `shipyard study dont-count NAME
+  ATTEMPT…`; a whole Run: `study runs NAME --dont-count K`). *Count* (`study count`) takes it back. The repeat's
+  other attempts stay, *N other attempts*, each with why it does not count. Those that count are what the results have;
+  the first *warm-up repeats* of a data point are its warm-up (`w1` …), the others `r1`, `r2` ….
+- **What an attempt is now** is worked out against the study as it is now, whenever either changes:
+
+  | | an attempt that exited 0 | what to do |
+  |---|---|---|
+  | (nothing said) | is as it would run now | |
+  | **outdated** | what it ran changed since: its step script, setup, an input file, the run environment, the sbatch options, its build | *Run…*, or *Accept as current…* |
+  | **files missing** | the study copies back a file the attempt has not here | *Fetch*; it counts all the same |
+  | **accepted** | outdated, but you said this change does not matter | *Undo* |
+  | **no longer in the study** | its data point or machine is gone | it stays; *Give them a value…* |
+
+  What is copied back, what is read from it, post-processing and plots never make an attempt outdated.
+- **Accept as current…** (of the attempts chosen, or an attempt's; `shipyard study accept NAME --attempt ID | --run K`):
+  for a change that does not matter (a comment, an `echo`). It shows of each change how it is (as the attempt ran it
+  against now, a diff of each part: the step script, setup, input files, the run environment, the sbatch options; built
+  anew: the environment of each build, − then, + now; the changes to the build or its commit, with the commits between),
+  the attempts of the same change together, each ticked. Once accepted they count, and say *accepted*; another change
+  makes them outdated again. *Undo* (`--undo`) takes it back. Attempts submitted before shipyard kept what they ran (the
+  converted ones): their why only.
+- **A file forgotten?** Add it under *Output*: the attempts that exited 0 say *files missing* and why (not asked for when
+  it ran, not written …), and **Fetch…** (of the attempts chosen, an attempt's, a click on its badge *N files missing* or its
+  repeat's *files missing*; `shipyard study fetch NAME [--attempt ID] [--point P] [--on M] [--run K]`) copies
+  it from their directories on the machines and takes their values anew. It first shows what each attempt misses, then,
+  looked at on each machine (side by side; one not connected is said, with *Connect*), whether it is there and the files
+  it would copy (size, time); its button: *Fetch 12 files (34 MB) of 5 attempts* (`--look`: the same, nothing copied).
+  Nothing runs again and nothing here is replaced. One written elsewhere (`$SCRATCH/…`) is taken only if it was written
+  while that attempt ran. *directory gone*: it was deleted there. Only by hand: shipyard does not fetch by itself.
+- **A value added** (*What varies*) that the attempts there are did not have: the form asks below it: *The 4 attempts there
+  are had:* (`Q = 1`). They are then attempts of the data points with `Q = 1`, current if they would run the same now. Left
+  empty (or added in the TOML) they are *no longer in the study*, until *Give them a value…*, or `shipyard study assume
+  NAME Q=1`.
+- **Attempts no longer in the study** (of a data point or a machine the study no longer has: `L = 6` no longer one of the
+  values of `L`) are not in results.csv; *Data* can take them. They cannot be run again.
+- **Selecting the data** (*Data* above Results, Post-process and Plot, one choice for the three; kept while the page is
+  open, in its address): *Current*, the attempts that count (the default: what `results/` has); *Latest*, the newest
+  attempt that exited 0 of each repeat, of any version; *Runs…*; *Versions…* of the study; *All*; and *+ Filter…* by a
+  column of the results or a value of the study. *Save as…* keeps one under a name. With *Current*, beside it how many
+  data points are outdated; *Show* takes *Latest*. So the attempts of before a change and after it are side by side in
+  Plot: *All*, with `version` or `collect` as the series. As text, for `shipyard study results NAME --data SPEC`
+  (`--summary`) and the `data = "…"` of a `[[plot]]`:
+  ```
+  latest
+  runs:12,14
+  versions:3-5,7 where machine=daint state=completed|failed
+  all where current="files missing" L=8|16
+  before the OpenMP fix              # (the name of a saved one)
+  ```
+  (`batches:` is still read.) Saved ones are in shipyard's database, not in study.toml (`shipyard study select NAME
+  [--save NAME SPEC] [--delete NAME]`); a plot that names one not there draws the current attempts and says so.
+- **The study's tabs:** **Overview** (first): the repeats as a bar (collected · failed · not run · queued/running · to do ·
+  outdated · never run), by machine; *Since you last looked*: each Run since, by state (*#105 Thu 17:35: 2,790
+  collected, 93 failed, 1,302 not run (warm-up failed), 1,116 queued (daint)*); a count chooses those repeats on Data
+  points; the node-hours its jobs used, of each machine and environment and in all (each job's as Slurm has it,
+  its elapsed × its nodes; one not ended yet: its attempts' that did; a run converted to data points: its job's, its steps'
+  own times were never kept). **Data points**: a row per data point (grouped by their values, then step;
+  *+ Filter…*: a value's dropdown, the data points of the values ticked, as Results, Post-process and Plot have; or
+  *machine*: the columns of the machines ticked), a
+  column per machine (the machine over its environments); a cell is the data point's repeats as small squares, the
+  warm-ups apart (`▪|▪▪▪▪▪`), coloured by state; hover: the repeat, its attempt, why. Click chooses (a square, a cell, a
+  row, a column, Shift a range), or choose by state (the chips) or by Run; arrows, Space, Shift and Enter on the
+  keyboard; the choice is kept per browser tab. A double click (or Enter) opens the data point's tab. The bar acts on
+  what is chosen, each command with how many it does and what it leaves out and why: *Run…*, *N more…*,
+  *Count* / *Don't count*, *Accept as current…*, *Fetch…*, *Cancel*, *Clean up…*, *Delete…*, *Never run…* (a rule per machine that
+  catches them; their attempts stay). **Jobs**: the study's jobs by Run: shape, Slurm job, state, once it started
+  its progress (a bar of its steps: completed, failed, not run, the one running; *12 of 80 steps ended · step 13
+  running*), its attempts (a line each), node-hours, its *history* (made, submitted, queued and why, running, how it ended, cancel asked), the job's
+  own stdout, stderr and `job.sh`, *Cancel* (`shipyard study jobs NAME [--run K]`). A job `sacct` says ended has ended,
+  also while `squeue` still has it *completing* (its nodes not cleaned up yet). A job pending with nothing left to run
+  (its attempts all cancelled, also while it was being submitted) is cancelled (`scancel`) and shown so; one cancelled
+  before it started is *cancelled*, though Slurm keeps no record of it.
+  In a terminal: `shipyard study status NAME` (repeats by state, by machine; `--run K`, `--all`) and `study points
+  NAME [SEL]` (a line per repeat). SEL, in every command that takes one: `--attempt ID`, `--point P`, `--on M`,
+  `--run K`, `--state S`, `--values NAME=V,V` (each may repeat).
+- **A data point's tab** (several open, ✕, in the address: `#/runs/S/point/TARGET/SLUG?att=ID`): its repeats, each with
+  its attempts (the one that counts first); *Times…*: what it took on each machine and environment (or every data point of
+  its step), as Settings → Steps shows a step's. An attempt's view: its Run and job (its step's name), each a link to
+  the tab Jobs (its Run unfolded, the job marked and its attempts listed; Back: the attempt again), the version of the
+  study it ran with, whether it counts and why not, what it misses, its **history** (each state it went
+  through, with its time: asked for by its Run, waiting for its build, submitting, queued, running (its nodes), how it
+  ended and why, copied back, fetched, accepted, to count or not …; `shipyard study history NAME POINT|#ID`), its errors
+  (below), *Cancel*, *Fetch…*, *Accept as current…*, *Count* / *Don't count*, *Delete…*. It has tabs for
+  stdout, stderr, the files opened and **Files**: a browser of the attempt's files, one directory at a time (its
+  directories first, each with how many entries; each file with its size and when it was modified), marked: *output* (an
+  output file of the study), *shared* (of its shared directory); a path to go back up, the directory's full path with
+  *Copy*, a filter of the names (*below too*: the names below it, the first 500); *copied back* (the files here; what
+  shipyard did not copy back marked *made here*, a file copied back but changed since *changed here*), *on the machine*
+  (its directory there: all it wrote, those not copied back marked *machine only*; a running attempt's default) or its
+  *shared directory* (*Delete…*: the directory shown, with all in it). A file opened is a tab of its own (✕ closes it): a text file its end (20 kB; *the start*, *more*),
+  another what it is (as `file` says); a file copied back can be downloaded. `shipyard study log NAME POINT|#ID [--bytes N]`: the
+  end of its stdout and stderr.
+- **Deleting** is always by hand: **Delete…** of the attempts chosen (or an attempt's) lists them with what each takes here
+  and on its machine; their files copied back, their rows and history go, their directories on the machines only if
+  ticked too (`shipyard study delete NAME SEL [--there]`, `study reset NAME POINT|#ID` one attempt); those under way cannot
+  be. The shared directories stay (*Repeats* lists them).
+  **Clean up…** (beside *Run…* in the head: of the chosen, else of the whole study; in the bar: of the chosen) deletes
+  only the attempts that ended and do not count: a tick per kind (failed, timed out, out of memory, node failure,
+  submission failed, cancelled, not run; *completed, replaced*: a newer attempt of its repeat counts, not ticked at
+  first), with how many and their size here. By default only of repeats that succeeded (one of their attempts counts);
+  *also of the repeats still to do* (they are to do again, why they failed gone with them); of the whole study *also of
+  the data points the study no longer has*; *also their directories on the machines*. Never the attempt that counts,
+  nor one under way (`shipyard study clean NAME [SEL] [--kind K] [--open] [--gone] [--there] [-y]`).
+- **Studies of before** (a job script, Tries and Runs): every one is converted at the start of `shipyard serve` and of
+  every command (but `drive`), once: its study.toml written anew with step scripts (each launch of its job script a
+  step), its runs as attempts (in their Tries and Runs, now Runs of the same numbers; one current stays current, one
+  outdated stays outdated), their files here moved to the attempts' directories. Runs under way then are marked failed
+  (*under way when it was converted*): run them again. Backups first: `~/.shipyard/shipyard.sqlite.before-points`, and
+  in the study's directory `study.toml.before-points` and its job scripts (`job.sh.before-points`). A study that cannot be
+  converted (its study.toml has a problem, say a value its job script needs that is not defined) is said (stderr, the
+  log) and stays as it was: its page shows only *Settings*, with a banner; put it right there, then **Convert…** (in its
+  header: the changes as a diff, its runs as attempts by state; `shipyard study convert NAME [--show]`).
+- **Following:** `squeue`/`sacct` per machine, every 20 s while something runs and 90 s while pending (the pending reason
+  and expected start shown); node-hours from the elapsed time and nodes. Each machine is followed by itself, its attempts'
+  files copied back beside that, one after the other: one that does not answer holds up its own only (its builds and
+  attempts stay as last known; its dot says why). `sacct` asks of a job's steps by their names (`sy<ATTEMPT>`), during the
+  job at the polls and once more when it ended: a step's state and exit code are Slurm's; `shipyard.step` where Slurm has
+  none (the shell launcher). A running job says at which step it is (`squeue -s`: *step 12 of 93*). When a warm-up job
+  ended, the tasks of its repeat array left with nothing to run are cancelled. Steps a job did not reach (its time ran out,
+  a node failed, cancelled) are *not run*, with why. `serve` does it, else `shipyard study run` (without `-d`) keeps at
+  it until its attempts are final. `shipyard study cancel NAME [SEL]`: queued ones are skipped (a job left with none:
+  `scancel`), a running step is cancelled.
+- **Errors:** an attempt that failed shows its error messages, read from its files here (stderr, stdout, the files of its
+  `shipyard_capture` calls, then the others it wrote): each once (the same but for numbers, nodes, tasks, addresses: how
+  many times, in how many files), the program's own first and srun's last; a line with WARNING is none (unless it says
+  ERROR or FATAL too). Each has a link to its line: the file's tab, loaded around it, the line marked. Its files not here:
+  it says so (Fetch). The reason in one line (Data points, `study status`) is its first error. `shipyard study errors NAME
+  POINT|#ID`.
+- **Results:** an ended attempt's directory is copied back to `<study>/runs/MACHINE/POINT/ID` (stdout, stderr, the output
+  files; failed ones too; meanwhile it says so, its files shown as they are on the machine; a copy cut short is done
+  again), the values are extracted there, and the results folder (`<study>/results/`, or the folder chosen) gets them:
+  `results.csv` has a row per attempt that counts (its warm-up rows too): target, the data point's values (`step`, `code`,
+  `variant` among them), repeat, state, build, commit, parameters, environment fingerprint, job, nodes, elapsed,
+  node-hours and metrics, then which attempt it is: `attempt` (its number), `collect` (its Run), `version` (the
+  study's it ran with), `at`, `current` (`yes`, `accepted`, `files missing`); a value of the study with one of these names
+  takes its place. `files/MACHINE/POINT/ID/…` has the files kept whole (hard links to the copied-back ones where it can).
+  When the values taken change (saving the study, `shipyard study results`), they are taken anew from the attempts'
+  copied-back files.
+- **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its data points
+  × machines with their repeats' states, their output, the results table and its settings;
+  *Post-process* takes the values from the ended attempts' copied-back files: text patterns (a
   regular expression, its first `( )` the value, or the one chosen: `group`, a number, a name or 0 for
-  the whole match), CSV columns (by name or number; ▾ lists those of the file in the run shown, each with
+  the whole match), CSV columns (by name or number; ▾ lists those of the file in the attempt shown, each with
   its first value; optionally only the rows where a condition holds, `where = 'solver == "cg" and
   Nx*Ny*Nz*Nt == {prod(lattice)}'`: columns by name, `` `any name` `` or `` `3` `` (by number) in backticks,
-  numbers, `"texts"`, the run's values as placeholders, `{lattice[0]}`, `{prod(lattice)}`, `{solver}` (also
+  numbers, `"texts"`, the attempt's values as placeholders, `{lattice[0]}`, `{prod(lattice)}`, `{solver}` (also
   inside `"…"`), + - * / // % **, the functions below, == != < <= > >=, `and`, `or`, `not`; a number compares as
   a number, with a text as text; a list of conditions: each must hold), JSON keys (in stdout, stderr or an output
   file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
@@ -1032,7 +1265,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   as the expression gives it), and `show`, the unit it is in in the results (default: `unit`): the number is
   converted into it when it is read, so results.csv, summary.csv, the tables, the plots (`bw [GB/s]` on the axis)
   and the derived columns that use it all have it in `show` (`unit = "µs"`, `show = "s"`: `× 1e-06`; `s` and
-  `GB/s` cannot be: an error). `code = "quda"`: worked out (or taken) for that code's runs only; the same name
+  `GB/s` cannot be: an error). `code = "quda"`: worked out (or taken) for that code's attempts only; the same name
   of each code (values taken and derived columns: `time` taken from kronos's output, and of quda `time = iters *
   t_iter`) is one column when they all `show` the same unit, else one column of each unit, `time [s]` and
   `time [ms]`: Post-process says so at each, with a button per unit they can all be in (*all in s*: each
@@ -1042,37 +1275,48 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   was in several units are taken anew once (results.csv). A name of every code, without `code`, is its only
   one. And the
   repeats of each point combined (mean with its standard deviation, median, min or max:
-  `results/summary.csv`; the warm-up repeats left out). Live as you type, on the finished runs: a run's file
+  `results/summary.csv`; the warm-up repeats left out). Live as you type, on the ended attempts: an attempt's file
   with each match marked (the `( )` and the match used in their own colours; a CSV column faint, the
-  row(s) taken strong), a table of every run's values (what is not found, and why; a value with no name
+  row(s) taken strong), a table of every attempt's values (what is not found, and why; a value with no name
   yet as `<unnamed>`: *Save* asks for one), the summary. A pattern that takes too long is stopped (6 s).
-  Which runs are in the results: those matching `only` (each a part of the run's name
-  `MACHINE/POINT/rN`, e.g. `SOLVER=cg`, or a pattern with `*` `?`; none: all), less those unticked in
-  the table (`leave_out`); the others stay in `runs/`. *Results* shows them, with *Download
-  results.csv* (and *summary.csv*).
-  *Save* writes `[[extract]]`, `[[derive]]`, `combine`, `only` and `leave_out` into study.toml and takes the values anew
-  from every finished run; runs that finish later get them too;
-  *Plot* draws the values of Post-process (as edited there, saved or not): the ended runs in the
-  results, without the warm-up repeats. A missing value is simply not drawn: a run that failed (or
-  timed out …) shows the points it has numbers of (a run of several points: those before it broke),
-  noted under the plot and with its state where a point lists its runs; elapsed time and node-hours
-  only of completed runs. The Results tab (also of trial runs) lists every point of the ended runs, such
-  runs with their state beside the repeat; a value missing is `-` (hover: why, e.g. `no file n=3/out.txt`). Each plot opens and closes with its caret (the first open at first, a new
-  plot or a copy open; closed: its name, what it plots and its downloads). Each plot has an x (a value of the runs, or a number), one or
+  Which attempts are in the results: those that count and match `only` (each a part of the repeat's name
+  `MACHINE/POINT/rN`, rN its place, e.g. `SOLVER=cg`, or a pattern with `*` `?`; none: all). Unticking an attempt in the
+  table is *Don't count* (above), at once. *Results* shows them, with *Download
+  results.csv* (and *summary.csv*, *results.zip*: the files kept whole too); *Data* above takes others.
+  *Save* writes `[[extract]]`, `[[derive]]`, `combine` and `only` into study.toml and takes the values anew
+  from every ended attempt; attempts that finish later get them too;
+  *Plot* draws the values of Post-process (as edited there, saved or not): the ended attempts in the
+  results (or of *Data*), without the warm-up repeats; of the outdated and set aside only those a plot's *Data* takes. At
+  most 20,000 attempts: more (by machine, then data point) are said above the plots, the plots lack the others. A missing value is simply not drawn: an attempt that failed (or
+  timed out …) shows the values it has numbers of,
+  noted under the plot and with its state where a point lists its attempts; elapsed time and node-hours
+  only of completed attempts. The Results tab lists every point of the ended attempts, such
+  attempts with their state beside the repeat; a value missing is `-` (hover: why, e.g. `no file n=3/out.txt`). Each plot opens and closes with its caret (the first open at first, a new
+  plot or a copy open; closed: its name, what it plots and its downloads). Each plot has an x (a value of the attempts, or a number), one or
   more y on one axis, each axis with a scale as matplotlib's (`x_scale`, `y_scale`): linear, log (its
   base: `x_base`, 10, 2 or e; none: 10, on x 2 where the x are powers of 2), symlog (log both ways,
   linear within ± `x_linthresh`, none: 2; and a base), logit (fractions between 0 and 1) or asinh
   (like symlog, smooth; linear within about ± `x_linthresh`, none: 1); a scale its values cannot have
   (log of 0 or less, logit outside 0 to 1) is drawn linear, a series (a line and
-  colour per value, or per machine, `commit` (of the run's build) or `version` (the study's settings it ran
-  with, vN of History), those when they differ between the runs: e.g. the runs of an older commit and of the
-  new one side by side) and the other values fixed to one each (a warning when a point would mix runs that
-  differ in a value). A plot series (`panels = "NAME"`) draws a plot per value of NAME,
+  colour per value, or per machine, `commit` (of the attempt's build), `version` (the study's it ran
+  with, vN of History or its name) or `collect` (its Run; `batch` is still read), those when they differ between the attempts: e.g. the
+  attempts of before and after a change side by side, with *Data* All); a series of several (ticked in its dropdown, `series = ["code", "P"]`;
+  one is written as before, `series = "P"`) draws a line per combination of their values there is in the attempts, labelled
+  `code=kronos · P=1` in the order ticked; the other values are fixed to one each (a warning when a point would mix attempts that
+  differ in a value, and when there are more than 20 lines). Values that vary together (paired in `[zip]`, a code with its variants) are fixed together:
+  one fixed fixes the others to what goes with it, *all* frees them too; one that x, the series or the plot series decides is not offered. A plot series (`panels = "NAME"`, or several: `panels = ["machine", "P"]`, a plot per combination there is) draws a plot per value of NAME,
   side by side, `columns` of them in a row (none: up to 3), each with the series' lines (one colour and
   marker per line in all of them; the legend in the first), titled `panel_title` (none: `NAME = {NAME}`)
   under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
   label once (under the bottom row, in the left column), as matplotlib's `sharex`, `sharey`; the
-  downloads have them all (the data a column NAME, the script `plt.subplots`). Each point is the mean, median or minimum of its repeats,
+  downloads have them all (the data a column per NAME, the script `plt.subplots`). A name is x, a series or a plot series, never two: the last one chosen.
+  *Also under x* adds rows of labels under the x-axis, below its label: another value or number of the same points (e.g.
+  `L` under `problem_size`), a thin axis each with a mark at each point and its value there (of several attempts or lines
+  at one x: `16–24`, texts `a/b`; too close: those that have room, the last one always), its name below (none: the
+  value with its unit; its own beside *x label*, `{NAME}` filled in); a figure 32 higher per row, the plot as large; of a
+  plot series with *shared x* under the bottom row only. Saved as `x_also = ["L"]` and `x_also_labels = {L = "lattice
+  size"}`; in the downloads too (a column each in the data, `annotate` in the script); an older shipyard refuses
+  `x_also`, as each new key. Each point is the mean, median or minimum of its repeats,
   and its error bar is their standard deviation, standard error, 95% confidence interval
   (t-distribution) or min–max. A plot shows the value, the speedup `t₀/t`, the parallel efficiency
   (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; `t₀`, `x₀` are the smallest x of each line; the relative
@@ -1092,49 +1336,30 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   evaluates it, a `lambda`). Saved as `[[plot.functions]]` (`expr`, `label`, `color`, `line_style`,
   `marker`, `from`, `to`) under its `[[plot]]`.
   In these texts `{NAME}` (or a part, `{GRID[1]}`) of a value is filled in: one with a single value in
-  the plot (fixed, or the same in all its runs; e.g. a title `N = {N}`), and in a line's label also its
-  series value and `{y}`; `{nruns}` is the number of runs in the plot (in a line's label: of the line, e.g.
-  `{BRANCH} ({nruns} runs)`); other braces stay as they are (the value buttons insert one at the cursor). Hover over a point for its value,
-  error and repeats; click it for its runs, where one can be left out (as unticking it in
-  Post-process). *Download* gives the plot as SVG or PNG, its points as CSV, or a matplotlib script
-  with the data in it (`python3 STUDY-NAME.py` writes a PDF and a PNG). *Save* writes `[[plot]]`
-  into study.toml; nothing is written to the results;
-  *Build* builds what the runs (or the points chosen) need without running them (tab *Builds*: their
-  state, progress, errors, and a link to each in the Builds view, `#/build/ID`: its log, scripts, diagnostics; tick some there and *Build* builds only those), so you can check them first; *Run* submits (and builds what
-  is still missing first), using those builds;
-  **Real runs are kept** as they ran: a new run is the next repeat of its point (its own directory), never
-  in place of one. *Run…* asks what goes in: the points (of a run of several: each run) and the machines, a
-  table of each with how many runs it has that count (hover: of each of its points), and how many go in, up
-  to the study's repeats or N more of each, W warm-up runs first (default the study's), with the runs and
-  node-hours that makes; then how the trials went on those machines and the shared data still there. Up to
-  the study's repeats (`shipyard study submit`) fills each point up to the study's repeats (but the warm-up ones) of *current* runs:
-  under way, or completed and not outdated (a failed or outdated run does not count), with the warm-up runs
-  first; so after adding a value (`value = 1, 2, 3, 4`), a code, a variant or a machine, *Run* runs only
-  what is new. A run of several points ("in one run", run groups) runs only the points it is short of: with
-  `value` in one run and `4` added, one run (or one batch) of just `value = 4`; with a code added to a run
-  group, runs of that code alone (its `{shared_dir}` the group's). N more of each: `shipyard study submit
-  --again [--runs N] [--warmup N]`; one run: *Run again* in its details (a new run of it). A run that would be submitted
-  differently now (the study, its build or its job script changed; a point the study no longer has) is
-  **outdated**: kept, marked, out of `results.csv`, and Results, Post-process and Plot leave it out unless
-  *N outdated runs* is ticked (a box beside the warm-up ones). Click an *outdated* badge for what changed, of
-  each reason: the job script and its files, the run environment and the sbatch options as the run had them
-  against now (a diff; shipyard keeps them as submitted — of a run from before that, the files as written into
-  its directory on the machine, else the study's files of the version it was made from); built anew: the
-  environment of each build (modules, compilers, paths: − then, + now; a build on another login node with the
-  same environment is not new); the changes to the build (patches, CMake and make settings) or its commit, with
-  the commits between; pinned anew: the commits between. *Cancel* acts on all points or the chosen
-  ones, on all machines or one (*on*, `--on MACHINE`); a run's details (click it) have *Cancel*, *Run
-  again* (*Try again*), *Make trial run* (*Make real run*) and *Delete* (a trial run: *Delete trial data*), each enabled when it applies;
-  **Delete runs…** lists the runs kept (not under way), each with what it takes here (its files copied back) and
-  on the machine (its directory), the outdated ones ticked (tick: outdated, failed, warm-up, all, none),
-  and deletes those ticked after asking, as *Delete* each; a run's *Delete*
-  (`shipyard study reset NAME POINT`) deletes one run: its directory on the machine, its files
-  copied back, its row in the results and its state go, after asking (not while it is under way; the
-  shared directory stays); the study's *Delete* removes a study with its results (not while runs are under
-  way). Every change is checked as a whole before it is saved.
-- **Cleaning up:** `shipyard prune M --days 30` (and *Clean up…*) also lists the study builds and
+  the plot (fixed, or the same in all its attempts; e.g. a title `N = {N}`), and in a line's label also its
+  series value and `{y}`; `{nruns}` is the number of attempts in the plot (in a line's label: of the line, e.g.
+  `{BRANCH} ({nruns} attempts)`); other braces stay as they are (the value buttons insert one at the cursor). Hover over a point for its value,
+  error and repeats; click it for its attempts, where one can be left out (*Don't count*, as unticking it in
+  Post-process). *Download* gives the plot as SVG, PNG or PDF, its points as CSV, or a matplotlib script
+  with the data in it (`python3 STUDY-NAME.py` writes a PDF and a PNG). *PDF of all* (above the plots)
+  gives all of them in one file, `STUDY-plots.pdf`, a page per plot in their order (closed ones too; those
+  without points left out). A PDF is the figure as drawn, its size (570 × 330 pt a plot), vector, its text
+  as text in Helvetica and Symbol, not embedded (a character they do not have is a `?`, and said); for
+  embedded fonts, or a PDF made on the command line, the script. *Save* writes `[[plot]]`
+  into study.toml; nothing is written to the results. A plot with its own `data = "…"` there (*Selecting the
+  data*, above) draws those attempts whatever the others show;
+  *Build* builds what the data points (or those chosen) need without running them (tab *Builds*: their
+  state, progress, errors, and a link to each in the Builds view, `#/build/ID`: its log, scripts, diagnostics; tick some there and *Build* builds only those), so you can check them first; *Run…* submits (and builds what
+  is still missing first), using those builds; the bar's commands act as said above, on the repeats chosen
+  (`--on MACHINE` and the rest of SEL in the CLI). *Settings* → *Delete* removes the study:
+  its directory here, with the results and the outputs copied back (the attempts' directories on the machines stay, and
+  what Verify left there, `verify/`; not while attempts are under way). Every change is checked as a whole before it is saved.
+- **Cleaning up:** `shipyard prune M --days 30` (and *Clean up*) also lists the study builds and
   snapshots no study has used for that many days, and snapshots cut short or replaced
-  (`b<id>.tmp…`, `b<id>.old…`) that nothing is making now.
+  (`b<id>.tmp…`, `b<id>.old…`) that nothing is making now. And the core dumps of each study on the machine
+  (`beverin:cores:NAME`): the files under its `studies/` named `core`, `core.*` or `*.core` that are an ELF core file
+  (nothing else: an output named `core.dat` stays) and were not written to in the last 5 minutes; how many, their size,
+  when the last was written, the paths behind a click; removed as ticked, only those files.
 
 ## ssh
 

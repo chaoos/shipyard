@@ -277,13 +277,26 @@ class DiagnosticsTest(unittest.TestCase):
     [it] = d["items"]
     self.assertEqual(it, {"kind": "warning", "file": "src/a.cpp", "line": 10, "col": 5,
                           "msg": "unused variable 'x' [-Wunused-variable]", "flag": "-Wunused-variable", "n": 2,
-                          "phase": "build"})
+                          "phase": "build", "at": 1})
 
   def test_same_warning_in_two_parts_is_two(self):
     w = b"a.c:1:1: warning: w\n"
     d = scan_diagnostics(b"[shipyard] configure (cmake)\n" + w + b"[shipyard] build\n" + w)
     self.assertEqual([i["phase"] for i in d["items"]], ["configure", "build"])
     self.assertEqual(d["parts"], {"configure": [1, 0], "build": [1, 0]})
+
+  def test_line_in_its_part(self):
+    """at: the line of the first one in its part, from 0, as the page splits the log (the marker its first line)."""
+    d = scan_diagnostics(b"prep\n[shipyard] configure (cmake)\nx\n[shipyard] build\nok\na.c:1:2: error: bad\na.c:1:2: error: bad\n")
+    self.assertEqual([(i["kind"], i["phase"], i["at"], i["n"]) for i in d["items"]], [("error", "build", 2, 2)])
+    # (a line with \r in it, progress, is one; shipyard's other lines count; a timestamp before the marker)
+    log = (b"a: error: in prep\n2026-01-01 10:00:00 [shipyard] build\n[shipyard] note\n\n"
+           b"progress\ra.c:3:1: warning: w [-Wall]\n\x0cb.c:1:1: error: e\n")
+    self.assertEqual([(i["file"], i["phase"], i["at"]) for i in scan_diagnostics(log)["items"]],
+                     [("a", "prep", 0), ("a.c", "build", 3), ("b.c", "build", 4)])
+    # (no marker for the page, so none here: what comes after it on its line, spaces before it)
+    log = b"one\n[shipyard] build now\n  [shipyard] build\nprogress\r[shipyard] build\na.c:1:1: error: e\n"
+    self.assertEqual([(i["phase"], i["at"]) for i in scan_diagnostics(log)["items"]], [("prep", 4)])
 
   def test_compiler_forms(self):
     log = (b"[shipyard] build\n"
@@ -430,13 +443,24 @@ class FingerprintTest(unittest.TestCase):
     self.assertIn("nosuch_command_sy", stderr)
 
   def test_failing_command_over_two_lines_reported_at_its_first(self):
-    # (only the line number and the command's name: bash's LINENO of a continued command varies, see the report)
+    # (joined, at its first line, whichever line bash's LINENO gives: its first (two words before the \) or its last)
     d = tmpdir(self)
     self.run_fp(d, "true\nnosuch_cmd_sy a b \\\n  c\ntrue\nfalse\n")
     errs = (d / "errs").read_text().splitlines()
     self.assertEqual(len(errs), 2, errs)
-    self.assertRegex(errs[0], r"^line 2: nosuch_cmd_sy\b.*\(exit code 127\b")
+    self.assertRegex(errs[0], r"^line 2: nosuch_cmd_sy a b c \(exit code 127\b")
     self.assertEqual(errs[1], "line 5: false (exit code 1)")
+    (d / "errs").unlink()  # (appended to)
+    for env_sh, err in (("nosuch_q --flag \\\n  more\n", "line 1: nosuch_q --flag more"),
+                        ("nosuch_q \\\n  more\n", "line 1: nosuch_q more"),
+                        ("echo a\nnosuch_q --flag \\\n  x \\\n  more\nfalse \\\n  y\n", "line 2: nosuch_q --flag x more"),
+                        ("false \\\n  more\n", "line 1: false more")):
+      self.run_fp(d, env_sh)
+      errs = (d / "errs").read_text().splitlines()
+      self.assertTrue(errs and errs[0].startswith(err + " (exit code "), (env_sh, errs))
+      if env_sh.startswith("echo"):
+        self.assertEqual(errs[1:], ["line 5: false y (exit code 1)"])
+      (d / "errs").unlink()
 
   def test_loading_failed_and_diff_of_two(self):
     a, b = tmpdir(self), tmpdir(self)

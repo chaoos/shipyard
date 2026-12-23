@@ -1,0 +1,281 @@
+/* the page's styles, part 3 of 4, in their original order (later rules win) */
+/* History: the versions of a machine, code or study */
+.vhist { display: grid; gap: 10px; }
+.vhbox { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.vhlist { border-collapse: collapse; width: 100%; }
+.vhlist td { padding: 4px 8px; font-size: 12.5px; vertical-align: top; cursor: pointer; border-bottom: 1px solid var(--line); }
+.vhlist tr:last-child td { border-bottom: none; }
+.vhlist tr:hover td, .vhlist tr.on td { background: var(--code); }
+.vhlist td.vhsum { color: var(--muted); }
+.vhlist td:not(.vhsum) { width: 1%; white-space: nowrap; }
+.vhlist td.vn:not(.vhsum) { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }  /* (a long name: cut, whole in its tip) */
+.vhlist td.vhevs { color: inherit; }  /* (an event between the versions: its line) */
+.vhlist .evmark { display: inline-block; width: 2ch; text-align: center; color: var(--muted); }
+.vhlist tr.ev-outcome .evmark { color: var(--accent); }
+.vhlist .vhran { color: var(--fg); }
+.vhlist tr.vhmore td { cursor: default; text-align: center; }
+.vhshow, .vhshow .chips { display: flex; gap: 5px 8px; flex-wrap: wrap; align-items: center; }
+.vhist input[data-hname] { width: 200px; }
+.vhist select[data-hagainst-n] { width: auto; max-width: 30ch; padding: 3px 6px; }
+.vhnote { display: inline-block; max-width: 44ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }  /* (a note up to 200 characters: whole in its tip) */
+#cfg-note { width: 320px; }
+.vhfile { margin: 8px 0 0; }
+.vhfile .logbox { margin: 4px 0 0; }
+.vhfile pre { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }  /* (long lines wrap) */
+pre.vdiff > span { display: grid; grid-template-columns: 1fr; }
+pre.vdiff .dn { display: none; }
+pre.vdiff.lnum > span { grid-template-columns: var(--lnw, 3ch) 1fr; column-gap: 1.5ch; }
+pre.vdiff.lnum .dn { display: block; text-align: right; color: var(--muted); opacity: .75; user-select: none; }  /* (the file's line: the new one's, a removed line the old one's) */
+nav { display: flex; gap: 4px; }
+nav > a { padding: 5px 10px; border-radius: 6px; color: var(--fg); }
+nav > a.active { background: var(--code); font-weight: 600; }
+/* a tab's activity: running, queued, and (outlined in the colour of a cell not looked at) finished since it was looked at */
+/* the number beside a tab: a button of its own (it shows Activity's Under way now) */
+nav { align-items: center; }
+nav .nact { display: inline-flex; gap: 4px; margin-left: -4px; padding: 3px 4px; font-size: 11.5px; font-weight: 600; background: none; border: 0; border-radius: 6px; cursor: pointer; }
+nav .nact:hover { background: var(--code); }
+nav .nact:empty { display: none; }
+/* Activity: Under way now (each Try and Run, its runs running under it), the log since you last looked */
+#v-activity section + section { margin-top: 18px; }
+#v-activity h3 { margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
+#v-activity h2:focus { outline: none; } #v-activity h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul.now { list-style: none; margin: 0; padding: 0; }
+ul.now li { padding: 2px 0; }
+ul.now ul { list-style: none; margin: 2px 0 4px; padding-left: 22px; }
+ul.now.later { margin-top: 4px; }
+ul.now .t { white-space: nowrap; }
+#act-filt { gap: 12px; align-items: center; }
+#act-filt .actof { display: inline-flex; align-items: center; gap: 6px; } #act-filt .actof select { width: auto; max-width: 320px; }
+ul.evlog { list-style: none; margin: 0; padding: 0; }
+ul.evlog li { display: flex; gap: 8px; align-items: baseline; padding: 2px 4px; border-radius: 4px; }
+ul.evlog .evmark { flex: none; width: 1.2em; text-align: center; color: var(--muted); }
+ul.evlog .evt { flex: none; min-width: 3.4em; font-variant-numeric: tabular-nums; }
+ul.evlog .evs { min-width: 0; }
+ul.evlog li.unread { font-weight: 600; } ul.evlog li.unread .evmark { color: var(--new); }
+ul.evlog .evabout { color: var(--muted); font-weight: normal; } ul.evlog .evabout .nic { width: 13px; height: 13px; margin-right: 3px; vertical-align: -2px; }
+.newmark { font-size: 11px; font-weight: 600; color: var(--new); }
+p.leftoff { display: flex; align-items: center; gap: 8px; margin: 8px 0; color: var(--muted); font-size: 12px; }
+p.leftoff[role=separator]::before, p.leftoff[role=separator]::after { content: ''; flex: 1; border-top: 1px dashed var(--muted); }
+/* beside a study, machine or code in its list: its events not seen yet; red with an item in Needs attention */
+.list a.item > .ucount { float: right; margin: 1px 0 0 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; background: var(--code); color: var(--fg); }
+.list a.item > .ucount.att, nav .acount { background: var(--err-bg); color: var(--err); box-shadow: inset 0 0 0 1.5px var(--err); }
+/* Needs attention: an item a line, its buttons at its right; the builds done folded out under it; the number beside Activity */
+nav .acount { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 17px; }
+ul.attnl li { flex-wrap: wrap; padding: 3px 4px; }
+ul.attnl li .evmark { color: var(--ok); } ul.attnl li.red .evmark { color: var(--err); font-weight: 700; }
+ul.attnl li .evs { flex: 1 1 24em; }
+ul.attnl .attnacts { display: inline-flex; gap: 4px; flex: none; margin-left: auto; }
+ul.attnl li.gone { opacity: .75; }
+ul.attnl ul.attnb { flex-basis: 100%; margin: 2px 0 4px 2em; padding: 0; list-style: none; }
+.nact > span { padding: 0 6px; border-radius: 999px; line-height: 17px; }
+.nact .run { background: var(--run-bg); color: var(--run); }
+.nact .queued { background: var(--none-bg); color: var(--none); }
+.nact .ok { background: var(--ok-bg); color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--new); }
+.nact .err { background: var(--err-bg); color: var(--err); box-shadow: inset 0 0 0 1.5px var(--new); }
+#run-list .item.new { box-shadow: inset 3px 0 0 var(--new); }
+.list a.item.on, #run-list a.item.on { box-shadow: inset 3px 0 0 var(--accent); }  /* (the one chosen; over: not seen yet) */
+.donechip { background: var(--ok-bg); color: var(--ok); }
+/* beside a study's title: what is shown is the last known, a new one is being worked out (only once it takes a while) */
+.working { font-style: italic; animation: appear 1ms .4s backwards; }
+@keyframes appear { from { visibility: hidden; } }
+.late { animation: appear 1ms .4s backwards; }  /* (a sign seen only once it takes a while: a quick answer does not flash) */
+[data-working][hidden] { display: inline; visibility: hidden; animation: none; }  /* (a study's: its place there always, nothing moves) */
+.chips.counts.old { animation: faint 1ms .4s forwards; } @keyframes faint { to { opacity: .55; } }  /* (the list's: as last known) */
+nav > a:hover { text-decoration: none; background: var(--code); }
+.cfg-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* the studies and the configuration's list stay in view, scrolled on their own (lib/reveal.js: listReveal) */
+.cfg-grid > .list { position: sticky; top: calc(var(--hdr, 52px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - 24px); overflow-y: auto; overscroll-behavior: contain; }
+/* (narrow: stacked, a short box above what is shown, not sticking) */
+@media (max-width: 800px) { .cfg-grid { grid-template-columns: minmax(0, 1fr); } .cfg-grid > .list { position: static; max-height: 35vh; } }
+/* (Commands open beside the form: the list's room for the form, unless there is enough for all) */
+@media (max-width: 1499px) { #v-config:has(#cmdpanel) .cfg-grid { grid-template-columns: minmax(0, 1fr); } #v-config:has(#cmdpanel) #cfg-list { display: none; } }
+/* the editor's head (title, Save, the file, what Save said) stays in reach on a long step; its height is --ehead */
+#cfg-editor .ehead { position: sticky; top: var(--hdr, 52px); z-index: 3; background: var(--panel); padding-bottom: 6px; }
+#cfg-editor .ehead #cfg-out { max-height: 25vh; overflow: auto; }
+/* (what is scrolled or tabbed to below it, the steps' tabs, a field: clear of it too) */
+#cfg-editor :is(.csteps, #cfg-test, [data-cpanel] :is(input, select, textarea, button, a, summary, [tabindex]), .vhist :is(button, a)) { scroll-margin-top: calc(var(--ehead, 0px) + 8px); }
+.list { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.list h4 { margin: 4px 4px 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; display: flex; align-items: center; }
+.list h4 button { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.list a.item { display: block; padding: 5px 8px; border-radius: 6px; color: var(--fg); }
+.list a.item:hover { background: var(--code); text-decoration: none; }
+.list a.item.on { background: var(--code); font-weight: 600; }
+.list a.item .meta { font-weight: 400; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list .sep { height: 12px; }
+.list h4 button + button { margin-left: 4px; }
+/* a machine and its last test at its right (a link of its own: its Test tab); not connected: Connect under both */
+.list .irow { display: flex; flex-wrap: wrap; align-items: flex-start; border-radius: 6px; }
+.list .irow > a.item { flex: 1; min-width: 0; }
+.list .irow:has(> a.item.on) { background: var(--code); }
+.list .irow a.tmark { padding: 5px 8px 5px 4px; font-size: 12px; white-space: nowrap; color: var(--muted); border-radius: 6px; }
+.list .irow a.tmark:hover { background: var(--code); text-decoration: none; }
+.list .irow .tconn { flex-basis: 100%; padding: 0 8px 4px 26px; font-size: 12px; }
+.list a.item .ttl { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list a.item .ttl .meta { display: inline; }  /* (a study's name beside its title) */
+.list a.item .chips.counts { display: flex; margin-top: 1px; }  /* (a study's counts: all of them, on as many lines as they need) */
+#run-list .item.done .ttl { display: flex; } .tcut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }  /* (a long title cut before its ✓) */
+#run-list a.item { scroll-margin-top: 80px; }  /* (gone to by keyboard: below that head) */
+/* the studies' head (its title, + New, the filter) stays put as the list scrolls under it (-10px: the list's padding) */
+#run-list .lhead { position: sticky; top: -10px; margin: -10px -10px 0; padding: 10px 10px 4px; background: var(--panel); z-index: 1; border-radius: 10px 10px 0 0; }
+#run-q { width: 100%; margin: 0 0 2px; font: inherit; font-size: 12.5px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); }
+.cfgdel a.item .meta { white-space: normal; }  /* (removed when, its note: whole) */
+.editor, .eframe { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.editor h3, .eframe h3 { margin: 0; font-size: 15px; }  /* (.eframe: its frame till it is loaded, config/editor.js) */
+.fields { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px 12px; align-items: start; margin-top: 10px; }
+@media (max-width: 700px) { .fields { grid-template-columns: minmax(0, 1fr); } }
+.fields label { padding-top: 5px; font-size: 13px; }
+.fields .hint { color: var(--muted); font-size: 12px; margin-top: 2px; }
+#cfg-rootis code { overflow-wrap: anywhere; }
+.fields .off { opacity: .5; }  /* (a setting that does not count now) */
+details.hint > summary { cursor: pointer; list-style: none; } details.hint > summary::after { content: ' …'; color: var(--accent); }  /* (a long hint folded) */
+input[type=text], input[type=search], textarea, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 100%; }
+input[type=text]:disabled { opacity: .45; cursor: not-allowed; }
+textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; min-height: 60px; resize: vertical; }
+/* code editors (textarea[data-lang]: highlighted text behind a transparent textarea, line numbers that follow
+   wrapped lines) and views (pre[data-lang]) */
+.ced { position: relative; border: 1px solid var(--line); border-radius: 6px; background: var(--code); max-height: 70vh; overflow: auto; resize: vertical; min-height: 3.5em; }
+.ced.sized { max-height: none; }  /* (enlarged by hand, with the corner: as tall as it was pulled) */
+.ced:focus-within { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
+/* (Escape in it: what Tab does now, at its top right, also of a long one scrolled; it takes no height) */
+.ced.tabout::before { content: 'Tab: next field'; position: sticky; top: 4px; z-index: 1; display: block; width: max-content; height: 18px; margin: 0 6px -18px auto; box-sizing: border-box;
+  padding: 0 4px; border-radius: 4px; font-size: 11px; line-height: 18px; color: var(--muted); background: var(--panel); pointer-events: none; }
+.ced-in { position: relative; display: flex; flex-direction: column; min-height: 100%; }
+.ced-in > .ced-hl { flex: 1 0 auto; }
+.ced-hl, .ced .ced-ta, pre.cview { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; tab-size: 4; letter-spacing: 0; }
+.ced-hl, .ced .ced-ta { margin: 0; padding: 6px 10px 6px 50px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; border: 0; border-radius: 0; }
+.ced-hl { background: linear-gradient(to right, var(--line) 0 40px, transparent 40px); min-height: calc(3em + 12px); overflow: visible; }
+.ced .ced-ta { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; color: transparent; background: transparent; caret-color: var(--fg); resize: none; overflow: hidden; box-shadow: none; outline: none; }
+.ced .ced-ta::placeholder { color: var(--muted); opacity: .7; }
+.ced .ced-ta::placeholder, input[type=text]::placeholder { font-style: italic; }
+.ced:has(.ced-ta:placeholder-shown) { background: transparent; border-style: dashed; }  /* (empty: no line numbers until something is typed) */
+.ced:has(.ced-ta:placeholder-shown) .ced-hl { background: none; }
+.ced .ced-ta::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); color: transparent; }
+pre.cview { padding: 6px 10px 6px 50px; background: linear-gradient(to right, var(--line) 0 40px, var(--code) 40px); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ced-hl .l, pre.cview .l { display: block; position: relative; min-height: 1.5em; }
+.ced-hl .l::before, pre.cview .l::before { content: attr(data-n); position: absolute; left: -48px; width: 34px; text-align: right; color: var(--muted); opacity: .75; user-select: none; }
+.ced:has(.ced-ta:placeholder-shown) .ced-hl .l::before { content: none; }
+pre.cview.noln { padding-left: 10px; background: var(--code); }  /* (a script view, line numbers off: the box of the logs) */
+pre.cview.noln .l::before { display: none; }
+.logbox > pre.cview { margin: 0; border-radius: 0 0 6px 6px; }
+.hk { color: #8250df; font-weight: 600; } .hs { color: #0a7a3c; } .hc { color: var(--muted); font-style: italic; } .hv { color: #b35900; }
+.hp { color: var(--accent); font-weight: 600; } .hn { color: #0550ae; } .hb { color: #b3005a; font-weight: 600; } .ht { color: #0550ae; font-weight: 600; }
+.ced-hl .phbad { color: var(--err); text-decoration: wavy underline var(--err); }  /* (a placeholder no run has; PROGRAM) */
+textarea.big { min-height: 150px; }
+textarea.raw { min-height: 420px; }
+#cfg-check, #study-check { margin-top: 6px; font-size: 12.5px; overflow-wrap: anywhere; } #cfg-check.ok, #study-check.ok { color: var(--ok); } #cfg-check.bad, #study-check.bad { color: var(--err); }  /* (the TOML tab's draft check) */
+input.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; }
+.checks { display: flex; gap: 4px 14px; flex-wrap: wrap; padding-top: 5px; }
+.checks label { padding: 0; display: inline-flex; gap: 5px; align-items: center; }
+.checks .envs { display: inline-flex; gap: 4px 10px; padding-left: 4px; border-left: 2px solid var(--line); margin-right: 6px; }
+.checks .envs label { color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.checks .mrow { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }  /* (a machine and its environments: a row each) */
+.checks .mrow > label:first-child { min-width: 14ch; }
+.checks .mrow .envs { flex-wrap: wrap; min-width: 0; } .checks .mrow .envs label { white-space: nowrap; }  /* (long names: whole, the row wraps) */
+details.envnames > summary { color: var(--muted); font-size: 12px; cursor: pointer; padding-top: 5px; }
+.fields > .wherecount { grid-column: 2; } @media (max-width: 700px) { .fields > .wherecount { grid-column: auto; } }
+#matrix th.mgroup { text-align: left; border-bottom: 1px solid var(--line); }
+/* its name: stays beside the columns on the left (--stickw: their width) while the box is scrolled sideways over its own */
+#matrix th.mgroup > .mglab { position: sticky; left: calc(var(--stickw) + 10px); display: inline-block; } #matrix.compact th.mgroup > .mglab { left: calc(var(--stickw) + 4px); }  /* (+ the cell's padding) */
+#matrix th.mgroup, #matrix th.collapsed { border-left: 1px solid var(--line); }
+#matrix .tw { display: inline-block; width: 14px; color: var(--muted); cursor: pointer; user-select: none; }
+#matrix .tw:hover { color: var(--fg); }
+#matrix a.focus { color: inherit; cursor: pointer; }
+#matrix a.focus:hover { text-decoration: underline; }
+#matrix td.cell.dim { opacity: .35; }
+#matrix td.sum .dots { letter-spacing: 1px; font-size: 12px; }
+#matrix td.sum .dots span { background: none; }
+#matrix td.sum .dots .s-up-to-date { color: var(--ok); } #matrix td.sum .dots .s-stale { color: var(--warn); }
+#matrix td.sum .dots .s-failed, #matrix td.sum .dots .s-lost, #matrix td.sum .dots .s-skipped { color: var(--err); }
+#matrix td.sum .dots .s-running, #matrix td.sum .dots .s-starting, #matrix td.sum .dots .s-queued { color: var(--run); }
+#matrix td.sum .dots .s-never-built, #matrix td.sum .dots .s-cleaned, #matrix td.sum .dots .s-configured, #matrix td.sum .dots .s-checking { color: var(--none); }
+#matrix.compact th, #matrix.compact td { padding: 3px 4px; }
+#matrix.compact th:first-child, #matrix.compact td.code { width: 200px; }
+#matrix.compact td.code.grp, #matrix.compact td.code.leaf { width: auto; }
+#matrix.compact td.code .meta, #matrix.compact td.code .mono, #matrix.compact td.code .fact { display: none; }
+#matrix.compact th .host, #matrix.compact th .fact { display: none; }
+#matrix.compact th.envh { font-size: 11px; }
+#matrix.compact td.sqc { vertical-align: middle; }
+:is(#matrix, .mlegend) .sq { height: 18px; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 600; }
+:is(#matrix, .mlegend) .sq.s-up-to-date { background: var(--ok); opacity: .55; } :is(#matrix, .mlegend) .sq.s-stale { background: var(--warn); opacity: .75; }
+:is(#matrix, .mlegend) .sq.s-running, :is(#matrix, .mlegend) .sq.s-starting { background: var(--run); } :is(#matrix, .mlegend) .sq.s-queued { background: var(--info); opacity: .7; }
+:is(#matrix, .mlegend) .sq.s-failed, :is(#matrix, .mlegend) .sq.s-lost, :is(#matrix, .mlegend) .sq.s-skipped { background: var(--err); }
+:is(#matrix, .mlegend) .sq span { color: var(--bg); }
+:is(#matrix, .mlegend) .sq.s-never-built, :is(#matrix, .mlegend) .sq.s-cleaned, :is(#matrix, .mlegend) .sq.s-configured, :is(#matrix, .mlegend) .sq.s-checking, :is(#matrix, .mlegend) .sq.s-cancelled { background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }
+:is(#matrix, .mlegend) .sq.s-never-built span, :is(#matrix, .mlegend) .sq.s-cleaned span, :is(#matrix, .mlegend) .sq.s-configured span { color: var(--muted); }
+/* compact: what the squares say, above them; a row one line high: its name cut (whole in its title), then the remote's short badges */
+.mlegend { display: flex; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 6px; } .mlegend[hidden] { display: none; }
+.mlegend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.mlegend .sq { width: 18px; display: inline-flex; }
+.mlegend .sq.lnew { box-shadow: inset 0 0 0 3px var(--new); } .mlegend .sq.lrbh { box-shadow: inset 0 0 0 2px var(--info); }
+#matrix .cline { display: flex; align-items: center; gap: 4px; }
+#matrix .cline > * { flex: none; } #matrix .cline > :is(a.focus, .cellerr) { flex: 0 1 auto; min-width: 3ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#matrix .cline .tw { margin-right: -4px; } #matrix .cline .rbs { margin-top: 0; flex-wrap: nowrap; }
+#matrix.compact .rbs { gap: 2px; } #matrix.compact .rb { padding: 0 3px; }
+.mbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.mbar input { width: 280px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12px; }
+.mbar .chips { display: inline-flex; gap: 5px; flex-wrap: wrap; }
+:is(.mbar, .vhshow) .chip { font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted); cursor: pointer; }
+:is(.mbar, .vhshow) .chip:hover { text-decoration: none; color: var(--fg); }
+:is(.mbar, .vhshow) .chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.mbar .chip.zero:not(.on) { border-style: dashed; }
+.mbar.mfilt { flex-direction: column; align-items: stretch; gap: 5px; }
+.mbar .mflabel { font-size: 12px; color: var(--muted); min-width: 82px; display: inline-flex; align-items: center; }
+.mbar .chip .nic { width: 11px; height: 11px; margin-right: 3px; color: inherit; }
+:is(.mbar, .batchbar) .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+:is(.mbar, .batchbar) .seg button { padding: 2px 10px; font-size: 12px; color: var(--muted); border-right: 1px solid var(--line); cursor: pointer; }
+:is(.mbar, .batchbar) .seg button:last-child { border-right: 0; }
+:is(.mbar, .batchbar) .seg button:hover { text-decoration: none; color: var(--fg); }
+:is(.mbar, .batchbar) .seg button.on { background: var(--code); color: var(--fg); font-weight: 600; }
+/* nothing to build yet (builds/matrix.js renderFirst): its two steps in place of the filter, the chips and the table;
+   Recent too while there are no builds */
+#v-builds.unconfigured :is(.mbar, .mlegend, .mwrap), #v-builds.nobuilds :is(#recent-h, #recent-wrap) { display: none; }
+#mfirst .banner { white-space: normal; }
+#mfirst p { margin: 0; }
+.firststeps { margin: 6px 0; padding-left: 1.4em; } .firststeps li + li { margin-top: 3px; }
+.firststeps li.done { color: var(--muted); }
+dialog.ask.wide { max-width: min(760px, calc(100vw - 32px)); width: 760px; }
+.badge.oldb, .badge.staleb { cursor: pointer; }
+.badge.accepted { background: transparent; color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); }  /* (a change accepted by hand: Accept as current) */
+.badge.oldb:hover, .badge.staleb:hover, button.badge:hover { text-decoration: underline; }
+button.badge { border: 0; cursor: pointer; font-family: inherit; line-height: inherit; }  /* (a badge that opens something: 'N files missing') */
+#old-dlg { width: 900px; max-width: min(900px, calc(100vw - 32px)); }
+#old-dlg .olditem { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+#old-dlg .oldwhy { font-weight: 600; margin-bottom: 4px; }
+#old-dlg .vhfile { margin: 6px 0; }
+#old-dlg .oldbetween { margin: 4px 0; }
+#old-dlg .oldact { position: sticky; bottom: -18px; justify-content: flex-end; flex-wrap: nowrap; margin: 14px 0 -18px; padding: 10px 0 18px; border-top: 1px solid var(--line); background: var(--panel); }
+#old-dlg .oldact > button { flex: none; } #old-dlg .oldact > :first-child { margin-right: auto; }
+#old-dlg .chg summary { cursor: pointer; margin-top: 4px; }
+#convert-dlg { width: 900px; max-width: min(900px, calc(100vw - 32px)); }
+#convert-dlg [data-vdiff] .log { max-height: 46vh; overflow: auto; }
+#convert-dlg [data-vproblems] ul, #convert-dlg [data-vnotes] ul { margin: 4px 0 0; padding-left: 20px; }
+dialog.ask .agive { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 4px 0 12px; }
+dialog.ask .agive > div { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+dialog.ask .agive input[type=text] { width: 200px; max-width: 100%; }
+dialog.ask .picklist { max-height: 34vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0 10px; }
+dialog.ask .picklist label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; } dialog.ask .picklist label[hidden] { display: none; }  /* (Try: a point without the values ticked) */
+dialog.ask .picklist label.off { opacity: .5; cursor: default; }
+dialog.ask .tvals { margin: 4px 0 10px; }
+dialog.ask .tvals > div { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; padding: 2px 0; }
+dialog.ask .tvals > div > b { min-width: 7em; font-weight: 500; }
+dialog.ask .tvals label { display: inline-flex; gap: 5px; align-items: baseline; cursor: pointer; }
+dialog.ask .nums { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
+dialog.ask .nums input[type=number] { width: 70px; }
+dialog.ask td .ok { color: var(--ok); font-weight: 600; }
+#matrix th.envh { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-weight: 600; font-size: 12.5px; }
+/* the parts of an environment's or variant's name (util.js partsHtml): never split, one too long cut; compact: the name on one line, cut */
+#matrix .ep { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+#matrix.compact :is(th.envh, td.leaf) a.focus { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#matrix.compact .ep { display: inline; } #matrix.compact .ep + wbr { display: none; }  /* (a wbr breaks in nowrap too) */
+.sub { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.sub .row b { font-size: 13px; }
+/* Fetch's dialog (runs/fetch.js fetchDialog): by machine, a run each (many: by output), what it misses and what is there */
+dialog.ask .fmachine + .fmachine { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+dialog.ask .fmachine h5 { margin: 0 0 6px; font-size: 13px; }
+dialog.ask .fmachine details { margin: 4px 0; } dialog.ask .fmachine details details { margin-left: 16px; }
+dialog.ask .fmachine summary { cursor: pointer; overflow-wrap: anywhere; }
+dialog.ask .fmiss, dialog.ask .flist { margin: 4px 0; padding-left: 1.4em; overflow-wrap: anywhere; }
+dialog.ask .fmiss .ok { color: var(--ok); } dialog.ask .fmiss .warn { color: var(--warn); }
+dialog.ask .flisting { margin: 4px 0 4px 16px; font-size: 12px; } dialog.ask .flisting td { padding: 1px 8px 1px 0; }
+#act-notify:not([hidden]) { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin: -4px 0 6px; font-size: 13px; }
+#act-notify label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }

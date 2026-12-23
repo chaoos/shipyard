@@ -8,6 +8,8 @@ all hubs use, so a host connected once (by hand for a password or MFA: MASTER_HI
 """
 
 from __future__ import annotations
+import gzip
+import hashlib
 import hmac
 import json
 import logging
@@ -16,8 +18,8 @@ import re
 import secrets
 import selectors
 import shlex
-import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from http.cookies import CookieError, SimpleCookie
@@ -30,6 +32,7 @@ CONTROL_PATH = "~/.ssh/plot_hub-%C"  # (the name from before there were several 
 SSH_BASE = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
             "-o", f"ControlPath={CONTROL_PATH}"]
 SSH = [*SSH_BASE, "-o", "ControlMaster=auto", "-o", "ControlPersist=30m"]  # shares (or opens) one connection
+ARG_MAX = 131072  # bytes of one argument of a command (Linux): a longer script goes to bash's stdin here too, as over ssh
 MASTER_HINT = f"ssh -o ControlMaster=yes -o ControlPath={CONTROL_PATH} -o ControlPersist=yes -fN"
 EOF = "PLOT_HUB_EOF"  # here-document delimiter in the scripts sent to the machines
 HEARTBEAT_STALE = 90  # s without a heartbeat: the job is lost (killed, machine rebooted)
@@ -92,11 +95,23 @@ def job_state_sh(d: str) -> str:
 
 
 class NotFound(Exception):
-  pass
+  """A 404; its message is the whole error ('No build 12')."""
+
+
+class Conflict(Exception):
+  """A 409: what was asked for no longer fits what is there (extra: sent along, e.g. what is there now)."""
+
+  def __init__(self, msg, **extra):
+    super().__init__(msg)
+    self.extra = extra
 
 
 class Disconnected(RuntimeError):
   """The target was disconnected in the hub: no ssh calls until it is connected again."""
+
+
+class NoAnswer(RuntimeError):
+  """ssh itself failed (no connection, or it broke): what the script did is not known."""
 
 
 def git(*args, cwd=None, timeout=120, env=None) -> str:
@@ -108,6 +123,31 @@ def git(*args, cwd=None, timeout=120, env=None) -> str:
 
 
 # --- Machines over ssh ----------------------------------------------------------------------------
+
+class Output:
+  """What a command writes, for a reader (read, as a file's), as it comes: nothing of it kept. No byte for timeout s:
+  TimeoutExpired."""
+
+  def __init__(self, p, timeout):
+    self.p, self.timeout = p, timeout
+    self.buf, self.ended = b"", False
+
+  def fill(self) -> bool:
+    """Whether there is more (waits for it)."""
+    if not self.buf and not self.ended:
+      with selectors.DefaultSelector() as sel:
+        sel.register(self.p.stdout, selectors.EVENT_READ)
+        if not sel.select(self.timeout):
+          raise subprocess.TimeoutExpired(self.p.args, self.timeout)
+      self.buf = os.read(self.p.stdout.fileno(), 65536)
+      self.ended = not self.buf
+    return not self.ended
+
+  def read(self, n=65536) -> bytes:
+    self.fill()
+    out, self.buf = self.buf[:n], self.buf[n:]
+    return out
+
 
 class SshTarget:
   """This machine (no host) or an ssh host. Needs name, host, local and disconnected, and a hub
@@ -126,6 +166,8 @@ class SshTarget:
       script = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()) + script
     if self.local:
       cmd, inp = ["bash", "-c", script], data
+      if data is None and len(script) * 4 >= ARG_MAX and len(script.encode()) >= ARG_MAX:
+        cmd, inp = ["bash", "-s"], script.encode()
     elif data is None:
       cmd, inp = [*SSH, self.host, "bash -s"], script.encode()
     else:
@@ -142,10 +184,63 @@ class SshTarget:
       err = r.stderr.decode(errors="replace").strip() or f"exit code {r.returncode}"
       if not self.local and r.returncode == 255:  # ssh itself failed (a command failing is no connection problem)
         self.hub.contact_failed(self.name, err)
+        raise NoAnswer(f"{self.name}: {err}")
       raise RuntimeError(f"{self.name}: {err}")
     if not self.local:
       self.hub.contact_ok(self.name)
     return r.stdout
+
+  def sh_stream(self, script, read, timeout=60) -> str:
+    """Run a bash script on the target, what it prints passed on as it comes, whatever its size: read(out: Output)
+    reads it. Errors as sh's, also when it failed midway (read may have had a part of it then); an error of read's
+    ends the script. timeout: s without a byte from it (not of the whole: one that still comes is not cut off).
+    What it wrote to stderr (the end of it)."""
+    if self.disconnected and not self.local:
+      raise Disconnected(f"{self.name} is disconnected (connect it in the connection overlay)")
+    # (stderr and the script in files: no pipe that fills while the other is read)
+    with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as inp:
+      if not self.local:
+        inp.write(script.encode())
+        inp.seek(0)
+      p = subprocess.Popen(["bash", "-c", script] if self.local else [*SSH, self.host, "bash -s"], stdin=inp, bufsize=0,
+                           stdout=subprocess.PIPE, stderr=err, cwd=Path.home(), start_new_session=self.local)
+      out, failed = Output(p, timeout), None
+      try:
+        try:
+          read(out)
+          while out.fill():  # (what it did not read: the padding of an archive)
+            out.buf = b""
+        except subprocess.TimeoutExpired:
+          raise
+        except Exception as e:
+          if not out.ended:
+            raise
+          failed = e  # (it had all there was: the command's own error first, if it has one)
+        rc = p.wait(timeout)
+      except subprocess.TimeoutExpired:
+        if not self.local:
+          self.hub.contact_failed(self.name, f"no answer within {timeout} s")
+        raise
+      finally:
+        p.stdout.close()  # (one on a machine ends by it: nobody reads what it writes)
+        if p.returncode is None:
+          try:
+            os.killpg(p.pid, 9) if self.local else p.kill()
+          except OSError:
+            pass
+          p.wait()
+      err.seek(max(0, err.seek(0, 2) - 65536))
+      said = err.read().decode(errors="replace").strip()
+    if rc:
+      msg = said[-4000:] or f"exit code {rc}"
+      if not self.local and rc == 255:
+        self.hub.contact_failed(self.name, msg)
+      raise RuntimeError(f"{self.name}: {msg}")
+    if not self.local:
+      self.hub.contact_ok(self.name)
+    if failed:
+      raise failed
+    return said
 
   def sh_lines(self, script, on_line, cancelled=lambda: False, timeout=86400) -> bool:
     """Run a bash script on the target, each line it prints passed to on_line as it comes. cancelled(): checked
@@ -161,37 +256,42 @@ class SshTarget:
     sel, buf, pgid, err, start = selectors.DefaultSelector(), b"", None, b"", time.time()
     sel.register(p.stdout, selectors.EVENT_READ); sel.register(p.stderr, selectors.EVENT_READ)
     stop = False
-    while sel.get_map():
-      if cancelled() or time.time() - start > timeout:
-        stop = True
-        break
-      for k, _ in sel.select(0.5):
-        data = os.read(k.fd, 65536)
-        if not data:
-          sel.unregister(k.fileobj)
-          continue
-        if k.fileobj is p.stderr:
-          err = (err + data)[-4000:]
-          continue
-        buf += data
-        *lines, buf = buf.split(b"\n")
-        for line in lines:
-          text = line.decode(errors="replace")
-          if pgid is None and text.startswith("pgid "):
-            pgid = text[5:].strip()
-          else:
-            on_line(text)
+    try:
+      while sel.get_map():
+        if cancelled() or time.time() - start > timeout:
+          stop = True
+          break
+        for k, _ in sel.select(0.5):
+          data = os.read(k.fd, 65536)
+          if not data:
+            sel.unregister(k.fileobj)
+            continue
+          if k.fileobj is p.stderr:
+            err = (err + data)[-4000:]
+            continue
+          buf += data
+          *lines, buf = buf.split(b"\n")
+          for line in lines:
+            text = line.decode(errors="replace")
+            if pgid is None and text.startswith("pgid "):
+              pgid = text[5:].strip()
+            else:
+              on_line(text)
+    finally:
+      sel.close(); p.stdout.close(); p.stderr.close()
     if stop:
-      if pgid and pgid.isdigit():
-        try:
-          if self.local:
-            os.killpg(int(pgid), 15)
-          else:
-            subprocess.run([*SSH, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-          pass
-      p.kill()
-      p.wait()
+      try:
+        if self.local:  # (a session of its own: its process group is its pid, the pgid line read or not yet)
+          os.killpg(p.pid, 15)
+        elif pgid and pgid.isdigit():
+          subprocess.run([*SSH, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
+      except (OSError, subprocess.TimeoutExpired):
+        pass
+      try:
+        p.wait(5)  # (its traps: what it made there removed)
+      except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
       return False
     if buf:
       on_line(buf.decode(errors="replace"))
@@ -225,7 +325,7 @@ class SshTarget:
         r = subprocess.run([*SSH_BASE, "-o", "ControlMaster=yes", "-o", "ControlPersist=yes", "-fN", self.host],
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, timeout=30)
         err.seek(0)
-        msg = " ".join(err.read().decode(errors="replace").split())
+        msg = err.read().decode(errors="replace").strip()
       # ssh may complain about the new master (e.g. another call opened one at the same time, or
       # an old one was still closing): what counts is whether a connection is open now.
       for _ in range(10):
@@ -237,7 +337,8 @@ class SshTarget:
       if "Permission denied" in msg or "Could not resolve" in msg:
         break
     self.hub.contact_failed(self.name, msg or f"exit code {r.returncode}")
-    raise RuntimeError(f"Connecting to {self.host} failed: {msg.rstrip('.') or r.returncode}. If it needs a password "
+    why = (msg.splitlines() or [""])[-1].strip().rstrip(".")  # (before it: the login banner, all of it in contact)
+    raise RuntimeError(f"Connecting to {self.host} failed: {why or r.returncode}. If it needs a password "
                        f"or MFA, connect in a terminal: {MASTER_HINT} {self.host}")
 
   def disconnect(self) -> str:
@@ -268,17 +369,56 @@ h1 { font-size: 18px; margin: 0 0 6px; } p { color: var(--muted); margin: 0 0 14
 input, button { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
 input { width: 100%; box-sizing: border-box; margin-bottom: 10px; font-family: ui-monospace, Menlo, monospace; }
 button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { input, button { font-size: 16px; min-height: 40px; } }
 </style></head><body><form method="get" action="/">
 <h1>{title}</h1><p>Enter the token that <code>{script}</code> printed in its terminal.</p>{error}
 <input name="token" type="password" autocomplete="current-password" placeholder="token" autofocus required>
 <button>Open</button></form></body></html>"""
 
 
+# Types worth compressing (not text/event-stream: written as it comes, never gzipped)
+ZIPPABLE = ("application/json", "application/javascript", "image/svg+xml")
+
+
+def zippable(ctype: str) -> bool:
+  t = ctype.split(";")[0].strip().lower()
+  return (t.startswith("text/") and t != "text/event-stream") or t in ZIPPABLE
+
+
+def accepts_gzip(header: str | None) -> bool:
+  """Whether an Accept-Encoding takes gzip ('gzip, br', 'gzip;q=0.5'; not 'gzip;q=0')."""
+  for part in (header or "").split(","):
+    coding, *params = (x.strip() for x in part.split(";"))
+    if coding.lower() != "gzip":
+      continue
+    q = next((x.split("=", 1)[1] for x in params if x.lower().startswith("q=")), "1")
+    try:
+      return float(q) > 0
+    except ValueError:
+      return False
+  return False
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+  """Whether an If-None-Match names etag, in either encoding (its '-gz' one too): '*' names any."""
+  plain = lambda t: t.strip().removeprefix("W/").replace('-gz"', '"')
+  return any(t.strip() == "*" or plain(t) == plain(etag) for t in (if_none_match or "").split(",") if t.strip())
+
+
+def body_etag(data: bytes) -> str:
+  return '"' + hashlib.sha1(data).hexdigest()[:16] + '"'
+
+
 class BaseHandler(BaseHTTPRequestHandler):
   """Routes (ROUTES: [(method, regex, function(handler, arg, *groups))]), the access token, and
-  the protections of a server that runs commands: Host header, JSON posts only."""
+  the protections of a server that runs commands: Host header, JSON posts only. HTTP/1.1: a connection kept
+  for the next request (the page's files: one ssh -L channel, not one each)."""
 
+  protocol_version = "HTTP/1.1"
+  timeout = 300  # (s: an idle connection closed)
+  disable_nagle_algorithm = True  # (else the body, written after the headers, waits ~40 ms for their ACK)
   ROUTES: list = []
+  PUBLIC: list = []  # routes like ROUTES (GET only) answered without the token: files of the page, no data in them
   ICONS: dict = {}  # {"svg"|"png": (path, content type)}
   TITLE = SCRIPT = ""
 
@@ -289,28 +429,61 @@ class BaseHandler(BaseHTTPRequestHandler):
   def log_message(self, fmt, *args):
     logging.getLogger(self.server_version).debug(fmt % args)
 
-  def send_json(self, obj, code=200):
+  def send_json(self, obj, code=200, headers=None):
     data = json.dumps(obj).encode()
+    etag = body_etag(data) if code == 200 and self.command == "GET" else None
+    self.send_body(data, "application/json", "no-store", etag=etag, code=code, headers=headers)
+
+  def send_body(self, data: bytes, ctype, cache, etag=None, gz=None, code=200, name=None, headers=None):
+    """An answer in memory: gzipped (gz if given) when its type compresses, it is over 1 KB and the browser takes
+    gzip; with an etag, 304 without a body to a request that has it already (in either encoding). name: its file's.
+    headers: {name: value}, further ones."""
+    vary = zippable(ctype)
+    zipped = vary and len(data) > 1024 and accepts_gzip(self.headers.get("Accept-Encoding"))
+    tag = etag and (etag[:-1] + '-gz"' if zipped else etag)
+    if etag and etag_matches(self.headers.get("If-None-Match"), etag):
+      code, data = 304, b""
+    elif zipped:
+      data = gz if gz is not None else gzip.compress(data, 6)
     self.send_response(code)
-    self.send_header("Content-Type", "application/json")
-    self.send_header("Content-Length", str(len(data)))
-    self.send_header("Cache-Control", "no-store")
+    if code != 304:
+      self.send_header("Content-Type", ctype)
+      self.send_header("Content-Length", str(len(data)))
+      if zipped:
+        self.send_header("Content-Encoding", "gzip")
+    if name:
+      self.disposition(name)
+    self.send_header("Cache-Control", cache)
+    if vary:
+      self.send_header("Vary", "Accept-Encoding")
+    if tag:
+      self.send_header("ETag", tag)
+    for k, v in (headers or {}).items():
+      self.send_header(k, v)
     self.end_headers()
     self.wfile.write(data)
 
-  def send_path(self, path, ctype, name=None, immutable=False, attachment=False):
-    name = name or Path(path).name
-    self.send_response(200)
-    self.send_header("Content-Type", ctype)
-    self.send_header("Content-Length", str(os.path.getsize(path)))
-    ascii_name = re.sub(r'[^\w.+-]', "_", name)
+  def disposition(self, name, attachment=False):
+    ascii_name = re.sub(r'[^\w.+-]', "_", name, flags=re.A)
     self.send_header("Content-Disposition", f'{"attachment" if attachment else "inline"}; filename="{ascii_name}"; '
                                             f"filename*=UTF-8''{quote(name)}")
-    # A versioned URL (?v=mtime&s=size) never changes: the browser keeps it.
-    self.send_header("Cache-Control", "max-age=31536000, immutable" if immutable else "no-cache")
-    self.end_headers()
-    with open(path, "rb") as f:
-      shutil.copyfileobj(f, self.wfile)
+
+  def send_path(self, path, ctype, name=None, immutable=False, attachment=False):
+    with open(path, "rb") as f:  # (before the headers: a file gone meanwhile is an error, not half an answer)
+      name, size = name or Path(path).name, os.fstat(f.fileno()).st_size
+      self.send_response(200)
+      self.send_header("Content-Type", ctype)
+      self.send_header("Content-Length", str(size))
+      self.disposition(name, attachment)
+      # A versioned URL (?v=mtime&s=size) never changes: the browser keeps it.
+      self.send_header("Cache-Control", "max-age=31536000, immutable" if immutable else "no-cache")
+      self.end_headers()
+      # The length sent, no more: a file still written to must not spill into the next answer.
+      while size and (chunk := f.read(min(size, 1 << 20))):
+        self.wfile.write(chunk)
+        size -= len(chunk)
+    if size:
+      self.close_connection = True  # (it shrank: the end of the answer is where the connection ends)
 
   def host_ok(self) -> bool:
     # Against DNS rebinding: a page elsewhere must not drive this server, which runs commands.
@@ -362,36 +535,50 @@ class BaseHandler(BaseHTTPRequestHandler):
 
   def dispatch(self, method):
     url = urlparse(self.path)
+    keep = self.close_connection
+    if method == "POST":
+      self.close_connection = True  # (until its body is read: what is left of it is no next request)
     try:
       if not self.host_ok():
         return self.send_json({"error": "Forbidden host"}, 403)
       if method == "GET" and (m := re.fullmatch(r"/(?:icon\.(svg|png)|favicon\.ico)", url.path)):  # also on the login page
         icon = self.ICONS.get(m.group(1) or "png")
         if not icon:
-          raise NotFound(url.path)
+          raise NotFound(f"No icon {url.path}")
         return self.send_path(*icon)
+      for m, pattern, fn in self.PUBLIC:  # (before the token check)
+        if m == method and (match := re.fullmatch(pattern, url.path)):
+          return fn(self, {}, *map(unquote, match.groups()))
       if not self.authorized(method, url):
         return
       if method == "POST":
         # A JSON content type cannot be sent cross-origin without a preflight, which we never allow.
         if "application/json" not in self.headers.get("Content-Type", ""):
           return self.send_json({"error": "Expected JSON"}, 415)
-        arg = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.close_connection = keep
+        arg = json.loads(body or b"{}")
       else:
         arg = {k: v[0] for k, v in parse_qs(url.query).items() if k != "token"}
       for m, pattern, fn in self.ROUTES:
         if m == method and (match := re.fullmatch(pattern, url.path)):
           return fn(self, arg, *map(unquote, match.groups()))
-      raise NotFound(url.path)
-    except NotFound as e:
-      self.send_json({"error": f"Not found: {e}"}, 404)
-    except (ValueError, RuntimeError, subprocess.TimeoutExpired) as e:
-      self.send_json({"error": str(e)}, 400)
+      raise NotFound(f"No such address: {url.path}")
     except (BrokenPipeError, ConnectionResetError):
       pass
     except Exception as e:
-      logging.getLogger(self.server_version).exception(f"{method} {self.path}")
-      self.send_json({"error": f"{type(e).__name__}: {e}"}, 500)
+      self.send_json(*self.error_answer(e))
+
+  def error_answer(self, e: Exception, where=None) -> tuple[dict, int]:
+    """What an error of a route is answered with: (its JSON, its status); one not foreseen logged (a 500), where: of what."""
+    if isinstance(e, NotFound):
+      return {"error": str(e)}, 404
+    if isinstance(e, Conflict):
+      return {"error": str(e), "conflict": True, **e.extra}, 409
+    if isinstance(e, (ValueError, RuntimeError, subprocess.TimeoutExpired)):  # (a FieldError: where, too)
+      return {"error": str(e), **{k: v for k in ("path", "step") if (v := getattr(e, k, None)) is not None}}, 400
+    logging.getLogger(self.server_version).error(where or f"{self.command} {self.path}", exc_info=e)
+    return {"error": f"{type(e).__name__}: {e}"}, 500
 
 
 def access_token(state_dir: Path, new=False) -> str:
@@ -425,6 +612,7 @@ def add_server_args(parser, port: int, state_dir: str | None, what: str = ""):
 
 def serve(handler, hub, args, name: str, cookie: str):
   """Run the web server for hub (with hub.dir) until Ctrl-C, with the options of add_server_args."""
+  sys.setswitchinterval(0.0002)  # (a thread that computes lets one that answers in sooner: 5 ms each time it waited for something)
   log = logging.getLogger(handler.server_version)
   server = ThreadingHTTPServer((args.host, args.port), handler)
   server.daemon_threads = True

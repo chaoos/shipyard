@@ -1,2 +1,6 @@
 #!/bin/bash
-cat "${FAKESLURM_STATE:?}"/run_* 2>/dev/null; true
+# Fake squeue (tests only): the jobs (run_*); -s: the steps running of the jobs asked for (-j JOB_TASK: now_JOB_TASK.N, srun)
+D=${FAKESLURM_STATE:?}; s=; ids=
+while [ $# -gt 0 ]; do case "$1" in -s) s=1 ;; -j) ids=$2; shift ;; esac; shift; done
+if [ -z "$s" ]; then cat "$D"/run_* 2>/dev/null; true; exit 0; fi
+for j in ${ids//,/ }; do cat "$D/now_$j".* 2>/dev/null; done; true

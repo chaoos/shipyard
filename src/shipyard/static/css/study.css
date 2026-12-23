@@ -1,0 +1,548 @@
+/* the page's styles, part 4 of 4, in their original order (later rules win) */
+/* an environment of a machine, a variant of a code: closed, a line with its name (caret or the line: open) */
+.sub.coll > .row { cursor: pointer; }
+button.subtog { border: 0; border-radius: 2px; background: none; padding: 0; }
+.sub.coll > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.sub.coll:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.sub.coll.closed > :not(.row) { display: none; }
+.sub.coll.closed { padding: 3px 12px; margin-top: 4px; }
+.sub.coll.closed > .row input[data-key] { padding-top: 2px; padding-bottom: 2px; }
+.sub > .row input.subname { flex: 0 1 auto; width: auto; min-width: 160px; max-width: 70%; field-sizing: content; }
+.sub.coll .subsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub.coll:not(.closed) .subsum { display: none; }
+.sub.coll.closed .bymatch { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub > .row select, .sub > .row input { width: auto; flex: 0 1 220px; }
+.subhead { margin: 18px 0 4px; font-size: 13px; font-weight: 650; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.subhead select { width: auto; }
+.subhead .help { font-weight: 400; }
+.help { font-size: 12.5px; color: var(--muted); }
+.help code { font-size: 12px; overflow-wrap: anywhere; }
+.help details.more { display: inline; }
+.help details.more[open] { display: block; }
+.help details.more > summary { display: inline; cursor: pointer; color: var(--accent); }
+.editor > .meta code, .ehead > .meta code { overflow-wrap: anywhere; }
+code .nobr { display: inline-block; max-width: 100%; background: inherit; }  /* (a name of a path: broken inside only where it is longer than the line) */
+.err-inline { color: var(--err); white-space: pre-wrap; margin-top: 10px; }
+textarea.invalid, input.invalid { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); }
+.ced:has(> .ced-in > textarea.invalid) { border-color: var(--err); box-shadow: 0 0 0 1px var(--err); outline-color: var(--err); }  /* (an editor: its frame) */
+.lf { display: contents; }
+.lf.off { display: none; }
+.editor.bt-sys .lfadd > a.bt-gen { display: none; }
+.lfadd { grid-column: 1 / -1; display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 12.5px; }
+.lfadd a[hidden], .lfadd a.hide { display: none; }
+.fields .verr, .sub > .verr { color: var(--err); font-size: 12px; margin-top: 3px; }
+.sub > .verr { margin: 0 0 6px 22px; }  /* (a block's name: under its line) */
+.s-completed { background: var(--ok-bg); color: var(--ok); }
+.s-pending { background: var(--info-bg); color: var(--info); }
+.s-waiting, .s-submitting, .s-new { background: var(--none-bg); color: var(--none); }
+.s-verified { background: var(--ok-bg); color: var(--ok); } .s-outdated, .s-not-verified { background: var(--warn-bg); color: var(--warn); } .s-checking { background: var(--info-bg); color: var(--info); } .s-disconnected { background: var(--err-bg); color: var(--err); }  /* (tab Verify) */
+.badge.hollow { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
+.s-timeout, .s-oom, .s-node_fail, .s-preempted, .s-problem { background: var(--err-bg); color: var(--err); }
+/* (a run some of whose job steps failed, not all: 'partially completed', half red, half green) */
+.badge.mixed { display: inline-flex; padding: 0; overflow: hidden; } .badge.mixed > i { font-style: normal; padding: 1px 4px 1px 7px; background: var(--err-bg); color: var(--err); } .badge.mixed > i + i { padding: 1px 7px 1px 4px; background: var(--ok-bg); color: var(--ok); }
+.badge.mixed[role=button] { cursor: pointer; } .badge.mixed[role=button]:hover > i { text-decoration: underline; }
+.s-never-run { background: var(--none-bg); color: var(--none); }  /* (a point the machine will not take: never run, [[never]]) */
+.nvform { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 8px 0; }  /* (the dialog Never run…) */
+.nvrule { border: 1px solid var(--line); border-radius: 8px; padding: 2px 12px 6px; margin: 8px 0; min-width: 0; } .nvrule legend { padding: 0 4px; } .nvrule legend button { margin-left: 6px; padding: 0 6px; }  /* (of many: a rule per machine) */
+table.runs .rcell { display: flex; gap: 6px; align-items: baseline; cursor: pointer; }  /* (Run… of the chosen: a box in each cell) */
+/* a study whose runs are not in yet: a bar where a text comes, a badge; its buttons about as wide as with a number */
+.ph, .phb { display: inline-block; max-width: 70%; background: var(--code); border-radius: 4px; } .ph { height: .8em; vertical-align: -1px; } .phb { width: 4.5em; } .phb::before { content: '\a0'; }
+button[data-run=run] { min-width: 5em; }
+.wait { padding: 4px 8px; min-height: 12em; }
+/* a line of paths (a study's directory, a run's): one line; where it is too narrow the first is cut, its Copy stays */
+.pathline { display: flex; gap: 6px; align-items: center; white-space: nowrap; }
+.pathline > * { flex: none; }
+.pathline > .mono { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.pathline > .mono:first-child { flex: 0 1 auto; min-width: 0; max-width: none; }
+.runs { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.runs th, .runs td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.runs th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+.runs td :is(a, button, input) { scroll-margin-top: 48px; }  /* (gone to by Shift+Tab: below the head that stays) */
+.runs .rc { cursor: pointer; white-space: nowrap; }
+.runs .rc .bad { display: inline-block; max-width: 32em; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.runs .rc:hover, .runs .rc.sel { background: var(--code); }
+.runs .rcnt { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.runs td.nv { background: var(--none-bg); color: var(--none); } .runs td .nvadd { border: 0; background: none; color: var(--muted); padding: 0 2px; font: inherit; font-size: 12px; opacity: 0; } .runs td:hover .nvadd, .runs td .nvadd:focus { opacity: 1; } .runs td .nvadd:hover { color: var(--accent); text-decoration: underline; }  /* (never run: grey; a rule of a point to run made in its cell: seen on hover, reached by Tab) */
+.runs .rcnt button { border: 0; border-radius: 3px; background: none; color: var(--accent); padding: 0 2px; font: inherit; } .runs .rcnt button:hover { text-decoration: underline; } .runs .rcnt .fl { color: var(--err); }  /* (newer runs that failed, behind the one that counts) */
+.runs tr.older > td { padding: 4px 8px 10px 30px; background: color-mix(in srgb, var(--code) 45%, transparent); }  /* (the runs of a point on a machine, opened below its row) */
+.runs tr.older .runs { width: auto; margin-top: 2px; } .runs tr.older .runs th { position: static; background: none; }
+.runs tr.older .runs .why, .runs tr.older .runs .bad { display: inline-block; vertical-align: bottom; }
+.ptruns { margin: 8px 0 2px; } .ptruns > summary { cursor: pointer; } .ptruns .ptwrap { overflow-x: auto; } .ptruns .runs { width: auto; margin-top: 4px; } .ptruns .runs th { position: static; background: none; }  /* (a run's tab: the runs of its point there) */
+.runs .num { text-align: right; font-variant-numeric: tabular-nums; }
+.runs .vals { white-space: nowrap; }
+.runs th.vcol { width: 1px; white-space: nowrap; }  /* (as narrow as its values: the machines have the rest, each as much) */
+.runs .why { color: var(--muted); font-size: 11.5px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.runs .why.inl { display: inline-block; vertical-align: middle; margin-left: 4px; }
+.runs .bad { color: var(--err); font-size: 11.5px; display: block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.chips.counts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.chips.counts.small { gap: 3px; } .chips.counts.small .badge { font-size: 11px; padding: 0 5px; line-height: 16px; }
+.badge.quiet { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; }  /* (failed runs of a study that is done) */
+.donemark { color: var(--ok); font-weight: 700; margin-left: 4px; }
+.batchbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; }  /* (a Try or Run chosen) */
+.batchbar label { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.batchbar select { width: auto; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.batchbar #batch-note { flex: 0 1 300px; min-width: 160px; width: auto; }
+/* a study's head (title, counts, Try…, Run…) and its tabs: in sight on every tab, below the page's header; its height is --svh
+   (runs/view.js): what sticks below it (the form's head, the Builds' header row) and what is scrolled to, clear of it */
+.detail.sv { padding-top: 0; }
+.svhead { position: sticky; top: var(--hdr, 52px); z-index: 4; background: var(--panel); margin: 0 -14px; padding: 12px 14px 0; border-radius: 10px 10px 0 0; border-bottom: 1px solid var(--line); }
+.svhead .tabs { margin: 10px 0 0; }
+.svhead .tabs button[role=tab] { border-radius: 6px 6px 0 0; white-space: nowrap; }
+/* the run tabs, after the fixed ones and a divider: each its state's dot, its label cut (whole in its title), its ✕; those that
+   do not fit in the line in 'N more ▾' (runs/runtabs.js) */
+.svhead .tabbar { position: relative; }
+.svhead .tabs { align-items: center; gap: 2px; }
+.svhead .tabs .tsep { width: 1px; align-self: stretch; background: var(--line); margin: 4px 6px; }
+.svhead .tabs.rtline .tsep { flex-basis: 100%; height: 0; margin: 0; background: none; }  /* (the run tabs in a line of their own: runs/runtabs.js fitRunTabs) */
+:is(.tabs, .rtmenu) .runtab { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+:is(.tabs, .rtmenu) .runtab .rtl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs .runtab { max-width: 19ch; }  /* (its label cut: in full in its title) */
+.tabs .runtab + .brx { margin-left: -6px; padding: 4px 3px; }
+.svhead .tabs [hidden] { display: none; }
+.rdot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: var(--line); }
+.rdot[class*=" s-"] { background: currentColor; }  /* (its state's colour: the badge's text) */
+.rdot.mixed { background: linear-gradient(90deg, var(--err) 50%, var(--ok) 50%); }
+.rdot.s-gone { background: transparent; border: 1px dashed var(--muted); }
+:is(.tabs, .rtmenu) .runtab.gone .rtl { text-decoration: line-through; color: var(--muted); }
+.tabs .runtab.gone { outline: 1px dashed var(--line); outline-offset: -3px; }
+.svhead .tabs button.tmore { border: 0; background: none; color: var(--muted); font-size: 12.5px; padding: 5px 8px; white-space: nowrap; }
+.rtmenu { position: absolute; right: 0; top: 100%; z-index: 6; min-width: 260px; max-width: 420px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+.rtmenu[hidden], .rtmenu .rtmi[hidden] { display: none; }
+.rtmenu .rtmi { display: flex; align-items: center; gap: 2px; }
+.rtmenu .rtmi .runtab { flex: 1; border: 0; background: none; padding: 4px 6px; border-radius: 6px; text-align: left; }
+.rtmenu .rtmi .runtab.on { background: var(--code); font-weight: 600; }
+.rtmenu .brx { border: 0; background: none; color: var(--muted); padding: 4px 6px; } .rtmenu .brx:hover { color: var(--err); }
+.rtmenu .rtmacts { display: flex; gap: 6px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.held { visibility: hidden; pointer-events: none; cursor: default; }  /* (Try… and Run… on Runs: its bar has them, these keep their place) */
+.chips.counts a.badge { text-decoration: none; } .chips.counts a.badge:hover { text-decoration: underline; }  /* (the head's: to Runs) */
+/* the commands above Runs' and Builds' tables: what they act on, the buttons right */
+.cmdbar { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; padding: 5px 8px; margin: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.cmdbar.on { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: inset 3px 0 var(--accent); }
+.cmdbar .said { font-size: 12.5px; }
+.cmdbar .cmds { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-left: auto; }
+.rbar .cmds { gap: 4px; justify-content: flex-end; } .rbar .cmds button.small { padding: 2px 6px; }
+/* Runs' bar (runs/cmdbar.js): each command with how many of the chosen it acts on; ⋯ the rest, a menu below it */
+.cmdbar button .n { font-variant-numeric: tabular-nums; color: var(--muted); margin-left: 3px; font-weight: 600; } .cmdbar button:is(.danger, :disabled) .n { color: inherit; }
+.cmore { position: relative; } .cmore > summary { list-style: none; cursor: pointer; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; background: var(--panel); }
+.cmore > summary::-webkit-details-marker { display: none; } .cmore > summary:hover { border-color: var(--muted); } .cmore[open] > summary { background: var(--code); }
+.cmore .cmenu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 6; display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 200px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+.cmore .cmenu :is(button, a) { text-align: left; border-color: transparent; } .cmore .cmenu a.small { font-size: 12px; padding: 2px 7px; border: 1px solid transparent; border-radius: 6px; }
+.cmore .cmenu :is(button, a):is(:hover, :focus-visible):not(:disabled) { border-color: var(--line); background: var(--code); text-decoration: none; }
+/* what a command asks first: of which, by machine; what it leaves out */
+ul.blist { margin: 6px 0; padding-left: 18px; font-size: 13px; } ul.blist ul.blist { margin: 4px 0 0; }
+.bleft { margin: 8px 0 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--fg); } .bleft b { font-weight: 600; }
+#bt .runs th { top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 2; }  /* (Builds: no box of its own, the page scrolls) */
+/* Runs' matrix (runs/matrix.js): no box of its own, the page scrolls, never sideways; its bar in sight below the head. A column
+   per target, as wide as the page lets it (110px at least, else bands of machines under one another), the machine over its
+   environments; today's cell, wrapping */
+.cmdbar.rbar { position: sticky; top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 3; }
+.batchbar .tnote { font-size: 12px; } .batchbar :is(#run-batch, [data-onfilter]) { max-width: min(100%, 280px); }  /* (Show and the machine: beside the line, as wide as a label) */
+.mband { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow-x: auto; }
+.bandh { margin: 14px 0 4px; font-weight: 600; font-size: 12.5px; }
+table.runs.fit { table-layout: fixed; }
+table.runs.fit col.m1 { border-left: 1px solid var(--line); }
+table.runs.fit > * > tr > :is(th, td) { padding: 4px 6px; overflow-wrap: anywhere; }
+table.runs.fit > thead th { position: static; }
+table.runs.fit > * > tr > .ck { padding-right: 0; }
+table.runs.fit th.mh { text-align: center; color: var(--fg); font-size: 12.5px; padding-bottom: 2px; }
+table.runs.fit th.eh { font-weight: 500; line-height: 1.35; }
+table.runs.fit th.eh .el { color: var(--fg); font-weight: 600; display: block; }
+table.runs.fit th.eh .badge { font-size: 10.5px; padding: 0 6px; margin-top: 2px; }
+table.runs.fit th.vcol, table.runs.fit > tbody > tr > td.vals { white-space: normal; }
+table.runs.fit > tbody > tr > td.rc { white-space: normal; }
+table.runs.fit > tbody > tr > td > :is(.why, .bad, .rcnt) { white-space: normal; max-width: none; overflow: visible; }
+table.runs.fit > tbody > tr > td > .bad { display: block; }
+table.runs.fit > tbody > tr > td > .badge { max-width: 100%; white-space: normal; }
+table.runs.fit > tbody > tr > td > .badge.mixed { flex-wrap: wrap; }
+table.runs.fit > tbody > tr > td > .rcnt button { white-space: normal; text-align: left; }  /* ('9 others (4 under way) ▸': wrapping too, not over the next cell) */
+table.runs.fit tr.older .runs { overflow-wrap: normal; } table.runs.fit tr.older .runs :is(.rc, .badge) { white-space: normal; } table.runs.fit tr.older .runs .rc > td:is(:nth-child(-n+3), [data-sort]) { white-space: nowrap; } table.runs.fit tr.older .runs th { white-space: normal; }  /* (a cell's others, opened below its row: wrapping within the band, their heads too; its tick, run, Try, when whole) */
+table.runs.gone .rc { white-space: normal; } table.runs.gone td.mono { overflow-wrap: anywhere; }  /* (the runs no longer in the study: wrapping too, never sideways) */
+/* chosen (runs/chosen.js): a cell's tick before its state, quiet till it or its cell is pointed at; a chosen cell or run: an
+   accent inset and tint; a cell without a run: a click chooses it */
+table.runs.fit th.eh .el > input { margin: 0 4px 0 0; vertical-align: -2px; } table.runs.fit > tbody > tr > td > input.cb { margin: 3px 3px 0 0; vertical-align: top; }
+table.runs.fit > tbody > tr > td > input.cb:not(:checked) { opacity: .5; } table.runs.fit > tbody > tr > td:hover > input.cb, table.runs.fit > tbody > tr > td > input.cb:focus-visible { opacity: 1; }
+table.runs.fit > tbody > tr > td[data-ct]:not([data-rid]) { cursor: pointer; }
+table.runs.fit > tbody > tr > td > input.cb + .badge { max-width: calc(100% - 20px); }  /* ('partially completed' beside its tick, wrapping there) */
+table.runs.fit > tbody > tr > td.chosen { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.runs tr.rc.chosen > td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); } .runs tr.rc.chosen > td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.runs th.ck, .runs td.ck { width: 14px; padding-left: 6px; padding-right: 0; }  /* (a run's tick: narrow, its table wrapping within a band) */
+.cmdbar .said .newer { color: var(--warn); }
+table.runs.fit > tbody > tr > td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }  /* (gone to by Shift+Tab: below the head and the bar) */
+/* Runs as a list (runs/list.js): a row per point on a machine, grouped by point, wrapping, never sideways; Matrix | List at
+   the end of the line above */
+.batchbar .asseg { margin-left: auto; }
+table.runs.runlist > thead th { position: static; }
+table.runs.runlist > * > tr > :is(th, td) { padding: 4px 8px; }
+table.runs.runlist > * > tr > .ck { width: 14px; padding-left: 6px; padding-right: 0; }
+table.runs.runlist tr.grp > td { background: color-mix(in srgb, var(--code) 70%, var(--panel)); font-size: 12.5px; padding-top: 5px; padding-bottom: 5px; }
+table.runs.runlist .lfold { border: 0; background: none; padding: 0 4px 0 0; font: inherit; color: var(--fg); cursor: pointer; } table.runs.runlist .lfold .gv { font-weight: 600; }
+table.runs.runlist tr.grp .chips { display: inline-flex; flex-wrap: wrap; gap: 3px; margin-left: 8px; vertical-align: 1px; } table.runs.runlist tr.grp .chips .badge { font-size: 10.5px; padding: 0 5px; }
+table.runs.runlist .rc { white-space: normal; } table.runs.runlist td.nw { white-space: nowrap; } table.runs.runlist td:is(.inf, .val) { overflow-wrap: anywhere; } table.runs.runlist td.inf { min-width: 6em; } table.runs.runlist td.st .badge { white-space: normal; }  /* (a node list, values, long badges: wrapping, never sideways) */
+table.runs.runlist td :is(.why, .bad) { display: inline; max-width: none; overflow: visible; white-space: normal; }
+table.runs.runlist tr.chosen > td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); } table.runs.runlist tr.chosen > td:first-child { box-shadow: inset 3px 0 var(--accent); }
+table.runs.runlist tr.lsub > td { background: color-mix(in srgb, var(--code) 45%, transparent); font-size: 12px; } table.runs.runlist tr.lsub td.mach { padding-left: 28px; }
+table.runs.runlist tr.lsub.chosen > td { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+table.runs.runlist tr.nvr > td { color: var(--none); } table.runs.runlist tr.nvr > td.st { background: var(--none-bg); }
+table.runs.runlist tr[data-ct]:not([data-rid]) { cursor: pointer; }
+table.runs.runlist input.cb { margin: 2px 0 0; } table.runs.runlist input.cb:not(:checked) { opacity: .5; } table.runs.runlist tr:hover input.cb, table.runs.runlist input.cb:focus-visible { opacity: 1; }
+table.runs.runlist td.oth button { border: 0; background: none; color: var(--accent); padding: 0 2px; font: inherit; font-size: 12px; text-align: left; white-space: normal; } table.runs.runlist td.oth button:hover { text-decoration: underline; }
+table.runs.runlist td.oth .nvadd { opacity: 1; color: var(--muted); } table.runs.runlist td.oth .fl { color: var(--err); }
+@media (min-width: 1200px) { table.runs.runlist td:is(.mach, .oth), table.runs.runlist td.oth button, table.runs.runlist td.val > .meta { white-space: nowrap; } table.runs.runlist td.inf { min-width: 13em; } }  /* (room: the machine, its others, 'in Results' in a line; a word of its info (QOSMaxJobsPerUserLimit) whole) */
+table.runs.runlist td :is(a, button, input) { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 52px); }
+/* the Overview: its description, then two columns (what needs you, what is under way | the rest); one under 900px */
+#ov .sdesc .md { font-size: 13.5px; }
+#ov .ov { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 4px 28px; margin-top: 4px; }
+@media (max-width: 900px) { #ov .ov { grid-template-columns: minmax(0, 1fr); } }
+#ov h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; display: flex; align-items: center; gap: 8px; }
+#ov h4 .meta { text-transform: none; letter-spacing: 0; font-weight: 400; }
+#ov h4 .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; }
+#ov p { margin: 4px 0; font-size: 13px; }
+ul.att { list-style: none; margin: 0; padding: 0; }
+ul.att li { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+ul.att li:last-child { border-bottom: 0; }
+ul.att .mk { width: 16px; text-align: center; flex: none; font-weight: 700; color: var(--muted); }
+ul.att .mk.err { color: var(--err); } ul.att .mk.warn { color: var(--warn); } ul.att .mk.info { color: var(--info); } ul.att .mk.ok { color: var(--ok); }
+ul.att .tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+ul.att .acts { display: flex; gap: 6px; flex: none; }
+#ov .uw { display: grid; grid-template-columns: minmax(70px, max-content) minmax(60px, 150px) minmax(0, 1fr); gap: 0 12px; align-items: center; font-size: 13px; padding: 4px 0; }
+#ov .uw .pbar { margin: 0; }
+#ov .uw .meta { overflow-wrap: anywhere; }  /* (all it says, in as many lines as it takes) */
+#ov ul.ovlog { font-size: 13px; }
+#ov ul.ovlog li { padding: 3px 0; }
+#ov ul.ovlog .evt { min-width: 92px; white-space: nowrap; font-size: 12px; font-weight: 400; }
+#ov ul.ovlog li.unread .evt::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--new); margin-right: 5px; vertical-align: middle; }
+#ov ul.ovlog li:not(.unread) .evt { padding-left: 11px; }
+#ov p.ovhist { margin-top: 6px; }
+#ov .bv { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 0 12px; align-items: baseline; font-size: 12.5px; padding: 3px 0; }
+#ov table.bym { border-collapse: collapse; font-size: 12.5px; width: 100%; }
+#ov table.bym td { padding: 3px 6px 3px 0; vertical-align: top; }
+#ov table.bym td:first-child { color: var(--muted); white-space: nowrap; width: 1px; padding-right: 12px; }
+#ov table.bym .bymt { margin-right: 12px; white-space: nowrap; display: inline-block; }
+#ov table.bym a { color: var(--fg); text-decoration: none; } #ov table.bym a:hover { text-decoration: underline; }
+#ov .bl { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+#ov .bl:last-of-type { border-bottom: 0; }
+#ov .bl b { font-weight: 600; }
+#ov .meta { font-size: 12.5px; }
+details.about summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+details.about summary b { color: var(--fg); font-weight: 600; }
+details.about > .meta { margin-top: 4px; }
+.badge.gone { background: transparent; color: var(--muted); border: 1px dashed var(--line); }
+.instlist { font-size: 12.5px; margin-top: 6px; }
+.srow { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0; }
+/* an input file of a study: closed, a line (caret, name, fill in, how long); open, also its text */
+.srow.fcoll > .row { cursor: pointer; }
+.srow.fcoll > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.srow.fcoll:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.srow.fcoll.closed > :not(.row) { display: none; }
+.srow.fcoll.closed { padding: 3px 8px; margin: 4px 0; }
+.srow.fcoll:not(.closed) .fsum { display: none; }
+.srow.axes { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto auto; gap: 8px; align-items: center; }
+.vtab { display: grid; grid-template-columns: minmax(140px, 220px) minmax(110px, 170px) minmax(0, 1fr) auto; column-gap: 10px; margin: 8px 0; }
+.vrow { display: contents; }
+.vrow > span { padding: 5px 0; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 6px; min-width: 0; }
+.vrow.vhead > span { border-top: 0; padding: 0 0 2px; font-size: 12px; }
+.vrow .vdesc { font-weight: 500; } .vrow .vdesc input { font-weight: normal; }
+.vrow input[type=text] { width: 100%; min-width: 0; }
+.vrow .vfield:has([data-scbad]), .vrow .vfield:has([data-rng]:not(:empty)) { flex-wrap: wrap; } .vrow [data-rng] { flex-basis: 100%; font-size: 12.5px; } .vrow [data-rng]:empty { display: none; }
+.vrow .vname:has(.vderived) { flex-wrap: wrap; row-gap: 2px; } .vrow .vderived { flex-basis: 100%; display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); } .vrow .vderived .phchip { opacity: .8; }
+.vrow .vfield:has([data-scbad]) { flex-wrap: wrap; } .vrow [data-scbad] { flex-basis: 100%; margin-top: 0 !important; font-size: 12.5px; } .vrow [data-scbad]:empty { display: none; }
+.vrow select.zipsel { width: auto; flex: none; font-size: 12.5px; padding: 2px 4px; color: var(--muted); }
+.vrow select.zipsel.on { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.vrow label.onerun { display: inline-flex; gap: 4px; align-items: center; font-size: 12.5px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.vrow label.onerun.on { color: var(--accent); font-weight: 600; }
+.vrow .vhint { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; color: var(--muted); }
+.vrow .vused { grid-column: 2 / -1; margin: -2px 0 6px; font-size: 12.5px; } .vrow .vused:empty { display: none; } .vrow .vused > div + div { margin-top: 2px; }
+.badge.bper { background: transparent; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); font-weight: 500; margin-left: 4px; }
+.vrow .had { font-size: 13px; margin: 0 0 8px; } .vrow .had label { color: var(--fg); white-space: nowrap; } .vrow .had input[type=text] { width: 160px; max-width: 100%; }
+.vrow > .fielderr { grid-column: 1 / -1; margin: -2px 0 6px; }  /* (a field's problem: across its row) */
+@media (min-width: 701px) and (max-width: 1450px) {  /* (what varies: pairing, in one run and Remove below the row, else no width is left for its values) */
+  .vtab:has(.vextra) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); } .vtab:has(.vextra) .vhead > :last-child { display: none; }
+  .vtab:has(.vextra) .vextra { grid-column: 2 / -1; padding-top: 0; border-top: 0; }
+}
+@media (max-width: 700px) { .vtab { grid-template-columns: minmax(0, 1fr); } .vrow .vhint, .vrow .vused { grid-column: 1; } .vrow.vhead { display: none; } }
+.srow.extract { display: grid; grid-template-columns: 120px 220px 120px minmax(0, 1fr) 120px 110px 96px 150px auto; gap: 8px; align-items: center; }
+.runs td.nf { color: var(--err); text-align: center; }
+.srow.use .row { gap: 8px; }
+.srow.use select { width: auto; }
+.srow.use .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.profcheck .good { color: var(--ok); } .profcheck .bad { color: var(--err); }
+.jcard { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 10px; }
+.jhead { gap: 8px; margin: 2px 0 6px; align-items: baseline; }
+.jpick { display: inline-block; }
+.jcaret { cursor: pointer; text-decoration: none !important; width: 1em; display: inline-block; color: var(--muted); user-select: none; }
+.jcaret:hover { color: var(--fg); }
+.jpick > summary { cursor: pointer; list-style: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; }
+.jpick > summary::-webkit-details-marker { display: none; }
+.jpick > summary::after { content: ' ▾'; color: var(--muted); }
+.jpick[open] > summary::after { content: ' ▴'; }
+.jtitle { cursor: pointer; }
+.jpick-list { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; margin: 4px 0; background: var(--panel); }
+.jpick-list label { display: block; }
+pre.profis { white-space: pre-wrap; word-break: break-all; margin: 4px 0 0; padding: 6px 8px; background: rgba(127,127,127,.08); border-radius: 4px; }
+.mval { position: relative; display: inline-block; }
+.mval > summary { list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 6px; padding: 3px 24px 3px 8px; background: var(--panel); min-width: 120px; position: relative; }
+.mval > summary::after { content: '▾'; position: absolute; right: 8px; color: var(--muted); }
+.mval > summary::-webkit-details-marker { display: none; }
+.mval-list { position: absolute; z-index: 10; margin-top: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-width: 220px; box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+.mval-list label { display: block; padding: 2px 0; cursor: pointer; white-space: nowrap; }
+.argsrow { margin-top: 6px; } .argsrow input { font-size: 12.5px; }
+.vplaces td div { padding: 1px 0; } .vplaces td code { font-size: 12px; } .warnt { color: var(--warn); }
+.usewarn { margin-top: 4px; font-size: 12.5px; color: var(--warn); }
+.callprev { margin-top: 4px; font-size: 12.5px; } .callprev pre { margin: 2px 0 0; padding: 4px 8px; }
+#sf-count .bad, #sf-rcount .bad, #sf-summary .bad { color: var(--err); }  /* (why there is no count of runs) */
+.srcchk { margin-top: 4px; font-size: 12.5px; } .srcchk .good { color: var(--ok); } .srcchk .bad { color: var(--err); }
+.pill { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--code); color: var(--muted); white-space: nowrap; }
+.pill.build { background: var(--warn-bg); color: var(--warn); }
+.srow.extract.head { border: 0; padding: 0 8px; margin: 0; }
+.srow.never { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; } .srow.never.head { border: 0; padding: 0 8px; margin: 0; } .srow.never > .fielderr { grid-column: 1 / -1; }  /* (points never run: What runs where; a field's problem across its row) */
+.srow.ppex { display: flex; flex-direction: column; gap: 8px; }
+/* a value taken: closed (the default), a line (caret, name, code, file, pattern, unit) and what is wrong; open, its fields */
+.pphead { display: flex; gap: 8px; align-items: center; cursor: pointer; min-width: 0; }
+.pphead .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.srow.ppex:not(.closed) .pphead .subtog { transform: rotate(90deg); }
+.pphead .ppsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow.ppex:not(.closed) .ppsum .ppmore { display: none; }
+.pphead > button { margin-left: auto; }
+.srow.ppex.closed > .ppline { display: none; }
+.srow.ppex.closed { padding: 3px 8px; margin: 4px 0; gap: 4px; }
+.srow.ppex:not(.closed) .pphead > button { display: none; }
+.ppwarn:empty { display: none; }
+.runs td.same { color: var(--warn); }
+.ppline { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+.ppline > button { margin-left: auto; align-self: flex-end; }
+.ppf { display: flex; flex-direction: column; gap: 2px; min-width: 150px; }
+.ppf > .meta { font-size: 12px; }
+.ppf.grow { flex: 1; min-width: 240px; }
+.ppf select { width: auto; min-width: 150px; }
+.srow.derive { display: grid; grid-template-columns: 160px 14px minmax(0, 1fr) 110px auto 110px auto auto; gap: 8px; align-items: center; }
+.srow.derive > .ppwarn { grid-column: 1 / -1; }
+.srow.derive > .ppwarn:empty { display: none; }
+mark.pm { background: color-mix(in srgb, var(--run) 18%, transparent); color: inherit; border-radius: 2px; }
+mark.pm.grp { background: color-mix(in srgb, var(--run) 38%, transparent); }
+mark.pm.used { outline: 1px solid var(--run); }
+mark.pm.used.grp { background: color-mix(in srgb, var(--good, #2a7) 45%, transparent); }
+mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outline: none; }
+.pptext.stale { opacity: .55; }
+.plotcard { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 10px 12px; margin: 10px 0; position: relative; }
+/* a plot: closed, its line (caret, name, what it plots, downloads); open, its settings and figure (the first open at first) */
+.plotcard > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; cursor: pointer; }
+.plotcard:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.plotcard.closed { padding: 4px 12px; margin: 6px 0; }
+.plotcard:not(.closed) .plsum { display: none; }
+.plotcard .plsum { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.plotctl { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 6px 0; font-size: 12.5px; }
+.plotctl label, .plotctl .plnames { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); }  /* (plnames: of boxes, no label around them) */
+.plotctl select, .plotctl input[type=text] { padding: 3px 6px; }
+.plotctl.plines { display: grid; gap: 6px; }  /* (a row per line, its label to the end; a grid: a flex column measures a row
+   before its width is known, and its label wrapped: twice as high) */
+.plotctl.plines > button, .plotctl.plines > .row:not(.pline) { justify-self: start; }
+.pline input.plab { flex: 1 1 160px; min-width: 0; }  /* (on a narrow page: a row of its own) */
+.plotfig svg { width: 100%; max-width: 860px; height: auto; display: block; margin-top: 6px; border-radius: 6px; }
+.plotpick { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.plotpick table { margin-top: 4px; }
+.plottip { position: absolute; pointer-events: none; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.45; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); display: none; z-index: 5; max-width: 340px; }
+.pmkey mark { padding: 0 3px; margin-left: 4px; }
+tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
+.srow.outfile .omatch { grid-column: 1 / -1; margin-top: -2px; } .srow.outfile .omatch:empty { display: none; }
+.srow.outfile .owhen { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.owhen input[data-r="when"] { flex: 0 1 420px; min-width: 0; } .owhen .fielderr { flex-basis: 100%; }
+.owhen .wnames { display: flex; flex-basis: 100%; gap: 4px; flex-wrap: wrap; max-height: 0; overflow: hidden; margin-top: -4px; }
+.owhen:focus-within .wnames { max-height: none; overflow: visible; margin-top: 0; }  /* (the names it can read: while it is typed; folded, not gone: a name focused by Tab is found again when the row is drawn anew) */
+.sttime { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 32px; } .sttime + .sttime { margin-top: 4px; } .sttime .sttk { min-width: 68px; }
+.sttime > label { display: inline-flex; gap: 4px; align-items: center; }
+.owhen [data-owhen] { flex-basis: 100%; } .owhen [data-owhen]:empty { display: none; } .owhen [data-owhen] .warn { color: var(--warn); }
+.omatch .warn, #sf-omhead .warn, .omatch code.warn { color: var(--warn); }
+.srow.outfile { display: grid; grid-template-columns: 160px minmax(0, 1.2fr) minmax(0, 1fr) 100px 80px; gap: 8px; align-items: center; }
+.srow.outfile.builtin { grid-template-columns: 160px minmax(0, 1fr) 100px 80px; padding-top: 4px; padding-bottom: 4px; }
+.srow.outfile.head { border: 0; padding: 0 8px; margin: 0; }
+.srow textarea { margin-top: 6px; }
+.checkrow { display: flex; flex-wrap: wrap; gap: 4px 14px; padding-top: 4px; }
+.checkrow label { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; max-width: 100%; }
+.checkrow label span { overflow-wrap: anywhere; }
+.sgrid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; align-items: start; }
+.phflow { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 8px 0 4px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--code); border-radius: 0 6px 6px 0; font-size: 12.5px; }
+.phflow > b { color: var(--muted); font-weight: 600; }
+.phchip { cursor: pointer; white-space: nowrap; }
+.phchip:hover { text-decoration: underline; }
+mark.ptph { background: color-mix(in srgb, var(--run) 25%, transparent); color: inherit; border-radius: 2px; }
+.srcchk.refs .phchip { font-family: var(--mono, monospace); font-size: 12px; border: 1px solid var(--line); border-radius: 9px; padding: 0 6px; display: inline-block; margin: 2px 0; }
+.srcchk.refs .phchip.on { opacity: .5; }
+.phfrom { font-size: 10px; min-width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center; background: var(--line); color: var(--muted); cursor: pointer; flex: none; }
+.phfrom:hover { text-decoration: none; background: var(--accent); color: var(--accent-fg); }
+.phc code { flex: none; }
+.stabs { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.stabs button { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.stabs .num { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--line); font-size: 11px; font-weight: 600; }
+.stabs .on .num { background: var(--accent); color: var(--accent-fg); }
+.stabs .chg { color: var(--warn); font-weight: 700; }
+/* the study's head (Save, Revert) and its step tabs, the TOML's head: in reach on a long job script; its height is --ehead
+   (runs/view.js); what is scrolled or tabbed to below it: clear of it */
+#study-form > .shead, #study-toml > .shead { position: sticky; top: calc(var(--hdr, 52px) + var(--svh, 0px)); z-index: 3; background: var(--panel); padding-top: 4px; }
+#study-toml > .shead { padding-bottom: 6px; }
+#study-form .sgrid { scroll-margin-top: var(--ehead, 0px); }
+:is(#study-form .sgrid, #study-toml) :is(input, select, textarea, button, a, summary, [tabindex]) { scroll-margin-top: calc(var(--ehead, 0px) + 8px); }
+[data-sfacts] .sep { width: 14px; }  /* (Delete not next to Save) */
+:is([data-sfpanel], [data-cpanel]) > .step { border-top: none; margin-top: 4px; padding-top: 4px; }
+.kv { width: auto; margin: 4px 0 8px; }
+.kv th { text-align: left; vertical-align: top; padding-right: 14px; white-space: nowrap; }
+.kv th a { cursor: pointer; }
+.kv td code { white-space: pre-wrap; }
+.sdiff { max-height: 40vh; margin: 4px 0; }
+#study-form :has(> [data-fmark]) { flex-wrap: wrap; } [data-fmark] { flex-basis: 100%; }  /* (a field's problem under it) */
+#study-toml .segs a.on.haserr::after { color: inherit; }  /* (the TOML tab chosen: its "!" readable) */
+.ckfile { margin: 2px 0; } .ckfile > summary { cursor: pointer; }  /* (the Summary: a file Save changes, its diff folded) */
+.da { color: var(--ok); } .dr { color: var(--err); } .dc { color: var(--warn); } .dl { color: var(--muted); } .dh { font-weight: 600; }
+.srcstep { border-top: 1px solid var(--line); padding: 8px 0; margin-top: 6px; }
+/* a study's edit of a file: closed, a line (caret, file, +/−); open, also its diff */
+.srcstep.pcoll > .row { cursor: pointer; }
+.srcstep.pcoll > .row .subtog { color: var(--muted); display: inline-block; width: 14px; text-align: center; transition: transform .12s; user-select: none; }
+.srcstep.pcoll:not(.closed) > .row .subtog { transform: rotate(90deg); }
+.srcstep.pcoll.closed > :not(.row) { display: none; }
+.srcstep.pcoll.closed { padding: 4px 0; margin-top: 2px; }
+.srcstep.pcoll:not(.closed) .ptsum { display: none; }
+.brpanel { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 0 0 8px; }
+.brpanel .brbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.brpanel .brbar button.on { background: var(--code); font-weight: 600; }
+.brpanel .brfull { font-size: 12px; margin: 0 0 4px; word-break: break-all; } .brpanel .brfull .mono { color: var(--muted); }
+.brpanel .brpath a { cursor: pointer; font-family: var(--mono, monospace); }
+.brlist { max-height: 40vh; overflow: auto; }
+.brlist table { width: 100%; }
+.brlist th { position: sticky; top: 0; background: var(--panel); z-index: 1; }  /* (the headers: in sight as it scrolls) */
+.brlist tr[data-brdir], .brlist tr[data-bropen] { cursor: pointer; }
+.brlist tr:hover td, .brlist tr.on td { background: var(--code); }
+.brlist td { padding: 2px 8px; font-size: 13px; }
+#run-detail .meta, #run-detail .row code { overflow-wrap: anywhere; }  /* (a long directory or file name, at phone width) */
+.tabs button.brx { border: 0; background: none; color: var(--muted); padding: 4px 6px; margin-left: -4px; }
+.tabs button.brx:hover { color: var(--err); background: none; }
+.ptlist { max-height: 30vh; overflow: auto; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; }
+.ptlist a { display: block; padding: 2px 8px; font-family: var(--mono, monospace); font-size: 13px; cursor: pointer; }
+.ptlist a:hover, .ptlist a.on { background: var(--line); }
+.pttree { max-height: 45vh; }
+.pttree a { display: inline-block; padding: 1px 6px; border-radius: 4px; }
+#pt-text { width: 100%; box-sizing: border-box; tab-size: 4; font-size: 13px; line-height: 1.4; white-space: pre; overflow: auto; }
+#pt-text.tabout { outline: 2px dashed var(--accent); }  /* (Escape in it: Tab goes to the next field) */
+.srcstep .num { display: inline-block; min-width: 1.4em; text-align: center; border-radius: 9px; background: var(--line); font-size: 12px; }
+.srcba { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.srcba > div { min-width: 0; }
+#sf-srcprev .good { color: var(--ok); } #sf-srcprev .bad { color: var(--err); } #sf-srcprev .warn { color: var(--warn); }
+@media (max-width: 800px) { .srcba { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .sgrid { grid-template-columns: minmax(0, 1fr); } }
+.step { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.step h4 { margin: 0 0 4px; font-size: 14px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.step h4 .num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 12px; }
+.step h4 button:first-of-type { margin-left: auto; }
+.step h4 select { width: auto; max-width: 50%; margin-left: auto; font-weight: normal; }
+.step h4 select + button:first-of-type { margin-left: 0; }
+.step > .help, .sph .help { color: var(--muted); font-size: 12.5px; }
+.step > .help ul, .sph .help ul { margin: 4px 0; padding-left: 18px; }
+.tunhelp { font-size: 13px; max-width: 900px; margin: 4px 0 12px; }
+.tunhelp p { margin: 6px 0; }
+.tunhelp ul { margin: 4px 0 8px; padding-left: 20px; }
+.tunhelp li { margin: 3px 0; }
+.tunmore > summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+.choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+@media (max-width: 700px) { .choices { grid-template-columns: minmax(0, 1fr); } }
+.choice { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 13px; }
+.choice input { grid-row: span 2; margin-top: 3px; }
+.choice span { color: var(--muted); font-size: 12px; }
+.choice.on { border-color: var(--accent); }
+.sph { position: sticky; top: calc(var(--hdr, 52px) + var(--svh, 0px) + var(--ehead, 0px) + 8px); max-height: calc(100vh - var(--hdr, 52px) - var(--svh, 0px) - var(--ehead, 0px) - 24px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 16px; font-size: 12.5px; }
+.sph h4 { margin: 0 0 4px; font-size: 13.5px; }
+.phg { margin-top: 10px; }
+.phg > b { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.phc.part { padding-left: 18px; font-size: 12px; opacity: .85; }
+.phc { display: flex; gap: 8px; justify-content: space-between; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.phc.withsrc { flex-wrap: wrap; row-gap: 0; }
+.phc .phwhere { flex-basis: 100%; max-width: none; padding-left: 23px; font-size: 11px; white-space: normal; }
+.phc:hover { background: var(--code); }
+.phc .phfrom + code { margin-right: auto; }
+/* the codes form with Commands open beside it: its placeholders under the form (the form keeps its width) */
+.editor.withcmd .sgrid { grid-template-columns: minmax(0, 1fr); }
+.editor.withcmd .sph { position: static; max-height: none; }
+.phc span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+/* what a code takes from before its own settings (config/inherit.js): under its fields */
+.inh summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+.inh pre { max-height: 30vh; overflow: auto; }
+details.inh { font-size: 12px; }
+.ptable { margin-top: 6px; width: auto; }
+.ptscroll { overflow-x: auto; } .ptable .ptwhere div { white-space: nowrap; }  /* (wider than its column: it scrolls; a machine a line) */
+/* (what is derived of what varies: set apart by a line; two rows of heads, neither stays at the top) */
+.ptable th { position: static; } .ptable .pd { border-left: 1px solid var(--line); }
+/* (its heads sort: buttons as plain as the head; the filter above it, the size of a page and the pages below) */
+.ptable th button.ptsort { border: 0; padding: 0; background: none; font: inherit; color: inherit; }
+.ptable th button.ptsort:hover { color: var(--fg); }
+.mbar.ptbar { margin: 8px 0 0; } .mbar.ptbar #sf-ptq { width: 300px; max-width: 100%; } .mbar.ptbar input[type=checkbox] { width: auto; } .mbar.ptpages { margin: 6px 0 0; }
+.mbar .seg button:disabled { opacity: .4; cursor: default; }
+.mbar .seg .meta { padding: 2px 4px; font-size: 12px; border-right: 1px solid var(--line); }
+@media (max-width: 700px) { .srow.axes, .srow.extract, .srow.outfile { grid-template-columns: minmax(0, 1fr); } }
+.instlist div { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; padding: 2px 0; }
+/* the toasts: a stack, newest last; an error's stays until closed */
+.toasts { position: fixed; bottom: 16px; left: 16px; right: 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 20; pointer-events: none; }  /* (left and right: the whole width to wrap in, not half of it) */
+.toast { display: flex; align-items: flex-start; gap: 8px; background: var(--fg); color: var(--bg); padding: 8px 8px 8px 14px; border-radius: 8px; font-size: 13px; max-width: min(100%, 640px); white-space: pre-wrap; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
+.toast .tmsg { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: 1px; max-height: 40vh; overflow-y: auto; }  /* (a login banner in an error: it scrolls, its ✕ in sight) */
+.toast button { background: transparent; color: inherit; border-color: currentColor; }
+.toast .tx { border: 0; padding: 4px; opacity: .7; } .toast .tx:hover { opacity: 1; }
+.toast.err { background: var(--err-bg); color: var(--err); border: 1px solid var(--err); }
+@media (prefers-reduced-motion: no-preference) { .toast { animation: toastin .15s ease-out; } }
+@keyframes toastin { from { opacity: 0; transform: translateY(6px); } }
+.firstrun ol { margin: 6px 0 6px 18px; } .firstrun li.done { color: var(--muted); } .firstrun > p:first-child { margin-top: 0; } .firstrun li a { white-space: nowrap; }
+.runvals { margin: 2px 0; overflow-wrap: anywhere; }
+/* a run's history (runs/timeline.js): its line with a caret; open, each state with its time */
+.runhistrow { gap: 0; flex-wrap: nowrap; align-items: baseline; }
+.runtl { border-collapse: collapse; margin: 2px 0 6px 1em; font-size: 12px; width: auto; }
+.runtl td { padding: 1px 14px 1px 0; vertical-align: top; overflow-wrap: anywhere; border: 0; }
+.runtl td.when { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.runtl .h-failed td:last-child, .runtl .h-lost td:last-child, .runtl .h-timeout td:last-child, .runtl .h-oom td:last-child, .runtl .h-node_fail td:last-child, .runtl .h-submission-failed td:last-child { color: var(--err); }
+/* a run's errors (runs/errors.js): its failed steps, each error with a caret where long, a link to its line */
+.banner.runerrs { white-space: normal; padding: 8px 10px; }
+.runerrs > summary { cursor: pointer; list-style: none; flex-wrap: nowrap; gap: 0 8px; }  /* (closed: one line, its caret) */
+.runerrs > summary::-webkit-details-marker { display: none; }
+.runerrs > summary::before { content: '▸'; display: inline-block; width: 0.9em; flex: none; transition: transform .15s; }
+.runerrs[open] > summary::before { transform: rotate(90deg); }
+.runerrs .errhead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.runerrs .errstep { margin-top: 4px; } .runerrs .errsteph { gap: 0 4px; margin-top: 4px; }
+.runerrs .errrow { display: flex; gap: 0; align-items: baseline; margin: 1px 0 1px 1em; }
+.runerrs .errbody { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.runerrs .errmsg1 { color: var(--fg); } .runerrs .e-slurm .errmsg1 { color: var(--muted); }
+.runerrs pre.errmsg { margin: 2px 0; padding: 4px 6px; background: var(--bg); color: var(--fg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; font-size: 12px; }
+.banner.runerr pre.errmsg { margin: 4px 0 0; padding: 4px 6px; background: var(--bg); color: var(--fg); border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.runerrs .errat { margin-left: 6px; white-space: nowrap; font-size: 12px; }
+.runerrs .errplaces { margin: 2px 0; }
+#run-detail > .row .stepsb[role=button] { cursor: pointer; }
+/* the Data selector (Results, Post-process, Plot): a batchbar with dropdowns of boxes (.ddrop: also a plot's series) */
+#databar code { max-width: 100%; overflow-wrap: anywhere; }
+.ddrop { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.ddrop .mval { max-width: 100%; }
+.ddrop .mval > summary { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ddrop .mval-list { width: max-content; max-height: 46vh; overflow: auto; max-width: min(620px, calc(100vw - 48px)); }
+.ddrop .mval-list label { display: block; max-width: none; white-space: normal; }
+@media (max-width: 600px) { .ddrop .mval-list { position: static; width: auto; max-width: 100%; } .ddrop { flex-wrap: wrap; align-items: flex-start; } }
+/* Delete…: the runs by Try or Run */
+dialog.ask .dkinds { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; margin: 4px 0 8px; }
+dialog.ask .drun label { display: inline-flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; cursor: pointer; }
+dialog.ask .drun.off { opacity: .55; } dialog.ask .dbatch .num, dialog.ask .drun .num { white-space: nowrap; } dialog.ask .dbatch > td { background: var(--bg); }
+dialog.ask .dbatch a { color: inherit; text-decoration: none; }
+/* less motion asked for by the system (last: over all the others): nothing pulses, slides or turns; what is under way is
+   faded instead. The marks of where a jump landed (xhl, flash) stay: a colour that fades. (Scrolls: motion(), lib/reveal.js) */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition-duration: 0s !important; scroll-behavior: auto !important; }
+  button.busy, button .sm.run, .pulse { animation: none !important; } button.busy { opacity: .6; } .pulse { opacity: .7; }
+  .pbar.busy > div { animation: none !important; width: 100% !important; margin-left: 0 !important; opacity: .45; }
+}
+/* what to type in a shell there (runs/guide.js): numbered steps, each command with its Copy */
+ol.guide { margin: 4px 0; padding-left: 24px; }
+ol.guide > li { margin: 4px 0; }
+.guidecmd { align-items: flex-start; margin: 2px 0; }
+.guidecmd pre.log { margin: 0; padding: 4px 8px; flex: 1; white-space: pre-wrap; word-break: break-all; }
+details.guidefold > summary, details.guidesec > summary { cursor: pointer; }
+/* the tab Build: the line over it, a block per change to the build (closed: only its title and what it has) */
+.boverview { margin: 4px 0 10px; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--panel); }
+.bblock { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; margin: 6px 0; }
+.bblock > summary { cursor: pointer; padding: 3px 0; }
+.bblock[open] > summary { margin-bottom: 4px; }
+.bblock .bbody > .hint { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+.bblock .brow { margin: 4px 0; gap: 8px; }
+.bblock .srow.brow .row { gap: 8px; }
+.bblock .srow.brow select { width: auto; }
+.bgives { margin-top: 4px; font-size: 12.5px; } .bgives pre { margin: 2px 0 0; padding: 4px 8px; }
+.bblock .row.brow { flex-wrap: wrap; } .bblock .row.brow > .fielderr { flex-basis: 100%; }

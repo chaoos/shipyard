@@ -17,11 +17,13 @@ class Machine(SshTarget):
     self.disconnected = disconnected
 
   def root_sh(self) -> str:
-    """The root as a shell word: ~ is $HOME, $VARIABLES are expanded on the machine."""
+    """The root as a shell word: ~ is $HOME, $VARIABLES are expanded on the machine (` and $( ) are text)."""
     r = self.root_expr
+    for a in ("\\", '"', "`", "$("):
+      r = r.replace(a, "\\" + a)
     if r == "~" or r.startswith("~/"):
       r = "$HOME" + r[1:]
-    return '"' + r.replace('"', '\\"') + '"'
+    return '"' + r + '"'
 
   def resolve_root(self) -> str:
     out = self.sh(f'cd; printf "%s\\n" {self.root_sh()}', timeout=30).decode().strip()

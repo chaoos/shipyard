@@ -7,7 +7,8 @@ import shlex
 
 from .buildsys import (FLAGS as CMAKE_FLAGS, FLAG_PLACEHOLDERS, MACHINE_FLAGS, env_notes, machine_flags_table, SPEC, scan_cmake, scan_project, visible_presets, PH, cmake_commands, decided_by, merge_cmake, merge_system,
                        system_commands)
-from .config import PLACEHOLDER, PRE_KEYS, toml_name, as_lines, elements_of, expand_patterns, recipe_hash, substitute, text_of
+from .clones import clone_root
+from .config import PATTERN, PLACEHOLDER, PRE_KEYS, toml_name, as_lines, elements_of, expand_patterns, not_a_code, recipe_hash, substitute, text_of
 from .logs import detect_build_type
 from .names import base_of, env_of, variant_dir
 from .params import instance_dir, recipe_id, split_instance
@@ -115,7 +116,7 @@ def prepare_body(rec: list) -> str:
     if x["as"] == "patch":  # (the study's edit of a file: its git diff, on the checkout as it is)
       out.append(f'echo "[shipyard] patch of {x["file"]}"\n'
                  f"git apply --whitespace=nowarn - <<'SHIPYARD_EOF' || {{ echo \"[shipyard] the study's patch of {x['file']} "
-                 f"does not apply to this commit: edit the file again (study: Patch)\"; exit 1; }}\n{x['diff']}SHIPYARD_EOF")
+                 f"does not apply to this commit: edit the file again (study: Build)\"; exit 1; }}\n{x['diff']}SHIPYARD_EOF")
       continue
     if x["as"] == "template":
       dest = template_dest(x["file"])
@@ -177,14 +178,7 @@ def FLAGS_INTO_OF(system):  # noqa: N802
 def explain_env(env_src, bodies, values, lists, where, build_system, cmd, cmd_src, mflags, info) -> dict:
   """The environment of a build (render(explain=True)): {lines [{text, template, layer, of}], notes [{line, var, level,
   note}]}: its env lines, each with its layer (of: a code it needs), and what the compilers and build tools read of them."""
-  from .config import substitute
-  lines = []
-  for t, n, of in env_src:
-    try:
-      txt = substitute(t, values, f"{where} env", lists)
-    except ValueError:
-      txt = t
-    lines.append({"template": t, "text": txt, "layer": n, "of": of})
+  lines = [{"template": t, "text": txt, "layer": n, "of": of} for t, n, of, txt in env_src]  # (filled in: render())
   notes = env_notes([x["text"] for x in lines], bodies)
   carrier = "build" if build_system == "make" else "configure"  # (the command the flags go into)
   tpl = str(cmd.get(carrier) or "")
@@ -207,6 +201,7 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
   empty, decides}], inactive, values [{key, final, layer, events}], commands {name: {source, layer, template, text,
   generated, tokens, why}}, placeholders {name: {value, source}}}."""
   m, e = cfg.targets[machine]["_machine"], cfg.targets[machine]["_env"]
+  mt = cfg.title("machines", m)  # (in what is shown; tables by id)
   evars = (cfg.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
   vals = []
   for key, evs in cm_events.items():
@@ -278,7 +273,7 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
     if t:
       used |= set(PH.findall(t["text"]))
   ph = {}
-  for n in sorted(used):
+  for n in sorted(n for n in used if not not_a_code(n, values)):  # ({0.real}: as written)
     if n in raw_src:
       i = raw_src[n]
       table = (f"machines.{m}.envs.{toml_name(e)}.vars" if n in evars else f"machines.{m}.vars") if i == 0 else f"{info[i]['table']}.vars"
@@ -292,11 +287,11 @@ def explain_build(cfg, code, machine, build_system, info, inactive, cm_events, b
     if n in raw_src:
       i = raw_src[n]
       table = (f"machines.{m}.envs.{toml_name(e)}.vars" if n in evars else f"machines.{m}.vars") if i == 0 else f"{info[i]['table']}.vars"
-      name = (f"environment {e} of machine {m}" if n in evars else f"machine {m}") if i == 0 else info[i]["name"]
+      name = (f"environment {e} of machine {mt}" if n in evars else f"machine {mt}") if i == 0 else info[i]["name"]
       available[n] = {"value": str(values[n]), "source": f"var {n} of {name} ({table})", "layer": i, "group": "var", "table": table}
     elif "." in n:
       d, k = n.split(".", 1)
-      available[n] = {"value": str(values[n]), "source": f"the {k} of the build of {d} this one is built against (needs)", "layer": None, "group": "needs"}
+      available[n] = {"value": str(values[n]), "source": f"the {k} of the build of {cfg.title('codes', d)} this one is built against (needs)", "layer": None, "group": "needs"}
     else:
       available[n] = {"value": str(values[n]), "source": BUILTIN.get(n) or "shipyard", "layer": None,
                       "group": "flags" if n in flag_names else "build"}
@@ -319,20 +314,21 @@ def build_paths(root: str, target: str, code: str, variant: str) -> dict:
 
 def var_sources(cfg, code, machine, variant, raw_src: dict) -> dict:
   """{var: where it is set} of a build's vars: the machine, its environment, or a layer of the code (code, by …,
-  on …, variant …): the most specific that sets it."""
+  on …, variant …): the most specific that sets it. Machines and codes by title."""
   t = cfg.targets[machine]
   m, e = t["_machine"], t["_env"]
+  mt = cfg.title("machines", m)
   evars = ((cfg.machines[m].get("envs") or {}).get(e) or {}).get("vars", {}) if e else {}
   base = split_instance(variant)[0]
-  names = ["", *[f"by {var} unset" if key == "unset" else f"by {var}={key}" for var, _, key, _ in cfg.by_layers(code, machine)], f"on {base_of(machine)}", f"on {machine}",
+  names = ["", *[f"by {var} unset" if key == "unset" else f"by {var}={key}" for var, _, key, _ in cfg.by_layers(code, machine)], f"on {mt}", f"on {cfg.target_title(machine)}",
            f"variant {base}"]  # (as cfg.layers(): code, by …, on M, on M%E, variant)
   out = {}
   for k, i in raw_src.items():
     if i == 0:
-      out[k] = f"environment {e} of machine {m}" if k in evars else f"machine {m}"
+      out[k] = f"environment {e} of machine {mt}" if k in evars else f"machine {mt}"
     else:
       n = names[i - 1] if i - 1 < len(names) else ""
-      out[k] = f"code {code}" + (f", {n}" if n else "")
+      out[k] = f"code {cfg.title('codes', code)}" + (f", {n}" if n else "")
   return out
 
 
@@ -424,7 +420,7 @@ class Render:
     gen, cm_events, project = None, {}, None
     if build_system == "cmake":  # (the commands generated from the [cmake] tables of its layers: the defaults)
       info, inactive = cfg.layer_info(code, machine, variant)
-      project = scan_cmake(cfg.codes[code]["path"])
+      project = self.scan_of("cmake", cfg.codes[code]["path"], {})
       pre, kind_of = machine_flags_table("cmake", mflags)
       cm_state, cm_events = merge_cmake([(0, pre)] * bool(pre) + [(i, l["cmake"]) for i, l in enumerate(layers) if l is not mc and l.get("cmake")],
                                         values, lists, lambda n: info[n]["table"], project)
@@ -435,7 +431,7 @@ class Render:
       path = cfg.codes[code]["path"]
       pre, kind_of = machine_flags_table(build_system, mflags)
       st, cm_events, project = merge_system(build_system, [(0, pre)] * bool(pre) + [(i, l[build_system]) for i, l in enumerate(layers) if l is not mc and l.get(build_system)],
-                                            values, lists, lambda n: info[n]["table"], lambda given: scan_project(build_system, path, given))
+                                            values, lists, lambda n: info[n]["table"], lambda given: self.scan_of(build_system, path, given))
       flag_events(cm_events, kind_of, mflags, build_system, info)
       gen = system_commands(build_system, st, build_type or None)
     cmd = {k: None for k in CMD_KEYS}
@@ -469,16 +465,20 @@ class Render:
                          f"(codes.{code}.build_target, with {{build_target}}: e.g. make -j {{jobs}} {{build_target}})")
       build = build_t
       install = install_t
-    env_src = [(x, 0, None) for x in as_lines(mc.get("env"))]  # (line, its layer, the code it needs it is of)
-    for d, dv in order:  # the environment of the codes it is built against, too
-      for layer in cfg.layers(d, machine, dv):
-        env_src += [(x, None, d) for x in as_lines(layer.get("env"))]
-    for i, layer in enumerate(layers[1:], 1):
-      env_src += [(x, i, None) for x in as_lines(layer.get("env"))]
+    def filled(x):
+      return substitute(x, values, f"{where} env", lists)
+    # (line, its layer, the code it needs it is of, the line filled in)
+    env_src = [(x, 0, None, filled(x)) for x in as_lines(mc.get("env"))]
+    for d, dv in order:  # the environment of the codes it is built against, too: filled in as that code's own build
+      own = [(x, x) for layer in cfg.layers(d, machine, dv) for x in as_lines(layer.get("env"))]
+      if any(PLACEHOLDER.search(x) or PATTERN.search(x) for x, _ in own):  # (its {prefix}, {src}, its vars: its own, not this build's; ${VAR} as it is)
+        own = self.render(d, machine, dv, root=root)["env_own"]
+      env_src += [(x, None, d, t) for x, t in own]
+    env_own = [(x, i, filled(x)) for i, layer in enumerate(layers[1:], 1) for x in as_lines(layer.get("env"))]
+    env_src += [(x, i, None, t) for x, i, t in env_own]
     seen_l = set()
-    env_src = [x for x in env_src if not (x[0] in seen_l or seen_l.add(x[0]))]  # the same line once (where it is first)
-    env_lines = [x for x, _, _ in env_src]
-    env_body = substitute("\n".join(env_lines), values, f"{where} env", lists)
+    env_src = [x for x in env_src if not (x[3] in seen_l or seen_l.add(x[3]))]  # the same line once (where it is first)
+    env_body = "\n".join(t for _, _, _, t in env_src)
     templates = str(build) + str(configure or "") + str(install or "") + str(test or "") + "".join(str(cmd[k] or "") for k in PRE_KEYS) + "".join(text_of(v) for layer in layers for v in layer.get("vars", {}).values())
     uses_build_type = ("{build_type}" in templates or "{cmake_build_type}" in templates
                        or any(cmd_src.get(k) == "generated" and any(key == "build_type" for _, key in g["tokens"]) for k, g in (gen or {}).items() if g))
@@ -519,6 +519,8 @@ class Render:
               f"cd {shlex.quote(values['src'])}\n{body}\n")
     build_sh = script("build", build_body)
     prep = prepare_body(rec)
+    # (the recipe and configure key count its text of before, "(study: Patch)": the same builds, not made anew)
+    was = prep.replace("(study: Build)", "(study: Patch)")
     prepare_sh = (f"#!/bin/bash\n# shipyard: the study's changes to the source of {label}, in its environment (env.sh: $1)\n"
                   f'source "$1"\nset -eo pipefail\ncd {shlex.quote(values["src"])}\n{prep}\n') if prep else None
     configure_sh = script("configure step", configure_body) if configure_body.strip() else None
@@ -540,6 +542,7 @@ class Render:
       elif project:
         out_explain["project"] = {"found": project["found"], "path": project["path"], "facts": project["facts"], "error": None}
     return {"explain": out_explain, "env_sh": env_sh, "build_sh": build_sh, "configure_sh": configure_sh, "wrapper": wrapper, "needs": needs,
+            "env_own": [(x, t) for x, _, t in env_own],  # (its own layers' env lines, filled in: in the env.sh of a code needing it)
             "values": values, "requires_env": requires, "build_type": build_type or None,
             "machine_keys": ["machine", "env", "root", "jobs", *FLAG_PLACEHOLDERS.values(), *(k for k, i in raw_src.items() if i == 0)],
             "var_src": var_sources(cfg, code, machine, variant, raw_src),
@@ -557,11 +560,17 @@ class Render:
             # (the recipe: what the build runs, its test step not: tests change nothing)
             "recipe": recipe_hash(env_body, (configure_body + "\0" if configure_sh else "") + build_body
                                   + ("\0install\0" + install_body if install_sh else "")
-                                  + (f"\0prepare\0{prep}" if prep else ""),  # (its body: the script's header names the build)
+                                  + (f"\0prepare\0{was}" if prep else ""),  # (its body: the script's header names the build)
                                   wrapper),
             "configure_key": recipe_hash(env_body, configure_body
-                                         + (f"\0prepare\0{prep}" if prep else ""),
+                                         + (f"\0prepare\0{was}" if prep else ""),
                                          wrapper) if configure_sh else None}
+
+  def scan_of(self, system, path, given) -> dict:
+    """scan_cmake, scan_project; for an answer of the page that is kept the last look there is (looks.py)."""
+    if self.recording():
+      return self.clone_look("scan", (clone_root(path), system, json.dumps({k: given.get(k) for k in ("dir", "file")})))
+    return scan_cmake(path) if system == "cmake" else scan_project(system, path, given)
 
   def recipe_data(self, rid: str) -> list:
     """A study's changes to a build (+HASH of an instance), as the study that asked for it kept them."""

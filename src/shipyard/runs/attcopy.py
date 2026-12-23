@@ -1,0 +1,185 @@
+"""Collecting an attempt's files (../../docs/plan/40-data-points.md §3): once its job ended (failed attempts too), its
+directory's stdout, stderr, step.sh, shipyard.step and the outputs of its step copied back into the study's
+runs/TARGET/POINT/ID (as runs' are), its values taken (extract of its step), why it failed from its files; then the results:
+results.csv a row per attempt that counts (repeat_states), its warm-ups as today. Files missing: an output of its step whose
+condition holds that is not here (Fetch)."""
+
+from __future__ import annotations
+import json
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ..hub import NotFound
+from ..common import log
+from ..names import base_of
+from ..studies import CURRENT, extract_metrics, failure_reason, results_csv, run_dir_name, summary_csv, write_if_changed
+from ..studies.when import run_res, when_env
+from ..studies.keys import STEP_FILE, STEP_SCRIPT
+from .follow import ATT_OWN_END
+
+if TYPE_CHECKING:
+  from ..studies import Study
+
+FAILED_STATES = ("failed", "timeout", "oom", "node_fail", "preempted", "lost")
+
+
+def attempt_values(a) -> dict:
+  """An attempt's data point's values (as it ran), with its computed values."""
+  try:
+    v = json.loads(a["point"] or "{}")
+  except (TypeError, ValueError):
+    v = {}
+  try:
+    v.update(json.loads(a.get("computed") or "{}"))
+  except (TypeError, ValueError):
+    pass
+  return v
+
+
+class AttemptCopying:
+  """Yard: an attempt's files copied back, its values, the results of a study of data points."""
+
+  def attempt_local(self, s: Study, a) -> Path:
+    """An attempt's files here: its own directory, by its id (a run's of before converted: where it links them)."""
+    if a.get("local"):
+      p = Path(a["local"])
+      return p if p.is_absolute() else s.dir / p
+    return s.runs_dir / run_dir_name(a["target"]) / a["slug"] / str(a["id"])
+
+  def attempts_ended(self, name, job_ids) -> None:
+    """The attempts of jobs that ended: copied back on a thread of the machine's (those that ended by themselves before:
+    as they ended, runs/follow.py)."""
+    if not job_ids:
+      return
+    ids = [r["id"] for r in self.q(f"SELECT id FROM attempts WHERE copying IS NOT NULL AND job IN ({','.join('?' * len(job_ids))}) ORDER BY id", job_ids)]
+    self.copy_attempts_apart(name, ids)
+
+  def copy_attempts_apart(self, name, ids) -> None:
+    ids = [i for i in ids if self.to_copy(("attempt", i))]
+    if ids:
+      self.apart(("acopies", name), partial(self.copy_attempts, name, ids), after=True)
+
+  def copy_attempts_left(self, force_study=None) -> None:
+    """(poller) Attempts whose copy was cut short (shipyard stopped; also of one that ended by itself, its job under way), or
+    whose job ended unseen: copied now."""
+    mine, args = (" AND t.study=?", (force_study,)) if force_study else ("", ())
+    by = {}
+    for r in self.q("SELECT t.id, t.target FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.copying IS NOT NULL "
+                    f"AND (j.state IS NULL OR j.state NOT IN ('queued', 'running', 'waiting', 'submitting') OR t.state IN {ATT_OWN_END}){mine} ORDER BY t.id", args):
+      by.setdefault(base_of(r["target"]), []).append(r["id"])
+    for name, ids in by.items():
+      try:
+        if self.machine(name).disconnected:
+          continue
+      except ValueError:
+        continue
+      self.copy_attempts_apart(name, ids)
+
+  def copy_attempts(self, name, ids) -> None:
+    studies = set()
+    for i in ids:
+      try:
+        m = self.machine(name)
+        if not m.disconnected and self.q("SELECT 1 FROM attempts WHERE id=? AND copying IS NOT NULL", (i,)):
+          s = self.copy_attempt(m, i)
+          if s:
+            studies.add(s)
+      except Exception as e:
+        log.warning(f"attempt {i}: copying its files back: {e}")
+      finally:
+        self._copying.discard(("attempt", i))
+    for name_ in studies:
+      try:
+        self.write_results(self.study(name_))
+      except Exception as e:
+        log.warning(f"study {name_}: its results: {e}")
+
+  def copy_attempt(self, m, aid) -> str | None:
+    """An attempt's files copied back, its values taken; then it is no longer copying. Its study's name (None: gone)."""
+    a = self.one("SELECT * FROM attempts WHERE id=?", (aid,))
+    try:
+      try:
+        s = self.study(a["study"])
+      except (ValueError, NotFound) as e:
+        self.x("UPDATE attempts SET problems=? WHERE id=?", (json.dumps([f"collect: {e}"]), aid))
+        return None
+      problems, metrics = [], {}
+      values = attempt_values(a)
+      local = self.attempt_local(s, a)
+      off = self.attempt_off(s, a)
+      more = [g for w, path, globs in getattr(s, "collect_if", []) if self.holds_for(s, w, a, values) is not False for g in globs]
+      try:
+        if a["dir"]:
+          self.collect_run(m, s, {**a, "run_dir": a["dir"], "points": None}, problems, table="attempts", extra=([STEP_SCRIPT, STEP_FILE, *more], more))
+      except Exception as e:
+        problems.append(f"collect: {e}")
+      if not self.q("SELECT 1 FROM attempts WHERE id=?", (aid,)):  # (deleted meanwhile)
+        self.remove_local(local)
+        return None
+      try:
+        if local.is_dir():
+          metrics, more_p = extract_metrics(s, local, values, off=off)
+          problems += more_p
+        if a["state"] in FAILED_STATES and not a["error"]:
+          self.x("UPDATE attempts SET error=? WHERE id=?", (failure_reason(local, a["exit_code"]) or None, aid))
+      except Exception as e:
+        problems.append(f"collect: {e}")
+      self.x("UPDATE attempts SET metrics=?, problems=? WHERE id=?", (json.dumps(metrics), json.dumps(problems), aid))
+      return s.name
+    finally:
+      self.x("UPDATE attempts SET copying=NULL WHERE id=?", (aid,))
+
+  @staticmethod
+  def holds_for(s: Study, w, a, values) -> bool | None:
+    """An output's condition of an attempt (None: not known); its nodes, ntasks as it was submitted."""
+    try:
+      return s.holds(w, when_env(values, values.get("code") or s.code, a.get("variant"), None, a["target"], run_res(json.loads(a.get("run_env") or "{}")), a["rep"]))
+    except Exception:
+      return None
+
+  def attempt_off(self, s: Study, a) -> set:
+    """The output files not expected of an attempt (their condition False of it): names and paths."""
+    values, out = attempt_values(a), set()
+    for o in s.outputs:
+      w = s.whens.get(o["name"])
+      if w is not None and self.holds_for(s, w, a, values) is False:
+        out |= {o["name"], s.output_paths.get(o["name"], o["name"])}
+    return out
+
+  def attempt_missing(self, s: Study, a) -> list[dict]:
+    """The files the study copies back that a completed attempt has none of here, as of a run (missing_files: [{what, why …}])."""
+    if a["state"] != "completed" or a.get("copying"):
+      return []
+    return self.missing_files(s, {**a, "points": None, "run_dir": a["dir"], "of_attempt": True})
+
+  def attempts_missing(self, s: Study, rows=None) -> dict:
+    """{attempt: [the files it misses (attempt_missing)]} of the study's completed attempts (repeat_states' missing)."""
+    rows = rows if rows is not None else self.q("SELECT * FROM attempts WHERE study=? AND state='completed'", (s.name,))
+    return {a["id"]: m for a in rows if (m := self.attempt_missing(s, a))}
+
+  def write_attempt_results(self, s: Study, again=False) -> bool:
+    """results.csv (and summary.csv, files/) of a study of data points. again: the values taken anew from the attempts'
+    files copied back, and kept with them (after the values taken changed)."""
+    keep = set()
+
+    def put(src: Path, path: str):
+      keep.add(s.results_dir / path)
+      self.keep_file(s, src, s.results_dir / path)
+    out = self.results_of(s, CURRENT, put, again=again)  # (its attempts as runs: attsel.py)
+    files = s.results_dir / "files"
+    if files.is_dir():
+      for p in sorted(files.rglob("*"), key=lambda p: -len(p.parts)):
+        try:
+          if p.is_file() and p not in keep and (s.runs_dir / p.relative_to(files)).exists():  # (a file whose attempt's is gone here: stays)
+            p.unlink()
+          elif p.is_dir() and not any(p.iterdir()):
+            p.rmdir()
+        except FileNotFoundError:
+          pass
+    summary = s.results_dir / "summary.csv"
+    if s.combine:
+      write_if_changed(summary, summary_csv(s, out, s.combine))
+    elif summary.exists():
+      summary.unlink()
+    return write_if_changed(s.results, results_csv(s, out))

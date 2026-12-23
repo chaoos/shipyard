@@ -40,6 +40,11 @@ def dir_name(d: str) -> str:
   return d.replace("+", "/").replace("=", ":")
 
 
+def as_word(title: str, id: str) -> str:
+  """A machine or code as a command or spec takes it: its title if it is one word (letters, digits, . _ -), else its id."""
+  return title if re.fullmatch(r"[\w.-]+", title) else id
+
+
 def spec_splits(spec: str) -> list[tuple]:
   """The readings of code@machine:variant (or code:variant@machine; each part may be left out): a variant
   or environment may have a colon itself, so code@daint%gnu:12:debug is (daint%gnu, 12:debug) or
@@ -55,9 +60,15 @@ def spec_splits(spec: str) -> list[tuple]:
 
 def parse_spec(spec: str, cfg=None) -> tuple:
   """code@machine:variant (or code:variant@machine), each part may be left out (any); machine: also
-  machine%env. Of several readings (colons in names), the one whose machine (and variant) cfg knows."""
-  alts = [a for a in spec_splits(spec) if re.fullmatch(r"[\w.-]*", a[0] or "")
-          and re.fullmatch(r"[\w.%/:-]*", a[1] or "") and re.fullmatch(r"[\w./:-]*", a[2] or "")]
+  machine%env. With cfg, a code or machine by its id or its title (as ids; a part that names none stays as
+  written). Of several readings (colons in names), the one whose machine (and variant) cfg knows."""
+  alts = []
+  for c, m, v in spec_splits(spec):
+    ic = cfg.find("codes", c) if cfg is not None and c else None
+    im = cfg.find_target(m) if cfg is not None and m else None
+    if ((ic or re.fullmatch(r"[\w.-]*", c or "")) and (im or re.fullmatch(r"[\w.%/:-]*", m or ""))
+        and re.fullmatch(r"[\w./:-]*", v or "")):  # (each part a name, or one cfg knows: a title)
+      alts.append((ic or c, im or m, v))
   if not alts:
     raise ValueError(f"Not code@machine:variant: {spec!r}")
   if len(alts) > 1 and cfg is not None:
@@ -69,6 +80,19 @@ def parse_spec(spec: str, cfg=None) -> tuple:
                        + "? Write code:variant@machine")
     alts = known or alts
   return alts[0]
+
+
+# what Tab in bash puts a backslash before (measured: bash 5.2), ~ and # only as the first character
+SH_RE = re.compile(r"""[ \t!"$&'()*:;<=>?@\[\\`{|]|^[~#]""")
+
+
+def sh_path(p: str) -> str:
+  """A path as Tab in bash types it (to paste into a shell: shown and copied): a backslash before space, tab and
+  ! " $ & ' ( ) * : ; < = > ? @ [ \\ ` { |, before ~ and # if first; one with a newline (a backslash would lose it)
+  $'…' whole. Not before + , - . / % ] ^ _ } (Tab does not either)."""
+  if "\n" in p:
+    return "$'" + re.sub(r"[\\']", r"\\\g<0>", p).replace("\n", "\\n") + "'"
+  return SH_RE.sub(r"\\\g<0>", p)
 
 
 def on_branch(b) -> str:

@@ -16,7 +16,7 @@ from .params import base_variant, recipe_id, split_instance
 
 # --- Configuration ----------------------------------------------------------------------------------
 
-MACHINE_KEYS = {"host", "root", "vars", "wrapper", "max_builds", "jobs", "description", "envs", "run", "flags"}
+MACHINE_KEYS = {"title", "host", "root", "vars", "wrapper", "max_builds", "jobs", "description", "envs", "run", "flags"}
 # [machines.M.envs.E]: an environment of the machine (compilers, modules ...): the target M%E builds in it, with
 # its env lines (a machine has none: what is loaded is the environment's), the vars of both (its own win), its
 # own wrapper and jobs if it has them. A machine without environments builds nothing.
@@ -40,9 +40,9 @@ TUNNEL_HOST = r"(\*\.)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d+)?"
 # Build of some targets replace them.
 TARGET_NAME = r"[\w.+/:-]+"  # (a target: cmake's, make's, meson's path/name:type)
 # build_system = "cmake" (or "make", "autotools", "meson"): configure, build, install, test, … generated from the
-# [cmake] ([make], …) tables of the code's layers (buildsys.py); "custom" (the default): written as commands
-CODE_KEYS = LAYER_KEYS | {"build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by", "description",
-                         "run", "test_targets"}
+# [cmake] ([make], …) tables of the code's layers (shipyard.buildsys); "custom" (the default): written as commands
+CODE_KEYS = LAYER_KEYS | {"title", "build_system", "path", "branch", "current", "untracked", "machines", "envs", "variants", "on", "by",
+                         "description", "run", "test_targets"}
 # test_target: a test run of some tests only, {test_target} the name or regex (shell-quoted; e.g.
 # ctest --test-dir {build} -R {test_target}); test_targets: the names (or regexes) offered
 VARIANT_KEYS = LAYER_KEYS | {"machines", "envs", "branch", "current", "description"}
@@ -72,6 +72,8 @@ BY_DEFAULT = "default"  # [codes.C.by.VAR.default]: for the machines whose VAR h
 BY_UNSET = "unset"  # [codes.C.by.VAR.unset]: for the machines (environments) that do not set VAR at all
 SCALAR = (str, int, float, bool)
 TYPES = {  # key: (check, what it should be)
+  "title": (lambda v: isinstance(v, str) and v != "" and v == v.strip() and v.isprintable() and len(v) <= 80,
+            "one line of text, the name shown (not empty, no spaces at the ends, at most 80 characters; leave title out to show the id)"),
   **{k: (lambda v: isinstance(v, str), "a string") for k in ("host", "root", "wrapper", "description", "path", "branch", "configure", "build", "install", "test", "test_wrapper",
                                                               "build_type", *PRE_KEYS)},
   "test_on_build": (lambda v: isinstance(v, bool), "true or false"),
@@ -122,7 +124,7 @@ TYPES = {  # key: (check, what it should be)
   "parallel": (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
                "a number, 1 or more (the shell launcher: how many runs at once on the machine, of all studies)"),
 }
-PLACEHOLDER = re.compile(r"(?<!\$)\{([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\}")  # {name}, {code.name}; not ${VAR}
+PLACEHOLDER = re.compile(r"(?<!\$)\{((?:[A-Za-z_]\w*|\d+)\.[A-Za-z_]\w*|[A-Za-z_]\w*)\}")  # {name}, {code.name} ({7.prefix}); not ${VAR}
 # {name|pattern}: the pattern once per element of the var (* the element), separated by spaces; a plain value is
 # one element, an empty one, an empty list or a var that is not set: nothing. E.g. {kokkos_arch|-DKokkos_ARCH_*=ON}
 PATTERN = re.compile(r"(?<!\$)\{([A-Za-z_]\w*)\|([^{}]*)\}")
@@ -140,11 +142,13 @@ class Config:
     self.study_patterns: list[Path] = []  # studies = [globs]: the study files (relative to the file that names them)
     self.forges: dict[str, str] = {}  # [forges] host = "gh" or "glab": the CLI that logs in to a git host
     self.origin: dict[tuple, Path] = {}  # (kind, name) -> the file it is defined in
+    self.texts: dict[Path, str] = {}  # file -> its text as read
     self.contents: dict[Path, dict] = {}  # file -> what it defines: {"machines": [..], "codes": [..], "include": bool}
     if path in self.overrides or path.exists():
       self.load(path)
-    for kind in ("machines", "codes"):
-      for f in self.glob(self.dir / kind / "*.toml"):
+    for kind in ("machines", "codes"):  # (numbered files after the named ones, in order: 2 before 10)
+      for f in sorted(self.glob(self.dir / kind / "*.toml"),
+                      key=lambda p: (p.stem.isdigit(), int(p.stem) if p.stem.isdigit() else 0, p.name)):
         self.load(f)
     self.targets: dict[str, dict] = {}  # what is built on: a machine, or each environment of one (M%E), merged
     self.no_envs: list[str] = []  # machines without environments: nothing is built there
@@ -190,7 +194,7 @@ class Config:
           raise ValueError(f"{where}: branch or current = true (the current state of the clone), not both")
       for m, layer in c.get("on", {}).items():
         if not known(m):
-          raise ValueError(f"codes.{name}.on.{m}: no machine {m!r} (nor environment of one: MACHINE%ENV)")
+          raise ValueError(f"codes.{name}.on.{m}: no machine {m!r} (nor environment of one: MACHINE%ENV){self.unknown('machines', m)}")
         self.check_keys(layer, ON_KEYS, f"codes.{name}.on.{m}")
       for where, layer in [(f"codes.{name}", c), *[(f"codes.{name}.on.{m}", l) for m, l in c.get("on", {}).items()],
                            *[(f"codes.{name}.variants.{v}", l) for v, l in c.get("variants", {}).items()]]:
@@ -210,10 +214,10 @@ class Config:
         self.check_keys(layer, VARIANT_KEYS, f"codes.{name}.variants.{v}")
         for m in layer.get("machines", []):
           if not known(m):
-            raise ValueError(f"codes.{name}.variants.{v}.machines: no machine {m!r}")
+            raise ValueError(f"codes.{name}.variants.{v}.machines: no machine {m!r}{self.unknown('machines', m)}")
       for m in c.get("machines", []):
         if not known(m):
-          raise ValueError(f"codes.{name}.machines: no machine {m!r}")
+          raise ValueError(f"codes.{name}.machines: no machine {m!r}{self.unknown('machines', m)}")
     for name, c in self.codes.items():  # (the [cmake], [make], … tables of its layers: checked; only with that build_system)
       for where, layer in self.code_tables(name):
         for sysk in SYSTEM_TABLES:
@@ -229,13 +233,30 @@ class Config:
           raise ValueError(f"codes.{name}: needs is a list of codes, or a table {{code = variant}}")
         for d in self.needs_of(layer):
           if d not in self.codes:
-            raise ValueError(f"codes.{name}: needs {d!r}, which is not a code")
+            raise ValueError(f"codes.{name}: needs {d!r}, which is not a code{self.unknown('codes', d)}")
+    for kind in ("machines", "codes"):  # (titles: unique per kind, and no other's id; matched without case)
+      seen = {}
+      for i, d in getattr(self, kind).items():
+        if "title" not in d:
+          continue
+        t = d["title"]
+        j = next((j for j in getattr(self, kind) if j != i and j.casefold() == t.casefold()), None)
+        if j is not None:
+          raise ValueError(f'{kind}.{i}.title: "{t}" is the id of {kind[:-1]} {j} (titles are unique, and no other\'s id)')
+        if t.casefold() in seen:
+          raise ValueError(f'{kind}.{i}.title: "{t}" is also the title of {kind[:-1]} {seen[t.casefold()]} (titles are unique)')
+        seen[t.casefold()] = i
     self.mtime = self.stamp()
 
   def read(self, path: Path) -> str:
     if path in self.overrides:
       return self.overrides[path]
-    return path.read_text()
+    try:
+      return path.read_text()
+    except FileNotFoundError:  # (removed since the configuration was read: as it was then; the next read has it not)
+      if path not in self.texts:
+        raise
+      return self.texts[path]
 
   def glob(self, pattern: Path) -> list[Path]:
     """Files matching pattern, with the overrides (new files in, removed files out)."""
@@ -246,9 +267,14 @@ class Config:
   def load(self, path: Path):
     if path.resolve() in [p.resolve() for p in self.files]:
       return
-    self.files.append(path)
     try:
-      data = tomllib.loads(self.read(path))
+      text = self.read(path)
+    except FileNotFoundError:  # (removed between the list of the files and now)
+      return
+    self.files.append(path)
+    self.texts[path] = text
+    try:
+      data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
       raise ValueError(f"{path}: {e}") from None
     for k in data:
@@ -301,7 +327,13 @@ class Config:
     files = set(self.files) | {self.path}
     for pattern in [self.dir / "machines" / "*.toml", self.dir / "codes" / "*.toml", *self.patterns]:
       files |= {Path(f) for f in glob.glob(str(pattern))}
-    return tuple(sorted((str(p), p.stat().st_mtime if p.exists() else 0) for p in files))
+
+    def mtime(p):
+      try:
+        return p.stat().st_mtime
+      except OSError:  # (not there, or removed meanwhile)
+        return 0
+    return tuple(sorted((str(p), mtime(p)) for p in files))
 
   @staticmethod
   def needs_of(layer) -> dict:
@@ -393,16 +425,17 @@ class Config:
     m, e = t["_machine"], t["_env"]
     mfile, cfile = str(self.origin[("machines", m)]), str(self.origin[("codes", code)])
     mvars, evars = self.machines[m].get("vars", {}), (self.machines[m].get("envs") or {}).get(e, {}).get("vars", {}) if e else {}
-    out = [{"name": f"machine {m}" + (f", environment {e}" if e else ""), "table": f"machines.{m}" + (f".envs.{toml_name(e)}" if e else ""),
+    mt, tt = self.title("machines", m), self.target_title  # (names and whys by title; tables, files and refs by id)
+    out = [{"name": f"machine {mt}" + (f", environment {e}" if e else ""), "table": f"machines.{m}" + (f".envs.{toml_name(e)}" if e else ""),
             "file": mfile, "why": "where it is built: its vars, wrapper, jobs and environment", "empty": False,
             "ref": ["machine", m, e]},
-           {"name": f"code {code}", "table": f"codes.{code}", "file": cfile, "why": "the code built", "empty": False,
+           {"name": f"code {self.title('codes', code)}", "table": f"codes.{code}", "file": cfile, "why": "the code built", "empty": False,
             "ref": ["code"]}]
     inactive = []
     chosen = {var: key for var, _, key, _ in self.by_layers(code, machine)}
     for var, val, key, _ in self.by_layers(code, machine):
       src = (f"environment {e} has vars.{var} = {text_of(evars[var])}" if var in evars
-             else f"machine {m} has vars.{var} = {text_of(mvars[var])}" if var in mvars else f"machine {m} has no var {var}")
+             else f"machine {mt} has vars.{var} = {text_of(mvars[var])}" if var in mvars else f"machine {mt} has no var {var}")
       out.append({"name": f"by {var} unset" if key == BY_UNSET else f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
                   "why": src + (f" (no table of its own: {BY_DEFAULT})" if key == BY_DEFAULT and val is not None else ""), "empty": False,
                   "ref": ["by", var, key]})
@@ -410,19 +443,19 @@ class Config:
       for key in tables:
         if key != chosen.get(var):
           inactive.append({"name": f"by {var} unset" if key == BY_UNSET else f"by {var}={key}", "table": f"codes.{code}.by.{var}.{key}", "file": cfile,
-                           "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {machine}",
+                           "why": f"not this one: {var} is {text_of(t.get('vars', {}).get(var, '(not set)'))} on {tt(machine)}",
                            "ref": ["by", var, key]})
     on = c.get("on", {})
-    out.append({"name": f"on {m}", "table": f"codes.{code}.on.{toml_name(m)}", "file": cfile, "why": "this build's machine",
+    out.append({"name": f"on {mt}", "table": f"codes.{code}.on.{toml_name(m)}", "file": cfile, "why": "this build's machine",
                 "empty": m not in on, "ref": ["on", m]})
     if machine != m:
-      out.append({"name": f"on {machine}", "table": f"codes.{code}.on.{toml_name(machine)}", "file": cfile,
+      out.append({"name": f"on {tt(machine)}", "table": f"codes.{code}.on.{toml_name(machine)}", "file": cfile,
                   "why": "this build's environment", "empty": machine not in on, "ref": ["on", machine]})
     else:
       out.append({"name": "(no environment)", "table": "", "file": "", "why": "", "empty": True, "ref": None})
     for k in on:
       if k not in (m, machine):
-        inactive.append({"name": f"on {k}", "table": f"codes.{code}.on.{toml_name(k)}", "file": cfile, "why": f"another machine than {machine}",
+        inactive.append({"name": f"on {tt(k)}", "table": f"codes.{code}.on.{toml_name(k)}", "file": cfile, "why": f"another machine than {tt(machine)}",
                          "ref": ["on", k]})
     vs = c.get("variants", {})
     out.append({"name": f"variant {base}", "table": f"codes.{code}.variants.{toml_name(base)}" if base != "default" else "", "file": cfile,
@@ -435,13 +468,13 @@ class Config:
     return out, inactive
 
   def layer_names(self, code, machine, variant) -> list[str]:
-    """What the layers of a build are, as the page shows them."""
+    """What the layers of a build are, as the page shows them (machines by title)."""
     c = self.codes[code]
     names = ["code"] + [f"by {var} unset" if key == BY_UNSET else f"by {var}={val if val is not None else '(none)'}" + (" (default)" if key == BY_DEFAULT else "")
                         for var, val, key, _ in self.by_layers(code, machine)]
     for m in dict.fromkeys((base_of(machine), machine)):
       if m in c.get("on", {}):
-        names.append(f"on {m}")
+        names.append(f"on {self.target_title(m)}")
     if base_variant(variant) != "default":
       names.append(f"variant {base_variant(variant)}")
     return names
@@ -470,6 +503,76 @@ class Config:
       if "needs" in layer:
         out = self.needs_of(layer)
     return {d: v or (variant if variant in self.variants(d) else "default") for d, v in out.items()}
+
+  # titles: the name shown of a machine or code ([machines.ID] title = "..."; none: the id). Files, the DB and the
+  # directories on the machines go by the id; the CLI takes either.
+  def explicit_title(self, kind, id) -> str | None:
+    t = getattr(self, kind).get(id)
+    t = t.get("title") if isinstance(t, dict) else None
+    return t if isinstance(t, str) and t else None
+
+  def title(self, kind, id) -> str:
+    """Its title, else its id (also of one no longer configured)."""
+    return self.explicit_title(kind, id) or id
+
+  def titles(self) -> dict:
+    return {kind: {i: self.title(kind, i) for i in getattr(self, kind)} for kind in ("machines", "codes")}
+
+  def target_title(self, t) -> str:
+    m, _, e = t.partition("%")
+    return self.title("machines", m) + ("%" + e if e else "")
+
+  def find(self, kind, word) -> str | None:
+    """The id of word: an id, else a title, else the one id or title it matches without case."""
+    ids = getattr(self, kind)
+    if word in ids:
+      return word
+    named = {i: t for i in ids if (t := self.explicit_title(kind, i))}
+    for i, t in named.items():
+      if t == word:
+        return i
+    f = word.casefold()
+    hits = {i for i in ids if i.casefold() == f} | {i for i, t in named.items() if t.casefold() == f}
+    return hits.pop() if len(hits) == 1 else None
+
+  def label(self, kind, id) -> str:
+    """Title (id), or the id when they are the same; kind targets: M%E."""
+    t = self.target_title(id) if kind == "targets" else self.title(kind, id)
+    return f"{t} ({id})" if t != id else id
+
+  def resolve(self, kind, word) -> str:
+    i = self.find(kind, word)
+    if i is None:
+      raise ValueError(f"No {kind[:-1]} {word!r} (known: {', '.join(self.label(kind, x) for x in getattr(self, kind))})")
+    return i
+
+  def find_target(self, word) -> str | None:
+    """A machine (its id) or M%E (the machine's id) of the targets, by id or title."""
+    m, _, e = word.partition("%")
+    i = self.find("machines", m)
+    if i is None:
+      return None
+    if e:
+      return f"{i}%{e}" if f"{i}%{e}" in self.targets else None
+    return i if i in self.machines else None
+
+  def resolve_target(self, word) -> str:
+    t = self.find_target(word)
+    if t is None:
+      known = [*[self.label("machines", m) for m in self.machines], *[self.label("targets", x) for x in self.targets]]
+      raise ValueError(f"No machine {word!r} (known: {', '.join(dict.fromkeys(known))})")
+    return t
+
+  def unknown(self, kind, word) -> str:
+    """What to add where a file names a machine (M%E too) or code that is not one: that it is a title, if it is."""
+    if not isinstance(word, str):
+      return ""
+    if kind == "machines":
+      word = word.partition("%")[0]
+    named = {i: t for i in getattr(self, kind) if (t := self.explicit_title(kind, i)) and i != word}
+    i = next((i for i, t in named.items() if t == word), None) or next(
+      (i for i, t in named.items() if t.casefold() == word.casefold()), None)
+    return f' (that is the title of {kind[:-1]} {i}: files name it by its id, "{i}")' if i else ""
 
 
 def toml_name(k: str) -> str:
@@ -507,11 +610,20 @@ def expand_patterns(text: str, lists: dict, where: str) -> str:
   return PATTERN.sub(one, text)
 
 
+def not_a_code(name: str, values: dict) -> bool:
+  """{N.key} ({N:VARIANT.key}) of digits that no value names N.… (code N not needed, not in the run): no placeholder,
+  left as written (e.g. Python's '{0.real}'.format(z))."""
+  c = re.split(r"[.:]", name)[0]
+  return c.isdigit() and name not in values and not any(k.startswith((c + ".", c + ":")) for k in values)
+
+
 def substitute(text: str, values: dict, where: str, lists: dict | None = None) -> str:
   if lists is not None:
     text = expand_patterns(text, lists, where)
 
   def one(m):
+    if not_a_code(m[1], values):
+      return m[0]
     if m[1] not in values:
       raise ValueError(f"{where}: unknown placeholder {{{m[1]}}} (known: {', '.join(sorted(values))}; "
                        "a shell variable is ${NAME})")

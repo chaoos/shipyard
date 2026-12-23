@@ -66,6 +66,22 @@ DEMO_JOB = """\
 """
 
 
+# ssh of a machine that does not answer (slow_ssh): the shared connection asked about (-O) is not there; a login waits until
+# the file go is there, then fails as ssh does; with a file answer, that is what the machine prints (file: of what asks for a
+# file of a run). Each login is a line of calls
+SLOW_SSH = """\
+#!/bin/sh
+d=$(dirname "$0")
+for a in "$@"; do [ "$a" = "-O" ] && { echo "Control socket connect(x): No such file or directory" >&2; exit 255; }; done
+echo login >> "$d/calls"
+case "$(cat)" in *NOFILE*) a="$d/file";; *) a="$d/answer";; esac  # (a run's file; the rest)
+[ -e "$a" ] && { cat "$a"; exit 0; }
+while [ ! -e "$d/go" ]; do sleep 0.05; done
+echo "ssh: connect to host far.invalid port 22: Connection timed out" >&2
+exit 255
+"""
+
+
 def free_port() -> int:
   with socket.socket() as s:
     s.bind(("127.0.0.1", 0))
@@ -85,6 +101,7 @@ class Sandbox:
     self.home, self.state, self.cfg_dir = self.tmp / "home", self.tmp / "state", self.tmp / "cfg"
     self.root, self.code, self.slurm = self.tmp / "root", self.tmp / "demo", self.tmp / "slurm"
     self.studies = self.cfg_dir / "studies"
+    self.path_first: list[str] = []  # (directories before the fake Slurm in PATH: slow_ssh)
     for d in (self.home, self.state, self.cfg_dir / "machines", self.cfg_dir / "codes", self.root, self.slurm,
               self.studies):
       d.mkdir(parents=True)
@@ -121,6 +138,14 @@ class Sandbox:
     p.write_text(textwrap.dedent(text))
     return p
 
+  def set_title(self, kind: str, id_: str, title: str) -> Path:
+    """title = "TITLE" under the [KIND.ID] header of KIND/ID.toml (the rest of the file as it is)."""
+    p, head = self.cfg_dir / kind / f"{id_}.toml", f"[{kind}.{id_}]\n"
+    text = p.read_text()
+    assert head in text, f"no {head.strip()} in {p}"
+    p.write_text(text.replace(head, head + f"title = {json.dumps(title)}\n", 1))
+    return p
+
   def add_study(self, name: str, toml: str | None = None, script: str = DEMO_JOB) -> Path:
     """A study in studies/NAME (default: code demo on local%default, axis n = [1, 2], job.sh)."""
     d = self.studies / name
@@ -137,12 +162,59 @@ class Sandbox:
       """))
     return d
 
+  @staticmethod
+  def add_run(y, study: str, slug: str, state="completed", **cols) -> int:
+    """A run of the study's point slug (repeat 1) in the Yard y's state, as it would be submitted now (its
+    fingerprint the one now): its id. Changing the job script after makes it outdated. cols: further columns of its row."""
+    s = y.study(study)
+    r = next(x for x in y.runs_of(s)[0] if x["point"]["slug"] == slug)
+    from shipyard.runs.helpers import run_fp
+    from shipyard.studies import own_point
+    m = y.machine(r["target"])
+    root = y.root(m, resolve=False) or m.root_expr
+    fp = run_fp(y.resolve_run(s, {"id": "new", "target": r["target"], "instance": r["instance"], "rep": 1, "res": {}, "point": r["point"]}, root, None), root)
+    p, own = r["point"], (own_point if s.size_alias else lambda v: v)  # (as submit writes it: no {global_size})
+    row = {"study": s.name, "target": r["target"], "pkey": p["key"], "rep": 1, "slug": slug, "point": json.dumps(own(p["values"])),
+           "points": json.dumps([{"slug": x["slug"], "values": own(x["values"])} for x in p["subs"]]) if p.get("subs") else None,
+           "variant": r["instance"], "state": state, "run_env": json.dumps({"fp": fp}), "finished": 1, **cols}
+    return y.x(f"INSERT INTO runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))[0]
+
+  @staticmethod
+  def add_attempt(y, study: str, slug: str, rep=1, state="completed", target=None, batch=None, job=None, **cols) -> int:
+    """An attempt of the data point slug (on target; default its first) in the slot rep, in the Yard y's state, as it would run
+    now (its fingerprint the one now): its id. batch: its Run (none: a new one); job: its job (none: a new one of that
+    Run, Slurm's id 9000+its id). cols: further columns of its row. What it ran kept as a submitted one keeps it (keep_what)."""
+    s = y.study(study)
+    p = next(x for x in y.data_points(s)[0] if x["slug"] == slug and target in (None, x["target"]))
+    if batch is None:
+      batch = y.x("INSERT INTO batches (study, kind, created) VALUES (?, 'collect', ?)", (s.name, 1.0))[0]
+    if job is None:
+      job = y.x("INSERT INTO jobs (study, target, batch, kind, state) VALUES (?, ?, ?, 'repeat', ?)", (s.name, p["target"], batch, "completed"))[0]
+      y.x("UPDATE jobs SET job=? WHERE id=?", (str(9000 + job), job))
+    row = {"study": s.name, "target": p["target"], "pkey": p["key"], "slug": slug, "point": json.dumps(p["values"]), "rep": rep, "warm": int(rep <= s.warmup),
+           "job": job, "variant": p["instance"], "state": state, "run_env": json.dumps({"fp": p["fp"], "parts": p["parts"] and y.keep_what(s, p)}), "finished": 1, **cols}
+    return y.x(f"INSERT INTO attempts ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))[0]
+
   # running shipyard
   def env(self, **extra) -> dict:
     """The environment for shipyard in this sandbox: its HOME, the fake Slurm first in PATH."""
     return {**os.environ, **GIT_ENV, "HOME": str(self.home), "FAKESLURM_STATE": str(self.slurm),
-            "PATH": f"{FAKESLURM}:{os.environ.get('PATH', '/usr/bin:/bin')}", "SHIPYARD_CONFIG": str(self.config),
+            "PATH": ":".join([*self.path_first, str(FAKESLURM), os.environ.get("PATH", "/usr/bin:/bin")]), "SHIPYARD_CONFIG": str(self.config),
             "PYTHONPATH": str(SRC), "PYTHONDONTWRITEBYTECODE": "1", **extra}
+
+  def slow_ssh(self) -> Path:
+    """An ssh first in PATH of a machine that does not answer (SLOW_SSH): its directory (go, answer, calls)."""
+    d = self.tmp / "slowssh"
+    d.mkdir(exist_ok=True)
+    (d / "ssh").write_text(SLOW_SSH)
+    (d / "ssh").chmod(0o755)
+    self.path_first.insert(0, str(d))
+    return d
+
+  def logins(self) -> int:
+    """How many times slow_ssh's machine was logged into."""
+    f = self.tmp / "slowssh" / "calls"
+    return len(f.read_text().splitlines()) if f.exists() else 0
 
   def argv(self, *args) -> list[str]:
     return [sys.executable, "-m", "shipyard", "-c", str(self.config), "--state-dir", str(self.state), *map(str, args)]
@@ -246,5 +318,19 @@ class Sandbox:
     self.wait_for(lambda: not [f for f in self.slurm.glob("run_*") if "RUNNING" in f.read_text()], timeout,
                   msg="fake Slurm tasks still running")
 
+  def at_work(self) -> bool:
+    """Whether a process still works in the directory or on something in it (Linux; else not known: False)."""
+    here = str(self.tmp)
+    for p in Path("/proc").glob("[0-9]*"):
+      try:
+        if os.readlink(p / "cwd").startswith(here) or here in (p / "cmdline").read_bytes().decode(errors="replace"):
+          return True
+      except OSError:  # (ended, or another user's)
+        pass
+    return False
+
   def close(self):
+    end = time.time() + 10
+    while self.at_work() and time.time() < end:  # (a build a test left running: it would make its directory again)
+      time.sleep(0.1)
     shutil.rmtree(self.tmp, ignore_errors=True)

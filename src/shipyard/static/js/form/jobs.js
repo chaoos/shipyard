@@ -1,0 +1,199 @@
+// Job scripts, profiling, shared dirs; a build's state in words; saving the study (Ctrl/Cmd+S too)
+import {app} from '../app.js';
+import {progText, warnChip} from '../builds/detail.js';
+import {shortcut} from '../lib/keys.js';
+import {buildMsgT, reasonText, tT} from '../lib/names.js';
+import {toast, toastError} from '../lib/toast.js';
+import {$, CHANGED, agoT, api, esc, fmtBytes, foldBtn, itemsHtml, shPath} from '../lib/util.js';
+import {fieldRow} from '../lib/widgets.js';
+import {go, view} from '../nav.js';
+import {loadRun, loadStudyForm} from '../runs/study.js';
+import {renderRun, renderRunInnerKeep} from '../runs/view.js';
+import {errHtml, sfld, tasksHint} from './fields.js';
+import {hadOf, renamedOf} from './had.js';
+import {phBadText} from './phcheck.js';
+import {formDirty, readStudyForm} from './read.js';
+// --- the study's run settings on one machine ([on."M"], [on."M%E"]): over the configuration's and the job script's
+const ON_SCRIPT_WIDE = ['--account', '-A', '--partition', '-p', '--qos', '-q', '--constraint', '-C', '--reservation', '--clusters', '-M'];
+// the job script's #SBATCH options that every machine gets (an account, a partition …): fine with one machine
+export function onScriptWide(f) {
+  const head = String(f.script || '').split('\n').filter(l => /^#SBATCH\s/.test(l)).join(' ');
+  return ON_SCRIPT_WIDE.filter(o => new RegExp(`(^|\\s)${o.replace(/[-]/g, '\\-')}(=|\\s|$)`).test(head.replace(/#SBATCH/g, ' ')));
+}
+// --- profiling of the runs ([profile]): a tool in {profile}, checked on the machines -----------------------------
+export const PROFILERS = {
+  nsys: ['NVIDIA Nsight Systems (nsys): a timeline of CUDA, MPI, NVTX and the OS', 'nsys profile --trace=cuda,nvtx,mpi,osrt --output=profile.%p --force-overwrite=true', 'module load nsight-systems', '*.nsys-rep'],
+  ncu: ['NVIDIA Nsight Compute (ncu): each kernel in detail (much slower)', 'ncu --set full --export profile.%p --force-overwrite', 'module load nsight-compute', '*.ncu-rep'],
+  rocprofv3: ['AMD ROCprofiler (rocprofv3): a trace of HIP, the kernels, copies and markers, with a summary (ROCm 6.2 and later)', 'rocprofv3 --runtime-trace --stats --output-format csv pftrace -d rocprof/%h.%p --', 'module load rocm', 'rocprof/'],
+  'rocprof-sys': ['AMD ROCm Systems Profiler (rocprof-sys, was Omnitrace): a timeline of CPU and GPU, MPI, by sampling', 'rocprof-sys-sample -o rocprof-sys --', 'module load rocm', 'rocprof-sys/'],
+  'rocprof-compute': ['AMD ROCm Compute Profiler (rocprof-compute, was Omniperf): each kernel in detail (runs the program several times)', 'rocprof-compute profile -n profile --', 'module load rocm', 'workloads/'],
+  custom: ['another tool (perf, VTune, the older rocprof, …)', '', 'module load perf', '']};
+// what opens a profiler's reports on your computer, and its tips (Profiling → How profiling works)
+const PROF_OPEN = {nsys: 'Nsight Systems', ncu: 'Nsight Compute', rocprofv3: 'Perfetto (<code>ui.perfetto.dev</code>: the <code>.pftrace</code> files) or a spreadsheet (the <code>.csv</code> summaries)',
+  'rocprof-sys': 'Perfetto (<code>ui.perfetto.dev</code>: the <code>.proto</code> files)', 'rocprof-compute': '<code>rocprof-compute analyze -p workloads/profile/…</code> (text, or its GUI with <code>--gui</code>)'};
+export const profCommand = pr => ((pr && pr.command) || '').trim() || (PROFILERS[(pr || {}).tool] || [])[1] || '';
+export function profIsHtml(pr) {
+  const c = profCommand(pr);
+  return c ? `<code>{profile}</code> is, in every run:<pre class="mono profis">${esc(c)}</pre>`
+    : '<code>{profile}</code>: the command above, once there is one';
+}
+export const profOf = k => app.runProf[k] || (app.runProf[k] = {busy: false, out: null});
+export const jobsOf = f => (f && f.jobs) || [];
+export const jobMachines = (f, k) => k ? (jobsOf(f)[k - 1] || {}).machines || [] : (f.targets || []).filter(t => !jobsOf(f).some(j => (j.machines || []).includes(t)));
+export const jobProfiles = f => [f.profile || {}, ...jobsOf(f).map(j => j.profile || {})];
+export function jobPickHtml(f, k) {  // (the machines of job script k: ticking one takes it from the job script that has it)
+  const own = jobMachines(f, k), owner = t => { const i = jobsOf(f).findIndex(j => (j.machines || []).includes(t)); return i + 1; };
+  return `<details class="jpick" data-job="${k}" ${app.jobPickOpen === k ? 'open' : ''}><summary>for ${own.length ? own.map(t => `<b>${esc(tT(t))}</b>`).join(', ') : `<span class="meta">${k ? 'no machine yet: choose' : 'no machine: each has a job script of its own below'}</span>`}</summary><div class="jpick-list notform">${(f.targets || []).map(t => {
+    const mine = own.includes(t), o = owner(t);
+    return `<label><input type="checkbox" data-jm="${esc(t)}" data-job="${k}" ${mine ? 'checked' : ''} ${!k && mine ? 'disabled title="Tick it in another job script to give it one of its own"' : ''}> ${esc(tT(t))}${!mine ? ` <span class="meta">(now job script ${o + 1})</span>` : ''}</label>`; }).join('')}</div></details>`;
+}
+export const jobIsOpen = (f, k) => !jobsOf(f).length || !!app.jobOpen[k];
+export const jobCaret = (f, k) => `<a${foldBtn(jobIsOpen(f, k), `job script ${k + 1}`)} class="jcaret" data-jtoggle="${k}" title="Open or close job script ${k + 1}">${jobIsOpen(f, k) ? '▾' : '▸'}</a>`;
+export function jobToggle(k, open) {  // (without drawing the form anew: its fields stay as they are)
+  const b = $(`#study-form [data-jbody="${k}"]`); if (!b) return;
+  open = open ?? b.hidden; app.jobOpen[k] = open; b.hidden = !open;
+  const c = $(`#study-form a.jcaret[data-jtoggle="${k}"]`); if (c) { c.textContent = open ? '▾' : '▸'; c.setAttribute('aria-expanded', open); }
+}
+export function jobCardsHtml(f) {  // (the job scripts of some machines: [[job]], each its script, tasks and profiling)
+  const cards = jobsOf(f).map((j, i) => { const k = i + 1;
+    return `<div class="jcard" data-jcard="${k}"><div class="row jhead">${jobCaret(f, k)}<b class="jtitle" data-jtoggle="${k}">Job script ${k + 1}</b>${jobPickHtml(f, k)}<button class="small" data-jdel="${k}" style="margin-left:auto" title="Its machines take job script 1 again">✕ Remove</button></div>
+      <div class="jbody" data-jbody="${k}" ${jobIsOpen(f, k) ? '' : 'hidden'}><textarea data-j="script" data-lang="sh" data-hlmark="study" class="mono" rows="${Math.max(8, Math.min(30, (j.script || '').split('\n').length + 2))}" spellcheck="false">${esc(j.script || '')}</textarea>
+      <div class="fielderr" data-phbad>${esc(phBadText(j.script))}</div>
+      <div class="fields" style="margin-top:8px">${fieldRow('tasks per run', `<input type="text" data-j="tasks" class="mono" value="${esc(j.tasks || '')}" spellcheck="false" placeholder="${esc(tasksHint(f))}">`, '<div class="hint">as in job script 1, for these machines</div>')}</div>
+      ${profileHtml(f, k)}</div></div>`; }).join('');
+  return cards;
+}
+export function jobAddHtml(f) {  // (another job script, for machines chosen: at the top of the tab, beside Example)
+  return (f.targets || []).length > 1 ? `<button class="small" data-jadd title="Another job script, for machines you choose (e.g. one that needs other #SBATCH options, modules or a profiler): they then no longer use job script 1">+ Job script for other machines</button>` : '';
+}
+export let runShared = {busy: false, out: null, study: null};  // (the study's shared directories on its machines: Repeats)
+export function sharedHtml() {
+  const o = runShared.study === app.runSel ? runShared.out : null;
+  if (!o) return '';
+  if (o.error) return `<div class="banner err" style="margin:6px 0 0">${esc(o.error)}</div>`;
+  const kb = k => fmtBytes(k * 1024);
+  return o.machines.map(m => `<div style="margin-top:6px"><b>${esc(tT(m.machine))}</b> <span class="meta mono">${esc(shPath(m.dir))}</span>
+    ${m.error ? `<div class="bad">${esc(m.error)}</div>` : !m.dirs.length ? '<div class="meta">none yet</div>'
+      : `<div class="mono" style="font-size:12.5px">${m.dirs.map(d => `<label style="display:block;padding-left:${(d.depth - 1) * 18}px"><input type="checkbox" data-shsel="${esc(m.machine)}" value="${esc(d.path)}"> ${esc(shPath(d.path.split('/').pop()))} <span class="meta">${kb(d.kb)}</span></label>`).join('')}</div>
+      <button class="small danger" data-shdel="${esc(m.machine)}" title="Delete the directories ticked on ${esc(tT(m.machine))} (a directory with all in it)">Delete ticked</button>`}</div>`).join('');
+}
+export async function sharedLoad(del) {
+  runShared = {busy: true, out: runShared.study === app.runSel ? runShared.out : null, study: app.runSel};
+  const b = $('[data-shlist]'); if (b) b.classList.add('busy');
+  try { runShared.out = await api(`/api/study/${encodeURIComponent(app.runSel)}/shared`, del ? {delete: del} : {}); }
+  catch (e) { runShared.out = {...(runShared.out || {machines: []}), error: e.message}; }
+  runShared.busy = false;
+  const b2 = $('[data-shlist]'); if (b2) b2.classList.remove('busy');
+  const o = $('#sf-shared'); if (o) o.innerHTML = sharedHtml();
+}
+export function profileHtml(f, k = 0) {  // (of job script k: 0 the first, k the k-th of [[job]]; its fields data-j in its card)
+  const jb = k ? jobsOf(f)[k - 1] || {} : f, P = profOf(k);
+  const pr = jb.profile || {}, tool = PROFILERS[pr.tool] ? pr.tool : '', T = PROFILERS[tool];
+  const missing = tool && !(f.points && !k ? (f.steps || []).map(s => s.script).join('\n') : jb.script || '').includes('{profile}');
+  const sel = `<select data-s="profile.tool"><option value="">none</option>${Object.entries(PROFILERS).map(([k, [l]]) => `<option value="${k}" ${k === tool ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const html = `<div class="subhead">Profiling${jobsOf(f).length ? ` of job script ${k + 1}` : ''} <span class="help">optional: runs with a profiler such as NVIDIA Nsight or AMD ROCprofiler, its reports copied back with the outputs</span></div>
+    <div class="fields">${sfld('profiler', '', '', {html: sel})}
+    ${tool ? `${sfld('command', 'profile.command', pr.command || '', {mono: true, ph: T[1] || 'perf record -o perf.data --', hint: `the tool and its options, put where <code>{profile}</code> is: between the launcher and the program (ending in <code>--</code> if the tool needs it)${T[1] ? '; choosing the profiler fills in its usual one' : ''}. A report per MPI rank, with any launcher: ${tool === 'custom' ? 'a name per process, as the tool has it' : ['rocprof-sys', 'rocprof-compute'].includes(tool) ? 'the tool names them per rank itself' : '<code>%p</code> (the process\'s id) in its name'}`})}
+      ${sfld('', '', '', {html: `<div class="notform meta" id="sf-profis${k || ''}">${profIsHtml(pr)}</div>`})}
+      ${sfld('setup', 'profile.setup', pr.setup || '', {area: true, mono: true, rows: 2, lang: 'sh', ph: T[2], hint: 'shell lines before the run, to make the tool available (a module), after the run settings'})}
+      ${sfld('on the machines', '', '', {html: `<div class="notform"><button data-sprof="${k}" class="${P.busy ? 'busy' : ''}" ${P.busy ? 'disabled' : ''}>Check on the machines</button><div id="sf-profcheck${k || ''}" class="profcheck">${profCheckHtml(k)}</div></div>`,
+        hint: 'whether the tool is there: on a login node of each machine, in the environment a run of the study has there before its launch (the build\'s env.sh, the run settings of machine, environment, codes and study, the setup above), in its uenv (<code>#SBATCH --uenv</code>) if it runs in one'})}` : ''}
+    </div>
+    ${missing ? `<div class="banner err" style="margin-top:6px">The job script has no <code>{profile}</code>: put it between the launcher and the program. <button class="small" data-sprofput="${k}">Put it in</button></div>` : ''}
+    ${tool ? `<details style="margin-top:8px"><summary class="meta">How profiling works, and tips for ${esc(tool === 'custom' ? 'other tools' : tool)}</summary><div class="help"><ul>
+      <li><code>{profile}</code> is the command in every run (empty without a profiler). Put it between the launcher and the program: <code>{launcher} {profile} {prefix}/bin/app --n {n}</code>, so that every MPI rank runs under the profiler.</li>
+      ${tool.startsWith('roc') ? '' : `<li>A report per MPI rank: <code>%p</code> in its name, the process's id, which works with any launcher (<code>srun</code>, <code>mpirun</code>, none). <code>%q{SLURM_PROCID}</code> (the rank) only with <code>srun</code>: <code>mpirun</code> does not set it (Open MPI's own: <code>%q{OMPI_COMM_WORLD_RANK}</code>).</li>`}
+      <li>Profiling slows a run down: every run is profiled, so its times include the profiler's overhead. Times to measure (repeats, scaling): a study of their own, without a profiler. The results table's column <code>profiled</code> says of each run whether it had one.</li>
+      ${T[3] ? `<li>The reports (<code>${T[3]}</code>) are copied back with the run's outputs, into the study's <code>runs/MACHINE/POINT/ID/</code>: open them with ${PROF_OPEN[tool] || 'the tool'} on your computer.</li>` : '<li>Its reports: add them as <a role="button" tabindex="0" data-sftab="outputs">output files</a> to have them in the study\'s directory.</li>'}
+      ${tool === 'nsys' ? '<li>Long runs: limit it, e.g. <code>--duration=60</code>, or <code>--capture-range=cudaProfilerApi</code> with cudaProfilerStart/Stop in the code; <code>--trace=cuda,nvtx</code> alone keeps reports small.</li>' : ''}
+      ${tool === 'ncu' ? '<li>Nsight Compute replays each kernel many times: choose a few, e.g. <code>--kernel-name regex:solve --launch-skip 10 --launch-count 3</code>, and profile a small run (one rank).</li>' : ''}
+      ${tool === 'rocprofv3' ? '<li>The command ends in <code>--</code> (the program follows). <code>-d rocprof/%h.%p</code>: a directory per host and process, so each MPI rank its own. Less: <code>--kernel-trace --stats</code> alone; more: <code>--sys-trace</code> (HSA too). Before ROCm 6.2: the older <code>rocprof</code> (another tool).</li>' : ''}
+      ${tool === 'rocprof-sys' ? '<li>The command ends in <code>--</code>. With MPI the sampler (<code>rocprof-sys-sample</code>) is the one to use: instrumenting at run time (<code>rocprof-sys-instrument</code>) can conflict with how MPI starts the ranks. Its settings: <code>ROCPROFSYS_*</code> variables in <i>setup</i> (e.g. <code>export ROCPROFSYS_USE_PID=ON</code> for a file per process).</li>' : ''}
+      ${tool === 'rocprof-compute' ? '<li>It runs the program once per group of counters (many times): profile a short run, and a few kernels (<code>-k NAME</code>). With MPI each rank its own directory under <code>workloads/profile/</code>.</li>' : ''}
+      ${tool === 'custom' ? '<li>Examples: <code>perf record -o perf.data --</code>, <code>vtune -collect hotspots -r vtune --</code>, the older ROCm <code>rocprof --hip-trace -d rocprof</code>. A report per rank: a name per process, as the tool has it.</li>' : ''}
+      <li>The tool has to be on the compute nodes: load it in <i>setup</i> (e.g. <code>${esc(T[2])}</code>; ${tool.startsWith('roc') ? 'it comes with ROCm: <code>module load rocm</code>, or the machine\'s own module' : 'on some machines it comes with <code>cudatoolkit</code> or the NVIDIA HPC SDK'}). <b>Check on the machines</b> looks for it on a login node, in the environment a run has (in its uenv, if it runs in one).</li></ul></div></details>` : ''}`;
+  return k ? html.replace(/ data-s="/g, ' data-j="') : html;
+}
+export const profWarnHtml = () => app.runPrev && (app.runPrev.warnings || []).length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(app.runPrev.warnings, errHtml)}</div>` : '';
+function profCheckHtml(k = 0) {
+  const o = profOf(k).out;
+  if (!o) return '';
+  if (o.error) return `<div class="banner err" style="margin:6px 0 0">${errHtml(o.error)}</div>`;
+  return `<div style="margin-top:6px">${o.results.map(r => `<div>${r.ok ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'} <b>${esc(tT(r.target))}</b>: ${r.ok ? `<code>${esc(shPath(r.path))}</code> <span class="meta">${esc(r.version)}</span>`
+    : `<span class="bad">no ${esc(o.tool)} there</span> <span class="meta">— load it in setup (a module), or ask the machine's admins${r.text ? ': ' + esc(r.text) : ''}</span>`}${r.uenv ? ` <span class="meta" title="it looked inside the uenv the runs have (#SBATCH --uenv, --view)">(in <code>${esc(r.uenv)}</code>)</span>` : ''}</div>`).join('')}</div>`;
+}
+export async function profCheck(k = 0) {  // (the profiler of job script k, on its machines)
+  app.runForm = readStudyForm();
+  const P = app.runProf[k] = {busy: true, out: null};
+  const b = $(`[data-sprof="${k}"]`); if (b) { b.disabled = true; b.classList.add('busy'); }
+  try { P.out = await api('/api/studies/profile-check', {name: app.runNew ? null : app.runSel, location: app.runLoc, form: app.runForm, job: k}); } catch (e) { P.out = {error: e.message}; }
+  P.busy = false;
+  const b2 = $(`[data-sprof="${k}"]`); if (b2) { b2.disabled = false; b2.classList.remove('busy'); }
+  const o = $(`#sf-profcheck${k || ''}`); if (o) o.innerHTML = profCheckHtml(k);
+}
+// a build's state in words: building (its progress), failed (why), built (when, warnings, why stale), not built
+export function buildInfo(b) {
+  const act = (b.active || [])[0], ok = b.ok, last = b.last, failed = last && ['failed', 'cancelled', 'skipped'].includes(last.state) && (!ok || last.id > ok.id);
+  return act ? `${act.state === 'running' ? esc(progText(act.progress) || 'building') : esc(act.state)} <span class="meta">build ${act.id}</span>`
+    : failed ? `<span class="bad">${esc(last.error || last.state)}</span> <span class="meta">build ${last.id}</span>`
+    : ok ? `<span class="meta">build ${ok.id} · ${agoT(ok.finished)}</span> ${warnChip(ok)}${b.state === 'stale' && (b.reasons || []).length ? ` <span class="why">${esc(b.reasons.map(reasonText).join(', '))}</span>` : ''}`
+    : b.error ? `<span class="bad">${esc(buildMsgT(b.error))}</span>` : '<span class="meta">not built yet</span>';
+}
+export function insertIntoScript(text) {  // (at the cursor of the job script, else at its end)
+  const el = $('[data-s=script]');
+  if (!el) return;
+  const s = document.activeElement === el || app.runLastField === el ? (el.selectionStart ?? el.value.length) : el.value.length, e = app.runLastField === el ? (el.selectionEnd ?? s) : s;
+  el.value = el.value.slice(0, s) + text + el.value.slice(e);
+  el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+}
+export function insertPlaceholder(name, el = app.runLastField, braces = true) {  // (braces false: the name alone, a condition's)
+  const text = braces ? `{${name}}` : name;
+  if (!el || !document.body.contains(el)) {
+    try { navigator.clipboard.writeText(text); toast(`${text} copied: paste it where it goes`); } catch { toast(text); }
+    return;
+  }
+  const s = el.selectionStart ?? el.value.length, e = el.selectionEnd ?? s;
+  el.value = el.value.slice(0, s) + text + el.value.slice(e);
+  el.focus(); el.selectionStart = el.selectionEnd = s + text.length;
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+}
+export async function saveStudy(btn, force = false) {  // (force: Save mine anyway, over a change since the form was loaded)
+  const name = app.runSel, created = app.runNew, gone = () => app.runSel !== name || app.runNew !== created;  // (another study opened meanwhile)
+  const sent = app.runForm = readStudyForm();
+  if (!btn.isConnected) btn = $('#study-form > .shead [data-ssave]') || btn;  // (the form drawn anew with its last change)
+  btn.disabled = true; btn.classList.add('busy');
+  try {
+    const r = created ? await api('/api/studies', {location: app.runLoc, form: app.runForm, restore: app.runRestore, restore_of: app.runRestoreOf})
+      : await api(`/api/study/${encodeURIComponent(app.runSel)}/form`, {form: app.runForm, restore: app.runRestore, base: app.runFormInfo.base, force, had: hadOf(sent), renamed: renamedOf(sent)});
+    if (gone()) { toast(`${r.name}: ${created ? 'created' : 'saved'}`); return loadRun(true); }
+    app.runFormDirty = false; app.runFormErr = null; app.runNew = false;
+    toast(created ? `Study ${r.name} created: ${r.path.replace(/\/[^/]*$/, '')}` : `Saved${r.assumed ? `: ${r.assumed} run${r.assumed > 1 ? 's' : ''} taken to have had ${Object.entries(hadOf(sent)).map(([n, v]) => `${n} = ${v}`).join(', ')}` : ''}`);
+    if (created) app.runTab = 'overview';
+    if (r.name !== app.runSel) { go({view: 'runs', study: r.name, tab: app.runTab}, {push: false}); return; }  // (created: in place of the new one)
+    await loadStudyForm({form: sent}); renderRun();
+    return loadRun(true);
+  } catch (e) { gone() ? toastError(e, `${name || sent.name}: `) : studySaveFailed(e, '#study-form', btn); }
+}
+// a Save refused: why, at the top of the form (or TOML); changed since it was loaded (409): Load it or Save mine anyway
+export function studySaveFailed(e, sel, btn) {
+  if (e.status === 409) { app.runConflict = CHANGED; app.runFormErr = null; } else app.runFormErr = e.message;
+  if (btn) { btn.disabled = false; btn.classList.remove('busy'); }
+  if ($('#study-form')) app.runForm = readStudyForm();  // (what is typed since)
+  renderRunInnerKeep(); const ed = $(sel); if (ed) ed.scrollIntoView({block: 'start'});
+}
+// Ctrl/Cmd+S: the TOML's Save (nothing changed: nothing); the form's only with changes (or new), so a habitual one
+// never writes an unchanged study.toml anew without its comments (as a click: busy, its errors in sight)
+export function wireFormKeys() {  // (after wireShortcuts; the patch editor's own first)
+  shortcut('Mod+s', () => view === 'run' && !!$('#study-form > .shead [data-ssave], #study-toml [data-stomlsave]') && document.activeElement.id !== 'pt-text', () => {
+    const t = $('#study-toml [data-stomlsave]');
+    if (t) { if (!t.disabled) t.click(); return; }
+    const b = $('#study-form > .shead [data-ssave]');
+    if (b.disabled) return;  // (saving)
+    if (app.runNew || formDirty()) b.click(); else toast('Nothing to save');
+  });
+  shortcut('Mod+s', () => view === 'run' && !!$('#pp-editor [data-ppsave], #pl [data-plsave]'), () => {  // (Post-process's, Plot's)
+    const b = $('#pp-editor [data-ppsave], #pl [data-plsave]');
+    if (!b.disabled) b.click(); else if (!b.matches('.busy')) toast('Nothing to save');
+  });
+}
