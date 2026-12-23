@@ -2,5 +2,7 @@
 // landscape (low, and a finger: a low window of a computer has a mouse). The same words there (tests/unit/test_phone_css.py)
 const PHONE = '(max-width: 700px), (max-height: 500px) and (pointer: coarse)';
 export const isPhone = () => matchMedia(PHONE).matches;
+// A part under its heading, on a phone folded to it (id: open or closed as the user left it, lib/paint.js)
+export const phoneFold = (id, title, body) => isPhone() ? `<details class="phfold" id="${id}"><summary><h4>${title}</h4></summary>${body}</details>` : `<h4>${title}</h4>${body}`;
 // fn(is it one now) once that changes: the phone turned, the window drawn wider
 export function onPhone(fn) { matchMedia(PHONE).addEventListener('change', ev => fn(ev.matches)); }

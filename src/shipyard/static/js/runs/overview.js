@@ -6,6 +6,7 @@ import {WHO_SAID, eventAbout, eventIcon, eventLink} from '../lib/eventline.js';
 import {isFailed} from '../lib/load.js';
 import {buildT, cT, tT} from '../lib/names.js';
 import {mdBlock} from '../lib/md.js';
+import {isPhone} from '../lib/phone.js';
 import {formatRoute} from '../lib/route.js';
 import {api, esc, fmtH, fmtWhen, fmtWhenS, pathCopy, q, shPath} from '../lib/util.js';
 import {state} from '../live.js';
@@ -19,10 +20,11 @@ const targetsIn = h => Array.isArray(h.targets) ? h.targets : [...new Set(Object
 const route = (h, more) => formatRoute({view: 'runs', study: h.name, ...more});
 export function studyOverviewHtml(h, d, failed = false) {
   const codes = (h.codes || [h.code]).filter(Boolean), what = ovPointsText(h), hours = ptHours(h), hoursBy = Object.entries(ptSummary(h).node_hours_by || {});
-  return `${h.description ? `<div class="sdesc">${mdBlock(h.description)}</div>` : ''}
+  const reps = `<h4>The repeats</h4>${ovRepeatsHtml()}`, first = isPhone();  // (a phone: how it stands before what it is about)
+  return `${first ? reps : ''}${h.description ? `<div class="sdesc">${mdBlock(h.description)}</div>` : ''}
     <div class="ov"><div>
     ${attnHtmlOf(h, d)}
-    <h4>The repeats</h4>${ovRepeatsHtml()}
+    ${first ? '' : reps}
     ${sinceHtmlOf(h)}
     </div><div>
     <h4>Builds and Verify</h4>${buildsLine(h, d, failed)}${verifyLine(h)}

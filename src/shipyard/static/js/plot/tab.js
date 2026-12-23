@@ -2,6 +2,7 @@
 import {app} from '../app.js';
 import {shownNames, valueTitle} from '../lib/names.js';
 import {focusKey, paint, refocus, unpressed} from '../lib/paint.js';
+import {isPhone} from '../lib/phone.js';
 import {fixPaired, pairImplied, pairSame} from '../lib/paired.js';
 import {toast, toastError} from '../lib/toast.js';
 import {$, api, asBtn, badge, closeBtn, esc, foldBtn, itemsHtml, nfmt} from '../lib/util.js';
@@ -74,12 +75,13 @@ function plotOpenSplice(i, del, ...add) { const o = app.runPlot.plots.map((_, j)
 function plotCardHtml(p, i) {
   const ser = plotNames(p.series), pan = plotNames(p.panels), open = plotOpen(i);
   const what = `${(p.y || []).join(', ') || '–'}${p.as && p.as !== 'value' ? ` (${(PLOT_AS.find(a => a[0] === p.as) || [, p.as])[1]})` : ''} over ${p.x || '–'}${ser.length ? `, a line per ${ser.join(', ')}` : ''}${pan.length ? `, a plot per ${pan.join(', ')}` : ''}${p.data ? `; data: ${p.data}` : ''}`;
-  const head = `<div class="row"><a${foldBtn(open, p.name)} class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
-      <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
-      <span style="margin-left:auto;gap:4px" class="row"><span class="meta">download</span>
+  const small = isPhone(), dl = `<span class="meta">download</span>
       <button class="small" data-pldl="svg" title="The plot as SVG (light)">SVG</button><button class="small" data-pldl="png" title="The plot as PNG (light, 2×)">PNG</button><button class="small" data-pldl="pdf" title="The plot as PDF (light, vector, its text as text)">PDF</button>
       <button class="small" data-pldl="csv" title="Its points: x, value, error bar, repeats, ideal (CSV)">data</button><button class="small" data-pldl="py" title="A matplotlib script with the data in it: python3 NAME.py writes NAME.pdf and NAME.png">script</button>
-      <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button></span></div>`;
+      <button class="small" data-plcopy title="A copy of this plot">Copy</button><button class="small" data-plrm title="Remove this plot">Remove</button>`;
+  const head = `<div class="row"><a${foldBtn(open, p.name)} class="subtog" data-pltog title="${open ? 'Close' : 'Open'}">▸</a><input type="text" data-pk="name" value="${esc(p.name)}" class="mono" style="width:220px;font-weight:600" spellcheck="false" title="its name (also of its downloads)">
+      <span class="meta">${esc((PLOT_TPL.find(t => t[0] === p.template) || [, ''])[1])}</span><span class="meta plsum" data-pltog title="Open">${esc(what)}</span>
+      ${small ? '' : `<span style="margin-left:auto;gap:4px" class="row">${dl}</span>`}</div>`;
   if (!open) { app.runPlot.cache[i] = null; return `<div class="plotcard closed" data-plot="${i}">${head}</div>`; }
   const runs = plotRuns(p), o = app.runPlot.out || {}, {values: vals} = plotFields(o.runs || []), numbers = plotNumbers(o.runs || [], p), values = shownNames(vals);  // (y: with step fixed, its numbers)
   const more = plotRunFields(runs), axes = (o.axes || []).concat(more);  // (machine, commit, version, batch: to fix too)
@@ -127,9 +129,7 @@ function plotCardHtml(p, i) {
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
     <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td>${plotCurrent(p) ? `<button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots, no repeat of its point (as unticking it in Post-process)">Leave out</button>` : ''}</td></tr>`).join('')}</table></div>` : '';
-  return `<div class="plotcard" data-plot="${i}">
-    ${head}${plotDataHtml(p)}
-    <div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label><span class="plnames" title="more rows of labels under the x-axis: another value (or number) of the same points, at each of them">also under x ${alsoHtml}</span>${plotScaleCtl(p, 'x', d.cat)}
+  const set = `<div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label><span class="plnames" title="more rows of labels under the x-axis: another value (or number) of the same points, at each of them">also under x ${alsoHtml}</span>${plotScaleCtl(p, 'x', d.cat)}
       <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${plotScaleCtl(p, 'y')}
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the smallest x of each line as t₀ (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
       ${as !== 'value' && as !== 'per_x' || p.ideal ? `<label>scaling ${sel('scaling', p.scaling || 'strong', [['strong', 'strong'], ['weak', 'weak']], 'strong: the same problem on more (ideal: t₀·x₀/x); weak: the problem grows with x (ideal: t₀)')}</label>` : ''}
@@ -147,8 +147,12 @@ function plotCardHtml(p, i) {
     <div class="plotctl"><label>title ${txt('title', p.name, '200px', 'empty: its name; {NAME} of a value with one value in the plot is filled in (e.g. N = {N}), and arithmetic of it as in a placeholder (V = {prod(lattice)})')}</label><label>x label ${txt('xlabel', p.x, '150px', 'e.g. nodes; {NAME} of a value is filled in')}</label>${also.map(k => `<label>${esc(valueTitle(k))} label <input type="text" data-palso="${esc(k)}" value="${esc((p.x_also_labels || {})[k] || '')}" placeholder="${esc(plotAlsoName({...p, x_also_labels: {}}, d, k))}" style="width:130px" spellcheck="false" title="the name of its row under the x-axis (empty: the value with its unit); {NAME} of a value is filled in"></label>`).join('')}<label>y label ${txt('ylabel', plotLabelY({...p, ylabel: ''}), '180px', 'e.g. time per step [s]; {NAME} of a value is filled in')}</label>
       ${P.lines.length > 1 || p.label ? `<label>line label ${txt('label', plotLineLabel(p), '170px', 'the label of each line in the legend: {NAME} of its series value, {y} its number, {nruns} its runs, or a value with one value in the plot (a line\'s own label: beside its colour)')}</label>` : ''}</div>
     ${chipsHtml}${colors ? `<div class="plotctl plines">${colors}${resets ? `<span class="row" style="gap:6px">${resets}</span>` : ''}</div>` : ''}
-    <div class="plotctl plines">${fnRows}<button class="small" data-pfnadd title="A line y = f(x) drawn into the plot, e.g. 2*x + 1 (its colour, line, markers, label as a line's)">+ function</button></div>
-    <div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, P)}</div>${pickHtml}<div class="plottip"></div></div>`;
+    <div class="plotctl plines">${fnRows}<button class="small" data-pfnadd title="A line y = f(x) drawn into the plot, e.g. 2*x + 1 (its colour, line, markers, label as a line's)">+ function</button></div>`, fig = `<div class="plotfig" data-fig="${i}">${plotFigHtml(p, i, P)}</div>${pickHtml}`;
+  // (a phone: the figure first, below it all that sets it, folded)
+  return `<div class="plotcard" data-plot="${i}">
+    ${head}${plotDataHtml(p)}
+    ${small ? `${fig}<details class="plotset" id="pl${i}-set"><summary>Settings, download</summary><div class="plotctl">${dl}</div>${set}</details>` : `${set}
+    ${fig}`}<div class="plottip"></div></div>`;
 }
 // the runs of a plot with data of its own (study.toml: data): which, how many; what of it is not there
 function plotDataHtml(p) {
@@ -158,10 +162,20 @@ function plotDataHtml(p) {
     + (own.said.length ? `<div class="banner warn" style="margin:6px 0">${itemsHtml(own.said, x => esc(x))}</div>` : '');
 }
 function plotFigHtml(p, i, P) {
+  figW = phoneW();
   P = P || plotAll(p); app.runPlot.cache[i] = P;
   const warn = (P.warn.length ? `<div class="banner warn" style="margin:6px 0">${itemsHtml(P.warn, x => x)}</div>` : '') + (P.note ? `<p class="meta" style="margin:4px 0">${esc(P.note)}</p>` : '');
   if (P.none) return warn + `<p class="meta" style="padding:8px">${P.none}</p>`;
-  return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light');
+  return warn + plotFigSvg(p, P, plotDark() ? 'dark' : 'light', true, null, figW ? {w: figW, h: Math.max(250, innerHeight - 90)} : null);
+}
+// how wide a figure is on a phone: the study's own frame (css/phone.css .plotfig); 0 elsewhere (760, shrunk with its column).
+// figW: as those shown are drawn; the phone turned: drawn anew
+let figW = 0;
+const phoneW = () => isPhone() ? ($('#run-view').clientWidth || innerWidth - 16) - 2 : 0;
+// (a finger's places of points overlap: the one nearest to it)
+function plotPointAt(c, ev) {
+  const far = e => { const r = e.getBoundingClientRect(); return Math.hypot(r.x + r.width / 2 - ev.clientX, r.y + r.height / 2 - ev.clientY); };
+  return isPhone() ? [...c.querySelectorAll('[data-pt]')].reduce((a, b) => far(b) < far(a) ? b : a) : ev.target.closest('[data-pt]');
 }
 export function rerenderPlot() { const el = $('#pl'); if (el) paint(el, plotTabHtml(), {force: true}); }
 function rerenderPlotCard(i) {
@@ -257,6 +271,7 @@ function plotSet(i, k, v) {
 }
 export function wirePlot() {
   document.addEventListener('themechange', rerenderPlot);  // (its colours: the theme's as it was drawn)
+  window.addEventListener('resize', () => { if (app.runTab === 'plot' && $('#pl') && phoneW() !== figW) rerenderPlot(); });
   $('#run-view').addEventListener('input', ev => {
     const t = ev.target, c = t.closest('.plotcard');
     if (app.runPlot && c && t.matches('input[data-poff]')) {  // (a line moved sideways: the figure only, the field keeps its focus)
@@ -368,8 +383,12 @@ export function wirePlot() {
     if (t.closest('[data-plpickx]')) { app.runPlot.pick = null; return rerenderPlotCard(i); }
     const out = t.closest('[data-plout]');
     if (out) return dontCount([[+out.dataset.plout, out.dataset.plslug || null]], true);  // (a run left out: as unticking it in Post-process)
-    const pt = t.closest('[data-pt]');
-    if (pt) { const [k, li, pi] = pt.dataset.pt.split(':').map(Number); app.runPlot.pick = {i, k, li, pi}; return rerenderPlotCard(i); }
+    const pt = t.closest('[data-pt]') && plotPointAt(c, ev);
+    if (pt) {
+      const [k, li, pi] = pt.dataset.pt.split(':').map(Number); app.runPlot.pick = {i, k, li, pi}; rerenderPlotCard(i);
+      if (isPhone()) { const e = $(`#pl [data-plot="${i}"] .plotpick`); if (e) e.scrollIntoView({block: 'nearest'}); }  // (its runs, below the figure: in sight)
+      return;
+    }
   });
   $('#run-view').addEventListener('mousemove', ev => {
     if (!app.runPlot) return;

@@ -5,6 +5,7 @@ import {insertPlaceholder} from '../form/jobs.js';
 import {tabOn, tabsHtml} from '../lib/keys.js';
 import {buildMsgT, cT, mT, tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {isPhone, onPhone, phoneFold} from '../lib/phone.js';
 import {cellHash, formatRoute} from '../lib/route.js';
 import {mdBlock} from '../lib/md.js';
 import {$, asBtn, esc, fileHtml, sortedJson} from '../lib/util.js';
@@ -244,13 +245,13 @@ export function cfgPhHtml() {
   const pick = tg.length ? `Values: of <select id="cph-target" style="max-width:100%">${tg.map(([m, v]) => `<option value="${esc(JSON.stringify([m, v]))}" ${d.machine === m && d.variant === v ? 'selected' : ''}>${esc(tT(m))}${v !== 'default' ? ':' + esc(v) : ''}</option>`).join('')}</select>` : '';
   const state = d && d.error && !(app.cfgSel && app.cfgSel.name) && !tg.length ? 'Values: once it has a path and somewhere to be built.'
     : d && d.error ? `<div class="cellerr">No values: ${esc(d.error)}</div>` : !d ? '<span class="pulse">working out the values…</span>' : !has && !tg.length ? 'Values: once it is built somewhere (Where).' : '';
-  const head = `<h4>Placeholders</h4><div class="help"><code>{NAME}</code> is replaced by its value in env, the commands, the wrapper and vars. Click one to write it where the cursor is; the number is the step that defines it (⚙ the machine, · shipyard).
+  const head = `<div class="help"><code>{NAME}</code> is replaced by its value in env, the commands, the wrapper and vars. Click one to write it where the cursor is; the number is the step that defines it (⚙ the machine, · shipyard).
     <ul><li><code>{name|-DX_*=ON}</code>: the pattern once per element of the var (<code>*</code> the element; nothing if it is empty or not set)</li><li><code>\${VAR}</code>: the shell's, left alone</li></ul>${pick}${state}</div>`;
-  return head + CPH_GROUPS.map(([g, title]) => {
+  return phoneFold('cfg-phfold', 'Placeholders', head + CPH_GROUPS.map(([g, title]) => {
     const xs = items.filter(x => cphGroupOf(x) === g);
     const where = x => x.group === 'var' ? cphVarWhere(x) : x.group === 'needs' ? (x.source || '').replace(/ this one is built against \(needs\)$/, '') : '';
     return xs.length ? `<div class="phg"><b>${title}</b>${xs.map(x => `<div class="phc${where(x) ? ' withsrc' : ''}"${asBtn()} data-ph="${esc(x.name)}" title="${esc((x.source || CPH_HELP[x.name] || '') + (x.value !== undefined ? '\n' + (x.value || '(empty)') : ''))}">${cphFrom(x.from)}<code>{${esc(x.name)}}</code><span class="mono">${x.value === undefined ? '–' : x.value === '' ? '<i class="meta">empty</i>' : esc(x.value)}</span>${where(x) ? `<span class="phwhere">${esc(where(x))}</span>` : ''}</div>`).join('')}</div>` : '';
-  }).join('');
+  }).join(''));
 }
 // where a build var is set: "machine daint, environment gnu", "by gpu=nvidia", "variant debug" (of the explain's source)
 function cphVarWhere(x) {
@@ -266,7 +267,7 @@ function cfgFlowHtml(k) {
   const vars = [...new Set([...document.querySelectorAll(P('[data-f="vars"]'))].flatMap(e => varNamesOf(e.value)))];
   const needs = [...new Set([...document.querySelectorAll(P('[data-f="needs"]'))].flatMap(e => e.value.split(/[,\s]+/).map(x => needId(x.split(':')[0])).filter(Boolean)))];
   const chips = ns => ns.map(n => phChip(n)).join(' '), m = t => `<span class="meta">${t}</span>`;
-  const row = (label, html) => `<b>${label}</b><span>${html}</span>`, all = m('every placeholder on the right');
+  const row = (label, html) => `<b>${label}</b><span>${html}</span>`, all = m(`every placeholder ${isPhone() ? 'below' : 'on the right'}`);
   const own = (more = '') => [chips(vars), chips(needs.flatMap(n => [n + '.prefix', n + '.src', n + '.build'])), more].filter(Boolean).join(' ');
   const flows = {
     code: [row('defines', chips(['code', 'src']) + ' ' + m('(shipyard checks the code out there for each build)')), row('can use', m('no placeholders'))],
@@ -282,6 +283,7 @@ function cfgFlowHtml(k) {
 }
 export function cfgFlowsRender() { document.querySelectorAll('#cfg-editor [data-cflow]').forEach(e => { e.innerHTML = cfgFlowHtml(e.dataset.cflow); }); }
 export function wireSteps() {
+  onPhone(cfgPhRender);
   document.addEventListener('click', ev => {
     const a = ev.target.closest('[data-cstep]');
     if (a && a.closest('#cfg-editor')) { ev.preventDefault(); cfgGoStep(a.dataset.cstep); }

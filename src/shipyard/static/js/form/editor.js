@@ -4,6 +4,7 @@ import {tabsHtml} from '../lib/keys.js';
 import {placeholder} from '../lib/load.js';
 import {cT, inOrder, mT, sizeNames, tT} from '../lib/names.js';
 import {formatRoute} from '../lib/route.js';
+import {isPhone} from '../lib/phone.js';
 import {asBtn, closeBtn, esc, foldBtn, ico, pathCopy, shPath} from '../lib/util.js';
 import {comboHtml, fieldRow, helpFold, langOf} from '../lib/widgets.js';
 import {loadOutMatches, outMatchHead, outMatchHtml, scriptOutPaths} from '../runs/post.js';
@@ -296,14 +297,14 @@ export function phFlowHtml(key, f) {
   const cat = phCatalog(f), chips = xs => xs.map(x => phChip(x.name)).join(' ');
   const of = from => cat.filter(x => x.from === from);
   const values = cat.filter(x => x.group === 'scaling' || x.group === 'point');
-  const row = (label, html) => `<b>${label}</b><span>${html}</span>`;
+  const row = (label, html) => `<b>${label}</b><span>${html}</span>`, all = `every placeholder ${isPhone() ? 'below' : 'on the right'}`;
   const flows = {
     where: [row('defines', chips(of('where')) + ' <span class="meta">(of the run and its build)</span>'), row('can use', '<span class="meta">no placeholders: it decides what the others have</span>')],
     varies: [row('defines', chips(of('varies')) + (values.length ? '' : ' <span class="meta">and a placeholder for each value you add</span>')),
              row('can use', '<span class="meta">a computed value: the values above, the other computed ones, <code>nodes</code>, <code>ntasks</code> and the run vars (by name, without braces)</span>')],
-    script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, the configuration\'s sbatch options and tasks per run, in those lines too, unless a value has the name; {profile} from Profiling)</span>'), row('can use', '<span class="meta">every placeholder on the right</span>')],
+    script: [row('defines', chips(of('script')) + ' <span class="meta">({nodes} and {ntasks} from its #SBATCH lines, the configuration\'s sbatch options and tasks per run, in those lines too, unless a value has the name; {profile} from Profiling)</span>'), row('can use', `<span class="meta">${all}</span>`)],
     build: [row('defines', '<span class="meta">no placeholders: what is built</span>'), row('can use', '<span class="meta">the study\'s values, and the computed ones worked out of them only (not the code, the variant, a run\'s own): a build per value</span>')],
-    files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', '<span class="meta">every placeholder on the right (with <i>fill in placeholders</i>)</span>')],
+    files: [row('defines', '<span class="meta">no placeholders: files in the run\'s directory</span>'), row('can use', `<span class="meta">${all} (with <i>fill in placeholders</i>)</span>`)],
     preview: [row('shows', '<span class="meta">every placeholder with the value of the run chosen</span>')],
     outputs: [row('defines', '<span class="meta">no placeholders: the files Post-process reads, and the results folder keeps</span>'), row('can use', `<span class="meta">in a path: the run's values</span> ${chips(values) || '<span class="meta">(the values of What varies)</span>'} <span class="meta">and wildcards <code>*</code> <code>?</code> <code>**/</code>; relative to the run's directory, or elsewhere (<code>$SCRATCH/…</code>, there also <code>{repeat}</code>)</span>`)],
     results: [row('defines', '<span class="meta">no placeholders: the columns of the results table</span>'), row('can use', '<span class="meta">no placeholders: the files are stdout, stderr and the output files</span>')],

@@ -90,6 +90,31 @@ function plotAxis(sc, vs, autoBase) {
   const bn = b === 10 ? '' : b === 2 ? '₂' : Math.abs(b - Math.E) < 1e-9 ? ' e' : ' ' + b;
   return {kind: k, f, inv, ticks, lo, hi, base: b, lin: c, label: k === 'log' ? (Math.abs(b - Math.E) < 1e-9 ? 'ln' : 'log' + bn) : k === 'symlog' ? 'symlog' + bn : k};
 }
+// The legend's entries, one below another from ly on
+const legendShown = e => e.label.length > 36 && !e.whole ? e.label.slice(0, 35) + '…' : e.label;
+const legendWidth = e => Math.ceil(44 + 1.1 * textWidth(legendShown(e), 11.5));  // (system-ui: a little wider than Helvetica)
+const legendRow = (e, lx, y, th) => (e.ideal ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="1.5" stroke-dasharray="5 4"/>`
+  : (e.look.dash !== 'none' ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="2"${plotDashAttr(e.look.dash)}/>` : '') + (e.look.mark ? plotMark(e.look.mark, lx + 19, y, 4, e.c, th.bg) : ''))
+  + `<text x="${lx + 36}" y="${y + 4}" font-size="11.5" fill="${th.ink}">${esc(legendShown(e))}</text>`;
+// On a phone: below the figure, over its width, as many beside each other as there is room for: {svg, h}
+function legendBelow(ent, W, y0, th) {
+  let x = 8, y = y0 + 10, svg = '';
+  if (!ent.length) return {svg, h: 0};
+  for (const q of ent) {
+    const e = {...q, label: plotCut(q.label, 11.5, W - 52), whole: true}, w = legendWidth(e);
+    if (x > 8 && x + w > W - 4) { x = 8; y += 20; }
+    svg += legendRow(e, x, y, th); x += w + 6;
+  }
+  return {svg, h: y - y0 + 16};
+}
+// (a text in lines of at most w px; one line cut to it)
+const wide = (t, size) => 1.1 * textWidth(t, size);
+function plotLines(text, size, w) {
+  const out = [];
+  for (const t of text.split(' ')) { const l = out.length ? `${out[out.length - 1]} ${t}` : t; if (out.length && wide(l, size) <= w) out[out.length - 1] = l; else out.push(t); }
+  return out;
+}
+const plotCut = (t, size, w) => { if (wide(t, size) <= w) return t; while (t.length > 1 && wide(t + '…', size) > w) t = t.slice(0, -1); return t + '…'; };
 // The rows under the x-axis (x_also), below its label: a thin axis each, a mark where its points are (of all lines; those
 // within 1 px one place, their values together), the values of those that have room from the left (the same places in each
 // row; the last one always), its name. y0: the x-axis; out: [[name, [[x, text]]]] (the script's)
@@ -120,16 +145,22 @@ function plotAlsoSvg(p, d, ks, lines, sx, y0, x0, x1, th, out) {
 // its index in all: the same colour and marker in each), cat, cats, xv, yv (shared axes: all the plots' values in its
 // range), noXLab, noYLab (shared: the ticks' numbers and the label once, bottom row, left column), ent (the legend; null: none),
 // alsoN (the rows under the x-axis it has room for; none: all), alsoLines (their points: shared x, of all the column's plots),
-// places (an array: the rows' places pushed, the script's)
+// places (an array: the rows' places pushed, the script's), small (on a phone, W wide on the screen as here: less at its sides, its
+// title in lines, its ticks named where there is room, a legend below it, by who draws it)
 function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   const th = PLOT_INK[mode], L = d.lines, xe = v => esc(String(v));
   const title = o.title !== undefined ? o.title : plotTitle(p, d), cat = o.cat ?? d.cat, cats = o.cats || d.cats;
   const gi = (l, li) => o.idx ? o.idx.get(l.label) ?? li : li;
   const also = plotAlso(p), nA = o.alsoN ?? also.length;
-  const mt = title ? 36 : 14, mb = 48 + 32 * nA, ml = 70, mr = 20, pw = W - ml - mr, ph = H - mt - mb;
+  const sm = !!o.small, names = sm && title ? plotLines(title, 14, W - 20) : [], catT = v => String(plotShown(p.x, v));
+  const ml = sm ? 52 : 70, mr = sm ? 10 : 20, pw = W - ml - mr;
+  const room = sm && cat ? pw / cats.length : 0, tilt = room && cats.some(c => wide(catT(c), 11) > room - 6), tiltW = tilt ? Math.min(110, Math.max(...cats.map(c => wide(catT(c), 11)))) : 0;  // (names that do not fit beside each other: at a slant)
+  if (sm && !o.at) { H += Math.round(.6 * tiltW); o.small.h = H; }
+  const mt = sm && title ? 14 + 18 * names.length : title ? 36 : 14, mb = 48 + 32 * nA + Math.round(.6 * tiltW), ph = H - mt - mb;
   const font = 'font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"';
   let svg = `<svg xmlns="http://www.w3.org/2000/svg"${o.at ? ` x="${o.at[0]}" y="${o.at[1]}"` : ''} viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" ${font}><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
-  if (title) svg += `<text x="${ml}" y="22" font-size="14" font-weight="600" fill="${th.ink}">${xe(title)}</text>`;
+  if (sm) names.forEach((t, i) => { svg += `<text x="10" y="${19 + 18 * i}" font-size="14" font-weight="600" fill="${th.ink}">${xe(t)}</text>`; });
+  else if (title) svg += `<text x="${ml}" y="22" font-size="14" font-weight="600" fill="${th.ink}">${xe(title)}</text>`;
   const pts = L.flatMap(l => l.pts), ideal = L.flatMap(l => l.ideal);
   const fns = cat ? [] : plotFns(p, o.idx ? o.idx.size : L.length, mode, d.vars);  // (y = f(x): over the x of the points, or its own range)
   // x
@@ -178,13 +209,17 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
     sy = v => mt + ph - ph * (v - ya) / (yb - ya);
   }
   const R = v => Math.round(v * 10) / 10;
+  let last = -1e9;
+  const named = !sm || cat ? xt : xt.filter(t => { const w = wide(plotFmt(t), 11) / 2, x = sx(t); if (x - w < last + 5) return false; last = x + w; return true; });  // (the ticks with their number)
+  const catText = t => tilt ? `<text transform="translate(${R(sx(t)) + 4} ${mt + ph + 14}) rotate(-37)" text-anchor="end" font-size="11" fill="${th.muted}">${xe(plotCut(catT(t), 11, Math.min(tiltW, (sx(t) + 2) / .8)))}</text>` : null;
   // grid, axes, ticks
   for (const t of yt) svg += `<line x1="${ml}" x2="${ml + pw}" y1="${R(sy(t))}" y2="${R(sy(t))}" stroke="${th.grid}" stroke-width="1"/>${o.noYLab ? '' : `<text x="${ml - 8}" y="${R(sy(t)) + 4}" text-anchor="end" font-size="11" fill="${th.muted}">${xe(plotFmt(t))}</text>`}`;
-  for (const t of xt) svg += `<line x1="${R(sx(t))}" x2="${R(sx(t))}" y1="${mt}" y2="${mt + ph}" stroke="${th.grid}" stroke-width="1"/>${o.noXLab ? '' : `<text x="${R(sx(t))}" y="${mt + ph + 17}" text-anchor="middle" font-size="11" fill="${th.muted}">${xe(cat ? (s => s.length > 14 ? s.slice(0, 13) + '…' : s)(String(plotShown(p.x, t))) : plotFmt(t))}</text>`}`;
+  for (const t of xt) svg += `<line x1="${R(sx(t))}" x2="${R(sx(t))}" y1="${mt}" y2="${mt + ph}" stroke="${th.grid}" stroke-width="1"/>${o.noXLab || !named.includes(t) ? '' : catText(t) || `<text x="${R(sx(t))}" y="${mt + ph + 17}" text-anchor="middle" font-size="11" fill="${th.muted}">${xe(cat ? (s => s.length > 14 ? s.slice(0, 13) + '…' : s)(String(plotShown(p.x, t))) : plotFmt(t))}</text>`}`;
   svg += `<line x1="${ml}" x2="${ml + pw}" y1="${mt + ph}" y2="${mt + ph}" stroke="${th.axis}"/><line x1="${ml}" x2="${ml}" y1="${mt}" y2="${mt + ph}" stroke="${th.axis}"/>`;
-  if (!o.noXLab) svg += `<text x="${ml + pw / 2}" y="${mt + ph + 38}" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotXText(p, d))}${xax ? ` (${xe(xax.label)})` : ''}</text>`;
-  if (!o.noXLab && nA) svg += plotAlsoSvg(p, d, also, o.alsoLines || L, sx, mt + ph, ml, ml + pw, th, o.places);
-  if (!o.noYLab) svg += `<text transform="translate(16 ${mt + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(plotYText(p, d))}${yax ? ` (${xe(yax.label)})` : ''}</text>`;
+  const said = (t, w) => sm ? plotCut(t, 12, w) : t, y1 = mt + ph + Math.round(.6 * tiltW);
+  if (!o.noXLab) svg += `<text x="${ml + pw / 2}" y="${y1 + 38}" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(said(plotXText(p, d) + (xax ? ` (${xax.label})` : ''), pw))}</text>`;
+  if (!o.noXLab && nA) svg += plotAlsoSvg(p, d, also, o.alsoLines || L, sx, y1, ml, ml + pw, th, o.places);
+  if (!o.noYLab) svg += `<text transform="translate(${sm ? 12 : 16} ${mt + ph / 2}) rotate(-90)" text-anchor="middle" font-size="12" fill="${th.muted}">${xe(said(plotYText(p, d) + (yax ? ` (${yax.label})` : ''), ph + 40))}</text>`;
   const cid = 'pc' + Math.random().toString(36).slice(2, 9);
   svg += `<clipPath id="${cid}"><rect x="${ml}" y="${mt - 6}" width="${pw}" height="${ph + 12}"/></clipPath><g clip-path="url(#${cid})">`;
   L.forEach((l, li) => {  // (ideal lines first: under the data)
@@ -206,23 +241,18 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
     for (const q of l.pts) svg += mk ? plotMark(mk, R(sxl(q.x)), R(sy(q.y)), 4.5, c, th.bg) : '';
   });
   svg += '</g>';
-  if (hit) L.forEach((l, li) => l.pts.forEach((q, pi) => { svg += `<circle cx="${R(sx(q.x) + dx(l) * ox)}" cy="${R(sy(q.y))}" r="11" fill="transparent" data-pt="${o.k || 0}:${li}:${pi}" style="cursor:pointer"/>`; }));
+  if (hit) L.forEach((l, li) => l.pts.forEach((q, pi) => { svg += `<circle cx="${R(sx(q.x) + dx(l) * ox)}" cy="${R(sy(q.y))}" r="${sm ? 17 : 11}" fill="transparent" data-pt="${o.k || 0}:${li}:${pi}" style="cursor:pointer"/>`; }));
   // legend
   const ent = o.ent !== undefined ? o.ent || [] : [...L.map((l, li) => ({label: l.text, c: plotColor(p, l, li, mode), look: plotLook(p, l, li)})),
     ...fns.map(f => ({label: f.label, c: f.c, look: f.look}))];
   if (o.ent === undefined && L.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
   const where = p.legend || 'top right';
-  if (where !== 'none' && ent.length && (ent.length > 1 || (p.y || []).length > 1)) {
-    const shown = l => l.length > 36 ? l.slice(0, 35) + '…' : l;
-    const lw = Math.min(280, Math.ceil(44 + 1.1 * Math.max(...ent.map(e => textWidth(shown(e.label), 11.5))))), lh = 8 + 18 * ent.length;  // (system-ui: a little wider than Helvetica)
+  if (sm) o.small.ent = where !== 'none' && ent.length > 1 ? ent : [];
+  else if (where !== 'none' && ent.length && (ent.length > 1 || (p.y || []).length > 1)) {
+    const lw = Math.min(280, Math.max(...ent.map(legendWidth))), lh = 8 + 18 * ent.length;
     const lx = where.endsWith('left') ? ml + 10 : ml + pw - lw - 10, ly = where.startsWith('top') ? mt + 8 : mt + ph - lh - 8;
     svg += `<rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="5" fill="${th.bg}" fill-opacity=".88" stroke="${th.grid}"/>`;
-    ent.forEach((e, i) => {
-      const y = ly + 15 + 18 * i;
-      svg += e.ideal ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="1.5" stroke-dasharray="5 4"/>`
-        : (e.look.dash !== 'none' ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="2"${plotDashAttr(e.look.dash)}/>` : '') + (e.look.mark ? plotMark(e.look.mark, lx + 19, y, 4, e.c, th.bg) : '');
-      svg += `<text x="${lx + 36}" y="${y + 4}" font-size="11.5" fill="${th.ink}">${xe(shown(e.label))}</text>`;
-    });
+    ent.forEach((e, i) => { svg += legendRow(e, lx, ly + 15 + 18 * i, th); });
   }
   return svg + '</svg>';
 }
@@ -253,33 +283,44 @@ const plotAlsoNone = (p, ls) => ls.length ? plotAlso(p).filter(k => !ls.some(l =
 // under the x-axis 32 higher (the plot itself as large): of a plot series the rows of plots with them (shared x: the bottom
 // one of each column), rh: their heights
 const plotAlsoHere = (p, P, k) => !p.share_x || k + P.cols >= P.list.length;  // (a plot of a plot series with its x-axis' numbers, label, rows)
-export function plotDims(p, P) {
+export function plotDims(p, P, small = null) {
   const n = 32 * plotAlso(p).length;
+  if (small && !P.panels) return {W: small.w, H: Math.round(Math.min(small.w * .8, small.h)) + n};
   if (!P.panels) return {W: 760, H: 440 + n};
-  const pw = P.cols === 1 ? 760 : P.cols === 2 ? 540 : 430, ph = P.cols === 1 ? 400 : 340, top = plotTitle(p, P.d) ? 34 : 6;
+  const pw = small ? small.w / P.cols : P.cols === 1 ? 760 : P.cols === 2 ? 540 : 430, ph = small ? Math.round(Math.min(pw * .85, small.h)) : P.cols === 1 ? 400 : 340;
+  const top = !plotTitle(p, P.d) ? 6 : small ? 12 + 20 * plotLines(plotTitle(p, P.d), 16, small.w - 20).length : 34;
   const rh = [...Array(P.rows).keys()].map(r => ph + (P.list.some((_, k) => Math.floor(k / P.cols) === r && plotAlsoHere(p, P, k)) ? n : 0));
   return {pw, ph, top, rh, W: pw * P.cols, H: top + rh.reduce((a, b) => a + b, 0)};
 }
+const figOpen = (W, H, th) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:${W}px" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
 // The figure (SVG): the plot, or the plots of a plot series in a grid; shared x, y: one range in all (the numbers once).
 // places: an array, the places of the rows under the x-axis of each plot (k) put in (the script's)
-export function plotFigSvg(p, P, mode, hit = true, places = null) {
+// small: {w, h}, on a phone: drawn as wide as it is shown (its texts then of a size to read), at most h high (each plot), the
+// plots of a plot series below one another where they have no room beside each other, the legend below them all
+export function plotFigSvg(p, P, mode, hit = true, places = null, small = null) {
+  if (small && !P.panels) {
+    const o = {small: {}}, one = plotSvg(p, P.d, mode, small.w, plotDims(p, P, small).H, hit, o), lg = legendBelow(o.small.ent, small.w, o.small.h, PLOT_INK[mode]);
+    return figOpen(small.w, o.small.h + lg.h, PLOT_INK[mode]) + one + lg.svg + '</svg>';
+  }
+  if (small) { const cols = Math.max(1, Math.min(P.cols, Math.floor(small.w / 340))); P = {...P, cols, rows: Math.ceil(P.list.length / cols)}; }
   if (!P.panels) return plotSvg(p, P.d, mode, 760, plotDims(p, P).H, hit, {places: places ? (places[0] = []) : undefined});
-  const th = PLOT_INK[mode], {pw, ph, top, rh, W, H} = plotDims(p, P), title = plotTitle(p, P.d), nA = plotAlso(p).length;
-  const font = 'font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"';
+  const th = PLOT_INK[mode], {pw, ph, top, rh, W, H} = plotDims(p, P, small), title = plotTitle(p, P.d), nA = plotAlso(p).length;
   const ls = P.list.flatMap(q => q.d.lines), pts = ls.flatMap(l => l.pts), ideal = ls.flatMap(l => l.ideal);
   const cat = P.d.cat, xv = p.share_x && !cat ? [...pts.map(q => q.x), ...ideal.map(i => i[0])].filter(plotNum) : null;
   const yv = p.share_y ? [...pts.flatMap(q => [q.lo, q.hi, q.y]), ...ideal.map(i => i[1])].filter(plotNum) : null;
   const ent = [...P.lines.map((l, j) => ({label: l.text, c: plotColor(p, l, j, mode), look: plotLook(p, l, j)})),
     ...(P.d.cat ? [] : plotFns(p, P.lines.length, mode, P.d.vars).map(f => ({label: f.label, c: f.c, look: f.look})))];
   if (ls.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
-  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:${W}px" ${font}><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
-  if (title) svg += `<text x="16" y="24" font-size="16" font-weight="600" fill="${th.ink}">${esc(title)}</text>`;
+  const lg = small && (p.legend || 'top right') !== 'none' && ent.length > 1 ? legendBelow(ent, W, H, th) : {svg: '', h: 0};
+  let svg = figOpen(W, H + lg.h, th) + lg.svg;
+  if (small && title) plotLines(title, 16, W - 20).forEach((t, i) => { svg += `<text x="10" y="${22 + 20 * i}" font-size="16" font-weight="600" fill="${th.ink}">${esc(t)}</text>`; });
+  else if (title) svg += `<text x="16" y="24" font-size="16" font-weight="600" fill="${th.ink}">${esc(title)}</text>`;
   P.list.forEach((q, k) => {
     const r = Math.floor(k / P.cols), h = rh[r], at = [pw * (k % P.cols), top + rh.slice(0, r).reduce((a, b) => a + b, 0)];
     if (places) places[k] = [];
     if (q.d.none) { svg += `<svg x="${at[0]}" y="${at[1]}" width="${pw}" height="${h}"><text x="70" y="22" font-size="14" font-weight="600" fill="${th.ink}">${esc(q.title)}</text><text x="${pw / 2}" y="${ph / 2}" text-anchor="middle" font-size="12" fill="${th.muted}">no points</text></svg>`; return; }
     const cats = !cat ? null : p.share_x ? P.d.cats : q.d.cat ? q.d.cats : [...new Set(q.d.lines.flatMap(l => l.pts.map(x => String(x.x))))];
-    svg += plotSvg(p, q.d, mode, pw, h, hit, {k, at, title: q.title, idx: P.idx, cat, cats, xv, yv, ent: k ? null : ent,
+    svg += plotSvg(p, q.d, mode, pw, h, hit, {k, at, title: q.title, idx: P.idx, cat, cats, xv, yv, ent: k ? null : ent, small: small && {},
       noYLab: !!p.share_y && k % P.cols > 0, noXLab: !plotAlsoHere(p, P, k), alsoN: h > ph ? nA : 0, places: places ? places[k] : undefined,
       alsoLines: p.share_x ? P.list.filter((_, j) => j % P.cols === k % P.cols).flatMap(x => x.d.lines) : undefined});
   });

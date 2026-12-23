@@ -7,20 +7,21 @@
 
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   /* --- the frame: only the header stays, in as few lines as can be; its menu and its machines scroll sideways --- */
-  header { display: grid; align-items: center; gap: 4px 8px; padding: 5px 8px 4px; }
+  header { display: grid; align-items: center; gap: 1px 8px; padding: 3px 8px 2px; }
   header .cfg { display: none; }  /* (the configuration's file: on Configuration) */
   /* (the name, where there is room for all of it: else its second line, cut off, the sign alone) */
   header .brand { flex-wrap: wrap; gap: 0 7px; height: 22px; line-height: 22px; overflow: hidden; }
   header nav { gap: 0; overflow-x: auto; scrollbar-width: none; }
-  nav > a { flex: none; display: inline-flex; align-items: center; min-height: 34px; padding: 0 5px; font-size: 13.5px; white-space: nowrap; }
+  nav > a { flex: none; display: inline-flex; align-items: center; min-height: 36px; padding: 0 5px; font-size: 13.5px; white-space: nowrap; }
   nav > a .nic { display: none; }
   nav .acount { margin-left: 4px; padding: 0 5px; }
-  nav .nact { flex: none; gap: 2px; min-height: 34px; align-items: center; margin-left: 0; padding: 0 2px; font-size: 11px; white-space: nowrap; }
+  nav .nact { flex: none; gap: 2px; min-height: 36px; align-items: center; margin-left: 0; padding: 0 2px; font-size: 11px; white-space: nowrap; }
   .nact > span { padding: 0 4px; }
-  #conns { flex-wrap: nowrap; gap: 5px; margin: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-  .conn { flex: none; gap: 5px; min-height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+  #conns { flex-wrap: nowrap; gap: 5px; margin: 0; min-width: 0; min-height: 36px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+  .conn::after { content: ''; position: absolute; inset: -5px -3px; }  /* (its place is higher than it looks) */
+  .conn { position: relative; flex: none; gap: 5px; min-height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
   #notoken .chip { padding: 2px 6px; font-size: 11px; }
-  #theme { min-width: 32px; min-height: 28px; }
+  #theme { min-width: 36px; }
   #conn-banner { grid-column: 1 / -1; } #conn-banner .banner { padding: 6px 10px; max-height: 25vh; overflow: auto; }
   .pop { --top: calc(var(--hdr, 52px) + 6px); left: 8px; right: 8px; width: auto; max-height: calc(100vh - var(--top) - 8px); }
 
@@ -48,7 +49,7 @@
       linear-gradient(to right, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 0 0 / 12px 100%, linear-gradient(to left, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 100% 0 / 12px 100%;
     background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
   .tabs[role="tablist"] > :is(button, .tsep) { flex: none; }
-  .tabs[role="tablist"] > button[role="tab"] { white-space: nowrap; min-height: 34px; }
+  .tabs[role="tablist"] > button[role="tab"] { white-space: nowrap; min-height: 36px; }
   .stabs { padding-bottom: 4px; }
 
   /* Save, of Settings, of Configuration and of their TOML: a bar at the bottom of the screen (Revert at its left, what is not
@@ -84,7 +85,7 @@
   dialog :is([data-flist], form > div[style*="max-height"], .picklist, .pcshdirs) { max-height: none !important; }  /* (one thing scrolls, not a box in it) */
   dialog .oldact > :first-child { margin-right: auto; }
   dialog table.tmtable { display: block; overflow-x: auto; }
-  dialog th { white-space: normal; } dialog .cltab :is(th, td) { padding: 4px 6px; }
+  dialog th { white-space: normal; } dialog .cltab.cltab :is(th, td) { padding: 4px 6px; vertical-align: middle; } .pop > .row:last-child { margin-top: 8px; }
   dialog .pjt .pjtrow { flex-wrap: wrap; gap: 4px 10px; }
 
   /* --- tables as cards: one per row, each value with its column's name before it (lib/cards.js writes that, data-l, and the
@@ -100,8 +101,8 @@
   table[data-cards][data-cards] > * > tr > td[data-l]::before { content: attr(data-l); float: left; width: 70px; margin-left: -78px; color: var(--muted); font: 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; }
   table[data-cards][data-cards] > * > tr > td:empty { display: none; }
   table[data-cards][data-cards] > * > tr > td[data-lt] { order: -1; grid-column: 1 / -1; padding: 0 0 2px; font-weight: 600; font-size: 13.5px; } table[data-cards] > * > tr > td[data-lt] > :is(div, .meta) { font-weight: 400; }
-  table[data-cards~="mark"][data-cards] > * > tr:has(> td) { padding-left: 38px; } table[data-cards~="mark"][data-cards] > * > tr > td:first-child:not([colspan]) { position: absolute; left: 10px; top: 8px; padding: 0; }
-  table[data-cards][data-cards] > * > tr > :is(th, td) > input[type="checkbox"] { width: 19px; height: 19px; margin: 0; }
+  table[data-cards~="mark"][data-cards] > * > tr:has(> td) { padding-left: 42px; } table[data-cards~="mark"][data-cards] > * > tr > td:first-child:not([colspan]) { position: absolute; left: 10px; top: 8px; padding: 0; }
+  table[data-cards][data-cards] > * > tr > :is(th, td) > input[type="checkbox"] { margin: 0; }
   table[data-cards][data-cards] > * > tr > td[data-lt]::before, table[data-cards~="line"][data-cards] > * > tr > td[data-l]::before { float: none; width: auto; margin: 0 6px 0 0; }
   table[data-cards~="line"][data-cards] > * > tr > td, table[data-cards~="line"][data-cards] > * > tr > td[data-l] { flex: 0 1 auto; padding-left: 0; }
   /* (what is opened below a row: in the same card) */
@@ -111,8 +112,8 @@
   /* (its header: what can be sorted by, tapped; the tick for all, a choice of one machine) */
   table[data-cards][data-cards] > * > tr:first-child:has(> th[role="columnheader"]) { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; overflow-x: auto; scrollbar-width: none; padding: 0 0 8px; margin: 0; border: 0; background: none; }
   table[data-cards][data-cards] > * > tr > th[role="columnheader"] { display: none; }
-  table[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sortable:not(:empty), :has(input, select)) { display: inline-flex; align-items: center; flex: none; position: static; min-height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); font-size: 12px; font-weight: 500; }
-  table[data-cards][data-cards] > * > tr > th[role="columnheader"].sortable:not(:empty, :has(input, select)) { display: block; max-width: 130px; line-height: 28px; overflow: hidden; text-overflow: ellipsis; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sortable:not(:empty), :has(input, select)) { display: inline-flex; align-items: center; flex: none; position: static; min-height: 36px; padding: 0 11px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); font-size: 12px; font-weight: 500; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"].sortable:not(:empty, :has(input, select)) { display: block; max-width: 130px; line-height: 34px; overflow: hidden; text-overflow: ellipsis; }
   table[data-cards][data-cards] > * > tr > th[role="columnheader"][role][role]:has(input, select) { padding: 0; border: 0; } table[data-cards~="mark"][data-cards] > * > tr > th[role="columnheader"]:first-child { margin: 0 4px 0 11px; }
   table[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sort-asc, .sort-desc) { color: var(--fg); border-color: var(--accent); font-weight: 600; }
   table[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sort-asc, .sort-desc)::after { white-space: pre; }
@@ -121,14 +122,13 @@
   .wrap:has(> table[data-cards]) { max-height: none !important; overflow: visible; border: 0; background: none; }
   /* (each table's own) */
   details.jcollect { border-width: 1px 0 0; border-radius: 0; padding: 10px 0 0; }
-  details.jcollect > summary { min-height: 32px; margin-bottom: 6px; }
+  details.jcollect > summary { min-height: 36px; margin-bottom: 6px; }
   table.jobs > tbody > tr > td[data-lt] { order: -2; } table.jobs > tbody > tr > td[data-l="state"] { order: -1; }  /* (its state next) */
   table.jobs .chips { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
   table.jobs > tbody > tr > td.jshape { max-width: none; }
   table.jobs > tbody > tr > td.jacts { display: flex !important; grid-column: 1 / -1; gap: 8px; padding-top: 6px !important; }
   /* (of those in a line: what is long, on lines of its own) */
   table[data-cards~="line"][data-cards] > tbody > tr > td:is([data-l="why"], .atts, .jacts, [data-l="changes"], [data-l="programs"], [data-l="problem, output"]), table.blist[data-cards][data-cards] > tbody > tr > td:is([data-lt], [data-l="state"]), .orphans[data-cards][data-cards] > tbody > tr > td[data-lt] { flex-basis: 100%; }
-  .attbtn { min-height: 34px; }
   table.ptreps[data-cards][data-cards] > tbody > tr > td.atts { display: flex; align-items: center; gap: 6px; }
   table.mtest[data-cards][data-cards] > tbody > tr > td[data-l="problem, output"]::before { display: block; }
   .mtest .mtreq { margin: 0; padding-left: 0; list-style: none; } .mtest .mtreq > li { margin: 4px 0 8px; }
@@ -163,6 +163,7 @@
   #matrix col.cg { width: 76px; } #matrix col.cl { width: 92px; } #matrix td.code.leaf { left: 76px; }
   #matrix.compact th:first-child, #matrix.compact td.code { width: 104px; } #matrix.compact col.cg { width: 76px; } #matrix.compact col.cl { width: 76px; } #matrix.compact td.code.leaf { left: 76px; }
   #matrix:not(.compact) td.code .ep { white-space: normal; overflow: visible; }
+  #matrix td.code .cellerr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }  /* (all of it: a finger held on it) */
   #matrix td.code { padding: 6px; overflow-wrap: anywhere; } #matrix.compact td.code { padding: 3px 4px; }
   #matrix :is(td.code, th.envh) .nic { display: none; } #matrix .cline > a.focus { flex-shrink: 0; max-width: calc(100% - 14px); } #matrix .cline > .cellerr { min-width: 0; }
 
@@ -183,8 +184,8 @@
   table.pgrid.runs.fit > thead { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
   table.pgrid.runs.fit > thead > tr > th { display: block; width: auto; padding: 0; border: 1px solid var(--line); border-radius: 17px; background: var(--panel); }
   table.pgrid.runs.fit th.eh { display: flex; align-items: center; } table.pgrid.runs.fit th.eh .badge { flex: none; width: 8px; height: 8px; margin: 0 9px 0 -4px; padding: 0; border-radius: 50%; background: var(--err); font-size: 0; }  /* (not connected: a dot, as in the header) */
-  .pgrid .tk { display: flex; align-items: center; cursor: pointer; } .pgrid .tk > input { flex: none; width: 20px; height: 20px; margin: 0; }
-  .pgrid th .tk { gap: 6px; min-height: 34px; padding: 0 9px 0 8px; color: var(--fg); font-size: 12.5px; font-weight: 500; }
+  .pgrid .tk { display: flex; align-items: center; cursor: pointer; } .pgrid .tk > input { margin: 0; }
+  .pgrid th .tk { gap: 6px; min-height: 36px; padding: 0 9px 0 6px; color: var(--fg); font-size: 12.5px; font-weight: 500; }
   table.pgrid.runs.fit > tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); align-items: start; gap: 8px; }
   table.pgrid.runs.fit > tbody > tr { display: block; position: relative; padding: 9px 10px 5px 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
   table.pgrid.runs.fit > tbody > tr > td { padding: 0; border: 0; }
@@ -200,7 +201,7 @@
   .pgrid td.pc[data-pc]:active:not(:has(.q:active)) { background: var(--code); }  /* (a machine's name pressed; without a look of its own then the browser takes a tap on the first for one on the tick above it) */
   .pgrid { touch-action: manipulation; -webkit-tap-highlight-color: transparent; } .pgrid :is(.pc, .ck, th) { user-select: none; -webkit-user-select: none; }  /* (quick taps: no zoom, no text chosen) */
   .pgrid .q.from, .pgrid td.pc.from, .pgrid tr.from { outline: 3px dashed var(--warn); outline-offset: 2px; }  /* (Select range's first) */
-  .ptline > select.tfilter { flex: 1 1 130px; min-width: 0; max-width: none; } .ptline > .chips { order: 1; gap: 6px; } .ptline > .meta { order: 2; } .ptline > .chips > button.badge { min-height: 30px; padding: 0 9px; }
+  .ptline > select.tfilter { flex: 1 1 130px; min-width: 0; max-width: none; } .ptline > .chips { order: 1; gap: 6px; } .ptline > .meta { order: 2; } .ptline > .chips > button.badge { min-height: 36px; padding: 0 9px; border-radius: 18px; }
   .cmdbar.still { flex-wrap: nowrap; align-items: center; } .cmdbar.still > button { flex: none; } .cmdbar.still.kept > .cmds { visibility: hidden; }
 
   /* --- the commands on what is chosen, of Data points and of a study's Builds: at the bottom of the screen (lib/footbar.js):
@@ -218,17 +219,85 @@
   .cmdgrip { display: none; }
   #cmdpanel #cmd-body { overscroll-behavior: contain; padding-bottom: 12px; }
   #cmdpanel > .row > span:last-child { order: 1; } #cmdpanel > .row > :is(#cmd-target, .meta) { order: 2; } #cmdpanel > .row > #cmd-target { flex: 1 0 100%; max-width: none; }
+
+  /* --- a finger's size: what is pressed at least 36 px high, a tick 24. In a line of text: the text's own size, and where it
+     is an action of its own (.badge, a fold) its place around it, ::after --- */
+  button, a.btn, select, input:not([type="checkbox"], [type="radio"], [type="color"], [type="hidden"]), .mval > summary, .cmore > summary, .segs > a { min-height: 36px; }
+  :is(input[type="checkbox"], input[type="radio"])[type] { flex: none; width: 24px; height: 24px; margin: 0 2px 0 0; vertical-align: middle; accent-color: var(--accent); }
+  button.small { padding: 1px 11px; font-size: 13px; } button.icon, button.icon.small { min-width: 36px; padding: 0 8px; }
+  button:is(.lnk, .subtog), .ced button, #matrix button.tw { min-height: 0; }
+  a.btn, .segs > a { display: inline-flex; align-items: center; } .mval > summary { display: flex; align-items: center; }
+  label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: 36px; } label:not(.choice, .tk, .askopt, .pcshdirs > *, .jpick-list *, .mval-list *, .picklist *):has(> input:is([type="checkbox"], [type="radio"])) { display: inline-flex; align-items: center; gap: 6px; }
+  summary { min-height: 36px; align-content: center; } details:is(.more, .hint) > summary { min-height: 0; }
+  /* (the links that do or open something, beside a text: their place around them) */
+  :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw) { position: relative; } :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw)::after { content: ''; position: absolute; inset: -9px -6px; }
+  .subtog { position: relative; } .subtog::after, .phfrom::after { content: ''; position: absolute; inset: -11px -10px; }
+  .badge:is(a, button, [role="button"]), a:has(> .badge), a.phfrom { position: relative; } .badge:is(a, button, [role="button"])::after, a:has(> .badge)::after { content: ''; position: absolute; inset: -9px -3px; }
+
+  /* --- chips and counts: a line that scrolls sideways, not a block of lines --- */
+  .svhead .chips.counts, #ov .ptbym .chips.counts, .mbar .chips { display: flex; flex-wrap: nowrap; align-items: center; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; } .chips > * { flex: none; }
+  .svhead .chips.counts, #ov .ptbym .chips.counts { padding: 9px 0; margin: -3px 0; }
+  .mbar { gap: 6px; } .mbar.mfilt { flex-wrap: nowrap; } .mbar .chips { min-width: 0; margin-right: -8px; padding-right: 8px; } .mbar > .chips { flex: 1 1 100%; } .mbar .mflabel { min-width: 0; padding-right: 4px; }
+  :is(.mbar, .vhshow) .chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; font-size: 13px; }
+  .mbar input:not([type="checkbox"]) { flex: 1 1 100%; min-width: 0; } :is(.mbar, .batchbar) .seg button { padding: 0 9px; font-size: 13px; } #mopts { margin: 0 !important; gap: 6px; }
+  main > h2:first-of-type, #act-attn > h2 { margin-top: 6px; } h2 { margin: 16px 0 6px; gap: 4px 10px; } h2 > .row[style] { margin-left: 0 !important; }
+
+  #ov p > .chips.counts { gap: 8px; } #ov p > .chips.counts > .badge { padding: 0 9px; border-radius: 14px; font-size: 12.5px; line-height: 28px; } #ov p > .chips.counts > .badge::after { inset: -4px; } #ov .bv { padding: 8px 0; }
+  #ov table.ptbym { table-layout: fixed; } #ov table.ptbym td:first-child { width: 58px; white-space: normal; overflow-wrap: anywhere; } #ov .bl { padding: 4px 0; line-height: 34px; } #ov .bl .badge { line-height: 18px; }
+  .askopt > span { padding-top: 5px; } .askopt > span:has(input[type="number"]) { padding-top: 0; } .pcshdirs > label, :is(.jpick-list, .mval-list, .picklist) label:not([hidden]) { display: flex; align-items: center; gap: 8px; }
+  #mopts { flex: 1 1 100%; flex-wrap: nowrap; } #mopts .seg button { padding: 0 5px; font-size: 12px; }
+
+  /* --- a study's head: its name, its counts in a line, its buttons over the width (Settings', an editor's: the same) --- */
+  .svhead > .row { gap: 6px 8px; } .svhead > .row > .chips.counts { flex: 1 1 100%; order: 1; }
+  .svhead > .row > .row { flex-wrap: nowrap; }
+  #study-form:has([data-sdelete]) > .shead h3, #study-toml > .shead h3 { display: none; } .shead .segs { margin: 0 !important; } .shead .segs :is(a, button) { padding: 0 14px; font-size: 13.5px; }
+  .ehead > .row { gap: 6px 8px; } .ehead > .row > .row { margin-left: 0 !important; } .ehead .idchip + button { margin-right: auto; } .ehead > .row + .meta { margin-top: 6px; }
+
+  /* --- Activity: what needs you, its buttons on its last line where there is room --- */
+  ul.attnl li { display: flow-root; position: relative; padding: 6px 0 6px 22px; border-bottom: 1px solid var(--line); } ul.attnl li:last-child { border-bottom: 0; }
+  ul.attnl li .evmark { position: absolute; left: 2px; } ul.attnl li .evs { display: inline; } ul.attnl .attnacts { float: right; margin: -2px 0 0 10px; gap: 6px; } ul.attnl ul.attnb { clear: both; margin-left: 0; }
+
+  /* --- the forms: a row of fields as a card, one field a line; what names its columns, not above them (each says it itself) --- */
+  .srow.head { display: none; }
+  .srow.never { grid-template-columns: minmax(0, 1fr) auto; } .srow.never > :is([data-r="machine"], [data-r="when"], .fielderr) { grid-column: 1 / -1; }
+  .srow.outfile { grid-template-columns: minmax(0, 1fr) auto; } .srow.outfile > :is(input, .combo, .fielderr) { grid-column: 1 / -1; }
+  .srow.outfile.builtin { grid-template-columns: auto minmax(0, 1fr) auto; }
+  :is(.hm, dialog, .plotctl) input[type="number"] { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); width: 64px; }
+  .sub.coll > .row { gap: 6px 8px; } .sub.coll > .row input.subname { flex: 1 1 calc(100% - 140px); min-width: 0; max-width: none; } .sub.coll > .row > .combo { flex: 1 1 calc(50% - 60px); min-width: 0; }
+  .sub.coll > .row > .combo input { width: 0 !important; flex: 1 1 0; min-width: 0; } .sub.coll > .row > .bymatch { flex: 1 1 40%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sub.coll > .row > .subsum { flex-basis: 40%; } .sub.coll > .row > .subsum:has(+ .bymatch) { flex-basis: 100%; }
+  .phfold > summary { display: flex; align-items: center; min-height: 40px; cursor: pointer; list-style: none; } .phfold > summary::-webkit-details-marker { display: none; }
+  .phfold > summary::after { content: '▾'; margin-left: auto; color: var(--muted); font-size: 15px; } .phfold[open] > summary::after { content: '▴'; } .phfold h4 { margin: 0; }
+  .sph:has(> .phfold) { padding: 0 12px; } .sph:has(> .phfold[open]) { padding-bottom: 12px; }
+  .phc { min-height: 36px; align-items: center; box-sizing: border-box; }
+  .vhist select { width: auto; max-width: 100%; }
+
+  /* --- Verify: a card's button at its right --- */
+  .row:has(> [data-verify="all"]) { padding: 0 0 8px !important; }
+  table:has([data-verify])[data-cards][data-cards] > tbody > tr > td:last-child { position: absolute; right: 10px; top: 5px; } table:has([data-verify])[data-cards][data-cards] > tbody > tr > td[data-lt] { flex: 1 1 100%; padding-right: 74px; min-height: 36px; }
+
+  /* --- Plot: the figure as wide as the screen, first; its settings folded below it --- */
+  .plotcard { padding: 8px 0; border-width: 1px 0 0; border-radius: 0; } .plotcard.closed { padding: 6px 0; margin: 0; } .plotcard > .row { flex-wrap: nowrap; }
+  .plotcard > .row > [data-pk="name"] { flex: 1 1 auto; min-width: 0; width: auto !important; }
+  .plotcard > .row > .meta { display: none; }
+  .plotfig { margin: 6px -10px 0; } .plotfig svg { margin: 0; border-radius: 0; } .plotfig > :not(svg) { margin-inline: 10px; }
+  .mval-list { position: static; min-width: 0; max-width: 100%; }
+  .plotpick { scroll-margin: calc(var(--hdr, 52px) + 8px) 0 8px; } .plotpick td:first-child { overflow-wrap: anywhere; white-space: normal; }
+  .plotset > summary { display: flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; color: var(--accent); } .plotset > summary::before { content: '▸'; color: var(--muted); } .plotset[open] > summary::before { content: '▾'; } .plotctl { font-size: 13px; gap: 8px 12px; } .plotctl select { max-width: 100% !important; }
+  .plotctl .phchip, .plotset .phchip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 4px; }
 }
 
 /* in portrait: the name, the machines and the theme, the menu below */
 @media (max-width: 700px) {
   header { grid-template-columns: minmax(22px, 1fr) auto minmax(0, max-content) auto; }
   header nav { grid-area: 2 / 1 / 3 / -1; }
+  .vrow > span { border-top: 0; padding: 3px 0; } .vrow > span:first-child { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
+  #pl > .row:first-child > .row { flex: 1 1 100%; margin-left: 0 !important; } #pl > .row:first-child > .row > .row { order: 1; flex: 1 1 100%; }
+  .svhead > .row > .row { flex: 1 1 100%; order: 2; } .svhead > .row > .row > button { flex: 1 1 auto; padding: 4px 8px; }
 }
 
 /* in landscape (last: a small phone's is under 700 px too): one low line */
 @media (max-height: 500px) and (pointer: coarse) {
-  header { grid-template-columns: 22px min-content auto minmax(0, 1fr) auto; padding: 3px 8px; }
+  header { grid-template-columns: 22px min-content auto minmax(0, 1fr) auto; padding: 2px 8px; }
   header nav { grid-area: auto; max-width: calc(100vw - 180px); }
   #conns { grid-column: 4; justify-self: end; max-width: 100%; }
   #theme { grid-column: 5; }

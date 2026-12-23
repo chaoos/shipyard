@@ -28,7 +28,8 @@ const btn = (act, label, title, dis, primary) => `<button data-run="${act}" clas
 export function headHtml(h, d, {done = false} = {}) {
   const pts = isPoints(h), runsHref = formatRoute({view: 'runs', study: h.name, tab: 'points'});
   const pc = pts ? (pointsNow() || {}).counts || headNow(runList).counts : null;  // (its repeats by state)
-  const chips = !pts ? '' : pc ? stateChips(pc, {href: runsHref}) : '<span class="chips counts"><span class="meta" title="its data points are being worked out">…</span></span>';
+  // (on a phone not where the tab says them itself: Data points' choices, the Overview's first lines)
+  const chips = !pts || (isPhone() && ['overview', 'points'].includes(app.runTab)) ? '' : pc ? stateChips(pc, {href: runsHref}) : '<span class="chips counts"><span class="meta" title="its data points are being worked out">…</span></span>';
   const acts = pts ? [collectBtnHtml(), cleanBtnHtml(), COPY, d ? btn('poll', '⟳', 'Ask the machines now how the jobs are', false) : btn('poll', '⟳', 'Once the study is loaded', true)] : [CONVERT_BTN, COPY];
   return `<div class="svhead"><div class="row"><h3>${ico('study')}${esc(h.title)}</h3>${h.title !== h.name ? `<span class="meta mono" title="its id: the directory, its attempts, its paths on the machines, the CLI">${esc(h.name)}</span>` : ''}${done ? DONE_CHIP : ''}${chips}${workingHtml()}
       <span style="margin-left:auto" class="row">
