@@ -40,12 +40,17 @@ async function loadPane(id) {
   if (A.pane === 'files') return loadLs(id);
   if (A.pane === 'history') return;
   const path = A.pane === 'file' ? A.open : A.pane;
-  if (path && !A.files[`${A.where}:${path}`]) await loadFile(id, path);
+  const f = path && A.files[`${A.where}:${path}`];
+  if (path && !f) await loadFile(id, path);
+  else if (f && f.busy) await f.going;  // (asked for already: drawn once it is there, not as loading till the next poll)
 }
 // a file's slice (o: what of it now; else as it was): its end (bytes of it), its start, or around a byte (at); what was
 // shown stays meanwhile
-async function loadFile(id, path, o = {}) {
+function loadFile(id, path, o = {}) {
   const A = attOf(id), k = `${A.where}:${path}`, f = A.files[k] || (A.files[k] = {bytes: 20000, start: false, at: null});
+  return f.going = readFile(id, path, A, f, o);
+}
+async function readFile(id, path, A, f, o) {
   Object.assign(f, o, {busy: true, err: null});
   try {
     const x = await api(`/api/attempt/${id}/file?${q({where: A.where, path, bytes: f.bytes, ...f.at != null ? {at: f.at} : f.start ? {from: 'start'} : {}})}`);

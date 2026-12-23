@@ -369,6 +369,7 @@ h1 { font-size: 18px; margin: 0 0 6px; } p { color: var(--muted); margin: 0 0 14
 input, button { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
 input { width: 100%; box-sizing: border-box; margin-bottom: 10px; font-family: ui-monospace, Menlo, monospace; }
 button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { input, button { font-size: 16px; min-height: 40px; } }
 </style></head><body><form method="get" action="/">
 <h1>{title}</h1><p>Enter the token that <code>{script}</code> printed in its terminal.</p>{error}
 <input name="token" type="password" autocomplete="current-password" placeholder="token" autofocus required>

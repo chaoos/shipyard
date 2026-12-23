@@ -535,6 +535,24 @@ is kept while the page refreshes, and in the browser.
   each window shown keeps one open for the updates: more than five windows of shipyard side by side wait for each other.
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
+- **From a phone** (or any other computer of yours): the server stays on 127.0.0.1 of the computer it runs on, and
+  [Tailscale](https://tailscale.com), on it and on the phone, passes the page on, encrypted, to your own devices only:
+  ```
+  shipyard serve --allow-host pc.tail1234.ts.net   # the name the phone opens it by (tailscale status shows it)
+  tailscale serve --bg 8766                        # https://pc.tail1234.ts.net → 127.0.0.1:8766; stays on (off: tailscale serve --https=443 off)
+  ```
+  Without `--allow-host` that name is refused (*Forbidden host*). The first time open
+  `https://pc.tail1234.ts.net/?token=…` with the token `shipyard serve` prints, or type it where the page asks for it (`cat
+  ~/.shipyard/token`): the browser keeps it for a year (`shipyard serve --new-token`: a new one, every browser asked again).
+  Whoever has the token runs commands as you: no `--no-token` there, and not `tailscale funnel`, which is for everyone.
+- **On a phone** (a window up to 700 px wide, or a phone held sideways) the page is the same, everything in it, laid out for the
+  screen: only the header stays as it scrolls, tabs and commands are lines that scroll sideways, *Save* and the commands on
+  what is chosen are at the bottom of the screen. The list of the studies (the machines, the codes) is a line, open on a tap.
+  Tables are cards, a row each (sorted by the strip above them); the Builds matrix and Results scroll sideways in their box.
+  Data points: a card each, a line per machine; tap a square, a machine's name or a tick to choose, *Select range* for what
+  Shift does (the first, then the last), *Open* for what a double click does. **What the mouse is told by hovering, a finger held half a second
+  on it is told** (a tablet too), of a button that is off a tap. In Settings and Configuration the placeholders are folded below the form; in *Plot* a plot's
+  settings and downloads are below its figure, and a tap on a point lists its attempts.
 
 ## Studies
 

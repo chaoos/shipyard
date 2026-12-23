@@ -231,6 +231,7 @@
   summary { min-height: 36px; align-content: center; } details:is(.more, .hint) > summary { min-height: 0; }
   /* (the links that do or open something, beside a text: their place around them) */
   :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw) { position: relative; } :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw)::after { content: ''; position: absolute; inset: -9px -6px; }
+  #matrix .tw { z-index: 1; } #matrix a.focus::after { left: 0; }  /* (the fold's mark beside the name: each its own place) */
   .subtog { position: relative; } .subtog::after, .phfrom::after { content: ''; position: absolute; inset: -11px -10px; }
   .badge:is(a, button, [role="button"]), a:has(> .badge), a.phfrom { position: relative; } .badge:is(a, button, [role="button"])::after, a:has(> .badge)::after { content: ''; position: absolute; inset: -9px -3px; }
 

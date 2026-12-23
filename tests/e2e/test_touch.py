@@ -190,7 +190,9 @@ class TouchTitlesTest(phone.PhoneBase):
     expect(d).to_be_visible()
     b = d.locator("button[value=no]")
     b.evaluate("e => { e.title = Array.from({length: 90}, (_, i) => `line ${i}`).join('\\n'); }")
-    self.hold(b)
+    self.down(b)
+    expect(self.tip(pg)).to_be_visible()  # (however slow the machine: let go of only then, else it is a tap on Cancel)
+    self.up(pg)
     box = self.assertSaid(b)
     self.assertTrue(self.tip(pg).evaluate("e => { const r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }"))
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] - 20
