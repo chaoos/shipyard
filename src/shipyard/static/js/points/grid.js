@@ -7,6 +7,7 @@
 import {app} from '../app.js';
 import {mT, shownVal, tT, valueTitle} from '../lib/names.js';
 import {failedHtml, loadingHtml} from '../lib/load.js';
+import {byFinger} from '../lib/hold.js';
 import {isPhone, onPhone} from '../lib/phone.js';
 import {shortcut} from '../lib/keys.js';
 import {apiKept, closeBtn, esc, fmtWhen, tagOf, valText} from '../lib/util.js';
@@ -136,7 +137,7 @@ export function wirePointGrid() {
   let before = new Set(), onSq = false;  // (the choice before a first click; whether that click was on a square or a cell)
   v.addEventListener('click', ev => {
     if (view !== 'run' || app.runTab !== 'points') return;
-    if (ev.detail === 2 && !ev.shiftKey && onSq && !(isPhone() && ev.pointerType === 'touch') && openPoint(before)) return;  // (two quick taps on a phone: two squares; a double click on a square or a cell: its data point's tab; the grid is drawn anew between the clicks, no dblclick; elsewhere: nothing)
+    if (ev.detail === 2 && !ev.shiftKey && onSq && !(isPhone() && byFinger()) && openPoint(before)) return;  // (two quick taps on a phone: two squares; a double click on a square or a cell: its data point's tab; the grid is drawn anew between the clicks, no dblclick; elsewhere: nothing)
     if (ev.detail === 1) { before = new Set(app.ptChosen); onSq = !!ev.target.closest('table.pgrid .q[data-sq], table.pgrid td.pc[data-pc]'); }
     const rm = ev.target.closest('[data-pwrm]');
     if (rm) {  // (a condition gone: any value of it again)

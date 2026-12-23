@@ -57,7 +57,7 @@ export function pointsBarHtml(P, g) {
 // chosen (a double click is the mouse's), Select range (Shift's), the commands, those that do nothing of the chosen last
 function phoneBarsHtml(said, c, one, btn) {
   const range = '<button type="button" data-ptact="range" title="Choose all between two: tap the first, then the last">Select range</button>', R = app.ptRange;
-  const still = `<div class="cmdbar ptbar still"><span class="said meta">Tap a square to choose a repeat, a machine's name for all of its repeats there, a tick for the whole data point.</span>${range}</div>`;
+  const still = `<div class="cmdbar ptbar still"><span class="said meta">Tap a square to choose a repeat, a machine's name for all of its repeats there, a tick for the whole data point. Hold a finger on anything: what it is.</span>${range}</div>`;
   if (R) return still + footBarHtml(`<b>Select range</b>: tap the ${R.from ? 'last' : 'first'} one <span class="meta">(${R.from ? 'the first is marked' : 'a square, a machine\'s name or a tick'})</span>`,
     '<button type="button" data-ptact="range">Stop selecting</button>', '', {cls: 'ptbar'});
   if (!said) return still;

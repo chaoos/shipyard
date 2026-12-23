@@ -197,6 +197,7 @@
   .pgrid .sqs { flex: 0 1 auto; max-width: 70%; gap: 12px 8px; padding: 6px 4px; }
   .pgrid .sqs .q { position: relative; flex: none; width: 24px; height: 24px; border-radius: 4px; } .pgrid .sqs .q::after { content: ''; position: absolute; inset: -6px -4px; }
   .pgrid .sqs .wsep { height: 22px; margin: 0 -2px; }
+  .pgrid td.pc[data-pc]:active:not(:has(.q:active)) { background: var(--code); }  /* (a machine's name pressed; without a look of its own then the browser takes a tap on the first for one on the tick above it) */
   .pgrid { touch-action: manipulation; -webkit-tap-highlight-color: transparent; } .pgrid :is(.pc, .ck, th) { user-select: none; -webkit-user-select: none; }  /* (quick taps: no zoom, no text chosen) */
   .pgrid .q.from, .pgrid td.pc.from, .pgrid tr.from { outline: 3px dashed var(--warn); outline-offset: 2px; }  /* (Select range's first) */
   .ptline > select.tfilter { flex: 1 1 130px; min-width: 0; max-width: none; } .ptline > .chips { order: 1; gap: 6px; } .ptline > .meta { order: 2; } .ptline > .chips > button.badge { min-height: 30px; padding: 0 9px; }

@@ -11,6 +11,7 @@ import {KINDS, cfgData, loadConfig, renderCfgList, showConfig} from './config/li
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
+import {closeTip} from './lib/hold.js';
 import {focusIn, headOf, openedElsehow} from './lib/keys.js';
 import {cT, tT, titleOf} from './lib/names.js';
 import {reveal} from './lib/reveal.js';
@@ -207,7 +208,7 @@ export function go(r, {push = true, merge = false, apply = true, load = true} = 
   if (h === (location.hash || '#')) return true;
   if (push && apply && !canLeave()) return false;
   const url = h === '#' ? location.pathname + location.search : h;
-  if (push) history.pushState({n: ++app.histN}, '', url); else history.replaceState({...history.state, n: app.histN}, '', url);
+  if (push) { closeTip(); history.pushState({n: ++app.histN}, '', url); } else history.replaceState({...history.state, n: app.histN}, '', url);
   app.lastHash = location.hash;
   if (!apply) { setTitle(); if (state) markShown(); }  // (another tab: the Overview left)
   if (!apply && view === 'builds') $('#nav-builds').setAttribute('href', h);  // (back to Builds: as it was left)
