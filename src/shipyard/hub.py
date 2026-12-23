@@ -325,7 +325,7 @@ class SshTarget:
         r = subprocess.run([*SSH_BASE, "-o", "ControlMaster=yes", "-o", "ControlPersist=yes", "-fN", self.host],
                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, timeout=30)
         err.seek(0)
-        msg = " ".join(err.read().decode(errors="replace").split())
+        msg = err.read().decode(errors="replace").strip()
       # ssh may complain about the new master (e.g. another call opened one at the same time, or
       # an old one was still closing): what counts is whether a connection is open now.
       for _ in range(10):
@@ -337,7 +337,8 @@ class SshTarget:
       if "Permission denied" in msg or "Could not resolve" in msg:
         break
     self.hub.contact_failed(self.name, msg or f"exit code {r.returncode}")
-    raise RuntimeError(f"Connecting to {self.host} failed: {msg.rstrip('.') or r.returncode}. If it needs a password "
+    why = (msg.splitlines() or [""])[-1].strip().rstrip(".")  # (before it: the login banner, all of it in contact)
+    raise RuntimeError(f"Connecting to {self.host} failed: {why or r.returncode}. If it needs a password "
                        f"or MFA, connect in a terminal: {MASTER_HINT} {self.host}")
 
   def disconnect(self) -> str:

@@ -225,6 +225,9 @@ pre.loadlog { color: var(--muted); }
 .recent tr[data-id] td:last-child { overflow-wrap: anywhere; }
 .recent tr.rmore td { cursor: default; }
 .recent tr:hover td { background: var(--code); }
-.pop { position: fixed; z-index: 10; top: 52px; right: 16px; width: min(460px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
-.pop pre { white-space: pre-wrap; word-break: break-all; margin: 8px 0; }
+/* a machine's connection (its button in the header): never past the window's end; what ssh said (a login banner: many lines)
+   scrolls, the command and Connect below it in sight */
+.pop { --top: max(52px, var(--hdr, 52px)); position: fixed; z-index: 10; top: var(--top); right: 16px; max-height: calc(100vh - var(--top) - 16px); display: flex; flex-direction: column; overflow: auto; width: min(460px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; box-shadow: 0 8px 30px rgba(0,0,0,.18); }
+.pop > * { flex: none; } .pop > .popsaid { flex: 0 1 auto; min-height: 60px; overflow: auto; }
+.pop pre { white-space: pre-wrap; word-break: break-all; margin: 8px 0; } .pop .popsaid pre { word-break: normal; overflow-wrap: anywhere; } .popsaid summary { cursor: pointer; }
 .diff .add { color: var(--ok); } .diff .del { color: var(--err); }

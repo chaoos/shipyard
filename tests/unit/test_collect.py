@@ -100,6 +100,22 @@ class Case(unittest.TestCase):
     return False
 
 
+class ConnectTest(Case):
+  def test_login_banner(self):
+    """A login refused by a machine that greets with a long banner: the error says why (its end), all it said is kept."""
+    ssh = self.tmp / "refused"
+    ssh.write_text("#!/bin/bash\n[[ \" $* \" == *' -O check '* ]] && exit 1\n"
+                   "for i in $(seq 40); do printf 'greeting line %d\\r\\n' $i >&2; done; echo 'x@there: Permission denied (publickey).' >&2; exit 255\n")
+    ssh.chmod(0o755)
+    m, said = Target(False), {}
+    m.hub.contact_failed = lambda name, error: said.update({name: error})
+    with mock.patch.object(hub, "SSH", [str(ssh)]), mock.patch.object(hub, "SSH_BASE", [str(ssh)]), self.assertRaises(RuntimeError) as e:
+      m.connect()
+    self.assertRegex(str(e.exception), r"^Connecting to there failed: x@there: Permission denied \(publickey\)\. If it needs a password or MFA, ")
+    self.assertNotIn("greeting", str(e.exception))
+    self.assertEqual([len(said["m"].splitlines()), said["m"].splitlines()[-1]], [41, "x@there: Permission denied (publickey)."])
+
+
 class StreamTest(Case):
   def test_whole_output_as_it_comes(self):
     for local in (True, False):

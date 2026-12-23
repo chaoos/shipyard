@@ -221,6 +221,34 @@ class ActivatableTest(PageTest):
     pg.evaluate("shipyard.refresh(true)")
     expect(conn).to_be_focused()
 
+  def test_connection_that_said_much(self):
+    """A login banner before why it failed: the popup says why, the rest is folded and scrolls in it; Connect stays in sight, also
+    after the next poll and in a low window."""
+    said = "".join(f"* greeting line {i} of the machine, before anything else *\r\n" for i in range(120)) + "x@far: Permission denied (publickey)."
+    conn = {"state": "error", "host": "x", "error": said, "poll_error": "local: " + said, "ok_at": 1}
+    state = {**self.sb.get("/api/state"), "connections": {"local": conn}}
+    pg = self.open("", wait=".conn", setup=lambda pg: pg.route("**/api/state?*", lambda r: r.fulfill(json=state)))
+    expect(pg.locator(".conn")).to_have_attribute("title", re.compile(r"x@far: Permission denied \(publickey\)\.$"))
+    self.assertNotIn("greeting", pg.locator(".conn").get_attribute("title"))
+    pg.locator(".conn").click()
+    expect(pg.locator("#pop pre").first).to_have_text("x@far: Permission denied (publickey).")
+    expect(pg.locator("#pop details")).to_have_count(1)  # (following builds failed by the same: said once)
+    expect(pg.locator("#pop summary")).to_have_text("all it said (121 lines)")
+    pg.locator("#pop summary").click()
+    expect(pg.locator("#pop details pre")).to_be_visible()
+    pg.locator("#pop .popsaid").evaluate("e => { e.scrollTop = 200; }")
+    page_modules(pg)
+    conn["ok_at"] = 2
+    pg.evaluate("shipyard.refresh(true)")
+    expect(pg.locator("#pop details")).to_have_attribute("open", "")
+    self.assertEqual(pg.locator("#pop .popsaid").evaluate("e => e.scrollTop"), 200)
+    for height in (720, 420):
+      pg.set_viewport_size({"width": 1280, "height": height})
+      for act in ("connect", "reconnect", "disconnect"):
+        expect(pg.locator(f'#pop [data-act="{act}"]')).to_be_in_viewport(ratio=1)
+      expect(pg.locator("#pop [data-close]")).to_be_in_viewport(ratio=1)
+      pg.locator('#pop [data-act="connect"]').click(trial=True)
+
   def test_connection_not_looked_at_yet(self):
     """Its dot is pale, and it says so; then as it is."""
     conn = {"state": "checking", "host": "x", "error": "", "ok_at": None}

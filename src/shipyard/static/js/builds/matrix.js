@@ -482,18 +482,29 @@ const connSays = c => c.state === 'checking' ? 'not looked at yet' : c.state;
 export function renderConns() {
   const cs = state.connections;
   paint($('#conns'), Object.entries(cs).map(([n, c]) =>
-    `<span class="conn"${asBtn()} data-m="${esc(n)}" title="${esc(idLine('machines', n) + buildMsgT(c.error || connSays(c)))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join(''));
-  if (app.popFor) renderPop();
+    `<span class="conn"${asBtn()} data-m="${esc(n)}" title="${esc(idLine('machines', n) + (c.error ? endOf(buildMsgT(c.error)) : connSays(c)))}"><span class="dot ${c.state}"></span>${esc(mT(n))}</span>`).join(''));
+  if (app.popFor) renderPop({poll: true});
 }
 
-export function renderPop() {
-  const c = state.connections[app.popFor];
+// What ssh or a command there said: why it failed is its end, before it what the machine greets with (a login banner of
+// many lines): that end, the whole folded (short: as it is)
+const endOf = t => { const l = t.trim().split(/\r\n?|\n/).pop().trim(); return l.length > 300 ? '…' + l.slice(-300) : l; };
+function connSaid(k, text, of = '') {
+  const t = buildMsgT(text).trim().replace(/\r\n?/g, '\n'), n = t.split('\n').length;
+  if (n <= 6 && t.length <= 600) return `<pre class="meta">${esc(of + t)}</pre>`;
+  return `<pre class="meta">${esc(of + endOf(t))}</pre><details data-k="${esc(k)}"><summary class="meta">all it said${n > 1 ? ` (${n} lines)` : ''}</summary><pre class="meta">${esc(t)}</pre></details>`;
+}
+// (what it said scrolls in a box of its own: the command and the buttons below it stay in sight)
+export function renderPop({poll = false} = {}) {
+  const c = state.connections[app.popFor], m = app.popFor;
   if (!c) { $('#pop').innerHTML = ''; app.popFor = null; return; }
-  const cmd = 'shipyard connect ' + specWord('machines', app.popFor);
-  $('#pop').innerHTML = `<div class="pop"><div class="row"><b>${nameHtml('machines', app.popFor)}</b><span class="meta">${esc(c.host)}</span>${c.state === 'checking' ? `<span class="badge s-checking">${connSays(c)}</span>` : badge(c.state)}
+  const cmd = 'shipyard connect ' + specWord('machines', m);
+  const said = (c.error ? connSaid('conn:' + m, c.error) : '')
+    + (c.poll_error && !(c.error && c.poll_error.endsWith(c.error)) ? connSaid('poll:' + m, c.poll_error, 'following builds: ') : '');  // (the same: once)
+  paint($('#pop'), `<div class="pop"><div class="row"><b>${nameHtml('machines', m)}</b><span class="meta">${esc(c.host)}</span>${c.state === 'checking' ? `<span class="badge s-checking">${connSays(c)}</span>` : badge(c.state)}
     <span style="margin-left:auto">${closeBtn('data-close')}</span></div>
-    ${c.error ? `<pre class="meta">${esc(buildMsgT(c.error))}</pre>` : ''}${c.poll_error ? `<pre class="meta">following builds: ${esc(buildMsgT(c.poll_error))}</pre>` : ''}
+    ${said ? `<div class="popsaid" data-keep="said:${esc(m)}">${said}</div>` : ''}
     <p class="meta">${c.ok_at ? `last call worked ${agoT(c.ok_at)}. ` : ''}ssh runs without prompts. For a password or MFA, connect in a terminal:</p>
     <div class="row" style="align-items:center;gap:6px"><pre style="margin:0;flex:1">${esc(cmd)}</pre><button class="small" data-copy="${esc(cmd)}" title="Copy the command, to paste it into a terminal">Copy</button></div>
-    <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`;
+    <div class="row"><button data-act="connect">Connect</button><button data-act="reconnect">Reconnect</button><button data-act="disconnect">Disconnect</button></div></div>`, {poll, again: renderPop});
 }
