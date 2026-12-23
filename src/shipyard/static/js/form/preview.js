@@ -186,16 +186,16 @@ function jobHtml(p) {
   };
   out += `<span class="jscript">${(j.script_tree ? treeHtml(j.script_tree, '') : toks(j.script, j.script)).replace(/^(#SBATCH[^\n]*)$/gm, '<span class="jc" title="read into the #SBATCH lines of the job above; in the run\'s directory a comment">$1</span>')}</span>`;
   const evh = (o) => o.events.map((e, i) => `<span class="xev${i < o.events.length - 1 ? ' old' : ''}"><code>${esc(e.text)}</code> ${badge(e.layer)}${e.why ? ` <span class="meta">(${esc(e.why)})</span>` : ''}${i && e.action === 'change' ? ' <b class="xchg">changed</b>' : ''}</span>`).join('<span class="xarr">→</span>');
-  const opts = `<table class="xtab"><tr><th>option</th><th>now</th><th>how it came about, layer by layer</th></tr>
+  const opts = `<table class="xtab" data-cards><tr><th>option</th><th>now</th><th data-l="how">how it came about, layer by layer</th></tr>
     ${j.own.map(o => `<tr><td class="mono">${esc(o.text.split('=')[0])}</td><td class="xwrap"><code>${esc(o.text.split('=').slice(1).join('='))}</code></td><td>${badge(null)} <span class="meta">${esc(o.why)}</span></td></tr>`).join('')}
     ${j.sbatch.map(o => `<tr class="${o.events.length > 1 ? 'xchanged' : ''}"><td class="mono">${esc(o.name)}</td><td class="xwrap"><code class="xfin" style="--c:var(${col(o.layer)})">${esc(o.text.split('=').slice(1).join('=') || '(set)')}</code></td><td>${evh(o)}</td></tr>`).join('')}</table>
     ${j.dropped.length ? `<p class="meta">Left out of the job script's #SBATCH lines (shipyard sets them): ${j.dropped.map(o => `<code>${esc(o)}</code>`).join(' ')}</p>` : ''}`;
-  const layers = `<table class="xtab"><tr><th></th><th>layer (a later one wins), why it applies</th><th>decides</th></tr>
+  const layers = `<table class="xtab" data-cards="mark"><tr><th></th><th data-l="">layer (a later one wins), why it applies</th><th>decides</th></tr>
     ${L.map(l => `<tr class="${l.decides.length ? '' : 'xempty'}"><td>${badge(l.n)}</td><td><b>${esc(l.name)}</b>${l.table ? ` <span class="mono meta">${esc(l.table)}</span>` : ''}<div class="meta">${esc(l.why)}</div></td><td>${l.decides.map(d => `<span class="xdec">${esc(d)}</span>`).join(' ')}</td></tr>`).join('')}</table>`;
   const phRow = ([n, x]) => `<tr data-xphrow="${esc(n)}"><td class="mono">{${esc(n)}}</td><td class="mono xwrap">${x.value === '' ? '<span class="meta">(empty)</span>' : esc(x.value)}</td><td>${badge(x.layer)} <span class="meta">${esc(x.source)}</span></td></tr>`;
   const used = Object.entries(ph).filter(([, x]) => x.used), rest = Object.entries(ph).filter(([, x]) => !x.used);
-  const phs = `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${used.map(phRow).join('')}</table>
-    ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab">${rest.map(phRow).join('')}</table></details>` : ''}`;
+  const phs = `<table class="xtab" data-cards><tr><th>placeholder</th><th>value</th><th>from</th></tr>${used.map(phRow).join('')}</table>
+    ${rest.length ? `<details ${keepOpen('job-ph-more')}><summary class="meta">${rest.length} more, not used in it: ${rest.map(([n]) => esc(n)).join(', ')}</summary><table class="xtab" data-cards>${rest.map(phRow).join('')}</table></details>` : ''}`;
   const ms = pvMachines(p);
   const isPick = m => m.target === p.pick.target && (!m.code || m.code === (p.pick.unit ?? p.pick.code));
   const machines = ms.length > 1 ? `<span class="segs" style="margin-bottom:0">${ms.map(m => `<a${asBtn(isPick(m))} class="${isPick(m) ? 'on' : ''}" ${m.script && !isPick(m) ? `data-spickm="${esc([m.target, m.slug, m.rep].map(x => encodeURIComponent(x)).join(' '))}"` : ''} title="${esc(msgT(m.launch_error) || `the same point on ${tT(m.target)}`)}">${ico('machine')}${m.code ? esc(cT(m.code)) + ' @ ' : ''}${esc(tT(m.target))}${m.launch_error ? ' ⚠' : ''}</a>`).join('')}</span>` : '';

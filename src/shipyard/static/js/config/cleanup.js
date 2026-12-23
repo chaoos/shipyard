@@ -74,7 +74,7 @@ function cleanHtml() {
   const body = !cfgData || !cfgData.machines || !cleanSt ? loadingHtml('what there is to clean up')
     : f && !cfgData.machines[f] ? `<div class="banner warn">No machine ${esc(f)}: <a href="#/config/cleanup">all machines</a>.</div>`
     : !ms.length ? '<p class="meta">No machines yet.</p>'
-    : `<table class="orphans cleanup"><thead><tr><th></th><th>what, where</th><th class="num">size</th><th class="num">files</th><th>last</th></tr></thead>
+    : `<table class="orphans cleanup" data-cards="mark line"><thead><tr><th></th><th data-l="">what, where</th><th class="num">size</th><th class="num">files</th><th>last</th></tr></thead>
       ${ms.map(groupHtml).join('')}${ms.length > 1 ? totalHtml(ms) : ''}</table>`;
   return `<div class="editor" id="cfg-cleanup">${head}${help}${body}</div>`;
 }

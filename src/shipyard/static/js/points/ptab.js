@@ -92,7 +92,7 @@ export function pointTabHtml() {
     <td class="meta">${esc(x.why || '')}</td><td class="atts">${x.attempts.map(a => attBtn(a, S.att)).join('') || '<span class="meta">no attempt yet</span>'}</td></tr>`).join('');
   return `<div class="ptdetail"><div class="row pthead"><b id="pt-head" tabindex="-1">Data point ${esc(D.slug)}</b><span class="meta">on ${esc(tT(D.target))}</span>${stateChips(D.counts)}<button type="button" class="small" data-pttimes style="margin-left:auto" title="What it took on each machine and environment it ran on (or every data point of its step): to choose its step's time limit by">Times…</button></div>
     <p class="meta">${vals}${D.never ? ` · <b>never run</b>: ${esc(D.never)}` : ''}</p>${D.problem ? `<div class="banner warn">${esc(D.problem)}</div>` : ''}
-    <table class="ptreps"><tr><th>repeat</th><th>state</th><th>why</th><th>attempts (the one that counts first, then the newest)</th></tr>${rows}</table>
+    <table class="ptreps" data-cards="line"><tr><th>repeat</th><th data-l="">state</th><th>why</th><th data-l="attempts">attempts (the one that counts first, then the newest)</th></tr>${rows}</table>
     <div id="ptatt">${S.att ? attemptHtml(S.att, warmup) : '<p class="meta">An attempt: its history, errors, output and files.</p>'}</div></div>`;
 }
 // a repeat's state; files missing: a click, Fetch's dialog of the attempt that counts (what it misses, whether it is on the machine)

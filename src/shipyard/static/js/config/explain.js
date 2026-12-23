@@ -87,10 +87,10 @@ export function explainHtml(x, o = {}) {
       ${c.generated ? `<details class="xgen" ${keepOpen('gen-' + k)}><summary class="meta">instead of the generated one</summary><pre>${esc(c.generated)}</pre></details>` : ''}</div>`;
   };
   const lrow = l => `<tr class="${l.empty ? 'xempty' : ''}"><td>${xlayer(x, l.n, true)}</td><td><b>${esc(l.name)}</b>${l.empty && l.name !== '(no environment)' ? ' <span class="meta">(nothing set)</span>' : ''}<div class="meta">${esc(l.why || '')}</div><div>${xref(x, l, o)}</div></td><td>${(l.decides || []).map(d => `<span class="xdec">${esc(d)}</span>`).join(' ')}</td></tr>`;
-  const layers = `<table class="xtab"><tr><th></th><th>layer (a later one wins), why it applies, its table</th><th>decides</th></tr>
+  const layers = `<table class="xtab" data-cards="mark"><tr><th></th><th data-l="">layer (a later one wins), why it applies, its table</th><th>decides</th></tr>
     ${x.layers.filter(l => l.name !== '(no environment)').map(lrow).join('')}
     ${x.inactive.map(l => `<tr class="xoff"><td><span class="xn" style="--c:var(--muted)">–</span></td><td><b>${esc(l.name)}</b><div class="meta">${esc(l.why)}</div><div>${xref(x, l, o)}</div></td><td></td></tr>`).join('')}</table>`;
-  const values = x.values.length ? `<table class="xtab"><tr><th>value</th><th>now</th><th>how it came about, layer by layer</th></tr>
+  const values = x.values.length ? `<table class="xtab" data-cards><tr><th>value</th><th>now</th><th data-l="how">how it came about, layer by layer</th></tr>
     ${x.values.map(v => `<tr class="${v.changed ? 'xchanged' : ''}"><td class="mono">${esc(v.key)}</td><td><code class="xfin" style="--c:var(${xcol(v.layer)})">${esc(xval(v.key, v.final))}</code></td>
       <td>${v.events.map((e, i) => xevent(x, v.key, e, i === v.events.length - 1 || ['append', 'reset'].includes(e.action))).join('<span class="xarr">→</span>')}</td></tr>`).join('')}</table>`
     : '<p class="meta">No values of a build system: the commands are as written in the layers.</p>';
@@ -102,7 +102,7 @@ export function explainHtml(x, o = {}) {
       <pre class="xtok" style="flex:1;margin:0"><span class="tk" style="--c:var(${l.of ? '--muted' : xcol(l.layer)})">${xph(x, l.template, l.text)}</span></pre></div>${enotes(i)}</div>`).join('')}${enotes(null)}
     ${env.lines.length ? '<p class="meta">A change of these lines makes the builds stale (their next build runs), but make and ninja do not notice a changed variable: what was compiled before stays as it was. <b>Clean</b> to rebuild everything with it.</p>' : ''}</div>`;
   const ph = Object.entries(x.placeholders);
-  const phs = ph.length ? `<table class="xtab"><tr><th>placeholder</th><th>value</th><th>from</th></tr>${ph.map(([n, p]) => `<tr data-xphrow="${esc(n)}"><td class="mono">{${esc(n)}}</td>
+  const phs = ph.length ? `<table class="xtab" data-cards><tr><th>placeholder</th><th>value</th><th>from</th></tr>${ph.map(([n, p]) => `<tr data-xphrow="${esc(n)}"><td class="mono">{${esc(n)}}</td>
     <td class="mono xwrap">${p.value === '' ? '<span class="meta">(empty)</span>' : esc(p.value)}</td><td>${p.layer !== null && p.layer !== undefined ? xlayer(x, p.layer, true) + ' ' : ''}<span class="meta">${esc(p.source)}</span></td></tr>`).join('')}</table>` : '';
   return `<div class="xpl">
     <div class="row xhead"><span>build system: <b>${esc(x.build_system)}</b> <span class="meta">${x.build_system !== 'custom' ? `— the commands are generated from the ${esc((BS[x.build_system] || {label: x.build_system}).label)} settings of the layers below; one written by hand in a layer replaces the generated one` : '— the commands are as written in the layers (the most specific one wins)'}</span></span>
@@ -123,10 +123,10 @@ function xprojectHtml(x) {
   const at = a => a.length ? a.map(f => `<code>${esc(f)}</code>`).join(' ') : '<span class="meta">none</span>';
   if (p.facts) return `<div class="subhead">The project <span class="help">what its local clone has (<span class="mono">${esc(shPath(p.path))}</span>, the working tree): the defaults of the steps come from it</span></div>
     ${!p.found ? `<p class="cellerr">Not found there (${esc(x.build_system)}).</p>` : ''}
-    ${p.facts.length ? `<table class="xtab">${p.facts.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="xwrap">${esc(v)}</td></tr>`).join('')}</table>` : ''}
+    ${p.facts.length ? `<table class="xtab" data-cards>${p.facts.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="xwrap">${esc(v)}</td></tr>`).join('')}</table>` : ''}
     ${p.error ? `<div class="cellerr">${esc(buildMsgT(p.error))}</div>` : ''}`;
   return `<div class="subhead">The project <span class="help">what its local clone declares (<span class="mono">${esc(shPath(p.path))}</span>, the working tree): the defaults of install and tests come from it</span></div>
-    ${!p.found ? '<p class="cellerr">No CMakeLists.txt there.</p>' : `<table class="xtab">
+    ${!p.found ? '<p class="cellerr">No CMakeLists.txt there.</p>' : `<table class="xtab" data-cards>
       <tr><td>CMake files</td><td>${p.files} (tracked), ${p.options} options declared (offered in the form's CMake fields)</td></tr>
       <tr><td>install() rules</td><td>${at(p.install)}</td></tr><tr><td>tests</td><td>${at(p.tests)}</td></tr>
       <tr><td>configure presets</td><td>${p.presets.length ? p.presets.map(n => `<code>${esc(n)}</code>`).join(' ') : '<span class="meta">none (CMakePresets.json)</span>'}${p.user_presets.length ? ` <span class="meta">· in CMakeUserPresets.json, not in a checkout: ${p.user_presets.map(esc).join(', ')}</span>` : ''}</td></tr></table>`}
@@ -159,11 +159,11 @@ function xcacheHtml(x, o) {
   const ents = c.entries.filter(e => (xCacheAll || !e.advanced) && (!f || (e.name + ' ' + e.help + ' ' + e.value).toLowerCase().includes(f)));
   return `<div class="subhead">CMake's cache <span class="help">what CMake made of the options of the configure command (its -D and its preset), as its CMakeCache.txt says (after ${c.build ? `build ${c.build}'s configure` : 'the last configure'}, read ${agoT(c.at)}; the commands above may be newer)</span>${read}</div>
     ${bad.length ? `<p class="cellerr">${bad.length} not as asked: ${bad.map(r => `<button class="xcbad mono" data-xcpop="${esc(xcPopHtml(r))}" title="What it means">${esc(r.name)}</button>`).join(', ')}</p>` : ''}
-    <table class="xtab"><tr><th>option</th><th>asked</th><th>in the cache</th><th></th></tr>${rows}</table>
+    <table class="xtab" data-cards><tr><th>option</th><th>asked</th><th>in the cache</th><th></th></tr>${rows}</table>
     <details class="xcacheall" ${keepOpen('cache')}><summary class="meta">all ${c.entries.length} entries of the cache</summary>
       <div class="row" style="margin:6px 0"><input type="text" id="xc-filter" data-xcfilter placeholder="filter: name, value or help" value="${esc(xCacheFilter)}" style="flex:1">
         <label class="meta"><input type="checkbox" data-xcadv ${xCacheAll ? 'checked' : ''}>also advanced ones</label></div>
-      <table class="xtab"><tr><th>name</th><th>value</th><th>type</th><th>help</th></tr>${ents.slice(0, 400).map(e => `<tr><td class="mono">${esc(e.name)}${e.advanced ? ' <span class="meta">adv.</span>' : ''}</td><td class="mono xwrap">${esc(e.value)}</td><td class="meta">${esc(e.type)}</td><td class="meta">${esc(e.help)}</td></tr>`).join('')}</table>
+      <table class="xtab" data-cards><tr><th>name</th><th>value</th><th>type</th><th>help</th></tr>${ents.slice(0, 400).map(e => `<tr><td class="mono">${esc(e.name)}${e.advanced ? ' <span class="meta">adv.</span>' : ''}</td><td class="mono xwrap">${esc(e.value)}</td><td class="meta">${esc(e.type)}</td><td class="meta">${esc(e.help)}</td></tr>`).join('')}</table>
       ${ents.length > 400 ? `<p class="meta">${ents.length - 400} more: filter</p>` : ''}</details>`;
 }
 let xcPopWas = null;  // (what the popover showed when the click began: a click on its own button closes it, light dismiss did)

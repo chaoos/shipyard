@@ -161,7 +161,7 @@ function stepsHtml(t) {
     ...(r.envs || []).map(e => ({what: `environment ${e.env}`, state: e.ok ? 'ok' : 'failed'})),
     ...(r.requires || []).length ? [{what: 'variables the codes require', state: r.requires.every(q => q.ok) ? 'ok' : 'failed'}] : []] : [];
   if (!steps.length) return '';
-  return `<table class="mtest"><tr><th></th><th>check</th><th>problem, output</th><th class="num">time</th></tr>${steps.map(st => {
+  return `<table class="mtest" data-cards="mark line"><tr><th></th><th data-l="">check</th><th>problem, output</th><th class="num">time</th></tr>${steps.map(st => {
     const kind = STEPS[st.what] || 'env', env = kind === 'env' ? st.what.replace(/^environment /, '') : null;
     const mark = st.state === 'testing' ? '<span class="pulse">…</span>' : st.state === 'ok' ? '<span class="good">✓</span>' : st.state === 'failed' ? '<span class="bad">✗</span>' : '<span class="meta">–</span>';
     const problem = env && envs.get(env) && envs.get(env).problem ? `<div class="mono">${esc(envs.get(env).problem)}</div>` : '';

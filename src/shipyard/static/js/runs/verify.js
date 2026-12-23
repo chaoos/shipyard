@@ -136,7 +136,7 @@ export function verifyHtml(d) {
       Slurm asked whether it accepts the job array (<code>sbatch --test-only</code>), and each build's environment compared with the one it was built with (a change: a warning).
       Remembered until the ${steps ? 'step script' : 'job script'}, the environment or the build changes; ${steps ? 'Run…' : 'Run… and Try…'} ask${steps ? 's' : ''} first while a machine is not verified. Click a state for all of it.</span>
     <button data-verify="all" class="primary${busyAll ? ' busy' : ''}" style="margin-left:auto" ${busyAll ? 'disabled' : ''} title="Verify on every machine (with what is built there)">Verify${us.length > 1 ? ` all ${us.length}` : ''}</button></div>
-    <table class="runs"><tr><th>target</th>${multi ? '<th>code</th>' : ''}<th>build</th>${steps ? '<th>step</th>' : ''}<th>programs</th><th>state</th><th>checked</th><th></th></tr>
+    <table class="runs" data-cards="line"><tr><th>target</th>${multi ? '<th>code</th>' : ''}<th>build</th>${steps ? '<th>step</th>' : ''}<th>programs</th><th>state</th><th>checked</th><th></th></tr>
     ${us.map((u, i) => {
       const busy = verifyBusy(v, u), st = verifyShown(u, busy);
       return `<tr><td>${targetHtml(u.target)}</td>${multi ? `<td${u.code ? ' class="mono"' : ''}>${esc(u.code ? cT(u.code) : u.label)}</td>` : ''}<td class="mono">${esc(instT(u.instance))}${u.not_built.length ? ` <span class="meta" title="Build it first (tab Builds): nothing to verify before">(not built)</span>` : ''}</td>${steps ? `<td class="mono">${esc(u.step || '')}</td>` : ''}

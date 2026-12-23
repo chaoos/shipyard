@@ -42,9 +42,9 @@
   .sph { max-height: none; }
 
   /* tabs and steps: one line that scrolls sideways, what goes on past its ends in a shadow there; the one shown is brought
-     into sight (lib/strips.js) */
-  .tabs[role="tablist"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain;
-    background: linear-gradient(to right, var(--panel) 40%, transparent) 0 0 / 36px 100%, linear-gradient(to left, var(--panel) 40%, transparent) 100% 0 / 36px 100%,
+     into sight (lib/strips.js). The shadow also where a table goes on in its box */
+  .tabs[role="tablist"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .tabs[role="tablist"], .wrap { background: linear-gradient(to right, var(--panel) 40%, transparent) 0 0 / 36px 100%, linear-gradient(to left, var(--panel) 40%, transparent) 100% 0 / 36px 100%,
       linear-gradient(to right, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 0 0 / 12px 100%, linear-gradient(to left, color-mix(in srgb, var(--fg) 14%, transparent), transparent) 100% 0 / 12px 100%;
     background-repeat: no-repeat; background-attachment: local, local, scroll, scroll; }
   .tabs[role="tablist"] > :is(button, .tsep) { flex: none; }
@@ -87,6 +87,84 @@
   dialog th { white-space: normal; } dialog .cltab :is(th, td) { padding: 4px 6px; }
   dialog .pjt .pjtrow { flex-wrap: wrap; gap: 4px 10px; }
 
+  /* --- tables as cards: one per row, each value with its column's name before it (lib/cards.js writes that, data-l, and the
+     card's title, data-lt); the header stays, a line of what to sort by. (data-cards twice: over the tables' own rules.)
+     data-cards: "" each value on its line, side by side where there is room; "line": the short ones after one another; "nums":
+     numbers beside each other, their names above; "mark" with one of these: a tick or a mark before them all --- */
+  table[data-cards][data-cards], table[data-cards][data-cards] > :is(thead, tbody, tfoot) { display: block; width: auto; margin: 0; }
+  table[data-cards][data-cards] > * > tr { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); column-gap: 18px; margin: 0 0 8px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; position: relative; background: var(--panel); }
+  table[data-cards~="line"][data-cards] > * > tr { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
+  table[data-cards][data-cards] > * > tr > td { display: flow-root; width: auto; max-width: none; min-width: 0; padding: 3px 0; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  table[data-cards][data-cards] > * > tr > td .nobr { display: inline-block; max-width: 100%; white-space: normal; }
+  table[data-cards][data-cards] > * > tr > td[data-l] { padding-left: 78px; }
+  table[data-cards][data-cards] > * > tr > td[data-l]::before { content: attr(data-l); float: left; width: 70px; margin-left: -78px; color: var(--muted); font: 12px/20px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  table[data-cards][data-cards] > * > tr > td:empty { display: none; }
+  table[data-cards][data-cards] > * > tr > td[data-lt] { order: -1; grid-column: 1 / -1; padding: 0 0 2px; font-weight: 600; font-size: 13.5px; } table[data-cards] > * > tr > td[data-lt] > :is(div, .meta) { font-weight: 400; }
+  table[data-cards~="mark"][data-cards] > * > tr:has(> td) { padding-left: 38px; } table[data-cards~="mark"][data-cards] > * > tr > td:first-child:not([colspan]) { position: absolute; left: 10px; top: 8px; padding: 0; }
+  table[data-cards][data-cards] > * > tr > :is(th, td) > input[type="checkbox"] { width: 19px; height: 19px; margin: 0; }
+  table[data-cards][data-cards] > * > tr > td[data-lt]::before, table[data-cards~="line"][data-cards] > * > tr > td[data-l]::before { float: none; width: auto; margin: 0 6px 0 0; }
+  table[data-cards~="line"][data-cards] > * > tr > td, table[data-cards~="line"][data-cards] > * > tr > td[data-l] { flex: 0 1 auto; padding-left: 0; }
+  /* (what is opened below a row: in the same card) */
+  table[data-cards][data-cards] > * > tr:has(+ tr[data-under]) { margin-bottom: 0; border-bottom: 0; border-radius: 10px 10px 0 0; }
+  table[data-cards][data-cards] > * > tr[data-under] { display: block; border-top: 0; border-radius: 0 0 10px 10px; padding-top: 0; } table[data-cards][data-cards] > * > tr[data-under] > td { overflow-wrap: break-word; }
+  table[data-cards][data-cards] > * > tr[data-under]:has(+ tr[data-under]) { border-radius: 0; }
+  /* (its header: what can be sorted by, tapped; the tick for all, a choice of one machine) */
+  table[data-cards][data-cards] > * > tr:first-child:has(> th[role="columnheader"]) { display: flex; flex-wrap: nowrap; align-items: center; gap: 5px; overflow-x: auto; scrollbar-width: none; padding: 0 0 8px; margin: 0; border: 0; background: none; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"] { display: none; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sortable:not(:empty), :has(input, select)) { display: inline-flex; align-items: center; flex: none; position: static; min-height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 15px; background: var(--panel); font-size: 12px; font-weight: 500; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"].sortable:not(:empty, :has(input, select)) { display: block; max-width: 130px; line-height: 28px; overflow: hidden; text-overflow: ellipsis; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"][role][role]:has(input, select) { padding: 0; border: 0; } table[data-cards~="mark"][data-cards] > * > tr > th[role="columnheader"]:first-child { margin: 0 4px 0 11px; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sort-asc, .sort-desc) { color: var(--fg); border-color: var(--accent); font-weight: 600; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sort-asc, .sort-desc)::after { white-space: pre; }
+  table[data-cards][data-cards] > * > tr:has(> th[role="columnheader"].sortable)::before { content: 'sort by'; flex: none; order: 1; color: var(--muted); font-size: 12px; }
+  table[data-cards][data-cards] > * > tr > th[role="columnheader"]:not(:has(input, select)) { order: 2; }
+  .wrap:has(> table[data-cards]) { max-height: none !important; overflow: visible; border: 0; background: none; }
+  /* (each table's own) */
+  details.jcollect { border-width: 1px 0 0; border-radius: 0; padding: 10px 0 0; }
+  details.jcollect > summary { min-height: 32px; margin-bottom: 6px; }
+  table.jobs > tbody > tr > td[data-lt] { order: -2; } table.jobs > tbody > tr > td[data-l="state"] { order: -1; }  /* (its state next) */
+  table.jobs .chips { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
+  table.jobs > tbody > tr > td.jshape { max-width: none; }
+  table.jobs > tbody > tr > td.jacts { display: flex !important; grid-column: 1 / -1; gap: 8px; padding-top: 6px !important; }
+  /* (of those in a line: what is long, on lines of its own) */
+  table[data-cards~="line"][data-cards] > tbody > tr > td:is([data-l="why"], .atts, .jacts, [data-l="changes"], [data-l="programs"], [data-l="problem, output"]), table.blist[data-cards][data-cards] > tbody > tr > td:is([data-lt], [data-l="state"]), .orphans[data-cards][data-cards] > tbody > tr > td[data-lt] { flex-basis: 100%; }
+  table.ptreps[data-cards][data-cards] > tbody > tr > td.atts { display: flex; align-items: center; gap: 6px; }
+  table.mtest[data-cards][data-cards] > tbody > tr > td[data-l="problem, output"]::before { display: block; }
+  .mtest .mtreq { margin: 0; padding-left: 0; list-style: none; } .mtest .mtreq > li { margin: 4px 0 8px; }
+  .mtest pre { max-width: 100%; }
+  .orphans[data-cards][data-cards] > * > tr.cgroup { display: block; margin-top: 14px; padding: 0 0 4px; border: 0; } .orphans[data-cards][data-cards] > * > tr.cgroup > th { display: block; padding: 0; border: 0; }
+  .recent[data-cards][data-cards] > tbody > tr[data-id] > td { white-space: normal; }
+  .recent[data-cards][data-cards] > tbody > tr > td:nth-child(3) { flex: 1 1 calc(100% - 150px); }
+  .recent[data-cards][data-cards] > tbody > tr > td:last-child:not(:empty) { flex-basis: 100%; }
+  /* (the jobs Run… would submit: what a job is, its five numbers below, each under its name) */
+  table[data-cards="nums"][data-cards] > * > tr { grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 6px; }
+  table[data-cards="nums"][data-cards] > thead { display: none; }
+  table[data-cards="nums"][data-cards] > * > tr > td.num { padding: 2px 0; } table[data-cards="nums"][data-cards] > * > tr > td.num::before { display: block; float: none; width: auto; margin: 0; font-size: 11px; line-height: 15px; }
+  table[data-cards="nums"][data-cards] > * > tr > :is(th, td:last-child) { grid-column: 1 / -1; }
+  table[data-cards="nums"][data-cards] > * > tr.pshape { display: block; padding: 6px 0 4px; margin: 0; border: 0; } table[data-cards="nums"][data-cards] > * > tr.pshape > th { display: block; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; pointer-events: none; }  /* (no head to sort by) */
+
+  /* --- the other tables: wrapped to the screen's width; what cannot (the Builds matrix, results) scrolls sideways in its box --- */
+  .kv { width: 100%; }
+  .kv:not(.tgtable) th { width: 84px; min-width: 84px; white-space: normal; overflow-wrap: anywhere; padding: 6px 8px 6px 0; } .kv.vplaces th { width: 112px; min-width: 112px; } .kv td { padding: 6px 0; overflow-wrap: anywhere; }
+  :is(.vhlist, .atthist), :is(.vhlist, .atthist) > tbody { display: block; }  /* (when and what in a line, the text below) */
+  :is(.vhlist, .atthist) > tbody > tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  :is(.vhlist, .atthist) > tbody > tr > td { display: block; width: auto !important; max-width: 100% !important; padding: 0; border: 0; white-space: normal !important; overflow-wrap: anywhere; }
+  .vhlist > tbody > tr > td.vhsum, .atthist > tbody > tr > td:last-child { flex: 1 1 100%; } :is(.vhlist, .atthist) > tbody > tr > td:last-child:empty { display: none; }
+  .atthist > tbody > tr { padding: 4px 0; } .atthist > tbody > tr:last-child { border: 0; }
+  .vhlist tr:is(:hover, .on) { background: var(--code); }
+  #run-view .wrap > .row { padding: 0 8px; }
+  .brlist td { overflow-wrap: anywhere; } .brlist :is(th, td) { padding: 5px 6px; }
+  .flisting td { overflow-wrap: anywhere; }
+  ul.attnl li .evs { flex-basis: calc(100% - 3em); }  /* (beside its mark, not below it) */
+  #ov table.ptbyh td:first-child { white-space: normal; overflow-wrap: anywhere; width: auto; }
+  /* (Builds: the codes' columns as builds/matrix.js counts them there) */
+  #matrix th:first-child, #matrix td.code { width: 120px; }
+  #matrix col.cg { width: 76px; } #matrix col.cl { width: 92px; } #matrix td.code.leaf { left: 76px; }
+  #matrix.compact th:first-child, #matrix.compact td.code { width: 104px; } #matrix.compact col.cg { width: 76px; } #matrix.compact col.cl { width: 76px; } #matrix.compact td.code.leaf { left: 76px; }
+  #matrix:not(.compact) td.code .ep { white-space: normal; overflow: visible; }
+  #matrix td.code { padding: 6px; overflow-wrap: anywhere; } #matrix.compact td.code { padding: 3px 4px; }
+  #matrix :is(td.code, th.envh) .nic { display: none; } #matrix .cline > a.focus { flex-shrink: 0; max-width: calc(100% - 14px); } #matrix .cline > .cellerr { min-width: 0; }
+
   /* --- Commands beside the form: over it, all of the page below the header --- */
   #cmdpanel { width: 100%; border-left: 0; box-shadow: none; padding: 8px 10px 0; }
   .cmdgrip { display: none; }
@@ -98,12 +176,6 @@
 @media (max-width: 700px) {
   header { grid-template-columns: minmax(22px, 1fr) auto minmax(0, max-content) auto; }
   header nav { grid-area: 2 / 1 / 3 / -1; }
-  /* (the jobs Run… would submit: what a job is, its five numbers below it, their names in sight at the top) */
-  dialog table.pjobs, dialog table.pjobs :is(thead, tbody) { display: block; }
-  dialog table.pjobs tr { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: 4px 0; border-bottom: 1px solid var(--line); }
-  dialog table.pjobs :is(th, td) { padding: 1px 4px; border: 0; }
-  dialog table.pjobs :is(th, td):is(:first-child, :last-child) { grid-column: 1 / -1; overflow-wrap: anywhere; } dialog table.pjobs td:empty { display: none; }
-  dialog table.pjobs thead { position: sticky; top: calc(-1 * var(--pad)); background: var(--panel); } dialog table.pjobs thead th:is(:first-child, :last-child) { display: none; }
 }
 
 /* in landscape (last: a small phone's is under 700 px too): one low line */

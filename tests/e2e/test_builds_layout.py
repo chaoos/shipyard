@@ -313,7 +313,7 @@ class WideMatrixTest(PageTest):
     column, not scrolled: where the cell's text begins (compact too, with less padding)."""
     pg = self.open("")
     expect(pg.locator(M01)).to_have_count(1)
-    for compact, width in (("0", 900), ("1", 340)):
+    for compact, width in (("0", 900), ("1", 240)):  # (240: a phone's codes are narrower, at 340 all fits)
       with self.subTest(compact=compact):
         pg.locator(f'[data-mcompact="{compact}"]').click()
         pg.locator("#mq").fill("multi")

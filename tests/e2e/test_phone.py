@@ -1,7 +1,9 @@
-"""The page on a phone (css/phone.css, lib/phone.js, lib/strips.js): a browser with touch, in portrait and in landscape."""
+"""The page on a phone (css/phone.css, lib/phone.js, lib/strips.js, lib/cards.js): a browser with touch, in portrait and in landscape."""
 
+import re
 import unittest
 
+from tests.e2e import test_points_page as points
 from tests.e2e.base import PageTest, expect, page_modules
 
 PORTRAIT, SMALL, LANDSCAPE = (390, 844), (360, 740), (844, 390)
@@ -383,6 +385,139 @@ class PhoneDialogTest(PhoneBase):
     pg.wait_for_timeout(200)
     of = "(e, ps) => [...ps.map(p => getComputedStyle(e)[p]), e.scrollHeight, e.clientWidth, Math.round(e.getBoundingClientRect().left)]"
     self.assertEqual(ta.evaluate(of, props), pg.locator(".ced:has(#cfg-raw) .ced-hl").evaluate(of, props))
+
+
+class PhoneTablesTest(PhoneBase):
+  """Tables as cards, each value with its column's name, what is opened, sorted and ticked in them still there; the others
+  scrolling sideways in their own box: the page never wider than the screen."""
+
+  @classmethod
+  def prepare(cls, sb):
+    points.PointsResultsTest.prepare.__func__(cls, sb)
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        b = y.x("INSERT INTO batches (study, kind, created, note) VALUES (?, 'collect', 3, 'on a phone')", (points.NAME,))[0]
+        d = sb.root / "jobdir"
+        d.mkdir(exist_ok=True)
+        (d / "stdout").write_text("job says hi\n")
+        nodes = "nid[" + ",".join(f"{2400 + 2 * i:06d}" for i in range(40)) + "]"
+        shape = '["--account=c37", "--uenv=prgenv-gnu/25.07-6.3.3:v12", "--ntasks-per-node=4", "--a-very-long-option-of-this-machine=with/a/value/as/long/as/a/path"]'
+        cls.jobs = [y.x("INSERT INTO jobs (study, target, batch, kind, state, job, dir, shape, nnodes, nodelist, error) VALUES (?, 'local%e2', ?, 'warm', ?, ?, ?, ?, 40, ?, ?)",
+                        (points.NAME, b, st, job, str(d), shape, nodes, "exit 15 (in /scratch/" + "a_long_directory/" * 9 + ")"))[0] for job, st in (("702", "running"), ("701", "failed"), ("703", "failed"))]
+        for i, j in enumerate(cls.jobs):
+          sb.add_attempt(y, points.NAME, "step=a_n=3", i + 1, "failed" if i else "running", target="local%e2", batch=b, job=j)
+      finally:
+        y.db.close()
+
+  def assertFits(self, pg):
+    self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), pg.viewport_size["width"])
+
+  def assertCards(self, pg, table):
+    """Each value of its rows with its column's name, as its header says it, seen before it; a table to a screen reader."""
+    out = pg.locator(table).first.evaluate("""t => { const heads = [...t.rows[0].cells].map(h => h.dataset.l ?? (h.querySelector('select') ? h.querySelector('select').getAttribute('aria-label') : h.textContent.trim()));
+      const cells = [...t.rows].slice(1).filter(r => r.cells.length === heads.length).flatMap(r => [...r.cells].map((c, i) => [heads[i], c]));
+      return {n: cells.length, bad: cells.filter(([h, c]) => (c.dataset.l || '') !== h || c.getClientRects().length && h && !getComputedStyle(c, '::before').content.includes(h)).map(([h, c]) => h + ': ' + c.outerHTML.slice(0, 90)),
+        roles: [t, ...t.rows, ...cells.map(([, c]) => c)].filter(e => !['table', 'row', 'cell'].includes(e.getAttribute('role'))).length,
+        past: [...t.querySelectorAll('td, td *')].filter(e => !e.closest('pre, .tabs') && e.getBoundingClientRect().right > innerWidth).map(e => e.outerHTML.slice(0, 90))}; }""")
+    self.assertGreater(out["n"], 0)
+    self.assertEqual((out["bad"], out["roles"], out["past"]), ([], 0, []))
+
+  def test_jobs(self):
+    """Jobs: a card each; its history, attempts and files opened in it, also once sorted by a column's head."""
+    for size in (PORTRAIT, SMALL, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.phone(f"#/runs/{points.NAME}/jobs", size, "table.jobs")
+        self.assertFits(pg)
+        self.assertCards(pg, "table.jobs")
+        one = pg.locator(f"tr[data-job='{self.jobs[0]}']")
+        expect(pg.get_by_role("row").filter(has=pg.get_by_role("cell", name="702"))).to_have_count(1)
+        for what in ("jhist", "jatts", "jfile"):
+          one.locator(f"[data-{what}]").tap()
+        expect(pg.locator("tr.jfiles")).to_contain_text("job says hi")
+        ids = "() => [...document.querySelector('table.jobs').rows].slice(1).map(r => r.dataset.job || r.className)"
+        opened = [str(self.jobs[0]), "jhist", "jatts", "jfiles"]
+        self.assertEqual(pg.evaluate(ids), [*opened, str(self.jobs[1]), str(self.jobs[2])])
+        head = pg.locator("table.jobs th.sortable", has_text=re.compile("^job$")).first
+        head.tap()
+        expect(head).to_have_attribute("aria-sort", "ascending")
+        self.assertEqual(pg.evaluate(ids), [str(self.jobs[1]), *opened, str(self.jobs[2])])
+        self.assertFits(pg)
+        self.assertCards(pg, "table.jobs")
+        pg.locator("tr.jatts [data-jatt]").tap()
+        expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=3")
+
+  def test_repeats(self):
+    for size in (PORTRAIT, SMALL, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.phone(f"#/runs/{points.NAME}/point/local%25e2/step=a_n=3", size, "table.ptreps")
+        self.assertFits(pg)
+        self.assertCards(pg, "table.ptreps")
+        pg.locator("table.ptreps [data-ptatt]").first.tap()
+        expect(pg.locator(".attview #att-head")).to_be_visible()
+
+  def test_builds_ticked(self):
+    """A study's Builds: one ticked, all of them, the choice of a machine, in cards."""
+    for size in (PORTRAIT, LANDSCAPE):
+      with self.subTest(size=size):
+        pg = self.phone(f"#/runs/{points.NAME}/builds", size, "table.blist")
+        self.assertFits(pg)
+        self.assertCards(pg, "table.blist")
+        ticks, all_ = pg.locator("table.blist [data-bsel]"), pg.locator("table.blist [data-bsel-all]")
+        n = ticks.count()
+        self.assertGreater(n, 1)
+        ticks.nth(1).tap()
+        expect(pg.locator("table.blist [data-bsel]:checked")).to_have_count(1)
+        all_.tap()
+        expect(pg.locator("table.blist [data-bsel]:checked")).to_have_count(n)
+        pg.locator("table.blist select[data-onfilter]").select_option("local%e2")
+        expect(ticks).to_have_count(1)
+
+  def test_others_scroll_in_their_box(self):
+    """Results and the Builds matrix: wider than the screen, in a box that scrolls; a build whole beside the code's name."""
+    for size in (PORTRAIT, SMALL):
+      with self.subTest(size=size):
+        pg = self.phone(f"#/runs/{points.RES}/results", size, "#run-view .wrap table.runs")
+        self.assertFits(pg)
+        self.assertGreater(pg.locator("#run-view .wrap").evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+        pg = self.phone("#/builds", size, "#matrix td.cell")
+        self.assertFits(pg)
+        code, cell, box = (pg.locator(s).first.bounding_box() for s in ("#matrix td.code", "#matrix td.cell", ".mwrap"))
+        self.assertLess(code["width"], size[0] / 2)
+        self.assertGreater(cell["width"], 120)
+        self.assertLessEqual(cell["x"] + min(cell["width"], 170), box["x"] + box["width"])
+
+  def test_the_plan_of_run(self):
+    pg = self.phone(f"#/runs/{points.NAME}/points", SMALL, "table.pgrid")
+    pg.locator(".svhead button.primary").tap()
+    expect(pg.locator("dialog table.pjobs")).to_be_visible()
+    self.assertCards(pg, "dialog table.pjobs")
+    self.assertLessEqual(pg.locator("dialog").evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+
+  def test_turned(self):
+    """A wide window's table is as it was, nothing added; drawn narrow: cards; wide again: a table."""
+    pg = self.open(f"#/runs/{points.NAME}/jobs", wait="table.jobs")
+    marks = pg.locator("table.jobs, table.jobs *").locator("xpath=self::*[@role and not(@role='progressbar')] | self::td[@data-l]")
+    pg.set_viewport_size({"width": 1200, "height": 900})
+    expect(marks).to_have_count(0)
+    pg.set_viewport_size({"width": 400, "height": 900})
+    expect(pg.locator("table.jobs td[data-l='state']").first).to_be_visible()
+    self.assertCards(pg, "table.jobs")
+    pg.set_viewport_size({"width": 1200, "height": 900})
+    pg.wait_for_function("getComputedStyle(document.querySelector('table.jobs tr')).display === 'table-row'")
+
+  def test_no_screen_wider(self):
+    """No screen wider than the phone."""
+    N, R = f"#/runs/{points.NAME}/", f"#/runs/{points.RES}/"
+    for hash_, wait in ((N + "overview", "#ov"), (N + "points", "table.pgrid"), (N + "verify", "#run-view table"), (R + "process", "#pp-live [data-ppin]"), (R + "plot", "#pl"), (N + "settings/build", "#sf-builds"),
+                        (N + "settings/preview", "table.xtab"), (N + "settings/summary", "table.kv"), (N + "settings/history", "#run-view"), ("#/config/machines/local/test", "#cfg-editor"),
+                        ("#/config/machines/local/history", "#cfg-editor"), ("#/config/cleanup", "#cfg-cleanup"), ("#/config/codes/demo/build", "#cfg-editor"), ("#/activity", "#v-activity")):
+      pg = self.phone(hash_, wait=wait)
+      for size in (PORTRAIT, SMALL, LANDSCAPE):
+        with self.subTest(hash=hash_, size=size):
+          pg.set_viewport_size({"width": size[0], "height": size[1]})
+          pg.wait_for_timeout(150)
+          self.assertFits(pg)
 
 
 if __name__ == "__main__":

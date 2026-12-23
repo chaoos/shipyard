@@ -22,6 +22,7 @@ import {wireJobView, wireRanges} from './form/preview.js';
 import {wirePoints} from './form/ptable.js';
 import {wireMatchFields} from './form/read.js';
 import {wireStepForm} from './form/steps.js';
+import {wireCards} from './lib/cards.js';
 import {wireHm} from './lib/hm.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
 import {focusBack, headOf, inEditor, shortcut, typing, wireActKeys, wireKeys, wireShortcuts} from './lib/keys.js';
@@ -52,6 +53,7 @@ import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
 wireHeader();  // (--hdr: the header's height, kept)
+wireCards();  // (a phone's tables, a card per row: each value's column, their roles)
 wireStrips();  // (a phone's menu and tabs, a line each: the one shown in sight)
 wireOutdatedBadges();
 wireLogOptions();

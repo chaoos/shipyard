@@ -7,6 +7,7 @@ import {tabsHtml} from '../lib/keys.js';
 import {loadingHtml} from '../lib/load.js';
 import {buildMsgT, cT, mT, nameHtml, reasonText, specWord, tT, titleOf} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {isPhone, onPhone} from '../lib/phone.js';
 import {fitHeight} from '../lib/reveal.js';
 import {cellHash, formatRoute} from '../lib/route.js';
 import {mdPlain} from '../lib/md.js';
@@ -368,9 +369,9 @@ export function renderMatrix({poll = false} = {}) {
   const t = $('#matrix');
   paint(t, h + '</tbody>', {poll, again});
   t.classList.toggle('compact', mv.compact);
-  const stick = mv.compact ? (twoCols ? 250 : 200) : twoCols ? 340 : 260, narrow = flatCols.filter(c => isNa(c.leaves)).length;  // (stick: the columns that stay on the left; compact, the codes' columns: as wide as a remote's badge)
+  const stick = isPhone() ? mv.compact ? (twoCols ? 152 : 104) : twoCols ? 168 : 120 : mv.compact ? (twoCols ? 250 : 200) : twoCols ? 340 : 260, narrow = flatCols.filter(c => isNa(c.leaves)).length;  // (stick: the columns that stay on the left; compact, the codes' columns: as wide as a remote's badge; a phone's: css/phone.css)
   t.style.setProperty('--stickw', stick + 'px');
-  t.style.minWidth = `${stick + (mv.compact ? (mv.rows === 'machine' ? 50 : 30) * flatCols.length : 190 * (flatCols.length - narrow) + 64 * narrow)}px`;
+  t.style.minWidth = `${stick + (mv.compact ? (mv.rows === 'machine' ? 50 : 30) * flatCols.length : (isPhone() ? 170 : 190) * (flatCols.length - narrow) + 64 * narrow)}px`;
   fitMatrix();
   app.staleShown = all.filter(c => c.state === 'stale' && !noUpdate(c) && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
   const n = app.staleShown.length;
@@ -418,9 +419,10 @@ function renderFirst(s) {
     + '</ol><p>Builds then shows each code × machine.</p></div>');
 }
 // the matrix's box down to the first screen's bottom, its sideways scrollbar in sight (shown: Builds)
-const fitMatrix = () => { if (!$('#v-builds').hidden) fitHeight($('.mwrap'), {floor: 300, gap: 16}); };
+const fitMatrix = () => { if (!$('#v-builds').hidden) fitHeight($('.mwrap'), {floor: isPhone() ? innerHeight - $('header').offsetHeight - 60 : 300, gap: 16}); };
 // the view's controls
 export function wireMatrix() {
+  onPhone(() => { if (state) renderMatrix(); });  // (its columns: narrower on a phone)
   let fitting = false;  // (a resize: fitted again, once a frame)
   window.addEventListener('resize', () => { if (!fitting) { fitting = true; requestAnimationFrame(() => { fitting = false; fitMatrix(); }); } });
   document.addEventListener('click', ev => {
@@ -468,7 +470,7 @@ function renderRecent({poll = false} = {}) {
     const tip = k && `a study's build${of ? ': ' + of : ''} (its own build directory)`;
     return `<a class="cl" href="${formatRoute({view: 'builds', build: b.id})}">${esc(cT(b.code))}${v !== 'default' ? ':' + esc(v) : ''}@${esc(tT(b.machine))}</a>${k ? `<span class="partchip" title="${esc(tip)}">study build</span>` : ''}`;
   };
-  paint($('#recent'), '<tr><th>#</th><th>state</th><th>what</th><th>commit</th><th>when</th><th>took</th><th>error</th></tr>' +
+  paint($('#recent'), '<tr><th>#</th><th data-l="">state</th><th data-l="">what</th><th>commit</th><th>when</th><th>took</th><th>error</th></tr>' +
     (shown.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${what(b)}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
       <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${agoT(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
