@@ -369,9 +369,10 @@ h1 { font-size: 18px; margin: 0 0 6px; } p { color: var(--muted); margin: 0 0 14
 input, button { font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
 input { width: 100%; box-sizing: border-box; margin-bottom: 10px; font-family: ui-monospace, Menlo, monospace; }
 button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
-@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { input, button { font-size: 16px; min-height: 40px; } }
+.ph { display: none; }
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { input, button { font-size: 16px; min-height: 40px; } form { box-sizing: border-box; } .ph { display: block; } }
 </style></head><body><form method="get" action="/">
-<h1>{title}</h1><p>Enter the token that <code>{script}</code> printed in its terminal.</p>{error}
+<h1>{title}</h1>{phone}<p>Enter the token that <code>{script}</code> printed in its terminal.</p>{error}
 <input name="token" type="password" autocomplete="current-password" placeholder="token" autofocus required>
 <button>Open</button></form></body></html>"""
 
@@ -418,13 +419,20 @@ class BaseHandler(BaseHTTPRequestHandler):
   timeout = 300  # (s: an idle connection closed)
   disable_nagle_algorithm = True  # (else the body, written after the headers, waits ~40 ms for their ACK)
   ROUTES: list = []
-  PUBLIC: list = []  # routes like ROUTES (GET only) answered without the token: files of the page, no data in them
+  PUBLIC: list = []  # routes like ROUTES answered without the token: files of the page, no data in them; a phone's sign-in
+  PUBLIC_MAX = 4096  # bytes a POST to one of them may have
   ICONS: dict = {}  # {"svg"|"png": (path, content type)}
   TITLE = SCRIPT = ""
+  PHONE_HINT = ""  # (HTML of the token prompt, on a phone)
+  phone: dict | None = None  # {id, name}: the request is a phone's, signed in by its own key (phones.py), not the token
 
   @property
   def hub(self):
     return self.server.hub
+
+  @property
+  def phones(self):  # (phones.py Phones; None: a server without)
+    return getattr(self.server, "phones", None)
 
   def log_message(self, fmt, *args):
     logging.getLogger(self.server_version).debug(fmt % args)
@@ -491,7 +499,8 @@ class BaseHandler(BaseHTTPRequestHandler):
       return True
     host = self.headers.get("Host", "")
     host = host.rsplit(":", 1)[0] if not host.endswith("]") else host
-    return host.strip("[]").lower() in (*LOOPBACK, *self.server.allowed_hosts)
+    host, phones = host.strip("[]").lower(), self.phones
+    return host in (*LOOPBACK, *self.server.allowed_hosts) or bool(phones and phones.takes(host))
 
   def do_GET(self):
     self.dispatch("GET")
@@ -499,10 +508,25 @@ class BaseHandler(BaseHTTPRequestHandler):
   def do_POST(self):
     self.dispatch("POST")
 
+  def cookie(self) -> str | None:
+    """What this server's cookie holds: the token, or a phone's key."""
+    try:
+      c = SimpleCookie(self.headers.get("Cookie", "")).get(self.server.cookie)
+    except CookieError:
+      return None
+    return c and c.value
+
+  def json_body(self, most: int | None = None):
+    """The JSON of a POST; most: bytes it may have. ValueError: no JSON, too long."""
+    n = int(self.headers.get("Content-Length") or 0)
+    if n < 0 or most is not None and n > most:
+      raise ValueError("Too long")
+    return json.loads(self.rfile.read(n) or b"{}")
+
   def authorized(self, method, url) -> bool:
-    """Whether the request carries the token (cookie, or ?token= which then sets the cookie);
-    otherwise it is answered here: the token prompt for pages, 401 for the API."""
-    token = self.server.token
+    """Whether the request carries the token (cookie, or ?token= which then sets the cookie), or a phone's key
+    (cookie); otherwise it is answered here: the token prompt for pages, 401 for the API."""
+    token, self.phone = self.server.token, None
     if not token:
       return True
     given = parse_qs(url.query).get("token", [None])[0] if method == "GET" else None
@@ -514,14 +538,15 @@ class BaseHandler(BaseHTTPRequestHandler):
       self.send_header("Content-Length", "0")
       self.end_headers()
       return False
-    try:
-      cookie = SimpleCookie(self.headers.get("Cookie", "")).get(self.server.cookie)
-    except CookieError:
-      cookie = None
-    if given is None and cookie and hmac.compare_digest(cookie.value.encode(), token.encode()):
+    cookie = self.cookie()
+    if given is None and cookie and hmac.compare_digest(cookie.encode(), token.encode()):
       return True
+    if given is None and cookie and self.phones:
+      self.phone = self.phones.who(cookie)
+      if self.phone:
+        return True
     if method == "GET" and (given is not None or url.path == "/"):
-      page = LOGIN_PAGE.replace("{title}", self.TITLE).replace("{script}", self.SCRIPT)
+      page = LOGIN_PAGE.replace("{title}", self.TITLE).replace("{script}", self.SCRIPT).replace("{phone}", self.PHONE_HINT)
       data = page.replace("{error}", '<p class="err">Wrong token.</p>' if given is not None else "").encode()
       self.send_response(401 if given is not None else 200)
       self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -548,16 +573,18 @@ class BaseHandler(BaseHTTPRequestHandler):
         return self.send_path(*icon)
       for m, pattern, fn in self.PUBLIC:  # (before the token check)
         if m == method and (match := re.fullmatch(pattern, url.path)):
-          return fn(self, {}, *map(unquote, match.groups()))
+          if m == "POST" and "application/json" not in self.headers.get("Content-Type", ""):  # (as below)
+            return self.send_json({"error": "Expected JSON"}, 415)
+          arg = self.json_body(self.PUBLIC_MAX) if m == "POST" else {}
+          return fn(self, arg, *map(unquote, match.groups()))
       if not self.authorized(method, url):
         return
       if method == "POST":
         # A JSON content type cannot be sent cross-origin without a preflight, which we never allow.
         if "application/json" not in self.headers.get("Content-Type", ""):
           return self.send_json({"error": "Expected JSON"}, 415)
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        arg = self.json_body()
         self.close_connection = keep
-        arg = json.loads(body or b"{}")
       else:
         arg = {k: v[0] for k, v in parse_qs(url.query).items() if k != "token"}
       for m, pattern, fn in self.ROUTES:
@@ -605,18 +632,21 @@ def add_server_args(parser, port: int, state_dir: str | None, what: str = ""):
     parser.add_argument("--state-dir", type=Path, default=Path(state_dir).expanduser(),
                         help=f"{what} (default: {state_dir}).")
   parser.add_argument("--new-token", action="store_true",
-                      help="Replace the access token (kept in the state directory), which logs out every browser.")
+                      help="Replace the access token (kept in the state directory), which logs out every browser and every phone.")
   parser.add_argument("--no-token", action="store_true", help="No access token (anyone who can connect may run commands).")
   parser.add_argument("-v", "--verbose", action="store_true", help="Log every HTTP request.")
 
 
-def serve(handler, hub, args, name: str, cookie: str):
-  """Run the web server for hub (with hub.dir) until Ctrl-C, with the options of add_server_args."""
+def serve(handler, hub, args, name: str, cookie: str, phones=None):
+  """Run the web server for hub (with hub.dir) until Ctrl-C, with the options of add_server_args; phones: those signed in
+  by a key of their own (phones.py)."""
   sys.setswitchinterval(0.0002)  # (a thread that computes lets one that answers in sooner: 5 ms each time it waited for something)
   log = logging.getLogger(handler.server_version)
   server = ThreadingHTTPServer((args.host, args.port), handler)
   server.daemon_threads = True
-  server.hub, server.public = hub, args.host not in LOOPBACK
+  server.hub, server.public, server.phones = hub, args.host not in LOOPBACK, phones
+  if phones and args.new_token:  # (every browser logged out: theirs too)
+    phones.remove_all()
   server.allowed_hosts = tuple(h.lower() for h in args.allow_host)
   server.token, server.cookie = None if args.no_token else access_token(hub.dir, args.new_token), f"{cookie}_{args.port}"
   if server.token:

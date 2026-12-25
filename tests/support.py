@@ -248,12 +248,25 @@ class Sandbox:
     from shipyard.yard import Yard
     return Yard(self.state, self.config)
 
+  def tailscale(self, says: str, code=0) -> Path:
+    """A tailscale first in PATH that says this (a JSON: `serve status --json`'s; {PORT}: the server's) and exits so: its file."""
+    d = self.tmp / "faketailscale"
+    d.mkdir(exist_ok=True)
+    (d / "says").write_text(says)
+    (d / "tailscale").write_text(f'#!/bin/sh\necho "$*" >> {d}/calls\nsed "s/{{PORT}}/$(cat {d}/port 2>/dev/null)/g" {d}/says\nexit {code}\n')
+    (d / "tailscale").chmod(0o755)
+    if str(d) not in self.path_first:
+      self.path_first.insert(0, str(d))
+    return d / "says"
+
   @contextmanager
-  def server(self, timeout=30):
-    """shipyard serve on a free port (no access token); yields its URL. Stopped (only it) at the end."""
+  def server(self, timeout=30, token=False, args=()):
+    """shipyard serve on a free port (no access token, unless token); yields its URL. Stopped (only it) at the end."""
     port = free_port()
+    if (d := self.tmp / "faketailscale").is_dir():
+      (d / "port").write_text(str(port))
     log = open(self.tmp / f"serve-{port}.log", "w")
-    p = subprocess.Popen(self.argv("serve", "-p", port, "--no-token"), env=self.env(), stdout=log,
+    p = subprocess.Popen(self.argv("serve", "-p", port, *([] if token else ["--no-token"]), *args), env=self.env(), stdout=log,
                          stderr=subprocess.STDOUT, cwd=self.tmp)
     url = f"http://127.0.0.1:{port}"
     try:
@@ -262,7 +275,9 @@ class Sandbox:
         try:
           urllib.request.urlopen(url + "/api/state", timeout=5).read()
           break
-        except (urllib.error.URLError, ConnectionError, OSError):
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+          if token and getattr(e, "code", None) == 401:  # (up; it wants the token)
+            break
           if p.poll() is not None or time.time() > end:
             raise AssertionError(f"shipyard serve did not start:\n{(self.tmp / f'serve-{port}.log').read_text()}")
           time.sleep(0.2)

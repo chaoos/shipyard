@@ -34,6 +34,7 @@ shipyard study runs strong-daint # its Runs: their attempts by state, when, thei
 shipyard activity --since last     # what happened since you last looked (--study, --machine, --code; --outcomes; --seen)
 shipyard attention                 # what needs you, numbered, each with its command (--dismiss N)
 shipyard serve                     # the same as a page: http://localhost:8766/?token=…
+shipyard phone                     # that page on your phone: a QR code to scan (Tailscale on both)
 ```
 
 Also: `log [--phase P] [-f]`, `builds`, `cancel`, `check`, `warnings`/`errors`, `build-type`,
@@ -535,16 +536,20 @@ is kept while the page refreshes, and in the browser.
   each window shown keeps one open for the updates: more than five windows of shipyard side by side wait for each other.
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
-- **From a phone** (or any other computer of yours): the server stays on 127.0.0.1 of the computer it runs on, and
-  [Tailscale](https://tailscale.com), on it and on the phone, passes the page on, encrypted, to your own devices only:
+- **From a phone:** press the phone in the page's header (*Open on a phone*), or run `shipyard phone`, and scan the QR code with
+  the phone's camera; the link opens in its browser, *Open shipyard* signs it in. The server stays on 127.0.0.1 of the
+  computer it runs on; [Tailscale](https://tailscale.com), on it and on the phone (the same account, switched on), passes the
+  page on, encrypted, to your own devices only. Once, on the computer:
   ```
-  shipyard serve --allow-host pc.tail1234.ts.net   # the name the phone opens it by (tailscale serve prints it)
-  tailscale serve --bg 8766                        # https://pc.tail1234.ts.net → 127.0.0.1:8766; stays on (off: tailscale serve --https=443 off)
+  tailscale serve --bg 8766    # https://pc.tail1234.ts.net → 127.0.0.1:8766; stays on (off: tailscale serve --https=443 off)
   ```
-  Without `--allow-host` that name is refused (*Forbidden host*). The first time open
-  `https://pc.tail1234.ts.net/?token=…` with the token `shipyard serve` prints, or type it where the page asks for it (`cat
-  ~/.shipyard/token`): the browser keeps it for a year (`shipyard serve --new-token`: a new one, every browser asked again).
-  Whoever has the token runs commands as you: no `--no-token` there, and not `tailscale funnel`, which is for everyone.
+  shipyard asks Tailscale for that address (a [Service](https://tailscale.com/docs/features/tailscale-services)'s name too) and takes requests for it; `--allow-host NAME` is only for a name
+  Tailscale does not know, e.g. of another proxy. A code signs in one browser, within 2 minutes; a picture of it is of no use after that.
+  Each phone has a key of its own for a year, not the token: *Remove* in the same dialog (`shipyard phone --list`, `--remove ID`)
+  signs it out at once, `shipyard serve --new-token` every phone and browser. The icon *Add to Home Screen* makes may have to be
+  signed in by itself. By hand: `https://pc.tail1234.ts.net/` and the token (`cat ~/.shipyard/token`).
+  Whoever is signed in runs commands as you: a phone lost while signed in may have been used to read the token as well, so
+  `--new-token` then. An address open to the whole internet (`tailscale funnel`) gets no code and is refused; no `--no-token` there either.
 - **On a phone** (a window up to 700 px wide, or a phone held sideways) the page is the same, everything in it, laid out for the
   screen: only the header stays as it scrolls, tabs and commands are lines that scroll sideways, *Save* and the commands on
   what is chosen are at the bottom of the screen. The list of the studies (the machines, the codes) is a line, open on a tap.

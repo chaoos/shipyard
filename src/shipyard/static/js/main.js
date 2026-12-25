@@ -39,6 +39,7 @@ import {wireCombo, wireDrops, wireEditors, wireHelpFold, wireMdFields} from './l
 import {refresh, startLive, wireLive} from './live.js';
 import {startNav, view, wireNavIcons, wireTheme} from './nav.js';
 import {wireNotify} from './notify.js';
+import {wirePhones} from './phones.js';
 import {wirePlot} from './plot/tab.js';
 import {wireStudyCopy} from './runs/copy.js';
 import {wireStudyConvert} from './runs/convert.js';
@@ -65,6 +66,7 @@ wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();
 wireTheme();
+wirePhones();  // (Open on a phone: a QR code)
 wireActivity();  // (the start page; the numbers beside Builds and Runs show its Under way now)
 wireAttention();  // (its Needs attention)
 wireNotify();  // (its head: desktop notifications)

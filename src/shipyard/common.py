@@ -186,6 +186,8 @@ CREATE TABLE IF NOT EXISTS event_of (kind TEXT, name TEXT, event INTEGER, PRIMAR
 CREATE TABLE IF NOT EXISTS event_seen (key TEXT PRIMARY KEY, at REAL, event INTEGER);
 -- an item of Needs attention dismissed while its sig is the same
 CREATE TABLE IF NOT EXISTS dismissed (item TEXT PRIMARY KEY, sig TEXT, at REAL);
+-- the phones signed in by a QR code (phones.py); key: the SHA-256 of what its cookie holds; at: since when, seen: last
+CREATE TABLE IF NOT EXISTS phones (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL, name TEXT NOT NULL, at REAL NOT NULL, seen REAL NOT NULL);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
 def batch_kind(kind) -> str:

@@ -24,6 +24,7 @@ compares the fingerprint with the machine now (e.g. after maintenance changed de
   shipyard study status NAME            how its runs are (shipyard study -h: plan, verify, batches, results, fetch …)
   shipyard activity --since last        what happened since you last looked; shipyard attention: what needs you
   shipyard serve                        the same as a web page, http://localhost:8766
+  shipyard phone                        a QR code that opens that page on your phone (over Tailscale)
 
 Builds run detached on the machine (setsid) and report through files, like plot_hub's jobs: they
 survive this program and the ssh connection, and are followed again when it starts (also by
@@ -43,6 +44,7 @@ from pathlib import Path
 from ..hub import NotFound, add_server_args, serve
 from ..common import DEFAULT_CONFIG, log
 from ..logs import LOG_PARTS
+from ..phones import Phones
 from ..web import Handler
 from ..yard import Yard
 from .text import (COLORS, first_line, said, paint, gb, ago, remote_text, STATUS_FILTERS, t_ok, status_text, explain_text,
@@ -51,6 +53,7 @@ from .builds import (cmd_status, cmd_remote, cmd_show, cmd_explain, follow, star
                      run_jobs, drive_in_background, cmd_drive, waits_for, resolve_build, part_source, cmd_log,
                      cmd_builds, cmd_cancel, cmd_check, cmd_test, cmd_warnings, cmd_build_type, cmd_prune, cmd_renamed,
                      cmd_connect, cmd_machine_test)
+from .phone import add_phone_parser
 from .activity import cmd_activity, cmd_attention, add_activity_parser
 from .study import (cmd_study_list, cmd_study_plan, cmd_study_build,
                     study_in_background, cmd_study_drive, cmd_study_status, cmd_study_results,
@@ -60,7 +63,7 @@ from .study import (cmd_study_list, cmd_study_plan, cmd_study_build,
 def cmd_serve(y: Yard, args):
   start_engine(y)
   y.start_looks()
-  serve(Handler, y, args, "Shipyard", "shipyard")
+  serve(Handler, y, args, "Shipyard", "shipyard", Phones(y, args.port))
 
 
 def main() -> int:
@@ -196,6 +199,7 @@ def main() -> int:
   p = sub.add_parser("serve", help="The web page.")
   add_server_args(p, 8766, None)
   p.set_defaults(fn=cmd_serve)
+  add_phone_parser(sub)
   args = parser.parse_args()
   logging.basicConfig(level=logging.DEBUG if getattr(args, "verbose", False) else logging.INFO if args.cmd == "serve"
                       else logging.WARNING, format="%(asctime)s | %(levelname)-5s | %(message)s")
@@ -209,9 +213,9 @@ def main() -> int:
   if n:
     log.warning(f"{n} build(s) were being started an hour ago: marked as failed")
   try:
-    if args.cmd != "serve":
+    if args.cmd not in ("serve", "phone"):
       y.config()
-    if args.cmd != "drive":  # (every study of the old kind: converted to data points, once; serve: logged)
+    if args.cmd not in ("drive", "phone"):  # (every study of the old kind: converted to data points, once; serve: logged)
       for c in y.convert_left():
         if args.cmd != "serve" and (c["done"] or c.get("new")):  # (one not converted: said once)
           print(f"shipyard: study {c['study']}: " + (f"converted to data points ({c['attempts']} attempts"

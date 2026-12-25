@@ -32,6 +32,6 @@ take about 4–5 minutes (without Playwright, about 3: the page tests are skippe
   node (`jsrun.py`: `run_js('lib/names.js', "m.titleOf('machines', '3')")`, no DOM). `unit/test_layout.py`: no source file in `src/`
   over 1000 lines. `unit/test_phone_css.py`: `css/phone.css`
   has no rule outside of its two conditions, `lib/phone.js` asks the same; `e2e/test_phone.py`: the page on a phone
-  (`test_phone_screens.py`: every screen; `test_phone_sight.py`: what a tap opens in sight; `test_touch.py`: a finger held). `e2e/test_static.py`: how the files are served. In the browser tests (`e2e/base.py`)
+  (`e2e/test_phones_page.py`, `unit/test_phones.py`, `unit/test_qr.py`: one signed in by a QR code; `test_phone_screens.py`: every screen; `test_phone_sight.py`: what a tap opens in sight; `test_touch.py`: a finger held). `e2e/test_static.py`: how the files are served. In the browser tests (`e2e/base.py`)
   `page_modules(pg)` gives a test the modules' exports as `window.shipyard` (`shipyard.readStudyForm()`,
   `shipyard.app.runFormOrig`).

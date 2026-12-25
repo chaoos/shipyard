@@ -24,6 +24,7 @@
   .conn { position: relative; flex: none; gap: 5px; min-height: 28px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
   #notoken .chip { padding: 2px 6px; font-size: 11px; }
   #theme { min-width: 36px; }
+  #phone-open { display: none; }  /* (it is one) */
   #conn-banner { grid-column: 1 / -1; } #conn-banner .banner { padding: 6px 10px; max-height: 25vh; overflow: auto; }
   .pop { --top: calc(var(--hdr, 52px) + 6px); left: 8px; right: 8px; width: auto; max-height: calc(100vh - var(--top) - 8px); }
 
