@@ -161,8 +161,14 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
   def x(self, sql, args=()) -> tuple[int, int]:
     """(lastrowid, rowcount)"""
     with self.lock:
-      cur = self.db.execute(sql, args)
-      self.db.commit()
+      own = not self.db.in_transaction
+      try:
+        cur = self.db.execute(sql, args)
+        self.db.commit()
+      except sqlite3.Error:
+        if own and self.db.in_transaction:  # (not left open: what is written next would be in it)
+          self.db.rollback()
+        raise
     self.rows_anew()
     self.tell()
     return cur.lastrowid, cur.rowcount

@@ -495,12 +495,14 @@ class BaseHandler(BaseHTTPRequestHandler):
 
   def host_ok(self) -> bool:
     # Against DNS rebinding: a page elsewhere must not drive this server, which runs commands.
+    if self.headers.get("Tailscale-Funnel-Request"):  # (set by Tailscale: it came in from the internet, whatever Host it names)
+      return False
     if self.server.public:
       return True
     host = self.headers.get("Host", "")
     host = host.rsplit(":", 1)[0] if not host.endswith("]") else host
     host, phones = host.strip("[]").lower(), self.phones
-    return host in (*LOOPBACK, *self.server.allowed_hosts) or bool(phones and phones.takes(host))
+    return host in (*LOOPBACK, *self.server.allowed_hosts) or bool(self.server.token and phones and phones.takes(host))  # (without a token: only a name asked for by --allow-host)
 
   def do_GET(self):
     self.dispatch("GET")
@@ -516,12 +518,23 @@ class BaseHandler(BaseHTTPRequestHandler):
       return None
     return c and c.value
 
-  def json_body(self, most: int | None = None):
-    """The JSON of a POST; most: bytes it may have. ValueError: no JSON, too long."""
+  def own_post(self) -> bool:
+    """Whether a POST is one a page elsewhere cannot send: a JSON type is not sent to another origin without a preflight,
+    which we never allow (the type itself: 'text/plain; x=application/json' is sent); and what the browser says of its page:
+    one of another name in your tailnet, or of another port here, has the cookie with it (the same site)."""
+    return self.headers.get_content_type() == "application/json" and self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none")
+
+  def json_body(self, keep: bool, most: int | None = None) -> dict:
+    """The JSON object of a POST (keep: the connection is kept once it is read); most: bytes it may have. ValueError: none, too long."""
     n = int(self.headers.get("Content-Length") or 0)
     if n < 0 or most is not None and n > most:
       raise ValueError("Too long")
-    return json.loads(self.rfile.read(n) or b"{}")
+    data = self.rfile.read(n)
+    self.close_connection = keep
+    arg = json.loads(data or b"{}")
+    if not isinstance(arg, dict):
+      raise ValueError("Expected a JSON object")
+    return arg
 
   def authorized(self, method, url) -> bool:
     """Whether the request carries the token (cookie, or ?token= which then sets the cookie), or a phone's key
@@ -573,18 +586,16 @@ class BaseHandler(BaseHTTPRequestHandler):
         return self.send_path(*icon)
       for m, pattern, fn in self.PUBLIC:  # (before the token check)
         if m == method and (match := re.fullmatch(pattern, url.path)):
-          if m == "POST" and "application/json" not in self.headers.get("Content-Type", ""):  # (as below)
-            return self.send_json({"error": "Expected JSON"}, 415)
-          arg = self.json_body(self.PUBLIC_MAX) if m == "POST" else {}
+          if m == "POST" and not self.own_post():
+            return self.send_json({"error": "Expected JSON, of shipyard's own page"}, 415)
+          arg = self.json_body(keep, self.PUBLIC_MAX) if m == "POST" else {}
           return fn(self, arg, *map(unquote, match.groups()))
       if not self.authorized(method, url):
         return
       if method == "POST":
-        # A JSON content type cannot be sent cross-origin without a preflight, which we never allow.
-        if "application/json" not in self.headers.get("Content-Type", ""):
-          return self.send_json({"error": "Expected JSON"}, 415)
-        arg = self.json_body()
-        self.close_connection = keep
+        if not self.own_post():
+          return self.send_json({"error": "Expected JSON, of shipyard's own page"}, 415)
+        arg = self.json_body(keep)
       else:
         arg = {k: v[0] for k, v in parse_qs(url.query).items() if k != "token"}
       for m, pattern, fn in self.ROUTES:

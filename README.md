@@ -549,7 +549,8 @@ is kept while the page refreshes, and in the browser.
   signs it out at once, `shipyard serve --new-token` every phone and browser. The icon *Add to Home Screen* makes may have to be
   signed in by itself. By hand: `https://pc.tail1234.ts.net/` and the token (`cat ~/.shipyard/token`).
   Whoever is signed in runs commands as you: a phone lost while signed in may have been used to read the token as well, so
-  `--new-token` then. An address open to the whole internet (`tailscale funnel`) gets no code and is refused; no `--no-token` there either.
+  `--new-token` then. An address open to the whole internet (`tailscale funnel`) gets no code, and what
+  comes in by it is refused; with `--no-token` only a name given by `--allow-host` is taken.
 - **On a phone** (a window up to 700 px wide, or a phone held sideways) the page is the same, everything in it, laid out for the
   screen: only the header stays as it scrolls, tabs and commands are lines that scroll sideways, *Save* and the commands on
   what is chosen are at the bottom of the screen. The list of the studies (the machines, the codes) is a line, open on a tap.

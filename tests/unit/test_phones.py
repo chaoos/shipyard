@@ -6,6 +6,8 @@ import contextlib
 import http.client
 import json
 import re
+import socket
+import sqlite3
 import subprocess
 import threading
 import unittest
@@ -46,17 +48,31 @@ class ServedTest(unittest.TestCase):
         ({"Web": {"pc.t.ts.net:443": {"Handlers": {"/": {"Text": "hi"}}}}}, ([], [])),
         ({"Services": {"svc:s": web("s.t.ts.net:443", here)}, **web("pc.t.ts.net:443", here)}, (["https://s.t.ts.net", "https://pc.t.ts.net"], [])),
         ({"Foreground": {"1f": web("pc.t.ts.net:443", here)}}, (["https://pc.t.ts.net"], [])),
-        (web("pc.t.ts.net:443", here, AllowFunnel={"pc.t.ts.net:443": True}), ([], ["https://pc.t.ts.net"])),
+        (web("pc.t.ts.net:443", here, AllowFunnel={"pc.t.ts.net:443": True}), ([], {"https://pc.t.ts.net": True})),
         (web("pc.t.ts.net:443", here, AllowFunnel={"pc.t.ts.net:443": False}), (["https://pc.t.ts.net"], [])),
-        ({"Foreground": {"1f": web("pc.t.ts.net:443", here, AllowFunnel={"pc.t.ts.net:443": True})}}, ([], ["https://pc.t.ts.net"]))]:
+        ({"Foreground": {"1f": web("pc.t.ts.net:443", here, AllowFunnel={"pc.t.ts.net:443": True})}}, ([], {"https://pc.t.ts.net": True})),
+        ({"TCP": {"443": {"HTTPS": True}, "8443": {"HTTPS": True}}, "AllowFunnel": {"pc.t.ts.net:8443": True},  # (by a path, beside a private one)
+          "Web": {"pc.t.ts.net:443": {"Handlers": {"/": {"Proxy": here}}}, "pc.t.ts.net:8443": {"Handlers": {"/ship": {"Proxy": here}}}}},
+         (["https://pc.t.ts.net"], {"https://pc.t.ts.net:8443": False})),
+        ({**web("pc.t.ts.net:443", here), "TCP": {"443": {"HTTPS": True}, "8443": {"TCPForward": "127.0.0.1:8766", "TerminateTLS": "pc.t.ts.net"}},
+          "AllowFunnel": {"pc.t.ts.net:8443": True}}, (["https://pc.t.ts.net"], {"https://pc.t.ts.net:8443": False})),
+        (web("pc.t.ts.net:443", "http://127.0.0.1:1", AllowFunnel={"pc.t.ts.net:443": True}), ([], []))]:  # (another program's)
       with self.subTest(said=said):
-        self.assertEqual(served(said, 8766), want)
+        self.assertEqual(served(said, 8766)[:2], (want[0], want[1] or {}))
+
+  def test_command_on_a_free_port(self):
+    for said, want in [({}, "tailscale serve --bg 8766"), (web("pc.t.ts.net:443", "http://127.0.0.1:1"), "tailscale serve --bg --https=8443 8766"),
+                       ({"Foreground": {"1f": {"TCP": {"443": {}, "8443": {}}}}}, "tailscale serve --bg --https=10000 8766"),
+                       ({"Services": {"svc:s": web("s.t.ts.net:443", "http://127.0.0.1:1")}}, "tailscale serve --bg 8766")]:  # (a Service has a name of its own)
+      self.assertEqual(phones.serve_command(8766, served(said, 8766)[2]), want)
 
   def test_device_name(self):
     for agent, want in [(IPHONE, "iPhone, Safari"), ("", "Unknown device"),
                         ("Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36", "Android phone, Chrome"),
                         ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605 (KHTML, like Gecko) FxiOS/131 Mobile/15E148 Safari/605", "iPhone, Firefox")]:
       self.assertEqual(device_name(agent), want)
+    ipad = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+    self.assertEqual((device_name(ipad, True), device_name(ipad)), ("iPad, Safari", "Mac, Safari"))
 
 
 class PhonesCase(unittest.TestCase):
@@ -138,6 +154,37 @@ class KeysTest(PhonesCase):
     with self.assertRaises(NotFound):
       self.p.remove(99)
 
+  def test_removed_with_its_codes(self):
+    """A code a phone asked for is none once it is removed; another's stays."""
+    pid = self.p.who(self.key())["id"]
+    its, other = self.p.new_code(pid), self.p.new_code()
+    self.p.remove(pid)
+    with self.assertRaises(ValueError):
+      self.p.sign_in(its["code"], IPHONE)
+    self.p.sign_in(other["code"], IPHONE)
+
+  def test_seen_cannot_be_written(self):
+    """No room, or another process writes: the phone is let in, it is not tried with each request, nothing is left open."""
+    key, tried = self.key(), []
+    self.y.x("UPDATE phones SET seen=0")
+
+    class Db:  # (the database, that cannot be written)
+      def __getattr__(s, k):
+        return getattr(db, k)
+
+      def execute(s, sql, args=()):
+        r = db.execute(sql, args)
+        if sql.startswith("UPDATE"):
+          tried.append(sql)
+          raise sqlite3.OperationalError("disk I/O error")
+        return r
+    db, self.y.db = self.y.db, Db()
+    try:
+      self.assertTrue(self.p.who(key) and self.p.who(key))
+    finally:
+      self.y.db = db
+    self.assertEqual((len(tried), db.in_transaction, self.p.listed()[0]["seen"]), (1, False, 0))
+
   def test_after_a_year(self):
     key = self.key()
     self.y.x("UPDATE phones SET at=at-?", (phones.KEY_FOR + 1,))
@@ -179,6 +226,19 @@ class AddressTest(PhonesCase):
           self.p.address()
         self.assertTrue((e.exception.command or "").startswith(command) if command else e.exception.command is None)
         self.assertFalse(self.p.takes("pc.t.ts.net"))
+
+  def test_no_answer_once(self):
+    """Tailscale does not answer for once: the names it said last are taken still; no code, but why."""
+    says = self.sb.tailscale(json.dumps(web("pc.t.ts.net:443", "http://127.0.0.1:8766")))
+    with mock.patch.dict("os.environ", {"PATH": self.sb.env()["PATH"]}), mock.patch.object(phones, "LOOK_AGAIN", -1):
+      self.assertTrue(self.p.takes("pc.t.ts.net"))
+      self.sb.tailscale("busy", 1)
+      self.assertTrue(self.p.takes("pc.t.ts.net"))
+      with self.assertRaisesRegex(phones.NoAddress, "busy"):
+        self.p.address()
+      says.write_text("{}")
+      self.sb.tailscale("{}")
+      self.assertFalse(self.p.takes("pc.t.ts.net"))
 
   def test_not_installed(self):
     with mock.patch.dict("os.environ", {"PATH": "/nowhere"}), self.assertRaisesRegex(phones.NoAddress, "not installed"):
@@ -257,10 +317,26 @@ class ServerTest(unittest.TestCase):
     self.assertEqual(self.ask("POST", "/api/phone/in", {"code": "x" * 22})[0], 400)
     self.assertEqual(self.ask("POST", "/api/phone/in", {})[0], 400)
     self.assertEqual(self.ask("POST", "/api/phone/in", {"code": "x" * 5000})[0], 400)
-    self.assertEqual(self.ask("POST", "/api/phone/in", {"code": "x"}, Content_Type="text/plain")[0], 415)  # (a page elsewhere can send that)
+    for t in ("text/plain", "text/plain; x=application/json", "application/jsonp"):  # (a page elsewhere can send that)
+      self.assertEqual(self.ask("POST", "/api/phone/in", {"code": "x"}, Content_Type=t)[0], 415, t)
+    for odd in ([1], 1, "x"):
+      self.assertEqual(self.ask("POST", "/api/phone/in", odd)[0], 400, odd)
     self.assertEqual(self.ask("GET", f"/?token={self.sign_in()[0]}")[0], 401)  # (a phone's key is no token)
     for method, path in (("POST", "/api/phone/code"), ("GET", "/api/phones"), ("POST", "/api/phone/1/remove")):
       self.assertEqual(self.ask(method, path, {} if method == "POST" else None)[0], 401, path)
+
+  def test_no_page_elsewhere(self):
+    """A page of another name in the tailnet, of another port here (the same site: the cookie comes with it): no command of its."""
+    key = self.sign_in()[0]
+    for t in ("text/plain; x=application/json", "application/x-www-form-urlencoded"):
+      self.assertEqual(self.ask("POST", "/api/phone/code", {}, key, Content_Type=t)[0], 415)
+    for site, want in (("same-site", 415), ("cross-site", 415), ("same-origin", 200), ("none", 200)):
+      self.assertEqual(self.ask("POST", "/api/phone/code", {}, key, Sec_Fetch_Site=site)[0], want, site)
+
+  def test_from_the_internet(self):
+    """What Tailscale's Funnel brings is refused, whatever name it gives."""
+    for host in (NAME, "localhost", "127.0.0.1"):
+      self.assertEqual(self.ask("GET", "/", host=host, Tailscale_Funnel_Request="?1")[0], 403, host)
 
   def test_names(self):
     self.assertEqual(self.ask("GET", "/phone")[0], 200)
@@ -291,6 +367,26 @@ class ServerTest(unittest.TestCase):
     r = self.sb.cli("phone", "-p", 1, check=False)
     self.assertEqual((r.returncode, "No shipyard serve answers on port 1" in r.stderr), (2, True))
 
+  def test_cli_no_proxy(self):
+    """The token goes to no $http_proxy; a port that speaks no HTTP: said so."""
+    s = socket.create_server(("127.0.0.1", 0))
+    self.addCleanup(s.close)
+    got = []
+
+    def answer():
+      with contextlib.suppress(OSError):
+        while True:
+          c = s.accept()[0]
+          got.append(c.recv(4096))
+          c.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+          c.close()
+    threading.Thread(target=answer, daemon=True).start()
+    port = s.getsockname()[1]
+    self.sb.cli("phone", "-p", self.port, "--list", http_proxy=f"http://127.0.0.1:{port}", no_proxy="", NO_PROXY="")
+    self.assertEqual(got, [])
+    r = self.sb.cli("phone", "-p", port, check=False)
+    self.assertEqual((r.returncode, "No shipyard serve answers" in r.stderr), (2, True))
+
   def test_cli_code(self):
     """shipyard phone: the code, then who signed in by it."""
     p = subprocess.Popen(self.sb.argv("phone", "-p", self.port), env=self.sb.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -302,6 +398,22 @@ class ServerTest(unittest.TestCase):
     self.assertEqual(self.ask("POST", "/api/phone/in", {"code": m[1]}, User_Agent=IPHONE)[0], 200)
     out = p.communicate(timeout=20)[0]
     self.assertEqual((p.returncode, out.strip().splitlines()[-1]), (0, "Signed in: iPhone, Safari"))
+
+
+class NoTokenTest(unittest.TestCase):
+  def test_only_a_name_asked_for(self):
+    """--no-token: the name Tailscale passes it on by is not taken by itself, and gets no code; by --allow-host it is."""
+    sb = Sandbox(study=False)
+    self.addCleanup(sb.close)
+    sb.tailscale(json.dumps(SERVICE))
+    for args, status in (((), 403), (("--allow-host", NAME), 200)):
+      with sb.server(args=args) as url:
+        c = http.client.HTTPConnection(url.removeprefix("http://"), timeout=30)
+        c.request("GET", "/api/phones", headers={"Host": NAME})
+        self.assertEqual(c.getresponse().status, status)
+        c.close()
+        r = sb.post("/api/phone/code")
+        self.assertEqual((r.get("url"), "without a token" in r.get("why", "")), (None, True) if status == 403 else (f"https://{NAME}", False))
 
 
 class RestartTest(unittest.TestCase):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import logging
+from urllib.parse import urlparse
 
 from . import qr
 from .hub import LOGIN_PAGE
@@ -20,7 +21,7 @@ addEventListener('hashchange', () => location.reload());  // (another one scanne
 document.querySelector('form').onsubmit = async e => {
   e.preventDefault(); b.disabled = true;
   try {
-    const r = await fetch('/api/phone/in', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: location.hash.slice(1)})});
+    const r = await fetch('/api/phone/in', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: location.hash.slice(1), touch: navigator.maxTouchPoints > 1})});
     if (r.ok) return location.replace('/');
     no((await r.json()).error);
   } catch { say.className = 'err'; say.textContent = 'No answer from shipyard on your computer: is Tailscale on here, is the computer awake?'; }
@@ -41,7 +42,7 @@ class PhoneRoutes:
     """A phone sends the code it scanned: it gets a key of its own, in the cookie."""
     if not self.server.token:  # (everyone is in)
       return self.send_json({"ok": True})
-    key = self.phones.sign_in(str(arg.get("code") or ""), self.headers.get("User-Agent", ""), self.cookie())
+    key = self.phones.sign_in(str(arg.get("code") or ""), self.headers.get("User-Agent", ""), self.cookie(), bool(arg.get("touch")))
     logging.getLogger(self.server_version).info(f"signed in by a QR code: {self.phones.who(key)['name']}")
     secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
     self.send_json({"ok": True}, headers={"Set-Cookie": f"{self.server.cookie}={key}; Path=/; HttpOnly; SameSite=Strict; Max-Age={KEY_FOR}{secure}"})
@@ -53,9 +54,12 @@ class PhoneRoutes:
       url = self.phones.address()
     except NoAddress as e:
       return self.send_json({"why": str(e), "command": e.command})
+    if not self.server.token and urlparse(url).hostname not in self.server.allowed_hosts:
+      return self.send_json({"why": "shipyard runs without a token (--no-token): whoever opens it would be in, so it is not passed on to other devices. "
+                                    "Start it with one:", "command": "shipyard serve" + (f" -p {self.phones.port}" if self.phones.port != 8766 else "")})
     c = {"id": None, "for": None}
     if self.server.token:
-      c = self.phones.new_code()
+      c = self.phones.new_code((self.phone or {}).get("id"))
       url += f"{PATH}#{c.pop('code')}"
     self.send_json({"url": url, "svg": qr.svg(url), **c})
 

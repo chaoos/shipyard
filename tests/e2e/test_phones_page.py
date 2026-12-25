@@ -5,6 +5,8 @@ import contextlib
 import json
 import re
 import sqlite3
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from tests.e2e.base import PageTest, expect
@@ -86,6 +88,56 @@ class PhonesPageTest(PageTest):
     pg.click("[data-phone-out]")
     pg.wait_for_timeout(300)
     expect(pg.locator(".qrlist li")).to_have_count(1)
+
+  def test_remove_fails(self):
+    """A Remove that did not come through says so, and can be pressed again; by keyboard the focus stays in the dialog."""
+    pg = self.page()
+    self.phone(self.link(pg)).tap("#in")
+    out = pg.locator("[data-phone-out]")
+    expect(out).to_have_count(1)
+    pg.on("dialog", lambda d: d.accept())
+    pg.route("**/api/phone/*/remove", lambda r: r.fulfill(status=500, json={"error": "database is locked"}))
+    out.focus()
+    pg.keyboard.press("Enter")
+    expect(pg.locator("[data-phone-err]")).to_have_text("iPhone, Safari is still signed in: database is locked")
+    expect(out).to_be_enabled()
+    self.assertTrue(out.evaluate("e => e === document.activeElement"))
+    pg.unroute_all(behavior="ignoreErrors")
+    pg.errors.clear()  # (the 500, in the console)
+    pg.keyboard.press("Enter")
+    expect(out).to_have_count(0)
+    expect(pg.locator("[data-phone-err]")).to_be_empty()
+    self.assertTrue(pg.evaluate("document.activeElement.matches('[data-close]')"))
+
+  def test_from_another_page(self):
+    """A page of another port here has the cookie sent with what it asks (the same site): no command of its is taken."""
+    self.phone(self.link(self.page())).tap("#in")
+    cx = self.browser.new_context()
+    self.addCleanup(cx.close)
+    other = ThreadingHTTPServer(("127.0.0.1", 0), type("Other", (SimpleHTTPRequestHandler,), {"log_message": lambda *a: None, "do_GET": lambda h: (
+      h.send_response(200), h.send_header("Content-Type", "text/html"), h.end_headers(), h.wfile.write(b"<p>elsewhere"))}))
+    self.addCleanup(other.server_close)
+    self.addCleanup(other.shutdown)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    pg, el = cx.new_page(), cx.new_page()
+    pg.goto(f"{self.url}/?token={self.token}")
+    n = "async () => (await (await fetch('/api/phones')).json()).phones.length"
+    self.assertEqual(pg.evaluate(n), 1)
+    el.goto(f"http://127.0.0.1:{other.server_address[1]}/")
+    with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite", timeout=30)) as db:
+      pid = db.execute("SELECT id FROM phones").fetchone()[0]
+    el.evaluate("u => fetch(u, {method: 'POST', mode: 'no-cors', credentials: 'include', headers: {'Content-Type': 'text/plain; x=application/json'}, body: '{}'})",
+                f"{self.url}/api/phone/{pid}/remove")
+    self.assertEqual(pg.evaluate(n), 1)
+
+  def test_copy_link(self):
+    """Copy link, also where the browser has no clipboard for a page (plain http): copied beside an open dialog too."""
+    pg = self.page()
+    expect(pg.locator(".qrpic svg")).to_be_visible()
+    pg.evaluate("Object.defineProperty(window, 'isSecureContext', {value: false})")
+    pg.evaluate("document.addEventListener('copy', () => { window.took = document.activeElement.value; })")
+    pg.click(".qrlink [data-copy]")
+    self.assertEqual(pg.evaluate("window.took"), self.link(pg))
 
   def test_its_time_over(self):
     pg = self.page()

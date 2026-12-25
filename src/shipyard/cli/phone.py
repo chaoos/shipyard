@@ -1,6 +1,7 @@
 """The web page on a phone, from a terminal: shipyard phone (a QR code; the server makes it: it must be running)."""
 
 from __future__ import annotations
+import http.client
 import json
 import sys
 import time
@@ -15,13 +16,16 @@ if TYPE_CHECKING:
   from ..yard import Yard
 
 
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # (this computer: never by $http_proxy, which would get the token)
+
+
 def ask(y: Yard, port: int, path: str, body=None):
   """The answer of the shipyard serve on this port, asked with the access token."""
   f = y.dir / "token"
   req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=None if body is None else json.dumps(body).encode(),
                                headers={"Content-Type": "application/json", "Cookie": f"shipyard_{port}={f.read_text().strip() if f.exists() else ''}"})
   try:
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with OPENER.open(req, timeout=20) as r:
       return json.loads(r.read())
   except urllib.error.HTTPError as e:
     try:
@@ -33,7 +37,7 @@ def ask(y: Yard, port: int, path: str, body=None):
     if e.code == 404 and str(said).startswith("No such address"):
       raise RuntimeError(f"The shipyard serve on port {port} is one of before: stop it and start it again") from None
     raise RuntimeError(said or f"HTTP {e.code}") from None
-  except (OSError, ValueError):
+  except (OSError, ValueError, http.client.HTTPException):
     raise RuntimeError(f"No shipyard serve answers on port {port}: start it (shipyard serve), or name its port (shipyard phone -p PORT)") from None
 
 

@@ -193,8 +193,9 @@ function midPath(p, max) {
 export const pathCopy = (p, what = 'the path', max = 0) => p ? `<span class="mono"${max ? ` title="${esc(shPath(p))}"` : ''}>${esc(shPath(max ? midPath(p, max) : p))}</span> <button class="small" data-copy="${esc(shPath(p))}" title="Copy ${esc(what)} to the clipboard">Copy</button>` : '';
 function copyText(text) {
   const ok = () => toast(`Copied: ${text}`);
-  const old = () => { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select();
-    try { document.execCommand('copy') ? ok() : toast(text); } catch { toast(text); } t.remove(); };
+  const old = () => { const t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; (document.querySelector('dialog:modal') || document.body).appendChild(t);  // (beside an open dialog nothing can be selected)
+    const had = document.activeElement; t.select();
+    try { document.execCommand('copy') ? ok() : toast(text); } catch { toast(text); } t.remove(); if (had) had.focus({preventScroll: true}); };
   if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(ok, old); else old();
 }
 export function wireCopy() {
