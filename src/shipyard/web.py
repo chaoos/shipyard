@@ -16,6 +16,7 @@ from .logs import project_targets
 from .names import base_of
 from .common import ICONS, INDEX_FILE, STATIC_DIR, static_version
 from .status import AllJobs, brief
+from .web_app import APP_PUBLIC, AppRoutes
 from .web_phones import PHONE_PUBLIC, PHONE_ROUTES, PhoneRoutes
 from .web_points import POINTS_ROUTES, PointsRoutes
 from .web_studies import StudyRoutes, nothing, shows
@@ -38,7 +39,7 @@ def static_file(p: Path) -> tuple[bytes, bytes]:
   return got[2], got[3]
 
 
-class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, BaseHandler):
+class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, AppRoutes, BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
 
@@ -489,6 +490,7 @@ class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, BaseHandler):
 Handler.PUBLIC = [
   ("GET", r"/static/([\w-]+)/((?:[\w-]+/)*[\w-]+\.(?:js|css))", Handler.get_static),
   *PHONE_PUBLIC,
+  *APP_PUBLIC,
 ]
 Handler.ROUTES = [
   ("GET", r"/", Handler.page),

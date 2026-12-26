@@ -11,6 +11,7 @@ import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, asBtn, badge, close
 import {openedElsehow, tabsHtml} from '../lib/keys.js';
 import {buildMsgT, cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {oneWindow} from '../lib/phone.js';
 import {parseRoute} from '../lib/route.js';
 import {reveal, revealSel} from '../lib/reveal.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
@@ -142,7 +143,8 @@ function logFileRow(src, part, b, full) {
   const url = `/api/build/${src.id}/log.txt`, of = src.id === b.id ? '' : ` of ${kindOf(src)} ${src.id}`;
   const where = src.id !== b.id || !full ? '' : !ACTIVE.includes(b.state) ? pathCopy(full.log_file, 'the path of the log here')
     : full.jobdir ? `on ${esc(tT(app.sel.machine))}: ${pathCopy(full.jobdir + '/log', 'the path of the log on the machine')}` : '';
-  return `<div class="meta logfile">as text: <a href="${url}?part=${part}" target="_blank" title="the ${part} part${of}, without colours (a new tab)">this part</a> · <a href="${url}" target="_blank" title="the whole log${of}, without colours (a new tab)">all</a> · <code>shipyard log ${src.id} -p ${part}</code>${where ? ' · ' + where : ''}</div>`;
+  const links = oneWindow() ? '' : `<a href="${url}?part=${part}" target="_blank" title="the ${part} part${of}, without colours (a new tab)">this part</a> · <a href="${url}" target="_blank" title="the whole log${of}, without colours (a new tab)">all</a> · `;  // (a phone's app has no other tab)
+  return `<div class="meta logfile">as text: ${links}<code>shipyard log ${src.id} -p ${part}</code>${where ? ' · ' + where : ''}</div>`;
 }
 
 // progress of a running build (from its log: cmake [ 48%], ninja [12/400]; the server estimates the time left)

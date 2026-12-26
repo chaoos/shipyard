@@ -4,7 +4,8 @@
      screen and (max-width: 700px)                            a phone in portrait, a window as narrow (a sheet of paper is
                                                               narrow too: printed, a wide window's page is as it was)
      screen and (max-height: 500px) and (pointer: coarse)     a phone in landscape; a low window of a computer has a mouse
-   lib/phone.js isPhone() asks the same. --foot: how high the bar at the bottom is (Save), 0 without one. */
+   lib/phone.js isPhone() asks the same. --foot: how high the bar at the bottom is (Save), 0 without one; --low: what is below it, as
+   an app only: the tabs, the edge of the screen. */
 
 @media screen and (max-width: 700px), screen and (max-height: 500px) and (pointer: coarse) {
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }  /* (turned, Safari on an iPhone enlarges some texts by itself, not others) */
@@ -26,10 +27,10 @@
   #theme { min-width: 36px; }
   #phone-open { display: none; }  /* (it is one) */
   #conn-banner { grid-column: 1 / -1; } #conn-banner .banner { padding: 6px 10px; max-height: 25vh; overflow: auto; }
-  .pop { --top: calc(var(--hdr, 52px) + 6px); left: 8px; right: 8px; width: auto; max-height: calc(100vh - var(--top) - 8px); }
+  .pop { --top: calc(var(--hdr, 52px) + 6px); left: 8px; right: 8px; width: auto; max-height: calc(100vh - var(--top) - var(--low, 0px) - 8px); }
 
   /* (no frame in a frame: their room for what is in them) */
-  main { padding: 8px 8px calc(12px + var(--foot, 0px)); }
+  main { padding: 8px 8px calc(12px + var(--foot, 0px) + var(--low, 0px)); }
   main { overflow-wrap: break-word; } .row > :is(.meta, .mono) { min-width: 0; overflow-wrap: anywhere; }  /* (a long path or name: broken, not past the screen) */
   .cfg-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .cfg-grid > .list { position: static; max-height: 35vh; }
@@ -60,20 +61,20 @@
   /* Save, of Settings, of Configuration and of their TOML: a bar at the bottom of the screen (Revert at its left, what is not
      saved between), what Save says above it; the page ends above it, what is scrolled or tabbed to stops above it, the toasts too */
   html:has(main:not([hidden]) :is(#study-form, #study-toml, [data-cfg="save"])) { --foot: calc(49px + var(--cfgout, 0px)); }
-  html { scroll-padding-bottom: calc(var(--foot, 0px) + 8px); }
-  :is(#study-form > .shead, #study-toml > .shead, #cfg-editor .ehead:has([data-cfg="save"]))::after { content: ''; position: fixed; z-index: 3; left: 0; right: 0; bottom: 0; height: 49px;
+  html { scroll-padding-bottom: calc(var(--foot, 0px) + var(--low, 0px) + 8px); }
+  :is(#study-form > .shead, #study-toml > .shead, #cfg-editor .ehead:has([data-cfg="save"]))::after { content: ''; position: fixed; z-index: 3; left: 0; right: 0; bottom: var(--low, 0px); height: 49px;
     background: var(--panel); border-top: 1px solid var(--line); }
-  .shead :is([data-ssave], [data-stomlsave], [data-srevert], [data-stomlrevert]), .ehead [data-cfg="save"] { position: fixed; z-index: 4; bottom: 6px; min-width: 84px; height: 36px; }
+  .shead :is([data-ssave], [data-stomlsave], [data-srevert], [data-stomlrevert]), .ehead [data-cfg="save"] { position: fixed; z-index: 4; bottom: calc(6px + var(--low, 0px)); min-width: 84px; height: 36px; }
   .shead :is([data-ssave], [data-stomlsave]), .ehead [data-cfg="save"] { right: 10px; }
   .shead :is([data-srevert], [data-stomlrevert]) { left: 10px; }
-  .shead .unsaved, #cfg-unsaved { position: fixed; z-index: 4; left: 0; right: 0; bottom: 6px; line-height: 36px; text-align: center; pointer-events: none; }
+  .shead .unsaved, #cfg-unsaved { position: fixed; z-index: 4; left: 0; right: 0; bottom: calc(6px + var(--low, 0px)); line-height: 36px; text-align: center; pointer-events: none; }
   .shead [data-sfacts] .sep, [data-sfpanel] [data-ssave], [data-cpanel] [data-cfg="save"] { display: none; }  /* (the Summary's Save: the same, beside it) */
-  #cfg-editor .ehead #cfg-out:not(:empty) { position: fixed; z-index: 3; left: 0; right: 0; bottom: 49px; max-height: 25vh; padding: 6px 10px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 12px rgb(0 0 0 / .1); }
+  #cfg-editor .ehead #cfg-out:not(:empty) { position: fixed; z-index: 3; left: 0; right: 0; bottom: calc(49px + var(--low, 0px)); max-height: 25vh; padding: 6px 10px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 12px rgb(0 0 0 / .1); }
   #cfg-out > .err-inline { margin-top: 0; }
   /* (the page pulled down, js/pull.js: its sign comes from under the header; absolute: as the page bounces it goes along with it, as the header does) */
   #pull { position: absolute; z-index: 4; top: calc(var(--hdr, 52px) - 44px); left: 50%; transform: translate(-50%, var(--by, 0px)); display: flex; align-items: center; gap: 7px; height: 34px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--panel); color: var(--muted); box-shadow: 0 3px 12px rgba(0,0,0,.18); font-size: 13.5px; white-space: nowrap; pointer-events: none; }
   #pull > b { font-weight: 600; } #pull > span { font-size: 17px; line-height: 1; transform: rotate(var(--turn, 0deg)); } #pull.far { color: var(--accent); border-color: var(--accent); }
-  .toasts { bottom: calc(12px + var(--foot, 0px)); } .toast .tx { margin: -8px -4px -8px 0; }  /* (its ✕ a finger's size, the toast its text's) */
+  .toasts { bottom: calc(12px + var(--foot, 0px) + var(--low, 0px)); } .toast .tx { margin: -8px -4px -8px 0; }  /* (its ✕ a finger's size, the toast its text's) */
 
   /* --- fields: 16 px, else iOS zooms the page in when one is tapped (!important: over the many that set theirs) --- */
   :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { font-size: 16px !important; }
@@ -220,7 +221,7 @@
 
   /* --- the commands on what is chosen, of Data points and of a study's Builds: at the bottom of the screen (lib/footbar.js):
      what is chosen and the button that ends it, below them the commands, scrolling sideways --- */
-  .cmdbar.footbar { position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; height: var(--foot); margin: 0; padding: 4px 10px; box-sizing: border-box; display: grid; grid-template: "said end" minmax(0, 1fr) "cmds cmds" auto / minmax(0, 1fr) auto; gap: 4px 10px; align-items: center;
+  .cmdbar.footbar { position: fixed; z-index: 4; left: 0; right: 0; bottom: var(--low, 0px); height: var(--foot); margin: 0; padding: 4px 10px; box-sizing: border-box; display: grid; grid-template: "said end" minmax(0, 1fr) "cmds cmds" auto / minmax(0, 1fr) auto; gap: 4px 10px; align-items: center;
     border-width: 1px 0 0; border-radius: 0; box-shadow: 0 -4px 14px rgb(0 0 0 / .12); }
   .footbar > .said { grid-area: said; font-size: 13px; line-height: 16px; max-height: 32px; overflow: hidden; } .footbar > .fend { grid-area: end; }
   .cmdbar.footbar > .cmds { grid-area: cmds; flex-wrap: nowrap; margin: 0 -10px; padding: 2px 10px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
@@ -230,7 +231,7 @@
 
   /* --- Commands beside the form: over it, all of the page below the header --- */
   /* (all of it scrolls, its title and its ✕ in sight; in landscape the choice of the build beside them) */
-  #cmdpanel { width: 100%; border-left: 0; box-shadow: none; padding: 0 10px 12px; flex-flow: row wrap; align-content: flex-start; align-items: center; overflow: hidden auto; overscroll-behavior: contain; }
+  #cmdpanel { bottom: var(--low, 0px); width: 100%; border-left: 0; box-shadow: none; padding: 0 10px 12px; flex-flow: row wrap; align-content: flex-start; align-items: center; overflow: hidden auto; overscroll-behavior: contain; }
   .cmdgrip { display: none; }
   #cmdpanel #cmd-body { flex: 1 0 100%; min-width: 0; max-width: 100%; overflow: visible; } #cmdpanel > .help { flex: 1 0 100%; order: 3; margin: 6px 0; } #cmdpanel > #cmd-body { order: 4; }
   #cmdpanel > .row { display: contents; } #cmdpanel > .row > :is(b, span:last-child) { position: sticky; z-index: 2; top: 0; height: 46px; display: flex; align-items: center; background: var(--panel); } #cmdpanel > .row > b { flex: 1; }
@@ -326,4 +327,45 @@
   .cmdbar.footbar { grid-template: "said cmds end" minmax(0, 1fr) / auto minmax(0, 1fr) auto; } .footbar > .said { max-width: 34vw; }
   .cmdbar.footbar > .cmds { margin: 0; }
   html:has(main:not([hidden]) .footbar) { --foot: 50px; }
+}
+
+/* --- as an app: opened by its icon, no browser around it (theme0.js; its window goes to the edges of the screen: env() is what the
+   phone has there, a notch, the line at the bottom; 0 on one with a button) --- */
+@media screen and (max-width: 700px), screen and (max-height: 500px) and (pointer: coarse) {
+  html[data-app] { --low: env(safe-area-inset-bottom, 0px); }
+  html[data-app] header { padding-top: calc(3px + env(safe-area-inset-top, 0px)); padding-left: calc(8px + env(safe-area-inset-left, 0px)); padding-right: calc(8px + env(safe-area-inset-right, 0px)); }
+  html[data-app] main { padding-left: calc(8px + env(safe-area-inset-left, 0px)); padding-right: calc(8px + env(safe-area-inset-right, 0px)); }
+  html[data-app] .cmdbar.footbar { padding-left: calc(10px + env(safe-area-inset-left, 0px)); padding-right: calc(10px + env(safe-area-inset-right, 0px)); }
+  html[data-app] .shead :is([data-ssave], [data-stomlsave]), html[data-app] .ehead [data-cfg="save"] { right: calc(10px + env(safe-area-inset-right, 0px)); }
+  html[data-app] .shead :is([data-srevert], [data-stomlrevert]) { left: calc(10px + env(safe-area-inset-left, 0px)); }
+  html[data-app] .pop { left: calc(8px + env(safe-area-inset-left, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); }
+  html[data-app] :is(#cmdpanel, #cfg-editor .ehead #cfg-out) { padding-left: calc(10px + env(safe-area-inset-left, 0px)); padding-right: calc(10px + env(safe-area-inset-right, 0px)); }
+  html[data-app] dialog { --edge: env(safe-area-inset-bottom, 0px); left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); padding-bottom: calc(var(--pad) + var(--edge)) !important; }
+  html[data-app] :is(dialog > form > .row:last-child, dialog .oldact) { bottom: calc(-1 * var(--pad) - var(--edge)) !important; margin-bottom: calc(-1 * var(--pad) - var(--edge)) !important; padding-bottom: calc(8px + var(--edge)) !important; }
+  /* (below a bar at the bottom: its colour down to the edge) */
+  html[data-app]:has(main:not([hidden]) :is(.footbar, #study-form, #study-toml, [data-cfg="save"])) body::after { content: ''; position: fixed; z-index: 4; left: 0; right: 0; bottom: 0; height: env(safe-area-inset-bottom, 0px); background: var(--panel); }
+  /* what is pressed answers as an app's does: no grey flash, no text chosen, no picture of where a link leads, no zoom by two taps */
+  html[data-app] { -webkit-tap-highlight-color: transparent; }
+  html[data-app] :is(button, summary, label, a, select, header, .tabs, .btn, .listline) { touch-action: manipulation; }
+  html[data-app] :is(button, summary, a, header, .tabs, .btn, .listline) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  html[data-app] :is(button:not(:disabled), summary, .btn, a[href]):active { opacity: .55; }
+}
+/* its menu as tabs at the bottom, in a thumb's reach (in landscape it stays in the header's one line: the screen is low). Commands on what is
+   chosen, and changes of a study's settings not saved, have the place meanwhile: they end by a button of theirs */
+@media screen and (max-width: 700px) and (orientation: portrait) {
+  html[data-app] { --low: calc(50px + env(safe-area-inset-bottom, 0px)); }
+  html[data-app]:has(main:not([hidden]) :is(.footbar, .shead .unsaved:not(:empty))) { --low: env(safe-area-inset-bottom, 0px); }
+  html[data-app]:has(main:not([hidden]) :is(.footbar, .shead .unsaved:not(:empty))) header nav { display: none; }
+  html[data-app] header nav { position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; box-sizing: border-box; height: var(--low); padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); overflow: visible; background: var(--panel); border-top: 1px solid var(--line); }
+  html[data-app] nav > a { grid-row: 1; position: relative; flex-direction: column; justify-content: center; gap: 2px; min-height: 49px; padding: 0; border-radius: 0; background: none; color: var(--muted); font-size: 10.5px; font-weight: 500; }
+  html[data-app] nav > a { animation: tabsback .4s; }  /* (back where Revert, Save or Clear was: a second tap there opens none) */
+  html[data-app] nav > a.active { color: var(--accent); font-weight: 650; }
+  html[data-app] nav > a .nic { display: block; width: 22px; height: 22px; margin: 0; opacity: 1; }
+  html[data-app] #nav-activity { grid-column: 1; } html[data-app] :is(#nav-builds, #nact-builds) { grid-column: 2; } html[data-app] :is(#nav-run, #nact-run) { grid-column: 3; } html[data-app] #nav-config { grid-column: 4; }
+  html[data-app] nav .acount { position: absolute; top: 3px; left: calc(50% + 5px); margin: 0; min-width: 15px; box-sizing: border-box; padding: 0 4px; font-size: 10px; line-height: 15px; text-align: center; background: var(--err); color: var(--panel); box-shadow: none; }
+  /* (what is under way, beside the sign; the tab takes the tap. What failed or runs before what else there is) */
+  html[data-app] nav .nact { grid-row: 1; position: relative; z-index: 1; align-self: start; justify-self: start; left: calc(50% + 11px); max-width: calc(50% - 11px); min-height: 0; margin-top: 4px; padding: 0; gap: 3px; overflow: hidden; font-size: 9.5px; line-height: 13px; pointer-events: none; }
+  html[data-app] .nact > span { padding: 0 2px; } html[data-app] .nact:has(.run, .err) > :is(.ok, .queued) { display: none; }
+  @keyframes tabsback { from, to { pointer-events: none; } }
 }

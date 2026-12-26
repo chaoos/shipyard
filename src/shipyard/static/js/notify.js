@@ -5,6 +5,7 @@
 // was there when the page came is no news; an event said is not said again by another tab or a reload (shipyard.notified:
 // the last said). After each state (live.js), a hidden tab's with its counts, once a minute
 import {eventAbout, eventLink} from './lib/eventline.js';
+import {isApp, isPhone} from './lib/phone.js';
 import {parseRoute} from './lib/route.js';
 import {$, api, esc, q} from './lib/util.js';
 import {state} from './live.js';
@@ -92,7 +93,7 @@ let noteDrawn = null;
 export function drawNotify() {
   const el = $('#act-notify'), n = N();
   const port = location.port || (location.protocol === 'https:' ? '443' : '80');
-  const html = !n ? ''
+  const html = !n || isApp() && isPhone() ? ''  // (a phone lets an app of a page say nothing once it is not in front)
     : !window.isSecureContext ? `<span class="meta">Desktop notifications: the browser allows them on localhost or https only (a tunnel: <code>ssh -L ${esc(port)}:localhost:${esc(port)} ${esc(location.hostname)}</code>, then http://localhost:${esc(port)})</span>`
     : n.permission === 'denied' ? '<span class="meta">Desktop notifications are blocked for this page: the browser\'s settings of this site allow them again (the icon left of the address)</span>'
     : n.permission === 'granted' ? `<label title="${esc(TIP)}"><input type="checkbox" data-notify${notifyOn() ? ' checked' : ''}> Notify me on this computer</label>`

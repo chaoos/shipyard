@@ -418,8 +418,10 @@ function renderFirst(s) {
     + step(cs.length, 'a code: a git clone and how to build it', cs.length ? links('codes', cs) : ms.length ? '<a href="#/config/codes/_new">Add a code</a>' : '(after the machine)')
     + '</ol><p>Builds then shows each code × machine.</p></div>');
 }
-// the matrix's box down to the first screen's bottom, its sideways scrollbar in sight (shown: Builds)
-const fitMatrix = () => { if (!$('#v-builds').hidden) fitHeight($('.mwrap'), {floor: isPhone() ? innerHeight - $('header').offsetHeight - 60 : 300, gap: 16}); };
+// the matrix's box down to the first screen's bottom, its sideways scrollbar in sight (shown: Builds); on a phone at least what
+// is between the header and the bars at the bottom (an app's tabs)
+const low = () => Math.max(60, parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0);
+const fitMatrix = () => { if (!$('#v-builds').hidden) fitHeight($('.mwrap'), {floor: isPhone() ? innerHeight - $('header').offsetHeight - low() : 300, gap: 16}); };
 // the view's controls
 export function wireMatrix() {
   onPhone(() => { if (state) renderMatrix(); });  // (its columns: narrower on a phone)

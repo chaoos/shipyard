@@ -8,7 +8,7 @@ from tests.support import SRC
 
 STATIC = SRC / "shipyard" / "static"
 PHONE = ("screen and (max-width: 700px)", "screen and (max-height: 500px) and (pointer: coarse)")  # (screen: a sheet of paper is as narrow)
-NARROWER = {"(pointer: coarse)", "(hover: none)"}  # (what may be added to one of them)
+NARROWER = {"(pointer: coarse)", "(hover: none)", "(orientation: portrait)"}  # (what may be added to one of them)
 
 
 def blocks(css):

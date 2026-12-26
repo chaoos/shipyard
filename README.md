@@ -565,6 +565,13 @@ is kept while the page refreshes, and in the browser.
   settings and downloads are below its figure, and a tap on a point lists its attempts. **Pull the page down** from its top
   and let go to load it again: in a tab the browser does that, opened by its icon on an iPhone's Home Screen shipyard does (not
   while the server does not answer; changes not saved are asked about first).
+- **As an app:** the browser's *Add to Home Screen* (Safari: in the share menu; Chrome: *Install*) puts shipyard's icon there. Opened by it,
+  shipyard has a window of its own, without the browser's bars, and its menu is tabs at the bottom of the screen (held sideways: in the
+  header); changes of a study's settings not saved, and the commands on what is chosen, take their place until they are saved, reverted or ended. When the computer cannot be
+  reached, shipyard says so in place of the browser's error, and opens by itself once it answers (over https, as Tailscale has it, and
+  after it was opened once). A log as text has no link there: the window has no way back from one; on an iPhone a download goes to the phone's
+  own sheet (*Save to Files*, AirDrop, Mail).
+  An icon added before shipyard could do this: remove it, add it again.
 
 ## Studies
 

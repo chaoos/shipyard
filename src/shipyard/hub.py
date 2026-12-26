@@ -360,7 +360,8 @@ class SshTarget:
 
 LOGIN_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
-<link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><style>
+<link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="icon" type="image/png" href="/icon.png"><link rel="apple-touch-icon" href="/app-icon-180.png"><link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Shipyard"><meta name="apple-mobile-web-app-status-bar-style" content="default"><style>
 :root { color-scheme: light dark; --bg: #f7f7f5; --panel: #fff; --fg: #1d1d1f; --muted: #6b6b70; --line: #e2e2de; --accent: #2f5fd0; --err: #b42318; }
 @media (prefers-color-scheme: dark) { :root { --bg: #161618; --panel: #1f1f22; --fg: #e8e8ea; --muted: #9a9aa2; --line: #333338; --accent: #6f95f0; --err: #ff8a7a; } }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }

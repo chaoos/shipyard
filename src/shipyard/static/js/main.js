@@ -24,6 +24,7 @@ import {wireMatchFields} from './form/read.js';
 import {wireStepForm} from './form/steps.js';
 import {wireCards} from './lib/cards.js';
 import {wireHm} from './lib/hm.js';
+import {wireHomeApp} from './homeapp.js';
 import {wireHold} from './lib/hold.js';
 import {wireHistory, wireOutdatedBadges} from './history.js';
 import {focusBack, headOf, inEditor, shortcut, typing, wireActKeys, wireKeys, wireShortcuts} from './lib/keys.js';
@@ -67,6 +68,7 @@ wireOutdatedBadges();
 wireLogOptions();
 wireNavIcons();
 wireTheme();
+wireHomeApp();  // (opened by its icon: an app's window)
 wirePhones();  // (Open on a phone: a QR code)
 wirePull();  // (pulled down: loaded again; from an iPhone's Home Screen only)
 wireActivity();  // (the start page; the numbers beside Builds and Runs show its Under way now)

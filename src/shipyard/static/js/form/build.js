@@ -6,6 +6,7 @@ import {progText} from '../builds/detail.js';
 import {buildBadge} from '../history.js';
 import {buildT, cT, tT} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
+import {oneWindow} from '../lib/phone.js';
 import {toast} from '../lib/toast.js';
 import {$, api, asBtn, esc, itemsHtml, shPath, valText} from '../lib/util.js';
 import {comboHtml} from '../lib/widgets.js';
@@ -271,7 +272,7 @@ function buildsHtml(f = app.runForm) {
     const base = b.base || 'default', href = `#${esc(code)}${base !== 'default' ? ':' + esc(base) : ''}@${esc(b.target.replace('%', '%25'))}`;
     return `<tr>${multi ? `<td class="mono">${esc(cT(code))}</td>` : ''}${vcol ? `<td class="mono">${esc(base)}</td>` : ''}<td>${esc(tT(b.target))}</td>${cols.map(c => `<td class="mono">${esc(b.values[c] ?? '')}</td>`).join('')}<td title="${esc(b.label || '')}">${buildBadge(b.state, code, b.target, b.variant, b.reasons)} ${info}</td><td class="num">${b.runs}</td>
       <td class="row" style="gap:4px;flex-wrap:nowrap">${!['up to date', ...BUILD_BUSY].includes(b.state) && !b.error ? `<button class="small" data-sbuild1="${esc([b.target, b.variant, b.code].map(x => encodeURIComponent(x)).join(' '))}">Build</button>` : ''}
-        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(cT(code))}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(tT(b.target))} (a new tab: this form stays): its builds for studies are listed in its detail">build view ↗</a></td></tr>`;
+        <a class="small" href="${href}" target="_blank" title="The build view of ${esc(cT(code))}${base !== 'default' ? ':' + esc(base) : ''} on ${esc(tT(b.target))} (${oneWindow() ? 'in place of this form: changes not saved are asked about' : 'a new tab: this form stays'}): its builds for studies are listed in its detail">build view${oneWindow() ? '' : ' ↗'}</a></td></tr>`;
   };
   return head + `<table class="runs blist" data-cards="line"><tr>${multi ? '<th>code</th>' : ''}${vcol ? '<th>variant</th>' : ''}<th data-lt>machine</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>state</th><th class="num">runs</th><th></th></tr>${bs.map(row).join('')}</table>`
     + (o.problems && o.problems.length ? `<div class="banner warn" style="margin-top:6px">${itemsHtml(o.problems, errHtml, 4)}</div>` : '');
