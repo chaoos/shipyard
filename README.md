@@ -572,6 +572,13 @@ is kept while the page refreshes, and in the browser.
   after it was opened once). A log as text has no link there: the window has no way back from one; on an iPhone a download goes to the phone's
   own sheet (*Save to Files*, AirDrop, Mail).
   An icon added before shipyard could do this: remove it, add it again.
+- **Notifications on a phone**, also with shipyard closed there: in the app, Activity → *Notify me on this phone* (an iPhone has them only for an
+  app opened by its icon, iOS 16.4 on). The same as on a computer (*Notify me on this computer*, above); more than three at once are one. The first one comes at once, to
+  show that they work; a tap opens what it is about (an iPhone at times only brings the app to the front). *Open on a phone* and `shipyard phone --list` say which phones have them on;
+  one that is removed gets none any more. The computer must be awake and online, with `shipyard serve` running; what ended meanwhile is said once it is.
+  Such a notification has to pass the push service of the phone's browser (Apple's, Google's, Mozilla's). shipyard sends an **empty signal** there: it learns when,
+  and for which phone, nothing of your work. The phone then asks your computer what is new, by Tailscale; with that off it can only
+  say that something is. The signals are signed (`~/.shipyard/push.pem`, made by `openssl`, which must be installed); a phone's switch says why one did not go out.
 
 ## Studies
 

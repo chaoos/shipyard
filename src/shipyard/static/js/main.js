@@ -43,6 +43,7 @@ import {wireNotify} from './notify.js';
 import {wirePhones} from './phones.js';
 import {wirePlot} from './plot/tab.js';
 import {wirePull} from './pull.js';
+import {wirePush} from './push.js';
 import {wireStudyCopy} from './runs/copy.js';
 import {wireStudyConvert} from './runs/convert.js';
 import {loadDataTab, wireData} from './runs/data.js';
@@ -69,6 +70,7 @@ wireLogOptions();
 wireNavIcons();
 wireTheme();
 wireHomeApp();  // (opened by its icon: an app's window)
+wirePush();  // (its notifications, by its worker)
 wirePhones();  // (Open on a phone: a QR code)
 wirePull();  // (pulled down: loaded again; from an iPhone's Home Screen only)
 wireActivity();  // (the start page; the numbers beside Builds and Runs show its Under way now)

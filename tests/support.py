@@ -200,7 +200,7 @@ class Sandbox:
     """The environment for shipyard in this sandbox: its HOME, the fake Slurm first in PATH."""
     return {**os.environ, **GIT_ENV, "HOME": str(self.home), "FAKESLURM_STATE": str(self.slurm),
             "PATH": ":".join([*self.path_first, str(FAKESLURM), os.environ.get("PATH", "/usr/bin:/bin")]), "SHIPYARD_CONFIG": str(self.config),
-            "PYTHONPATH": str(SRC), "PYTHONDONTWRITEBYTECODE": "1", **extra}
+            "PYTHONPATH": str(SRC), "PYTHONDONTWRITEBYTECODE": "1", "https_proxy": "http://127.0.0.1:9", "no_proxy": "", "NO_PROXY": "", **extra}  # (nothing goes out: push.py)
 
   def slow_ssh(self) -> Path:
     """An ssh first in PATH of a machine that does not answer (SLOW_SSH): its directory (go, answer, calls)."""

@@ -3,9 +3,9 @@
 // /api/attention: not what such an event said already); never what you did. Asked for in Activity's head (Notify me on this
 // computer: the browser's permission asked in the click), then on and off per browser (localStorage shipyard.notify). What
 // was there when the page came is no news; an event said is not said again by another tab or a reload (shipyard.notified:
-// the last said). After each state (live.js), a hidden tab's with its counts, once a minute
+// the last said). On a phone opened as an app: push.js. After each state (live.js), a hidden tab's with its counts, once a minute
 import {eventAbout, eventLink} from './lib/eventline.js';
-import {isApp, isPhone} from './lib/phone.js';
+import {isPhone, oneWindow} from './lib/phone.js';
 import {parseRoute} from './lib/route.js';
 import {$, api, esc, q} from './lib/util.js';
 import {state} from './live.js';
@@ -22,7 +22,7 @@ const N = () => window.Notification;
 const noteGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const noteSet = (k, v) => { try { localStorage.setItem(k, v); } catch { } };
 const allowed = () => !!N() && window.isSecureContext && N().permission === 'granted';
-const notifyOn = () => allowed() && noteGet(ON) === '1';
+const notifyOn = () => allowed() && !oneWindow() && noteGet(ON) === '1';
 
 // what the page has now, the new ones as of then
 function begin(newest, st) {
@@ -93,7 +93,10 @@ let noteDrawn = null;
 export function drawNotify() {
   const el = $('#act-notify'), n = N();
   const port = location.port || (location.protocol === 'https:' ? '443' : '80');
-  const html = !n || isApp() && isPhone() ? ''  // (a phone lets an app of a page say nothing once it is not in front)
+  const html = oneWindow() ? ''  // (a phone's app: push.js)
+    : window.isSecureContext && (/Android/.test(navigator.userAgent) || isPhone() && matchMedia('(pointer: coarse)').matches)  // (a page there cannot, or only while it is in front)
+      ? '<span class="meta">Notifications on a phone: add shipyard to its Home Screen (in the browser\'s menu), open it by the icon and switch them on here</span>'
+    : !n ? ''
     : !window.isSecureContext ? `<span class="meta">Desktop notifications: the browser allows them on localhost or https only (a tunnel: <code>ssh -L ${esc(port)}:localhost:${esc(port)} ${esc(location.hostname)}</code>, then http://localhost:${esc(port)})</span>`
     : n.permission === 'denied' ? '<span class="meta">Desktop notifications are blocked for this page: the browser\'s settings of this site allow them again (the icon left of the address)</span>'
     : n.permission === 'granted' ? `<label title="${esc(TIP)}"><input type="checkbox" data-notify${notifyOn() ? ' checked' : ''}> Notify me on this computer</label>`

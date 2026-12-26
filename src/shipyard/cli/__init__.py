@@ -63,7 +63,9 @@ from .study import (cmd_study_list, cmd_study_plan, cmd_study_build,
 def cmd_serve(y: Yard, args):
   start_engine(y)
   y.start_looks()
-  serve(Handler, y, args, "Shipyard", "shipyard", Phones(y, args.port))
+  phones = Phones(y, args.port)
+  phones.push.start()
+  serve(Handler, y, args, "Shipyard", "shipyard", phones)
 
 
 def main() -> int:

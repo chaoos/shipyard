@@ -10,6 +10,7 @@ page_modules(pg): window.shipyard, the page's modules' exports, for tests that r
 """
 
 from __future__ import annotations
+import os
 import unittest
 
 from tests.support import SRC, Sandbox  # (first: puts src/ on sys.path)
@@ -82,13 +83,14 @@ class ServerTest(unittest.TestCase):
 class PageTest(ServerTest):
   """ServerTest with a browser: self.open(hash) gives a page with its errors in page.errors."""
   viewport = {"width": 1500, "height": 1100}
+  channel = None  # (the small Chromium without a window; "chromium": the whole one, which has notifications)
 
   @classmethod
   def setUpClass(cls):
     super().setUpClass()
     try:
       cls._pw = sync_playwright().start()
-      cls.browser = cls._pw.chromium.launch()
+      cls.browser = cls._pw.chromium.launch(channel=cls.channel, env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "disabled:"})  # (its notifications: not on the desktop of who runs the tests)
     except BaseException:
       cls.tearDownClass()
       raise

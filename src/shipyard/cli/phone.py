@@ -50,7 +50,7 @@ def cmd_phone(y: Yard, args):
   if args.list:
     phones = ask(y, args.port, "/api/phones")["phones"]
     for p in phones:
-      print(f"{p['id']:>4}  {p['name']:<28} signed in {ago(p['at'])}, last seen {ago(p['seen'])}")
+      print(f"{p['id']:>4}  {p['name']:<28} signed in {ago(p['at'])}, last seen {ago(p['seen'])}" + (", notifications on" if p.get("told") else ""))
     if not phones:
       print("No phone is signed in (shipyard phone: a QR code for one)")
     return 0

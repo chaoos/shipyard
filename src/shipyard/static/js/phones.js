@@ -72,7 +72,7 @@ async function sendNumber(dl, form) {
   look(dl);
 }
 const phoneListHtml = phones => phones.length ? `<h5>Signed in</h5><ul class="qrlist">${phones.map(p => `<li><span><b>${esc(p.name)}</b>${p.here ? ' (this one)' : ''}
-    <span class="meta">since ${agoT(p.at)}, last seen ${agoT(p.seen)}</span></span> <button type="button" class="small danger" data-phone-out="${p.id}"${p.here ? ' data-here' : ''} data-name="${esc(p.name)}" title="Sign it out at once">Remove</button></li>`).join('')}</ul>` : '';
+    <span class="meta">since ${agoT(p.at)}, last seen ${agoT(p.seen)}${p.told ? ', notifications on' : ''}</span></span> <button type="button" class="small danger" data-phone-out="${p.id}"${p.here ? ' data-here' : ''} data-name="${esc(p.name)}" title="Sign it out at once">Remove</button></li>`).join('')}</ul>` : '';
 let listed = '';
 async function look(dl) {  // (the phones, and what became of the code shown)
   const code = qrShown;
@@ -80,7 +80,7 @@ async function look(dl) {  // (the phones, and what became of the code shown)
   try { a = await api('/api/phones' + (code ? `?code=${code}` : '')); } catch { return; }  // (no answer: the header says so; asked again)
   if (!dl.isConnected) return;
   const box = dl.querySelector('[data-phones]'), html = phoneListHtml(a.phones);
-  const key = JSON.stringify(a.phones.map(p => [p.id, p.name, p.at, p.seen, p.here]));
+  const key = JSON.stringify(a.phones.map(p => [p.id, p.name, p.at, p.seen, p.here, p.told]));
   if (key !== listed) {  // (its ages: as of when it was drawn; the focus on a button there kept)
     const id = box.contains(document.activeElement) && document.activeElement.dataset.phoneOut;
     box.innerHTML = html; listed = key;

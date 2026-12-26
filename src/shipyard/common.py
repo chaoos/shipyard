@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS event_seen (key TEXT PRIMARY KEY, at REAL, event INTE
 CREATE TABLE IF NOT EXISTS dismissed (item TEXT PRIMARY KEY, sig TEXT, at REAL);
 -- the phones signed in by a QR code (phones.py); key: the SHA-256 of what its cookie holds; at: since when, seen: last
 CREATE TABLE IF NOT EXISTS phones (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL, name TEXT NOT NULL, at REAL NOT NULL, seen REAL NOT NULL);
+-- those told what is new (push.py): by which address of their browser's push service, the news they showed and were woken for (up to
+-- which: news.id), why the last signal did not go out
+CREATE TABLE IF NOT EXISTS phone_push (phone INTEGER PRIMARY KEY, endpoint TEXT NOT NULL, at REAL NOT NULL, told INTEGER NOT NULL, sent INTEGER NOT NULL, error TEXT);
+-- what they are told (phone: that one only), a while
+CREATE TABLE IF NOT EXISTS news (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, phone INTEGER, what TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL, href TEXT NOT NULL);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
 def batch_kind(kind) -> str:

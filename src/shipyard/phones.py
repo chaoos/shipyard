@@ -24,6 +24,7 @@ import time
 from urllib.parse import urlparse
 
 from .hub import LOOPBACK, NotFound
+from .push import Push
 
 CODE_FOR = 120  # s a code is good for, and then the number of the phone that scanned it
 WRONG_MOST = 3  # numbers typed wrong, and the phones that wait are to begin again
@@ -113,6 +114,7 @@ class Phones:
     self.used: set[int] = set()
     self.tried: dict[int, float] = {}  # {phone: when its last-seen was last written, or could not be}
     self.wrong: NoAddress | None = None  # (why Tailscale did not say)
+    self.push = Push(y)
 
   # --- the address -------------------------------------------------------------------------------
   def look(self, max_age: float = 0):
@@ -277,17 +279,20 @@ class Phones:
       return bool(self.y.rows_now("SELECT 1 FROM phones WHERE id=?", (pid,)))
 
   def listed(self) -> list[dict]:
-    """The phones signed in, the last seen first: {id, name, at, seen}."""
-    return self.y.rows_now("SELECT id, name, at, seen FROM phones ORDER BY seen DESC, id DESC")
+    """The phones signed in, the last seen first: {id, name, at, seen, told (its notifications are on: push.py)}."""
+    return [{**r, "told": bool(r["told"])} for r in self.y.rows_now(
+      "SELECT id, name, at, seen, EXISTS (SELECT 1 FROM phone_push WHERE phone=phones.id) AS told FROM phones ORDER BY seen DESC, id DESC")]
 
   def remove(self, pid: int) -> str:
     """Sign a phone out, at once; its name."""
     rows = self.y.rows_now("SELECT name FROM phones WHERE id=?", (pid,))
     if not rows or not self.y.x("DELETE FROM phones WHERE id=?", (pid,))[1]:
       raise NotFound("No such phone: removed already")
+    self.y.x("DELETE FROM phone_push WHERE phone=?", (pid,))
     with self.lock:
       self.codes = {k: c for k, c in self.codes.items() if c["by"] != pid or c["wait"]}
     return rows[0]["name"]
 
   def remove_all(self):
+    self.y.x("DELETE FROM phone_push")
     self.y.x("DELETE FROM phones")

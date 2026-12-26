@@ -19,6 +19,7 @@ from .status import AllJobs, brief
 from .web_app import APP_PUBLIC, AppRoutes
 from .web_phones import PHONE_PUBLIC, PHONE_ROUTES, PhoneRoutes
 from .web_points import POINTS_ROUTES, PointsRoutes
+from .web_push import PUSH_ROUTES, PushRoutes
 from .web_studies import StudyRoutes, nothing, shows
 
 
@@ -39,7 +40,7 @@ def static_file(p: Path) -> tuple[bytes, bytes]:
   return got[2], got[3]
 
 
-class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, AppRoutes, BaseHandler):
+class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, PushRoutes, AppRoutes, BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
 
@@ -596,5 +597,6 @@ Handler.ROUTES = [
   ("POST", r"/api/config/(machines|codes)/([\w-]+)/renamed-hint", Handler.post_renamed_hint),
   *POINTS_ROUTES,
   *PHONE_ROUTES,
+  *PUSH_ROUTES,
 ]
 Handler.ROUTES = [(m, pattern, shows(fn) if m == "GET" else fn) for m, pattern, fn in Handler.ROUTES]

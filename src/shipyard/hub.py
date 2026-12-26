@@ -543,6 +543,7 @@ class BaseHandler(BaseHTTPRequestHandler):
     (cookie); otherwise it is answered here: the token prompt for pages, 401 for the API."""
     token, self.phone = self.server.token, None
     if not token:
+      self.phone = self.phones.who(self.cookie() or "") if self.phones else None  # (one signed in before: its notifications)
       return True
     given = parse_qs(url.query).get("token", [None])[0] if method == "GET" else None
     if given is not None and hmac.compare_digest(given.encode(), token.encode()):
