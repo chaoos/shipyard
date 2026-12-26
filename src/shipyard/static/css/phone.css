@@ -70,6 +70,9 @@
   .shead [data-sfacts] .sep, [data-sfpanel] [data-ssave], [data-cpanel] [data-cfg="save"] { display: none; }  /* (the Summary's Save: the same, beside it) */
   #cfg-editor .ehead #cfg-out:not(:empty) { position: fixed; z-index: 3; left: 0; right: 0; bottom: 49px; max-height: 25vh; padding: 6px 10px; background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -4px 12px rgb(0 0 0 / .1); }
   #cfg-out > .err-inline { margin-top: 0; }
+  /* (the page pulled down, js/pull.js: its sign comes from under the header; absolute: as the page bounces it goes along with it, as the header does) */
+  #pull { position: absolute; z-index: 4; top: calc(var(--hdr, 52px) - 44px); left: 50%; transform: translate(-50%, var(--by, 0px)); display: flex; align-items: center; gap: 7px; height: 34px; box-sizing: border-box; padding: 0 14px; border: 1px solid var(--line); border-radius: 17px; background: var(--panel); color: var(--muted); box-shadow: 0 3px 12px rgba(0,0,0,.18); font-size: 13.5px; white-space: nowrap; pointer-events: none; }
+  #pull > b { font-weight: 600; } #pull > span { font-size: 17px; line-height: 1; transform: rotate(var(--turn, 0deg)); } #pull.far { color: var(--accent); border-color: var(--accent); }
   .toasts { bottom: calc(12px + var(--foot, 0px)); } .toast .tx { margin: -8px -4px -8px 0; }  /* (its ✕ a finger's size, the toast its text's) */
 
   /* --- fields: 16 px, else iOS zooms the page in when one is tapped (!important: over the many that set theirs) --- */

@@ -559,7 +559,9 @@ is kept while the page refreshes, and in the browser.
   Data points: a card each, a line per machine; tap a square, a machine's name or a tick to choose, *Select range* for what
   Shift does (the first, then the last), *Open* for what a double click does. **What the mouse is told by hovering, a finger held half a second
   on it is told** (a tablet too), of a button that is off a tap. In Settings and Configuration the placeholders are folded below the form; in *Plot* a plot's
-  settings and downloads are below its figure, and a tap on a point lists its attempts.
+  settings and downloads are below its figure, and a tap on a point lists its attempts. **Pull the page down** from its top
+  and let go to load it again: in a tab the browser does that, opened by its icon on an iPhone's Home Screen shipyard does (not
+  while the server does not answer; changes not saved are asked about first).
 
 ## Studies
 

@@ -17,7 +17,7 @@ MAIN = "main.js"  # (the module index.html loads: it wires the page up)
 CLASSIC = "theme0.js"  # (no module: a classic script in the head, before the stylesheets; its own work when loaded)
 # the language's and the browser's globals the page uses
 GLOBALS = frozenset({
-  "AbortController", "Array", "Blob", "Boolean", "CSS", "Date", "Error", "Event", "EventSource", "Image", "Infinity", "Int32Array", "Intl",
+  "AbortController", "AbortSignal", "Array", "Blob", "Boolean", "CSS", "Date", "Error", "Event", "EventSource", "Image", "Infinity", "Int32Array", "Intl",
   "JSON", "Map", "Math", "MutationObserver", "Number", "Object", "Promise", "RegExp", "ResizeObserver", "Set", "String", "Uint8Array",
   "URL", "URLSearchParams", "clearInterval", "clearTimeout", "confirm", "decodeURIComponent", "document", "encodeURIComponent", "fetch",
   "getComputedStyle", "history", "innerHeight", "innerWidth", "isFinite", "isNaN", "localStorage", "location",
