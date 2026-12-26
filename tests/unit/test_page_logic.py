@@ -283,7 +283,7 @@ class RouteTest(unittest.TestCase):
               "#/runs/demo?open=5,7", "#/runs/demo/points?open=5",
               "#/runs/demo/settings/script?open=9", "#/runs/demo/plot?data=all&open=9",
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history", "#/config/machines/local/test",
-              "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local",
+              "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local", "#/config/settings",
               "#/runs/dp/point/local%25a/n=1_step=a", "#/runs/dp/point/local%25a/n=1_step=a?att=7&popen=local%25b/n=2_step=a,local%25a/n=1_step=a",
               "#/runs/dp/points?popen=local/x", "#/runs/dp/settings?open=9&popen=local/x"):
       with self.subTest(h=h):
@@ -321,6 +321,7 @@ class RouteTest(unittest.TestCase):
                                                                     "step": None, "machine": "local"})
     self.assertEqual([self.parse(h)["machine"] for h in ("#/config/cleanup", "#/config/cleanup?machine=", "#/config/cleanup?machine=a%20b")], [None, None, None])
     self.assertEqual(run_js("lib/route.js", "m.formatRoute({view: 'config', kind: 'cleanup', machine: 'beverin'})"), "#/config/cleanup?machine=beverin")
+    self.assertEqual([(r["kind"], r["name"]) for r in map(self.parse, ("#/config/settings", "#/config/settings/x"))], [("settings", None)] * 2)
     # (an older link code@machine:variant: each reading, the first as its cell)
     r = self.parse("#q@daint%25gnu:12")
     self.assertEqual(r["alts"], [["q", "daint%gnu:12", ""], ["q", "daint%gnu", "12"]])

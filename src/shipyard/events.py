@@ -477,7 +477,7 @@ class Events:
   # what came of it (outcomes): one look in the poller (events_sweep), not where states change: no way to end is forgotten,
   # and of all shipyards (the server, the CLI) one writes each
   OFF_AFTER = 60  # s an ssh error stands before a machine with something under way is said to be disconnected
-  STUCK_AFTER = 86400  # s pending
+  STUCK_AFTER = 24  # h pending: long (Settings says otherwise: pending_hours)
   CONN = ("connect", "disconnect", "disconnected", "reconnected")
 
   def events_sweep(self):
@@ -681,10 +681,14 @@ class Events:
                    once=f"reconnected:{name}:{last['id']}", loud=True)
         off.discard(name)
 
+  def pending_hours(self) -> int:
+    """How many hours pending are long."""
+    return int(self.setting("pending_hours") or self.STUCK_AFTER)
+
   def sweep_stuck(self):
-    """stuck: a batch with runs pending for over a day, once."""
+    """stuck: a batch with runs pending for long, once."""
     rows = self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est, "
-                  "(SELECT kind FROM batches WHERE id = batch) AS bkind FROM batch_items WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,))
+                  "(SELECT kind FROM batches WHERE id = batch) AS bkind FROM batch_items WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.pending_hours() * 3600,))
     said = self.__dict__.setdefault("_stuck_said", set())
     rows = [r for r in rows if r["batch"] not in said]
     if not rows:

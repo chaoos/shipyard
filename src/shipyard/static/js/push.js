@@ -1,12 +1,13 @@
 // Notifications of a phone's app, also when it is closed (push.py; the worker shows them: web_app.py): the switch in Activity's
-// head. The browser's address for them is made here (its push service's: Apple's, Google's) and looked at each time the app
+// head and in Settings. The browser's address for them is made here (its push service's: Apple's, Google's) and looked at each time the app
 // is opened: a phone loses it by itself now and then. On or off is this browser's (localStorage shipyard.push). In a browser's
 // tab and on a computer: notify.js
 import {isPhone, oneWindow} from './lib/phone.js';
 import {$, api, esc} from './lib/util.js';
+import {WHICH} from './notify.js';
 
 const PUSH_ON = 'shipyard.push', HERE = () => isPhone() ? 'phone' : 'device';
-const PUSH_TIP = 'A Try or Run done, a build done or failed, something new in Needs attention: also when shipyard is closed here. Never what you did. The computer must be awake and run shipyard serve';
+const PUSH_TIP = 'What is new (which kinds: Settings), also when shipyard is closed here. Never what you did. The computer must be awake and run shipyard serve';
 let push = null, switching = false, saying = '';  // (the server's: {key, on, error} or {why}; being switched; what came of it)
 const wanted = () => { try { return localStorage.getItem(PUSH_ON) === '1'; } catch { return false; } };
 const want = on => { try { localStorage.setItem(PUSH_ON, on ? '1' : '0'); } catch { } };
@@ -16,15 +17,30 @@ const inTime = (p, why) => { let t; return Promise.race([p, new Promise((_, no) 
 const worker = () => inTime(navigator.serviceWorker.ready, 'its background part does not start: close shipyard and open it again');
 const bytes = b64 => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 
-function drawPush() {
-  const el = $('#act-push');
+export function pushHtml() {
   const html = !push ? ''
     : window.Notification.permission === 'denied' ? `<span class="meta">Notifications of shipyard are switched off on this ${HERE()}: its Settings, Notifications, Shipyard allow them again</span>`
     : push.why ? `<span class="meta">No notifications here: ${esc(push.why)}${push.number ? ' <a href="/phone">Show a number</a> and type it on the computer, under Open on a phone' : ''}</span>`
     : `<label title="${esc(PUSH_TIP)}"><input type="checkbox" data-push${push.on ? ' checked' : ''}${switching ? ' disabled' : ''}> Notify me on this ${HERE()}</label>`;
   const more = push && !push.why && (push.on && push.error ? `<span class="err">The last one did not go out: ${esc(push.error)}</span>` : saying);
+  return html + (more ? `<div class="meta pushsay" role="status">${more}</div>` : '');
+}
+function drawPush() {
+  const el = $('#act-push'), html = pushHtml();
   el.hidden = !html;
-  el.innerHTML = html + (more ? `<div class="meta pushsay" role="status">${more}</div>` : '');
+  el.innerHTML = html + (push && push.on ? WHICH : '');
+  document.dispatchEvent(new Event('noticeschange'));  // (Settings has it too)
+}
+// (Settings) which kinds this phone wants, where it is not as they are anyway; null: it has none to choose
+export const pushKinds = () => push && push.key && push.kinds || null;
+export const pushOn = () => !!push && push.on;
+export async function setPushKinds(kinds) { push = {...push, ...await api('/api/push/kinds', {kinds})}; }
+async function showOne() {
+  try {
+    push = {...push, ...await api('/api/push/show', {})};
+    saying = push.error ? '' : 'One is on its way';
+  } catch (e) { saying = `<span class="err">${esc(e.message)}</span>`; }
+  drawPush();
 }
 const otherKey = s => { const k = s && s.options && s.options.applicationServerKey; return !!k && String(new Uint8Array(k)) !== String(bytes(push.key)); };
 // the worker as the server has it now: one of before would show nothing of a signal, and an iPhone allows that three times only
@@ -91,7 +107,8 @@ function lookPush() {
 }
 export function wirePush() {
   if (!can()) return;
-  $('#act-push').addEventListener('change', ev => { if ('push' in ev.target.dataset) switchPush(ev.target.checked); });
+  document.addEventListener('change', ev => { if (ev.target.dataset && 'push' in ev.target.dataset) switchPush(ev.target.checked); });
+  document.addEventListener('click', ev => { if (ev.target.closest('[data-push-try]')) showOne(); });
   document.addEventListener('visibilitychange', lookPush);
   lookPush();
 }

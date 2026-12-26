@@ -8,11 +8,12 @@ import {applyReveal, loadCell, pollLog, renderDetail} from './builds/detail.js';
 import {renderConns, renderMatrix} from './builds/matrix.js';
 import {cfgLive} from './config/editor.js';
 import {cfgData, loadConfig} from './config/list.js';
+import {settingsOpen} from './config/settings.js';
 import {isFailed} from './lib/load.js';
 import {setTitles} from './lib/names.js';
 import {$, api, apiKept, esc, q, setHome} from './lib/util.js';
 import {countTitle, fromHash, hashOpen, renderHead, renderNav, seenAnew, syncRoute, view} from './nav.js';
-import {notifyCheck} from './notify.js';
+import {notifyAsk, notifyCheck} from './notify.js';
 import {loadRun} from './runs/study.js';
 export let state = null;
 
@@ -41,8 +42,9 @@ function drawHead() {
 export async function refresh(poll = false, whole = false) {
   const lacked = !state || !state.rows;
   if (counting) counting.abort();  // (its counts older than these)
+  let a;
   try {
-    const a = await api('/api/state?light=1');  // (what was looked at: the server's)
+    a = await api('/api/state?' + q({light: 1, ...notifyAsk()}));  // (what was looked at: the server's)
     state = {...state, ...a};
     const at = `${state.builds_stamp} ${state.config_mtime}`;
     if (view === 'builds' || whole) {
@@ -50,7 +52,7 @@ export async function refresh(poll = false, whole = false) {
       await loadMatrix(at, !poll);
     } else if (at !== matrixAt) loadMatrix(at, false).then(renderNav, () => {});  // (not waited for)
   } catch (e) { outage(e); return; }
-  notifyCheck(state);  // (a batch or build done, something new in Needs attention: the desktop's notifications)
+  notifyCheck(a);  // (what is new: the desktop's notifications; of this answer: one without says so)
   const back = outage(null);  // (back: the view's data again too, what failed meanwhile)
   const was = cfgMtime ?? (cfgData && !isFailed(cfgData) ? cfgData.config_mtime : null);  // (the first: as the configuration shown was read)
   const cfgMoved = was != null && state.config_mtime !== was; cfgMtime = state.config_mtime;
@@ -60,6 +62,7 @@ export async function refresh(poll = false, whole = false) {
   const settled = settle();
   if (view === 'run') return loadRun(back && 'open');
   if (view === 'activity') return loadActivity();
+  if (back && view === 'config' && app.cfgPage === 'settings') settingsOpen(true);
   if (cfgMoved && view === 'config') return cfgLive();  // (changed on disk or in another page)
   if (back && view === 'config' && !app.cfgDirty) return loadConfig(true);
   if (view !== 'builds') return;
@@ -103,7 +106,7 @@ async function countHidden() {
   lastRefresh = Date.now();
   const c = counting = new AbortController();
   seenAnew();
-  const a = await api('/api/counts', undefined, {signal: c.signal}).catch(() => null);
+  const a = await api('/api/counts?' + q(notifyAsk()), undefined, {signal: c.signal}).catch(() => null);
   if (counting === c) counting = null;
   if (a && !c.signal.aborted) { countTitle(a.activity, a.ended); notifyCheck(a); }
 }

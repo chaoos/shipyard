@@ -1,4 +1,4 @@
-// The header's phone: a QR code that opens shipyard on a phone (one phone per code, for two minutes), the number that phone then
+// The header's phone (and Settings'): a QR code that opens shipyard on a phone (one phone per code, for two minutes), the number that phone then
 // shows, typed here to let it in, and the phones signed in, each removed by a click (web_phones.py)
 import {openDialog} from './lib/widgets.js';
 import {$, agoT, api, closeBtn, esc} from './lib/util.js';
@@ -71,7 +71,7 @@ async function sendNumber(dl, form) {
   b.disabled = false;
   look(dl);
 }
-const phoneListHtml = phones => phones.length ? `<h5>Signed in</h5><ul class="qrlist">${phones.map(p => `<li><span><b>${esc(p.name)}</b>${p.here ? ' (this one)' : ''}
+export const phoneListHtml = phones => phones.length ? `<h5>Signed in</h5><ul class="qrlist">${phones.map(p => `<li><span><b>${esc(p.name)}</b>${p.here ? ' (this one)' : ''}
     <span class="meta">since ${agoT(p.at)}, last seen ${agoT(p.seen)}${p.told ? ', notifications on' : ''}</span></span> <button type="button" class="small danger" data-phone-out="${p.id}"${p.here ? ' data-here' : ''} data-name="${esc(p.name)}" title="Sign it out at once">Remove</button></li>`).join('')}</ul>` : '';
 let listed = '';
 async function look(dl) {  // (the phones, and what became of the code shown)
@@ -98,7 +98,7 @@ function openPhones() {
   newCode(dl);
   look(dl);
   const t = setInterval(() => { if (!document.hidden) look(dl); }, 1500);
-  dl.addEventListener('close', () => { clearInterval(t); qrShown = null; });
+  dl.addEventListener('close', () => { clearInterval(t); qrShown = null; document.dispatchEvent(new Event('phoneschange')); });
   dl.addEventListener('submit', e => { e.preventDefault(); sendNumber(dl, e.target); });
   dl.addEventListener('input', e => {
     if (e.target.id !== 'phone-num') return;
@@ -110,14 +110,16 @@ function openPhones() {
     if (!b) return;
     if ('close' in b.dataset) return dl.close();
     if ('qrNew' in b.dataset) { b.disabled = true; return newCode(dl); }
-    if (b.dataset.phoneOut && confirm(`Sign out ${b.dataset.name}? It has to be let in again to open shipyard.`)) {
-      const say = dl.querySelector('[data-phone-err]'), here = 'here' in b.dataset;
-      say.textContent = '';
-      try { await api(`/api/phone/${b.dataset.phoneOut}/remove`, {}); } catch (err) {
-        if (err.status !== 404 && !(here && err.status === 401)) { say.textContent = `${b.dataset.name} is still signed in: ${err.message}`; return; }  // (404, of this one 401: gone already)
-      }
-      if (here) dl.close(); else look(dl);  // (this one: the header says it is signed out)
-    }
+    if (b.dataset.phoneOut && await signOut(b, dl.querySelector('[data-phone-err]'))) { if ('here' in b.dataset) dl.close(); else look(dl); }  // (this one: the header says it is signed out)
   });
 }
-export function wirePhones() { $('#phone-open').addEventListener('click', openPhones); }
+// Remove beside a phone (here and in Settings), asked first; say: where it is said that it failed. Whether it is signed out
+export async function signOut(b, say) {
+  if (!confirm(`Sign out ${b.dataset.name}? It has to be let in again to open shipyard.`)) return false;
+  say.textContent = '';
+  try { await api(`/api/phone/${b.dataset.phoneOut}/remove`, {}); } catch (err) {
+    if (err.status !== 404 && !('here' in b.dataset && err.status === 401)) { say.textContent = `${b.dataset.name} is still signed in: ${err.message}`; return false; }  // (404, of this one 401: gone already)
+  }
+  return true;
+}
+export function wirePhones() { document.addEventListener('click', ev => { if (ev.target.closest('#phone-open, [data-phone-open]')) openPhones(); }); }

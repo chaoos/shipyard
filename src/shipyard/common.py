@@ -191,7 +191,7 @@ CREATE TABLE IF NOT EXISTS phones (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEX
 -- those told what is new (push.py): by which address of their browser's push service, the news they showed and were woken for (up to
 -- which: news.id), why the last signal did not go out
 CREATE TABLE IF NOT EXISTS phone_push (phone INTEGER PRIMARY KEY, endpoint TEXT NOT NULL, at REAL NOT NULL, told INTEGER NOT NULL, sent INTEGER NOT NULL, error TEXT);
--- what they are told (phone: that one only), a while
+-- what is new (news.py; what: its kind; phone: for that one only), a while
 CREATE TABLE IF NOT EXISTS news (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, phone INTEGER, what TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, tag TEXT NOT NULL, href TEXT NOT NULL);
 """ + "".join(f"{x}\n;\n" for x in [*TABLES, *INDEXES])
 
@@ -318,6 +318,7 @@ COLUMNS = [("runs", "copying", "REAL"),  # it ended, its files being copied back
            ("runs", "do_count", "TEXT"),  # it counts though its Try or Run does not: 1 (all its points), or a JSON list of the points (slugs)
            ("runs", "steps", "TEXT"),  # its job steps, how many (runs/steps.py): {n, failed, from, first …}; no from: not looked at yet
            ("batches", "ended", "REAL"),  # when it was noticed that its last run had ended (its event written: events.py)
+           ("phones", "kinds", "TEXT"),  # JSON {kind of news: whether it is told}, where it is not as they are anyway (news.py)
            ("builds", "noted", "REAL")]  # when its end was noticed (it is in the log)
 CONFIGURED = ".shipyard-configured"  # in the build directory: what it was configured with last
 

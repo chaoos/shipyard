@@ -111,6 +111,9 @@ class BatchesTest(AttentionCase):
     self.run_(batch=b, state="pending", submitted=time.time() - 2 * 86400, est_start="2026-12-20T10:00:00")
     x = self.mine()[f"stuck:{b}"]
     self.assertEqual((x["kind"], x["text"]), ("stuck", f"#{b}: 1 run pending for 2 d (Slurm's estimated start: 2026-12-20 10:00:00)"))
+    self.addCleanup(self.y.x, "DELETE FROM settings WHERE key='pending_hours'")
+    self.y.set_setting("pending_hours", "49")  # (Settings: pending for long after)
+    self.assertNotIn(f"stuck:{b}", self.mine())
 
 
 class BuildsTest(AttentionCase):

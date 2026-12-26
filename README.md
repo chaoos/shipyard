@@ -342,7 +342,7 @@ ended with attempts that failed (that count: each until a later attempt of its r
 repeats chosen, its dialog then), one done and not looked at (*Open*), a build that failed or was lost (*Log*; until that cell is built
 again), the builds done and not looked at in one line (each of them folded out, *All looked at*), a study's outdated data
 points (*Plan*), files *Fetch* could copy back (its dialog), Verify failed or outdated where attempts wait (*Verify*), a machine
-not connected with attempts or builds under way there (*Connect*), attempts pending for over a day, a machine whose last test of its
+not connected with attempts or builds under way there (*Connect*), attempts pending for over a day (*Settings*: after how many hours), a machine whose last test of its
 saved settings failed (*Test again*). Worked out each time from what shipyard knows (a study's: its last summary; *not worked
 out yet* for some seconds after a start), no machine asked; each goes by itself once dealt with. Looked at: a Run once
 its study's Data points showed it, a build once its log was shown (also `shipyard log`),
@@ -367,13 +367,23 @@ itself. A study's Overview has its own *Since you last looked*: its events, thos
 (until you leave it: what was new stays bold while you read), a few seen before them, *All of the study's history →*
 (Settings → History).
 
-*Notify me on this computer* (Activity's head) asks the browser for desktop notifications, then is a toggle, per browser:
+*Notify me on this computer* (Activity's head, *Configuration* → *Settings*) asks the browser for desktop notifications, then is a toggle, per browser:
 while a shipyard tab is open, also in the background, a Run done, a build done or failed, something new in *Needs
 attention* (not what one of these said already) pop up; never what you did (nor what is new of a study, machine or code you
-just did something to: its attempts outdated by your save). More than three at once are one (*4 builds done, 1 failed*); a click
+just did something to: its attempts outdated by your save). More than three at once are one (*4 builds done, 1 build failed*); a click
 opens what it is about. What was there when the page came is no news, and another tab or a reload does not say it again. A tab in the
 background says it with its counts, up to a minute late. The browser allows them on localhost or https only: shipyard on
 another computer through a tunnel, `ssh -L 8766:localhost:8766 HOST`, then `http://localhost:8766`.
+
+**Which ones** is chosen in *Configuration* → *Settings*, each a tick: a Run done, all of it succeeded, or with failures; a job
+started, done, failed; attempts pending for long; a build started, done, failed or lost, skipped; data points outdated by a build,
+Verify failed, files to fetch, a Fetch done; a machine's connection lost, back, its test failed. At first those are on that are said
+above; not each job, a build's start or skip, a Fetch done and a connection that is back. Each browser has its own choice, and each phone.
+
+*Settings* (`#/config/settings`, below *Clean up*) has what is of shipyard itself, no machine or code: the theme, the notifications (*Show
+one* tries them), the phones signed in (*Open on a phone…*, *Remove*), how a log opens (line numbers, timestamps, wrap, autoscroll), after how many
+hours pending is long (kept by the server, for every browser), where its files are, and *Forget it*: how tables are sorted, filters,
+widths and help folded out as at first in this browser. The header's buttons for a phone and the theme do the same as before.
 
 From a terminal: `shipyard activity` is the log, newest last, a line each (when, who, what it is about, what happened), the
 newest 50 (`-n`); `--since last` (after where you left off, your own too), `2h`, `1d`, `2026-12-16`, `"2026-12-16 14:00"`;
@@ -477,7 +487,7 @@ is kept while the page refreshes, and in the browser.
   *update 521 on beverin%mi200 failed: configure step failed: exit code 2*, done, skipped, a test run's tests; *Fetch from
   beverin: 3 files copied, 1 not there*; *Verify failed on jureca: not set: QUDA_HOME*; a machine's connection lost for a
   minute and back, while runs or builds are under way there; *grid rebuilt on beverin%mi200: 31 runs outdated* (not after a
-  save: the save says it); runs pending for over a day. Noted by the server every few seconds, also what ended while it was
+  save: the save says it); runs pending for over a day (or as *Settings* says). Noted by the server every few seconds, also what ended while it was
   stopped, at its start (*(ended 03:12)*); with the command line beside it each is written once), newest first, each Run
   under the version it ran with; a study's version says what ran with it (*2 Runs · 64 attempts*). The toggles *Changes ·
   Actions · Outcomes* on top choose what is shown (all on, kept in the browser; only *Changes*: the versions alone). A machine's or code's History has the actions of the
@@ -572,8 +582,8 @@ is kept while the page refreshes, and in the browser.
   after it was opened once). A log as text has no link there: the window has no way back from one; on an iPhone a download goes to the phone's
   own sheet (*Save to Files*, AirDrop, Mail).
   An icon added before shipyard could do this: remove it, add it again.
-- **Notifications on a phone**, also with shipyard closed there: in the app, Activity → *Notify me on this phone* (an iPhone has them only for an
-  app opened by its icon, iOS 16.4 on). The same as on a computer (*Notify me on this computer*, above); more than three at once are one. The first one comes at once, to
+- **Notifications on a phone**, also with shipyard closed there: in the app, Activity or Settings → *Notify me on this phone* (an iPhone has them only for an
+  app opened by its icon, iOS 16.4 on). The same as on a computer (*Notify me on this computer*, above), its own choice of which: *Settings*, in the app; more than three at once are one. The first one comes at once, to
   show that they work; a tap opens what it is about (an iPhone at times only brings the app to the front). *Open on a phone* and `shipyard phone --list` say which phones have them on;
   one that is removed gets none any more. The computer must be awake and online, with `shipyard serve` running; what ended meanwhile is said once it is.
   Such a notification has to pass the push service of the phone's browser (Apple's, Google's, Mozilla's). shipyard sends an **empty signal** there: it learns when,

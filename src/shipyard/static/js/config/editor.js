@@ -20,6 +20,7 @@ import {cfgDraft, cfgDraftBody, cfgDraftReset, cfgDraftUrl} from './draft.js';
 import {keepOf, keepTyped, typedSince} from './keep.js';
 import {BUILD_VARS_HINT, EMPTY_LAYER, TUNNEL_LEAD, TUNNEL_MORE, byBlock, byMatchAll, envBlock, fld, layerFields, onBlock, parallelMarks, runEnvBlock, runFields, sourceFields, subSumAll, syncSource, variantBlock} from './layers.js';
 import {cleanRender} from './cleanup.js';
+import {settingsRender} from './settings.js';
 import {KINDS, cfgAsks, cfgData, envChecks, loadConfig, machineChecks, renamedHide, testAll, testConnect} from './list.js';
 import {FLAGS_HINT, cfgFlowsRender, cfgGoStep, cfgMarks, cfgMarksLater, cfgMarksOrig, cfgPhHtml, cfgPhRender, cfgStepMarks, cfgStepsHtml, cfgSummary, isSet, noteHtml} from './steps.js';
 import {staleNote} from './summary.js';
@@ -32,6 +33,7 @@ export function renderCfgEditor() {
   if (app.cfgTab === 'test' && !(app.cfgSel && app.cfgSel.kind === 'machines')) app.cfgTab = 'form';  // (a code has none)
   if (app.cfgTab === 'form' || app.cfgTab === 'toml') app.cfgEditTab = app.cfgTab;
   const ed = $('#cfg-editor');
+  if (app.cfgPage === 'settings') { app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return settingsRender({poll: true}); }  // (also when the configuration does not read)
   if (isFailed(cfgData)) { ed.innerHTML = failedHtml(cfgData.failed, 'config'); app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
   if (app.cfgPage === 'cleanup') { app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return cleanRender(); }  // (Clean up: config/cleanup.js)
   if (!cfgData || !app.cfgSel) { ed.innerHTML = cfgData ? noneHtml() : app.cfgSel ? frameHtml(app.cfgSel) : ''; app.cfgShown = null; app.cfgDirty = false; cfgDraftReset(); return; }
@@ -444,9 +446,9 @@ export function wireConfigEditor() {
     if (oj && ev.target.matches('[data-j="profile.command"]')) oj.innerHTML = profIsHtml((readStudyForm().jobs[k - 1] || {}).profile || {});
   });
 
-  document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-cleanup')) app.cfgDirty = true; });
+  document.addEventListener('input', ev => { if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-cleanup, #cfg-settings')) app.cfgDirty = true; });
   document.addEventListener('change', ev => {
-    if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-cleanup')) app.cfgDirty = true;  // (what to clean up: no setting)
+    if (ev.target.closest('#cfg-editor') && !ev.target.closest('#cfg-cleanup, #cfg-settings')) app.cfgDirty = true;  // (what to clean up: no setting; Settings: each kept as it is changed)
   });
   // a textarea tabbed to under the editor's sticky head (the scroll to its caret sees no scroll-margin): below it
   document.addEventListener('focusin', ev => {

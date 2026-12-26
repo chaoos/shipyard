@@ -1,5 +1,5 @@
 // Configuration: the lists of machines and codes (each machine's last test beside it, Test all), their environments and
-// checks; Clean up below them (config/cleanup.js)
+// checks; Clean up (config/cleanup.js) and Settings (config/settings.js) below them
 import {app} from '../app.js';
 import {deletedHtml} from '../history.js';
 import {listLine} from '../lib/listline.js';
@@ -19,6 +19,7 @@ import {nOf} from './summary.js';
 // --- configuration ---------------------------------------------------------------------------------------
 export let cfgData = null;
 export const KINDS = {machines: 'Machine', codes: 'Code'};
+export const CFG_PAGES = {cleanup: 'Clean up', settings: 'Settings'};  // (what else the configuration shows: app.cfgPage)
 
 // (an answer asked for before another one was is not drawn: from before a save, the one just added is not in it)
 export let cfgAsks = 0;
@@ -54,7 +55,7 @@ export function showConfig() { renderCfgList(); renderCfgEditor(); }
 let listKey = null;  // (the one chosen when the list was last brought to it: another chosen, the list is again)
 // (the one shown, as a phone's line above it says it)
 function cfgNow(d) {
-  const s = app.cfgSel, page = {cleanup: 'Clean up'}[app.cfgPage], e = s && s.name && d && !isFailed(d) && (d[s.kind] || {})[s.name];
+  const s = app.cfgSel, page = CFG_PAGES[app.cfgPage], e = s && s.name && d && !isFailed(d) && (d[s.kind] || {})[s.name];
   return page ? {key: page, html: `<b>${page}</b>`} : s ? {key: `${s.kind}/${s.name || '+'}`, html: s.name ? `<span class="meta">${KINDS[s.kind]}</span> <b>${esc(e && e.title || s.name)}</b>` : `<b>New ${KINDS[s.kind].toLowerCase()}</b>`} : null;
 }
 export function renderCfgList(poll) {
@@ -75,7 +76,8 @@ export function renderCfgList(poll) {
   // (where Tab stops in the list, the arrows from there: the one chosen, else the first; lib/keys.js)
   const s = app.cfgSel, ms = inOrder(d.machines, d.order.machines), cs = inOrder(d.codes, d.order.codes), isOn = (kind, n) => !!s && s.kind === kind && s.name === n;
   const all = [...ms.map(([n]) => ['machines', n]), ...cs.map(([n]) => ['codes', n])], [sk, sn] = app.cfgPage ? [] : all.find(x => isOn(...x)) || all[0] || [];
-  const cleanOn = app.cfgPage === 'cleanup';
+  const pageLink = (page, icon, tip, what) => { const on = app.cfgPage === page; return `<a class="item ${on ? 'on' : ''}"${on ? ' aria-current="page"' : ''} tabindex="${on ? 0 : -1}" href="#/config/${page}" title="${esc(tip)}">${ico(icon)}${CFG_PAGES[page]}
+      <span class="meta">${what}</span></a>`; };
   const link = (kind, n, e) => `<a class="item ${isOn(kind, n) ? 'on' : ''}"${isOn(kind, n) ? ' aria-current="page"' : ''} tabindex="${kind === sk && n === sn ? 0 : -1}" href="#/config/${kind}/${esc(n)}" title="${esc(tipOf(kind, n, e.form))}">${unreadHtml(kind === 'machines' ? 'machine' : 'code', n)}${ico(kind === 'machines' ? 'machine' : 'code')}${esc(e.title || n)}
       <span class="meta">${esc(metaOf(kind, e.form))}</span></a>`;
   const item = (kind, n, e) => kind === 'machines' ? `<div class="irow">${link(kind, n, e)}${testMarkHtml(n)}</div>` : link(kind, n, e);
@@ -87,8 +89,8 @@ export function renderCfgList(poll) {
     ${cs.map(([n, e]) => item('codes', n, e)).join('') || '<div class="meta" style="padding:0 8px">none</div>'}
     ${deletedHtml(d.deleted)}
     <div class="sep"></div>
-    <a class="item ${cleanOn ? 'on' : ''}"${cleanOn ? ' aria-current="page"' : ''} tabindex="${cleanOn ? 0 : -1}" href="#/config/cleanup" title="What the machines no longer build: directories of codes and variants renamed or removed, snapshots no study used for days; every machine on one page">${ico('clean')}Clean up
-      <span class="meta">what the machines no longer build</span></a>
+    ${pageLink('cleanup', 'clean', 'What the machines no longer build: directories of codes and variants renamed or removed, snapshots no study used for days; every machine on one page', 'what the machines no longer build')}
+    ${pageLink('settings', 'settings', 'Shipyard itself: the theme, notifications (which, where), phones, logs', 'theme, notifications, phones, logs')}
     <div class="sep"></div>
     <div class="help">Files in ${fileHtml(d.dir)}: each machine and code in its own (<code>machines/ID.toml</code>, <code>codes/ID.toml</code>; a new one's id the next number, its title any text). Each save is a version of it: its History. <code>shipyard.toml</code> there: where studies go, forges, include (by hand).</div>`, {poll, again: () => renderCfgList()});
   const list = $('#cfg-list'), key = app.cfgSel && app.cfgSel.name ? `${app.cfgSel.kind}/${app.cfgSel.name}` : app.cfgPage;

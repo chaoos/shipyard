@@ -10,6 +10,7 @@
 //   {view: 'runid', run: ID}  (a run by its id alone)
 //   {view: 'config', kind | null, name | null, isNew, tab, step}
 //   {view: 'config', kind: 'cleanup', name: null, isNew: false, tab: 'form', step: null, machine | null}  (Clean up: of all machines, or one)
+//   {view: 'config', kind: 'settings', name: null, isNew: false, tab: 'form', step: null}  (shipyard's own settings)
 //   {view: 'unknown', raw}
 // The hash: a path, then ?query. Activity: /activity, also '' and '/' (the start page); ?study= machine= code= (of one; the
 // first given) who= (you, shipyard, outside). Builds: /builds (no cell; '' with a query of its own, a link of before), CELL = code[:variant]@machine[%25env], /build/ID; ?tab= q= st=
@@ -21,7 +22,7 @@
 // process, plot and results take: a selection, lib/selection.js, or the name of a saved one; none: the current ones);
 // ?trial, ?kept=K of an old link: nothing now. /run/ID: a run; /run/NAME: an old link, a study.
 // Config: /config[/KIND[/NAME|_new[/toml|test|history|STEP]]] (test: a machine's only), /config/cleanup?machine=M (Clean up, M
-// only; none: all). What is as it is anyway (tab log, runs, form; the first step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
+// only; none: all), /config/settings. What is as it is anyway (tab log, runs, form; the first step) is not written; a segment more than a route has is dropped (its base shown). Pure: no imports, no DOM.
 const BUILD_TABS = ['log', 'env', 'configure', 'build', 'install', 'test', 'conflog', 'why', 'warn', 'fp', 'next'];
 const ST_KEYS = ['new', 'stale', 'failed', 'running', 'never', 'remote'];
 const RUN_TABS = ['overview', 'points', 'jobs', 'builds', 'verify', 'process', 'plot', 'results', 'settings'];
@@ -109,6 +110,7 @@ export function parseRoute(hash) {
   if (s[0] === 'config') {
     if (!s[1]) return config(null, null, false, 'form', null);
     if (s[1] === 'cleanup') return {...config('cleanup', null, false, 'form', null), machine: /^[\w-]+$/.test(o.machine || '') ? o.machine : null};
+    if (s[1] === 'settings') return config('settings', null, false, 'form', null);
     if (!(s[1] in CFG_STEP_KEYS)) return unknown;
     if (!s[2]) return config(s[1], null, false, 'form', null);
     if (!/^[\w-]+$/.test(s[2])) return unknown;
@@ -139,6 +141,7 @@ export function formatRoute(r) {
   }
   if (r.view === 'runid') return `#/run/${r.run}`;
   if (r.view === 'config' && r.kind === 'cleanup') return '#/config/cleanup' + qs([['machine', r.machine]]);
+  if (r.view === 'config' && r.kind === 'settings') return '#/config/settings';
   if (r.view === 'config') {
     const steps = CFG_STEP_KEYS[r.kind] || [], one = r.isNew ? '_new' : r.name;
     const sub = r.tab && r.tab !== 'form' && (r.tab !== 'test' || r.kind === 'machines') ? '/' + r.tab : r.step && r.step !== steps[0] && steps.includes(r.step) ? '/' + r.step : '';

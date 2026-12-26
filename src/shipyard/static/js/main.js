@@ -12,6 +12,7 @@ import {wireConfigEditor} from './config/editor.js';
 import {wireExplain} from './config/explain.js';
 import {wireLayers} from './config/layers.js';
 import {loadConfig} from './config/list.js';
+import {settingsOpen, wireSettings} from './config/settings.js';
 import {wireSteps} from './config/steps.js';
 import {wireBuild} from './form/build.js';
 import {wireHad} from './form/had.js';
@@ -115,6 +116,7 @@ wireLayers();
 wireSteps();
 wireConfigEditor();
 wireCleanup();  // (Configuration: Clean up)
+wireSettings();  // (Configuration: Settings)
 wireStudy();
 wireHistory();
 wirePost();
@@ -142,6 +144,7 @@ onRetry('studies', () => loadRun(true));
 onRetry('verify', () => loadVerify());
 onRetry('results', () => loadDataTab());
 onRetry('config', () => loadConfig());
+onRetry('settings', () => settingsOpen());
 onRetry('refresh', () => refresh());  // (the connection's banner: Retry now)
 onRetry('buildlog', () => pollLog(true));
 

@@ -25,6 +25,14 @@ class PushRoutes:
     self.phones.push.off(self.the_phone())
     self.send_json({"on": False})
 
+  def post_push_kinds(self, arg):
+    """{kinds: {kind: whether}}: what this phone is told of."""
+    self.send_json(self.phones.push.choose(self.the_phone(), arg.get("kinds")))
+
+  def post_push_show(self, arg):
+    """One to see that they come."""
+    self.send_json(self.phones.push.show_one(self.the_phone()))
+
   def post_push_news(self, arg):
     """Asked by a phone that was woken: what it shows."""
     self.send_json(self.phones.push.news(self.the_phone()))
@@ -39,6 +47,8 @@ PUSH_ROUTES = [
   ("POST", r"/api/push", PushRoutes.post_push),
   ("POST", r"/api/push/on", PushRoutes.post_push_on),
   ("POST", r"/api/push/off", PushRoutes.post_push_off),
+  ("POST", r"/api/push/kinds", PushRoutes.post_push_kinds),
+  ("POST", r"/api/push/show", PushRoutes.post_push_show),
   ("POST", r"/api/push/news", PushRoutes.post_push_news),
   ("POST", r"/api/push/told", PushRoutes.post_push_told),
 ]

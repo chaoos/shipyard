@@ -15,7 +15,7 @@ from unittest import mock
 
 from tests.support import Sandbox
 from tests.unit.test_phones import sign_in
-from shipyard import push
+from shipyard import news, push
 from shipyard.phones import Phones
 
 APPLE = "https://web.push.apple.com/QK-abc_1"
@@ -201,7 +201,7 @@ class NewsTest(unittest.TestCase):
   def see(y, p, out):
     y.attention = lambda dismissed=False, ask=True: out
     y.attention_brief = lambda: {"n": len(out["items"]), "stamp": " ".join(x["item"] for x in out["items"])}
-    p.looked = -1e9
+    p.new.looked = -1e9
 
   def shown(self, who):
     a = self.push.news(who)
@@ -218,7 +218,7 @@ class NewsTest(unittest.TestCase):
     self.assertEqual((len(self.sent), self.shown(a), self.shown(b)), (1, [("shipyard", push.TRY["body"], "#/activity")], "quiet"))
     self.assertEqual([p["told"] for p in self.p.listed()], [True, True])
     self.push.off(a)
-    self.assertEqual((self.push.state(a)["on"], self.push.news(a), len(self.push.phones())), (False, {"off": True, "notes": []}, 1))
+    self.assertEqual((self.push.state(a)["on"], self.push.news(a), len(self.push.new.phones())), (False, {"off": True, "notes": []}, 1))
 
   def test_an_outcome(self):
     """A Run done, a build done or failed: once, to each phone; what you did, and an event of another kind: not."""
@@ -248,7 +248,7 @@ class NewsTest(unittest.TestCase):
     self.batch(what="build_failed")
     self.batch()
     self.push.tick()
-    self.assertEqual((len(self.sent), self.shown(a)), (1, [("shipyard", "1 Try or Run done; 3 builds done, 1 failed", "#/activity")]))
+    self.assertEqual((len(self.sent), self.shown(a)), (1, [("shipyard", "1 Run done, 3 builds done, 1 build failed", "#/activity")]))
 
   def test_not_shown_is_asked_again(self):
     """The phone was woken but did not say that it showed it (no network): with the next signal, both."""
@@ -315,7 +315,7 @@ class NewsTest(unittest.TestCase):
     self.see(y, p, {"items": []})
     p.tick()
     now = time.time()
-    with mock.patch.object(push.time, "time", lambda: now + push.GONE + 5):
+    with mock.patch.object(push.time, "time", lambda: now + news.GONE + 5):
       self.see(y, p, known)
       p.tick()
     self.assertEqual(len(p.news(a)["notes"]), 3)
@@ -339,12 +339,163 @@ class NewsTest(unittest.TestCase):
         y.sweep_attention()
         time.sleep(.05)
         y.attention_anew()
-      p.looked = -1e9
+      p.new.looked = -1e9
       p.tick()
       got = p.news(a)
       self.assertEqual((got["quiet"], "3 outdated" in got["notes"][0]["body"]), (start > 0, True))
       p.told(a)
     self.assertEqual(len(self.sent), 1)
+
+  def test_jobs_and_builds(self):
+    """What starts, and a job's end: only told to a phone that wants it; one cancelled, or its start seen with its end: not said."""
+    a = self.phone()
+    y, kinds = self.y, {k: True for k in ("job_started", "job_ok", "job_failed", "build_started")}
+    self.assertEqual(self.push.choose(a, {**kinds, "build_done": True, "nothing": True})["kinds"], kinds)
+    job = lambda n: y.x("INSERT INTO jobs (study, target, batch, job, state) VALUES ('demo', 'local', 3, ?, 'queued')", (str(n),))[0]
+    att = lambda j, state: y.x("INSERT INTO attempts (study, target, pkey, rep, job, state) VALUES ('demo', 'local', 'p', 1, ?, ?)", (j, state))
+    ids = [job(n) for n in range(5)]
+    self.push.tick()
+    self.assertEqual(self.sent, [])
+    y.x("UPDATE jobs SET state='running', started=1 WHERE id=?", (ids[0],))
+    y.x("UPDATE jobs SET reason='step 2' WHERE id=?", (ids[0],))
+    b = y.x("INSERT INTO builds (code, machine, variant, state, kind) VALUES ('demo', 'local', 'debug', 'running', 'compile')")[0]
+    self.push.tick()
+    self.push.tick()
+    self.assertEqual((len(self.sent), self.shown(a)), (1, [("code demo", f"build {b} of debug on local started", f"#/build/{b}"),
+                                                           ("study demo", "job 0 of #3 on local started", "#/runs/demo/jobs")]))
+    for state in ("completed", "completed", "failed"):
+      att(ids[1], state)
+    att(ids[0], "completed")
+    y.x("UPDATE jobs SET state='completed', started=1 WHERE id IN (?, ?)", (ids[0], ids[1]))
+    y.x("UPDATE jobs SET state='node_fail' WHERE id=?", (ids[2],))
+    y.x("UPDATE jobs SET state='cancelled' WHERE id=?", (ids[3],))
+    y.x("UPDATE builds SET state='done' WHERE id=?", (b,))
+    self.push.tick()
+    self.assertEqual([x[1] for x in self.shown(a)], ["job 0 of #3 on local done: 1 ✓", "job 1 of #3 on local ended: 2 ✓, 1 failed", "job 2 of #3 on local node fail"])
+    self.assertEqual(y.q("SELECT what FROM news ORDER BY id DESC LIMIT 3"), [{"what": "job_failed"}, {"what": "job_failed"}, {"what": "job_ok"}])
+    self.push.told(a)
+    att(ids[4], "submission failed")
+    y.x("UPDATE jobs SET state='submission failed' WHERE id=?", (ids[4],))  # (sbatch refused it)
+    self.push.tick()
+    self.assertEqual([x[1] for x in self.shown(a)], ["job 4 of #3 on local submission failed: 1 failed"])
+
+  def test_ids_given_again(self):
+    """Jobs deleted take their events along, whose ids the next get: what these jobs do is said all the same, what was said is not again."""
+    a, y = self.phone(), self.y
+    self.push.choose(a, {"job_failed": True})
+    made = lambda: y.x("INSERT INTO jobs (study, target, batch, job, state) VALUES ('demo', 'local', 3, '1', 'queued')")[0]
+    failed = lambda j: y.x("UPDATE jobs SET state='failed' WHERE id=?", (j,))
+    kept, gone = made(), made()
+    failed(kept)
+    y.x("UPDATE jobs SET state='running' WHERE id=?", (gone,))
+    failed(gone)
+    self.push.tick()
+    was = self.push.new.last_job_event()[0]
+    self.assertEqual(len(self.shown(a)), 2)
+    self.push.told(a)
+    y.x("DELETE FROM jobs WHERE id=?", (gone,))
+    failed(made())
+    self.assertLessEqual(self.push.new.last_job_event()[0], was)
+    self.push.tick()
+    self.assertEqual(len(self.shown(a)), 1)
+    self.push.told(a)
+    y.x("DELETE FROM jobs")
+    self.push.tick()
+    self.assertEqual(self.y.q("SELECT COUNT(*) AS n FROM news")[0]["n"], 3)
+
+  def test_longer(self):
+    """After how many hours pending is long, changed in Settings: what is long by that is no news; nor of what a shipyard of before wrote, all counted."""
+    self.phone()
+    y = self.y
+    y.set_setting("pending_hours_at", str(time.time()))
+    y.set_setting("push_items", "{}")
+    item = {"item": "stuck:1", "kind": "stuck", "title": "x", "text": "t", "href": "#/", "of": {}}
+    with mock.patch.object(y, "attention", lambda **k: {"items": [item, {**item, "item": "test:m", "kind": "test"}]}):
+      self.push.new.new_items()
+    self.assertEqual(y.q("SELECT what FROM news"), [{"what": "test"}])
+    self.assertIn("stuck:1", y.setting("push_items"))
+    row = lambda what: {"id": 1, "what": what}
+    self.assertEqual(news.grouped([row("batch_done"), row("batch_done"), row("build_done"), row("test"), row("")])["body"], "1 build done, 1 new in Needs attention, 3 more")
+
+  def test_which(self):
+    """No signal for what a phone does not want; what came meanwhile is not said once it does."""
+    a, b = self.phone(), self.phone("https://fcm.googleapis.com/fcm/send/b")
+    self.push.choose(a, {"batch_ok": False})
+    self.batch()
+    self.push.tick()
+    self.assertEqual((self.sent, len(self.shown(b)), self.push.news(a)["quiet"]), (["https://fcm.googleapis.com/fcm/send/b"], 1, True))
+    self.assertEqual(self.push.choose(a, {})["kinds"], {})
+    self.push.tick()
+    self.assertEqual((len(self.sent), self.push.news(a)["quiet"]), (1, True))
+    self.push.choose(a, {"batch_ok": False})
+    self.y.event("batch_done", "study", "demo", "#2 done: 1 failed", {"batch": 2}, who="shipyard", attention=True)
+    self.push.tick()
+    self.assertEqual((len(self.sent), [t[1] for t in self.shown(a)]), (3, ["#2 done: 1 failed"]))
+    self.assertEqual(self.push.show_one(a)["kinds"], {"batch_ok": False})
+    self.assertEqual((len(self.sent), self.shown(a)[0][1]), (4, push.TRY["body"]))
+
+  def test_a_page(self):
+    """No phone: looked at only while a page asks; the first: what is there is no news; one that asked before the server started: what came since is."""
+    new, y = self.push.new, self.y
+    self.batch()
+    self.push.tick()
+    self.assertIsNone(y.setting("push_event"))
+    self.assertIsNone(new.hear(True))
+    self.push.tick()
+    self.assertEqual((new.hear(True), y.q("SELECT * FROM news")), (0, []))
+    self.batch(text="#2 done: 1 ✓")
+    self.push.tick()
+    self.assertEqual((new.hear(), [x["body"] for x in new.since(0, {})], new.since(0, {"batch_ok": False})), (1, ["#2 done: 1 ✓"], []))
+    new.heard = -1e9  # (nobody asks any more)
+    self.batch(text="#3 done: 1 ✓")
+    self.push.tick()
+    self.assertEqual(new.newest(), 1)
+    p = Phones(self.yard(), 8766).push
+    self.assertEqual(p.new.hear(), 1)
+    p.tick()
+    self.assertEqual([x["body"] for x in p.new.since(1, {})], ["#3 done: 1 ✓"])
+    p.new.heard = -1e9
+    self.batch(text="#4 done: 1 ✓")
+    self.assertIsNone(p.new.hear(True))
+    p.tick()  # (written down first, for a page another server tells: to this one it is no news)
+    self.assertEqual((p.new.hear(True), new.hear(), [x["body"] for x in new.since(2, {})]), (3, 3, ["#4 done: 1 ✓"]))
+
+  def test_a_page_after_a_start(self):
+    """A page opened anew on a server started anew: what was told of before, not on the list for a while after a start, is not told again."""
+    y = self.y
+    y.set_setting("push_items", "{}")
+    item = {"item": "machine:far", "kind": "machine", "title": "far", "text": "not connected", "href": "#/", "of": {}}
+    there = []
+    brief = lambda **k: {"items": list(there), "unknown": ["demo"], "stamp": str(there)}
+    ph = Phones(self.yard(), 8766)
+    p = ph.push
+    with mock.patch.object(p.new.y, "attention", brief), mock.patch.object(p.new.y, "attention_brief", brief):
+      for k in ("push_event", "push_jobs", "push_builds"):
+        y.x("DELETE FROM settings WHERE key=?", (k,))
+      y.set_setting("push_items", json.dumps({"machine:far": None}))
+      p.new.hear(True)
+      p.tick()
+      self.assertEqual(set(json.loads(p.new.y.setting("push_items"))), {"machine:far", "outdated:demo", "fetch:demo", "verify:demo"})
+      there.append(item)
+      p.new.looked = -1e9
+      p.tick()
+    self.assertEqual(y.q("SELECT * FROM news"), [])
+    self.batch()  # (a phone switched on before the page's beginning: what was before is none to it)
+    p.new.heard = -1e9
+    p.new.hear(True)
+    a = self.phone(p=ph)
+    p.tick()
+    self.assertEqual(p.news(a)["quiet"], True)
+
+  def test_by_a_shipyard_of_before(self):
+    """Phones told already, no mark for jobs and builds yet: those from now on."""
+    a = self.phone()
+    self.y.x("DELETE FROM settings WHERE key IN ('push_jobs', 'push_builds')")
+    self.y.x("INSERT INTO builds (code, machine, variant, state) VALUES ('demo', 'local', 'default', 'running')")
+    self.batch()
+    self.push.tick()
+    self.assertEqual(self.y.q("SELECT what FROM news"), [{"what": "batch_ok"}])
+    self.assertEqual(len(self.shown(a)), 1)
 
   def test_two_servers(self):
     """On one database, at once: each news once, one signal."""
@@ -447,7 +598,7 @@ class NewsTest(unittest.TestCase):
     self.assertEqual(self.y.q("SELECT * FROM phone_push"), [])
     b = self.phone()
     c = self.phone()  # (the same phone, signed in twice: by its last key)
-    self.assertEqual([r["phone"] for r in self.push.phones()], [c["id"]])
+    self.assertEqual([r["phone"] for r in self.push.new.phones()], [c["id"]])
     self.p.remove_all()
     self.batch()
     self.push.tick()

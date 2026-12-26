@@ -279,4 +279,13 @@ dialog.ask .fmiss .ok { color: var(--ok); } dialog.ask .fmiss .warn { color: var
 dialog.ask .flisting { margin: 4px 0 4px 16px; font-size: 12px; } dialog.ask .flisting td { padding: 1px 8px 1px 0; }
 #act-push:not([hidden]) { flex-wrap: wrap; } #act-push > .pushsay { flex-basis: 100%; text-align: right; }
 :is(#act-notify, #act-push):not([hidden]) { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin: -4px 0 6px; font-size: 13px; }
-:is(#act-notify, #act-push) label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+:is(#act-notify, #act-push, .setswitch) label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+/* Configuration: Settings (config/settings.js): a part under its heading each, with where it is kept */
+.setpart { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; } .ehead + .setpart { border-top: 0; margin-top: 0; padding-top: 0; }
+.setpart > h4 { margin: 0 0 8px; } .setpart > h4 .meta { font-weight: 400; margin-left: 6px; } .setpart p { margin: 6px 0; }
+.setpart label { cursor: pointer; } .setpart .logopts { justify-content: flex-start; flex-wrap: wrap; position: static; padding: 0; font-size: 13px; color: inherit; }
+.setswitch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; } .setswitch .pushsay { flex-basis: 100%; order: 9; }
+.setkinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 10px 20px; }
+.setkinds fieldset { border: 0; margin: 0; padding: 0; min-width: 0; } .setkinds legend { padding: 0 0 4px; font-weight: 600; font-size: 12.5px; }
+.setkinds fieldset label { display: flex; width: 100%; align-items: baseline; gap: 7px; padding: 2px 0; font-size: 13px; color: inherit; }
+#set-hours { width: 5em; }

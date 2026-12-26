@@ -655,6 +655,11 @@ class OutcomesTest(PointCase):
     day = time.time() - 90000
     ids = [self.at(slug, state="queued", batch=b, submitted=day, est_start="2026-12-20T03:00:00") for slug in ("step=a_n=1", "step=a_n=2")]
     self.at(batch=self.collect(), state="queued", submitted=time.time() - 3600)  # (an hour: not yet)
+    self.addCleanup(self.y.x, "DELETE FROM settings WHERE key='pending_hours'")
+    self.y.set_setting("pending_hours", "26")  # (Settings: later)
+    self.y.events_sweep()
+    self.assertEqual(self.outs(), [])
+    self.y.set_setting("pending_hours", "24")
     for y in (self.y, self.another(), self.y):
       y.events_sweep()
     self.assertEqual(self.outs(), [("stuck", self.name, f"#{b}: 2 attempts pending for 1 d 1 h (Slurm's estimated start: 2026-12-20 03:00:00)")])

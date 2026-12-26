@@ -7,7 +7,8 @@ import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js
 import {endedOf, mv, readSeen, renderMatrix, setFilter, syncSeen, unseen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
 import {cleanOpen} from './config/cleanup.js';
-import {KINDS, cfgData, loadConfig, renderCfgList, showConfig} from './config/list.js';
+import {CFG_PAGES, KINDS, cfgData, loadConfig, renderCfgList, showConfig} from './config/list.js';
+import {settingsOpen} from './config/settings.js';
 import {startNewStudy} from './form/model.js';
 import {formDirty} from './form/read.js';
 import {filterQuery} from './lib/filter.js';
@@ -158,13 +159,13 @@ export function renderHead(s) {
 // The theme: as the system's (auto), light or dark, kept in this browser; on <html> (data-theme; none: auto), where
 // theme0.js puts it before the first paint. 'themechange': what is drawn with the colours of then, anew (the plots)
 const THEMES = ['auto', 'light', 'dark'], THEME_SIGN = {auto: '◐', light: '☀', dark: '☾'};
-const theme = () => document.documentElement.dataset.theme || 'auto';
+export const theme = () => document.documentElement.dataset.theme || 'auto';
 const nextTheme = () => THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length];
 function renderTheme() {
   const b = $('#theme'), t = theme(), tip = `Theme: ${t === 'auto' ? 'auto, as the system' : t} (click: ${nextTheme()})`;
   b.textContent = THEME_SIGN[t]; b.title = tip; b.setAttribute('aria-label', tip);
 }
-function setTheme(t) {
+export function setTheme(t) {
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
   try { localStorage.setItem('shipyard.theme', t); } catch { }
   renderTheme();
@@ -188,7 +189,7 @@ function currentRoute() {
   if (view === 'config') {
     const s = app.cfgSel;
     return s ? {view: 'config', kind: s.kind, name: s.name, isNew: !s.name, tab: app.cfgTab, step: app.cfgTab === 'form' ? app.cfgStep : null}
-      : app.cfgPage === 'cleanup' ? {view: 'config', kind: 'cleanup', machine: app.cleanFilter} : {view: 'config'};
+      : app.cfgPage === 'cleanup' ? {view: 'config', kind: 'cleanup', machine: app.cleanFilter} : {view: 'config', kind: app.cfgPage};
   }
   return {view: 'builds', cell: app.sel, build: routeBuild(), tab: app.tab, q: '', st: '', m: '', c: '', ...filterQuery(mv)};
 }
@@ -326,8 +327,8 @@ function applyRoute(r, {load = true, exact = false} = {}) {
     }
   } else {
     view = 'config';
-    app.cfgSel = r.kind && r.kind !== 'cleanup' && (r.name || r.isNew) ? {kind: r.kind, name: r.name} : null;
-    app.cfgPage = r.kind === 'cleanup' ? 'cleanup' : null; app.cleanFilter = r.kind === 'cleanup' ? r.machine : null;
+    app.cfgSel = r.kind && !CFG_PAGES[r.kind] && (r.name || r.isNew) ? {kind: r.kind, name: r.name} : null;
+    app.cfgPage = CFG_PAGES[r.kind] ? r.kind : null; app.cleanFilter = r.kind === 'cleanup' ? r.machine : null;
     app.cfgTab = r.tab; app.cfgCarry = null;  // (what was carried over: discarded, as leaving)
     if (app.cfgSel) app.cfgStep = r.step || '';  // ('': its first)
   }
@@ -342,6 +343,7 @@ function applyRoute(r, {load = true, exact = false} = {}) {
   if (another && $('#run-view').getBoundingClientRect().top < (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr')) || 52))
     reveal($('#run-view'), {block: 'start'});
   if (view === 'config' && app.cfgPage === 'cleanup') cleanOpen();  // (Clean up: as it is now, the machines not looked at yet looked at)
+  if (view === 'config' && app.cfgPage === 'settings') settingsOpen();
   if (view === 'activity') renderActivity();  // (with what is known; asked anew below)
   if (view === 'run' && app.runSel && !app.runNew) {  // (the run tabs open, written; a run closed since: Runs)
     const tabs = {tab: app.runTab, run: app.runTab === 'run' ? app.runPick : null, open: app.runOpen, ...ptRoute()};
@@ -366,7 +368,7 @@ export function setTitle() {
   const what = view === 'activity' ? of && `${of} ${of === 'study' ? f.study : titleOf(of + 's', f[of])}`
     : view === 'builds' ? app.sel && cellWhat()
     : view === 'run' ? app.runNew ? 'New study' : app.runSel && studyWhat()
-    : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage === 'cleanup' ? 'Clean up' + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
+    : s ? (s.name ? `${kind} ${titleOf(s.kind, s.name)}` : `new ${kind}`) : app.cfgPage ? CFG_PAGES[app.cfgPage] + (app.cleanFilter ? ` ${titleOf('machines', app.cleanFilter)}` : '') : '';
   const tab = view === 'run' && app.runSel && !app.runNew ? (app.runTab === 'run' && app.runPick !== null ? `#${app.runPick}` : app.runTab === 'point' && app.ptPick ? 'Data point ' + app.ptPick.slice(app.ptPick.lastIndexOf('/') + 1) : tabLabel(app.runTab)) : '';
   const t = pageTitle({view, what: what || '', tab, running: titleRunning, failed: titleFailed});
   if (document.title !== t) document.title = t;

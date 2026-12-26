@@ -212,6 +212,49 @@ class PushSwitchTest(PushBase):
     expect(pg.locator("#act-push")).to_be_hidden()
 
 
+class PushKindsTest(PushBase):
+  def test_which(self):
+    """Settings in the app: the same switch, which kinds of news this phone wants (kept with it, the browser's own choice is another's), one to try."""
+    pg = self.app()
+    self.on(pg)
+    pg.locator("#act-push a").tap()
+    expect(pg.locator("#set-notify [data-push]")).to_be_checked()
+    expect(pg.locator("#set-notify h4")).to_contain_text("this phone")
+    kinds = lambda: json.loads(self.y.q("SELECT kinds FROM phones")[0]["kinds"] or "{}")
+    pg.locator("#set-notify [data-kind=job_ok]").tap()
+    pg.locator("#set-notify [data-kind=build_done]").tap()
+    self.until(lambda: kinds() == {"job_ok": True, "build_done": False})
+    self.assertIsNone(pg.evaluate("localStorage.getItem('shipyard.notify.kinds')"))
+    pg.evaluate("location.hash = '#/activity'")
+    self.load(pg)
+    pg.evaluate("location.hash = '#/config/settings'")
+    expect(pg.locator("#set-notify [data-kind=job_ok]")).to_be_checked()
+    expect(pg.locator("#set-notify [data-kind=build_done]")).not_to_be_checked()
+    self.wake(pg)
+    pg.evaluate("navigator.serviceWorker.ready.then(r => r.getNotifications()).then(l => l.forEach(n => n.close()))")
+    self.y.event("build_done", "code", "demo", "build 8 on local done", {"builds": [8]}, who="shipyard")
+    self.y.event("build_failed", "code", "demo", "build 9 on local failed", {"builds": [9]}, who="shipyard")
+    self.until(lambda: self.y.q("SELECT 1 FROM news WHERE what='build_failed'"))
+    self.wake(pg)
+    self.assertEqual([n[1] for n in self.shown(pg)], ["build 9 on local failed"])
+    pg.route("**/api/push/kinds", lambda r: r.abort())  # (not kept: the tick as it was, each time)
+    for _ in range(2):
+      pg.locator("#set-notify [data-kind=job_started]").tap()
+      expect(pg.locator("#set-notify .err[role=alert]")).to_contain_text("Not kept")
+      expect(pg.locator("#set-notify [data-kind=job_started]")).not_to_be_checked()
+    pg.unroute_all()
+    self.proxy.asked.clear()
+    pg.locator("#set-notify [data-push-try]").tap()
+    self.until(lambda: self.proxy.asked)
+    pg.locator("#set-notify [data-kinds-reset]").tap()
+    self.until(lambda: kinds() == {})
+    expect(pg.locator("#set-notify [data-kind=build_done]")).to_be_checked()
+    pg.locator("#set-notify [data-push]").tap()
+    self.until(lambda: self.row() is None)
+    self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), 390)
+    self.assertEqual(pg.errors, [])
+
+
 class PushSignalTest(PushBase):
   def test_a_signal(self):
     """What is new, asked for by the worker with the phone's key; one signal too many: the last again, silent; the page opened: said no more."""

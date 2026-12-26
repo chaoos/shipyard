@@ -20,6 +20,7 @@ from .web_app import APP_PUBLIC, AppRoutes
 from .web_phones import PHONE_PUBLIC, PHONE_ROUTES, PhoneRoutes
 from .web_points import POINTS_ROUTES, PointsRoutes
 from .web_push import PUSH_ROUTES, PushRoutes
+from .web_settings import SETTINGS_ROUTES, SettingsRoutes
 from .web_studies import StudyRoutes, nothing, shows
 
 
@@ -40,7 +41,7 @@ def static_file(p: Path) -> tuple[bytes, bytes]:
   return got[2], got[3]
 
 
-class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, PushRoutes, AppRoutes, BaseHandler):
+class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, PushRoutes, SettingsRoutes, AppRoutes, BaseHandler):
   server_version = "shipyard"
   ICONS, TITLE, SCRIPT = ICONS, "Shipyard", "shipyard"
 
@@ -145,7 +146,7 @@ class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, PushRoutes, AppRoutes, Bas
       if a.error is not None:
         raise a.error.with_traceback(None)
       out.update(json.loads(a.data))
-    self.send_json({**out, "config_mtime": mtime})
+    self.send_json({**out, "config_mtime": mtime, **self.hear_news(arg)})
 
   def get_matrix(self, arg):
     """What is built where, and the last builds (limit: how many, Recent's 'older builds' asks for more)."""
@@ -198,7 +199,7 @@ class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, PushRoutes, AppRoutes, Bas
     database and what is kept alone: no machine and no clone is asked, nothing rendered."""
     y, a = self.hub, self.hub.attention_brief()
     self.send_json({"activity": self.activity(arg), "ended": y.ended(), "events": {"newest": y.one("SELECT MAX(id) AS n FROM events")["n"] or 0},
-                    "attention": {"n": a["n"], "stamp": a["stamp"]}})
+                    "attention": {"n": a["n"], "stamp": a["stamp"]}, **self.hear_news(arg)})
 
   def get_active(self, arg):
     """What is under way, each run with its study, each build, each batch with a run under way (Activity's Under way now):
@@ -598,5 +599,6 @@ Handler.ROUTES = [
   *POINTS_ROUTES,
   *PHONE_ROUTES,
   *PUSH_ROUTES,
+  *SETTINGS_ROUTES,
 ]
 Handler.ROUTES = [(m, pattern, shows(fn) if m == "GET" else fn) for m, pattern, fn in Handler.ROUTES]

@@ -16,7 +16,7 @@ SCREENS = [("#/activity", "#v-activity h2"), ("#/builds", "#matrix td.cell"), ("
 SCREENS += [(N + "settings/" + s, f'#study-form [data-sftab="{s}"][aria-selected="true"]') for s in ("where", "varies", "repeats", "build", "files", "steps", "job", "preview", "outputs", "summary")]
 SCREENS += [(N + "settings/where", w, f'[data-stoml="{s}"]') for s, w in (("toml", "#study-raw"), ("history", "#run-view .vhist"))]  # (tapped to: no address of their own)
 SCREENS += [("#/runs/odd/settings/varies", "#study-form [data-ptbad]")]
-SCREENS += [("#/config", "#cfg-list a.item"), ("#/config/cleanup", "#cfg-cleanup")]
+SCREENS += [("#/config", "#cfg-list a.item"), ("#/config/cleanup", "#cfg-cleanup"), ("#/config/settings", "#set-hours")]
 SCREENS += [(f"#/config/{x}{t}", "#cfg-editor h3") for x, ts in (("machines/local", ("/machine", "/envs", "/run", "/toml", "/test", "/history")), ("codes/demo", ("/code", "/build", "/by", "/variants", "/toml", "/history"))) for t in ts]
 # (buttons, choices, chips, fields under 36 px high, ticks under 24; not what is of a text's size there: a word of it, a fold's mark)
 SMALL = """() => [...document.querySelectorAll('main:not([hidden]) :is(button, a.btn, select, .chip, input), header button, dialog[open] :is(button, select, input)')].filter(e => {

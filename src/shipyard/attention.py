@@ -253,9 +253,9 @@ class Attention:
                     "acts": [{"act": "connect", "label": "Connect"}], "machine": name, "cmd": f"shipyard connect {word(name)}"})
 
   def attn_stuck(self, items):
-    """stuck:N: runs of a Try or Run, attempts of a Run (their job's), pending for over a day."""
+    """stuck:N: runs of a Try or Run, attempts of a Run (their job's), pending for long (pending_hours)."""
     for r in self.q("SELECT batch, study, COUNT(*) AS n, MIN(coalesce(submitted, queued)) AS since, MIN(est_start) AS est, "
-                    "(SELECT kind FROM batches WHERE id = batch) AS bkind FROM batch_items WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.STUCK_AFTER,)):
+                    "(SELECT kind FROM batches WHERE id = batch) AS bkind FROM batch_items WHERE state='pending' AND batch IS NOT NULL AND coalesce(submitted, queued) < ? GROUP BY batch", (time.time() - self.pending_hours() * 3600,)):
       est = r["est"] if r["est"] and r["est"] not in ("N/A", "Unknown") else None
       items.append({"item": f"stuck:{r['batch']}", "sig": "stuck", "kind": "stuck", "red": True, "title": self.title_now("study", r["study"]),
                     "text": f"#{r['batch']}: {runs_said(r['n'], r['bkind'])} pending for {took_said(time.time() - r['since'])}"

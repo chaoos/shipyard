@@ -40,6 +40,7 @@ const ICON = {
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   clean: '<path d="M4 7h16"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/><path d="M9 7V4h6v3"/>',
   x: '<path d="M18 6 6 18"/><path d="M6 6l12 12"/>',
+  settings: '<path d="M4 6h9M19 6h1M4 12h1M11 12h9M4 18h7M17 18h3"/><circle cx="16" cy="6" r="2.5"/><circle cx="8" cy="12" r="2.5"/><circle cx="14" cy="18" r="2.5"/>',
 };
 export const ico = (n, title) => `<svg class="nic nic-${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${title ? `<title>${esc(title)}</title>` : ''}${ICON[n]}</svg>`;
 export function fmtLeft(s) { return s < 60 ? '<1m' : s < 3600 ? `${Math.round(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.round(s % 3600 / 60)}m`; }
