@@ -1,10 +1,15 @@
 """shipyard on a phone, signed in by a QR code (web_phones.py, js/phones.js, shipyard phone): under which address Tailscale
 passes this server on, the codes that sign a phone in once, the phones signed in.
 
-A code is in the link's fragment (…/phone#CODE): it is in no request and no log until the phone sends it back, on a tap. It
-signs in one browser, within CODE_FOR seconds. That one gets a key of its own (never the access token), kept here as its
-hash only; removed, it is signed out. Whoever signs in runs commands as you all the same: a phone lost and used by another
-may have read the token as well (shipyard serve --new-token: that one anew, every phone removed)."""
+A code is in the link's fragment (…/phone#CODE): it is in no request and no log until the phone sends it back, on a tap. It is
+taken from one browser, within CODE_FOR seconds, and signs nobody in by itself: whoever saw it on the screen could have
+scanned it first. The phone shows a number drawn here, and is let in once that is typed where shipyard is open (the page, shipyard
+phone); a phone nobody typed the number of never is. Without a code a phone can ask for a number too (the icon on a Home
+Screen has a sign-in of its own and scans nothing).
+
+A phone let in gets a key of its own (never the access token), kept here as its hash only. It has no end: it is signed out
+by Remove. Whoever signs in runs commands as you all the same: a phone lost and used by another may have read the token as
+well (shipyard serve --new-token: that one anew, every phone removed)."""
 
 from __future__ import annotations
 import hashlib
@@ -20,8 +25,10 @@ from urllib.parse import urlparse
 
 from .hub import LOOPBACK, NotFound
 
-CODE_FOR = 120  # s a code is good for
-KEY_FOR = 31536000  # s a phone stays signed in (as the token's cookie)
+CODE_FOR = 120  # s a code is good for, and then the number of the phone that scanned it
+WRONG_MOST = 3  # numbers typed wrong, and the phones that wait are to begin again
+BARE_MOST = 5  # phones that wait without a code, at once
+COOKIE_FOR = 34560000  # s: 400 days, the most Chrome keeps a cookie; anew each time the phone opens the page (web.py)
 LOOK_AGAIN = 60  # s until Tailscale is asked again under which addresses it passes this server on
 SEEN_EVERY = 600  # s: when a phone was last seen, written down at most so often
 PATH = "/phone"  # (the page a code opens)
@@ -96,7 +103,10 @@ class Phones:
 
   def __init__(self, y, port: int):
     self.y, self.port, self.lock = y, port, threading.Lock()
-    self.codes: dict[str, dict] = {}  # {hash of a code: {id, until, phone (the one it signed in), by (the one that asked for it)}}, in memory: a restart ends them
+    # In memory, a restart ends them: {hash of a code: {id, until, wait (the phone that sent it, one of waits), by (the phone that asked
+    # for the code)}}; {hash of its secret: {number, name, had, code: whether by one, until, asked: when last, wrong: numbers, taken, key}}
+    self.codes: dict[str, dict] = {}
+    self.waits: dict[str, dict] = {}
     self.looked, self.looking = 0.0, threading.Lock()
     self.private: list[str] = []
     self.public: dict[str, bool] = {}
@@ -153,35 +163,93 @@ class Phones:
   def new_code(self, by: int | None = None) -> dict:
     """A code (by: the phone that asks for it, removed: its codes too): {code, id (what it is asked after by), for: s it is good for}. One made just before stays good for its time."""
     code, now = secrets.token_urlsafe(16), time.monotonic()
-    x = {"id": secrets.token_hex(8), "until": now + CODE_FOR, "phone": None, "by": by}
+    x = {"id": secrets.token_hex(8), "until": now + CODE_FOR, "wait": None, "by": by}
     with self.lock:
-      self.codes = {k: c for k, c in self.codes.items() if now < c["until"] + CODE_FOR}  # (one used or out of date: known a while, to say so)
+      self.codes = {k: c for k, c in self.codes.items() if now < c["until"] + 2 * CODE_FOR}  # (one used or out of date: known a while, to say so)
       self.codes[hashed(code)] = x
     return {"code": code, "id": x["id"], "for": CODE_FOR}
 
   def code_state(self, cid: str) -> dict:
-    """What became of a code: {state: waiting, used, gone (its time is over; or shipyard restarted), phone: its name}."""
+    """What became of a code: {state: waiting (scanned: the name of the phone that did, whose number is to be typed), used (that one
+    is signed in, phone: its name), wrong (WRONG_MOST wrong numbers), gone (its time is over; or shipyard restarted)}."""
     with self.lock:
-      x = next((dict(c) for c in self.codes.values() if c["id"] == cid), None)
-    if x and x["phone"]:
-      return {"state": "used", "phone": x["phone"]}
-    return {"state": "waiting" if x and time.monotonic() < x["until"] else "gone"}
+      x = next((c for c in self.codes.values() if c["id"] == cid), None)
+      if x and x["wait"]:
+        state = "used" if x["wait"]["key"] else self._state(x["wait"])
+        return {"state": state, "scanned" if state == "waiting" else "phone": x["wait"]["name"]}  # (waiting: a page of before, open still, knows no more)
+      return {"state": "waiting" if x and time.monotonic() < x["until"] else "gone"}
 
-  def sign_in(self, code: str, agent: str, had: str | None = None, touch=False) -> str:
-    """The key of the phone that sends a code (once, in its time), under which it is signed in from now on. had: the key it
-    has already (that phone, with a new key). ValueError: the code is none."""
-    now = time.monotonic()
+  # --- the phones that wait, each showing its number ---------------------------------------------
+  @staticmethod
+  def _state(w: dict) -> str:
+    """Of one that waits: waiting, in (its key is there to be fetched), wrong, gone."""
+    return "wrong" if w["wrong"] >= WRONG_MOST else "gone" if time.monotonic() >= w["until"] else "in" if w["key"] else "waiting"
+
+  def ask_in(self, code: str | None, agent: str, had: str | None = None, touch=False) -> dict:
+    """A phone asks to be signed in, by a code (which is used up by it) or without one (None): {secret (what it asks by whether it is
+    in), number (what it shows, to be typed where shipyard is open), for: s}. had: the key it has already (that phone: it
+    keeps it). ValueError: the code is none; too many wait."""
+    now, secret = time.monotonic(), secrets.token_urlsafe(16)
     with self.lock:
-      x = self.codes.get(hashed(code))
-      if not x or x["phone"] or now >= x["until"]:
-        raise ValueError("This code was used already." if x and x["phone"] else "This code is too old.")
-      x["phone"] = name = device_name(agent, touch)  # (used: whatever comes)
-    key, now = secrets.token_urlsafe(32), time.time()
-    was = self.who(had) if had else None
-    if was and self.y.x("UPDATE phones SET key=?, name=?, at=?, seen=? WHERE id=?", (hashed(key), name, now, now, was["id"]))[1]:
-      return key
-    self.y.x("INSERT INTO phones (key, name, at, seen) VALUES (?, ?, ?, ?)", (hashed(key), name, now, now))
-    return key
+      x = self.codes.get(hashed(code)) if code is not None else None
+      if code is not None and (not x or x["wait"] or now >= x["until"]):
+        raise ValueError("This code was used already, by this phone or another." if x and x["wait"] else "This code is too old.")
+      self.waits = {k: w for k, w in self.waits.items() if now < w["until"] + CODE_FOR}  # (one that is over: known a while, to say so)
+      if not x:
+        bare = sorted(((w["asked"], k) for k, w in self.waits.items() if not w["code"] and self._state(w) == "waiting"))
+        if len(bare) >= BARE_MOST:
+          if now - bare[0][0] < 15:
+            raise ValueError("Too many devices wait to be signed in. Try again in 2 minutes, or scan a QR code.")
+          del self.waits[bare[0][1]]  # (its page is closed: it no longer asks)
+      taken = {w["number"] for w in self.waits.values()}
+      number = next(n for n in iter(lambda: f"{secrets.randbelow(10000):04}", None) if n not in taken)
+      w = self.waits[hashed(secret)] = {"number": number, "name": device_name(agent, touch), "had": had, "code": bool(x), "until": now + CODE_FOR,
+                                        "asked": now, "wrong": 0, "taken": False, "key": None}
+      if x:
+        x["wait"] = w
+    return {"secret": secret, "number": number, "for": CODE_FOR}
+
+  def waiting(self) -> list[dict]:
+    """The phones whose number is to be typed: [{name}], the first that asked first."""
+    with self.lock:
+      return [{"name": w["name"]} for w in self.waits.values() if self._state(w) == "waiting" and not w["taken"]]
+
+  def let_in(self, number: str) -> str:
+    """The phone that shows this number, signed in from now on (it fetches its key by itself: fetch); its name. ValueError: none does;
+    WRONG_MOST such, and none that waited can be let in any more."""
+    typed = re.sub(r"\D", "", str(number))
+    with self.lock:
+      them = [w for w in self.waits.values() if self._state(w) == "waiting" and not w["taken"]]
+      w = next((w for w in them if w["number"] == typed), None)
+      if not them:
+        raise ValueError("No phone waits any more.")
+      if not w:
+        for o in them:
+          o["wrong"] += 1
+        left = WRONG_MOST - max(o["wrong"] for o in them)
+        raise ValueError(f"No phone that waits shows {typed or 'that'}: " + (f"look again ({left} {'try' if left == 1 else 'tries'} left)." if left > 0 else "begin again on the phone."))
+      until, w["taken"], w["until"] = w["until"], True, time.monotonic() + 5 * CODE_FOR  # (time to fetch its key: the phone's screen may be off just now)
+    try:
+      key, at = w["had"], time.time()
+      if not (key and self.who(key)):  # (signed in already: as it is, it must not depend on what it fetches)
+        key = secrets.token_urlsafe(32)
+        self.y.x("INSERT INTO phones (key, name, at, seen) VALUES (?, ?, ?, ?)", (hashed(key), w["name"], at, at))
+    except BaseException:
+      w["taken"], w["until"] = False, until  # (not written: to be typed again)
+      raise
+    w["key"] = key
+    return w["name"]
+
+  def fetch(self, secret: str) -> tuple[str, str | None]:
+    """Asked by a phone that waits: (waiting, in, wrong, gone; its key once it is in: again too, if the answer was lost)."""
+    with self.lock:
+      w = self.waits.get(hashed(secret))
+      if not w:
+        return "gone", None
+      w["asked"], state, key = time.monotonic(), self._state(w), w["key"]
+    if state == "in" and not self.who(key):  # (removed meanwhile)
+      return "gone", None
+    return state, key if state == "in" else None
 
   # --- the phones --------------------------------------------------------------------------------
   def who(self, key: str) -> dict | None:
@@ -191,7 +259,7 @@ class Phones:
     h, now = hashed(key), time.time()
     with self.y.showing():  # (each request of the phone's: it waits for no Submit under way)
       rows = self.y.rows_now("SELECT id, name, key, at, seen FROM phones WHERE key=?", (h,))
-    if not rows or not hmac.compare_digest(rows[0]["key"], h) or now > rows[0]["at"] + KEY_FOR:
+    if not rows or not hmac.compare_digest(rows[0]["key"], h):
       return None
     pid = rows[0]["id"]
     if now > max(rows[0]["seen"], self.tried.get(pid, 0)) + SEEN_EVERY and self.y.lock.acquire(blocking=False):  # (busy: with its next request)
@@ -210,7 +278,7 @@ class Phones:
 
   def listed(self) -> list[dict]:
     """The phones signed in, the last seen first: {id, name, at, seen}."""
-    return self.y.rows_now("SELECT id, name, at, seen FROM phones WHERE at>? ORDER BY seen DESC, id DESC", (time.time() - KEY_FOR,))
+    return self.y.rows_now("SELECT id, name, at, seen FROM phones ORDER BY seen DESC, id DESC")
 
   def remove(self, pid: int) -> str:
     """Sign a phone out, at once; its name."""
@@ -218,7 +286,7 @@ class Phones:
     if not rows or not self.y.x("DELETE FROM phones WHERE id=?", (pid,))[1]:
       raise NotFound("No such phone: removed already")
     with self.lock:
-      self.codes = {k: c for k, c in self.codes.items() if c["by"] != pid or c["phone"]}
+      self.codes = {k: c for k, c in self.codes.items() if c["by"] != pid or c["wait"]}
     return rows[0]["name"]
 
   def remove_all(self):

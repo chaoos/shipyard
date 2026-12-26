@@ -50,6 +50,8 @@ class Handler(StudyRoutes, PointsRoutes, PhoneRoutes, BaseHandler):
                         for p in sorted(js.rglob("*.js")) if p.name != "theme0.js")  # (no module)
     page = INDEX_FILE.read_text(encoding="utf-8").replace("{{v}}", v).replace("{{preload}}", preload)
     data = page.encode()
+    if self.phone:  # (its cookie anew: it stays signed in as long as it is used; no 304, whose cookie a browser may pass over)
+      return self.send_body(data, "text/html; charset=utf-8", "no-cache", headers=self.phone_cookie(self.cookie()))
     self.send_body(data, "text/html; charset=utf-8", "no-cache", etag=body_etag(data))
 
   def get_static(self, arg, version, rel):

@@ -77,7 +77,7 @@ export const connLost = e => !!e && (e.status === 0 || e.status === 401);  // (a
 let outShown = '';
 export function outage(e) {
   const html = !e ? ''
-    : e.status === 401 ? '<div class="banner err">Signed out (a new token?): reload and enter the token shipyard serve printed, or open the address it printed, with ?token=…; a phone: scan a new QR code (Open on a phone, on the computer)</div>'
+    : e.status === 401 ? '<div class="banner err">Signed out (a new token?): reload and enter the token shipyard serve printed, or open the address it printed, with ?token=…; a phone: reload and show a number, or scan a new QR code (Open on a phone, on the computer)</div>'
     : !e.status || e.status >= 500 ? `<div class="banner err">No answer from shipyard serve${e.status ? ` (${esc(e.message)})` : ''}: trying again… <button class="small" data-retry="refresh">Retry now</button></div>`
     : `<div class="banner err">${esc(e.message)}</div>`;
   const was = outShown;

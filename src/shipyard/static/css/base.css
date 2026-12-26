@@ -117,7 +117,9 @@ dialog.ask code { word-break: break-all; }
 /* Open on a phone (phones.js): the QR code (its picture white in either theme) beside what to do, the phones signed in */
 .qrbox { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; } .qrbox > * { flex: 1 1 200px; min-width: 0; }
 .qrbox > .qrpic { flex: none; width: 220px; line-height: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; } .qrpic.over { opacity: .12; }
-.qrbox .ok { color: var(--ok); } dialog.ask .banner code { user-select: all; }
+.qrbox .ok, [data-phone-in].ok { color: var(--ok); } #phones-dlg h4:focus { outline: none; } [data-phone-in] { font-weight: 600; margin: 8px 0 0; } [data-phone-in]:empty { display: none; }
+.qrnum { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 8px; } .qrnum label { display: block; margin-bottom: 8px; font-weight: 600; } .qrnum .err { margin: 6px 0 0; } .qrnum .err:empty { display: none; }
+.qrnum input { width: 6.5em; font: 600 20px/1.3 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .12em; } dialog.ask .banner code { user-select: all; }
 [data-phone-err] { color: var(--err); } [data-phone-err]:empty { display: none; }
 [data-phones] h5 { margin: 16px 0 4px; font-size: 13px; } .qrlist { list-style: none; margin: 0; padding: 0; max-height: 30vh; overflow: auto; }
 .qrlist li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 5px 0; border-top: 1px solid var(--line); }

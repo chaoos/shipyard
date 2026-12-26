@@ -10,11 +10,13 @@ import socket
 import sqlite3
 import subprocess
 import threading
+import time
 import unittest
 from unittest import mock
 
 from tests.support import Sandbox
 from shipyard import phones
+from shipyard.cli import phone as cli_phone
 from shipyard.hub import NotFound
 from shipyard.phones import Phones, device_name, served
 
@@ -87,16 +89,29 @@ class PhonesCase(unittest.TestCase):
     self.p = Phones(self.y, 8766)
 
 
+def sign_in(p, code=None, had=None):
+  """A phone let in: it asks, its number is typed, it fetches its key."""
+  w = p.ask_in(code, IPHONE, had)
+  p.let_in(w["number"])
+  return p.fetch(w["secret"])[1]
+
+
 class CodesTest(PhonesCase):
   def test_once(self):
     c = self.p.new_code()
     self.assertEqual(self.p.code_state(c["id"]), {"state": "waiting"})
-    key = self.p.sign_in(c["code"], IPHONE)
-    self.assertEqual(self.p.who(key)["name"], "iPhone, Safari")
-    self.assertEqual(self.p.code_state(c["id"]), {"state": "used", "phone": "iPhone, Safari"})
+    w = self.p.ask_in(c["code"], IPHONE)
+    self.assertRegex(w["number"], r"^\d{4}$")
+    self.assertEqual(self.p.code_state(c["id"]), {"state": "waiting", "scanned": "iPhone, Safari"})
+    self.assertEqual((self.p.fetch(w["secret"]), self.p.listed()), (("waiting", None), []))  # (scanned alone: nobody is in)
     with self.assertRaisesRegex(ValueError, "used already"):
-      self.p.sign_in(c["code"], IPHONE)
-    self.assertEqual(len(self.p.listed()), 1)
+      self.p.ask_in(c["code"], IPHONE)
+    self.assertEqual(self.p.let_in(w["number"]), "iPhone, Safari")
+    state, key = self.p.fetch(w["secret"])
+    self.assertEqual((state, self.p.who(key)["name"]), ("in", "iPhone, Safari"))
+    self.assertEqual(self.p.fetch(w["secret"]), ("in", key))  # (its answer lost: again)
+    self.assertEqual(self.p.code_state(c["id"]), {"state": "used", "phone": "iPhone, Safari"})
+    self.assertEqual((len(self.p.listed()), self.p.waiting()), (1, []))
 
   def test_once_of_many_at_once(self):
     code, got, go = self.p.new_code()["code"], [], threading.Barrier(8)
@@ -104,37 +119,134 @@ class CodesTest(PhonesCase):
     def one():
       go.wait()
       with contextlib.suppress(ValueError):
-        got.append(self.p.sign_in(code, IPHONE))
+        got.append(self.p.ask_in(code, IPHONE))
     ts = [threading.Thread(target=one) for _ in range(8)]
     [t.start() for t in ts], [t.join() for t in ts]
-    self.assertEqual((len(got), len(self.p.listed())), (1, 1))
+    self.assertEqual((len(got), len(self.p.waiting())), (1, 1))
+
+  def test_typed_twice_at_once(self):
+    number, got, go = self.p.ask_in(None, IPHONE)["number"], [], threading.Barrier(8)
+
+    def one():
+      go.wait()
+      with contextlib.suppress(ValueError):
+        got.append(self.p.let_in(number))
+    ts = [threading.Thread(target=one) for _ in range(8)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    self.assertEqual((got, len(self.p.listed())), (["iPhone, Safari"], 1))
 
   def test_its_time(self):
     with mock.patch.object(phones, "CODE_FOR", 0):
       c = self.p.new_code()
       self.assertEqual(self.p.code_state(c["id"]), {"state": "gone"})
       with self.assertRaisesRegex(ValueError, "too old"):
-        self.p.sign_in(c["code"], IPHONE)
+        self.p.ask_in(c["code"], IPHONE)
     for wrong in ("", "x", c["id"]):
       with self.assertRaises(ValueError):
-        self.p.sign_in(wrong, IPHONE)
+        self.p.ask_in(wrong, IPHONE)
+    self.assertEqual((self.p.listed(), self.p.waiting()), ([], []))
+
+  def test_a_number_s_time(self):
+    c = self.p.new_code()
+    w = self.p.ask_in(c["code"], IPHONE)
+    with mock.patch.object(phones.time, "monotonic", return_value=phones.time.monotonic() + phones.CODE_FOR + 1):
+      self.assertEqual((self.p.fetch(w["secret"]), self.p.waiting(), self.p.code_state(c["id"])["state"]), (("gone", None), [], "gone"))
+      with self.assertRaisesRegex(ValueError, "No phone waits"):
+        self.p.let_in(w["number"])
     self.assertEqual(self.p.listed(), [])
+
+  def test_who_looked_over_the_shoulder(self):
+    """Another phone scans the code first: the user's gets no number of it; the other one is never in, whatever it asks."""
+    c = self.p.new_code()
+    other = self.p.ask_in(c["code"], IPHONE)
+    with self.assertRaisesRegex(ValueError, "used already"):
+      self.p.ask_in(c["code"], IPHONE)
+    mine = self.p.ask_in(self.p.new_code()["code"], IPHONE)
+    self.assertNotEqual(mine["number"], other["number"])
+    self.p.let_in(mine["number"])
+    self.assertEqual((self.p.fetch(other["secret"]), self.p.fetch(mine["secret"])[0], len(self.p.listed())), (("waiting", None), "in", 1))
+    for no in ("", "x", other["number"], mine["number"], c["code"]):
+      self.assertEqual(self.p.fetch(no), ("gone", None))
+
+  def test_wrong_numbers(self):
+    """Three wrong ones: all that wait begin again; one that comes after them has its three."""
+    c = self.p.new_code()
+    a, b = self.p.ask_in(c["code"], IPHONE), self.p.ask_in(None, IPHONE)
+    wrong = next(n for n in ("0000", "1111", "2222") if n not in (a["number"], b["number"]))
+    for left in ("2 tries", "1 try"):
+      with self.assertRaisesRegex(ValueError, left):
+        self.p.let_in(wrong)
+    with self.assertRaisesRegex(ValueError, "begin again"):
+      self.p.let_in("")
+    for w in (a, b):
+      self.assertEqual(self.p.fetch(w["secret"]), ("wrong", None))
+      with self.assertRaisesRegex(ValueError, "No phone waits"):
+        self.p.let_in(w["number"])
+    self.assertEqual((self.p.code_state(c["id"])["state"], self.p.listed()), ("wrong", []))
+    n = self.p.ask_in(None, IPHONE)["number"]
+    self.assertEqual(self.p.let_in(f" {n[:2]} {n[2:]} "), "iPhone, Safari")
+
+  def test_without_a_code(self):
+    """So many at once; one whose page is closed makes room; those by a code are not counted."""
+    ws = [self.p.ask_in(None, IPHONE) for _ in range(phones.BARE_MOST)]
+    self.assertEqual(len({w["number"] for w in ws}), phones.BARE_MOST)
+    with self.assertRaisesRegex(ValueError, "Too many"):
+      self.p.ask_in(None, IPHONE)
+    self.p.ask_in(self.p.new_code()["code"], IPHONE)
+    now = phones.time.monotonic()
+    with mock.patch.object(phones.time, "monotonic", return_value=now + 20):
+      for w in ws[1:]:
+        self.p.fetch(w["secret"])
+      self.p.ask_in(None, IPHONE)
+      self.assertEqual([self.p.fetch(w["secret"])[0] for w in ws], ["gone", *["waiting"] * (len(ws) - 1)])
+
+  def test_not_written(self):
+    """The database busy as the number is typed: said, and the same number is taken the next time."""
+    w = self.p.ask_in(None, IPHONE)
+    with mock.patch.object(self.y, "x", side_effect=sqlite3.OperationalError("database is locked")), self.assertRaises(sqlite3.Error):
+      self.p.let_in(w["number"])
+    self.assertEqual(self.p.fetch(w["secret"]), ("waiting", None))
+    self.p.let_in(w["number"])
+    self.assertEqual(self.p.fetch(w["secret"])[0], "in")
+
+  def test_removed_before_it_fetched(self):
+    w = self.p.ask_in(None, IPHONE)
+    self.p.let_in(w["number"])
+    self.p.remove(self.p.listed()[0]["id"])
+    self.assertEqual(self.p.fetch(w["secret"]), ("gone", None))
 
   def test_a_new_code_leaves_the_last(self):
     a, b = self.p.new_code(), self.p.new_code()
-    self.assertNotEqual(self.p.sign_in(a["code"], IPHONE), self.p.sign_in(b["code"], IPHONE))
+    self.assertNotEqual(sign_in(self.p, a["code"]), sign_in(self.p, b["code"]))
 
   def test_again_the_same_phone(self):
-    """A phone signed in scans another code: the same phone, its key of before no longer one."""
-    old = self.p.sign_in(self.p.new_code()["code"], IPHONE)
-    new = self.p.sign_in(self.p.new_code()["code"], IPHONE, old)
-    self.assertEqual((self.p.who(old), len(self.p.listed())), (None, 1))
-    self.assertTrue(self.p.who(new))
+    """A phone signed in is let in again: the same phone, its key as it was, whether it fetches it or not; one removed: a new one."""
+    old = sign_in(self.p, self.p.new_code()["code"])
+    w = self.p.ask_in(None, IPHONE, old)
+    self.p.let_in(w["number"])
+    self.assertTrue(self.p.who(old))
+    self.assertEqual((self.p.fetch(w["secret"]), len(self.p.listed())), (("in", old), 1))
+    self.p.remove(self.p.who(old)["id"])
+    new = sign_in(self.p, None, old)
+    self.assertEqual((self.p.who(old), self.p.who(new)["name"], len(self.p.listed())), (None, "iPhone, Safari", 1))
+
+  def test_typed_at_the_last_moment(self):
+    """The database is waited for past the end of its time: in all the same, on both sides."""
+    c = self.p.new_code()
+    w, x, seen = self.p.ask_in(c["code"], IPHONE), self.y.x, []
+
+    def slow(*a):
+      with mock.patch.object(phones.time, "monotonic", return_value=phones.time.monotonic() + phones.CODE_FOR + 1):
+        seen.extend((self.p.fetch(w["secret"])[0], self.p.code_state(c["id"])["state"]))
+      return x(*a)
+    with mock.patch.object(self.y, "x", slow):
+      self.p.let_in(w["number"])
+    self.assertEqual((seen, self.p.fetch(w["secret"])[0]), (["waiting", "waiting"], "in"))
 
 
 class KeysTest(PhonesCase):
   def key(self):
-    return self.p.sign_in(self.p.new_code()["code"], IPHONE)
+    return sign_in(self.p, self.p.new_code()["code"])
 
   def test_only_its_hash_is_kept(self):
     key = self.key()
@@ -160,8 +272,8 @@ class KeysTest(PhonesCase):
     its, other = self.p.new_code(pid), self.p.new_code()
     self.p.remove(pid)
     with self.assertRaises(ValueError):
-      self.p.sign_in(its["code"], IPHONE)
-    self.p.sign_in(other["code"], IPHONE)
+      self.p.ask_in(its["code"], IPHONE)
+    self.p.ask_in(other["code"], IPHONE)
 
   def test_seen_cannot_be_written(self):
     """No room, or another process writes: the phone is let in, it is not tried with each request, nothing is left open."""
@@ -193,10 +305,14 @@ class KeysTest(PhonesCase):
         self.y.x("UPDATE phones SET name=?", (v,))
       self.assertFalse(self.y.db.in_transaction)
 
-  def test_after_a_year(self):
+  def test_after_years(self):
+    """No end but Remove."""
     key = self.key()
-    self.y.x("UPDATE phones SET at=at-?", (phones.KEY_FOR + 1,))
-    self.assertEqual((self.p.who(key), self.p.listed()), (None, []))
+    self.y.x("UPDATE phones SET at=at-?, seen=seen-?", (3e8, 3e8))
+    self.assertTrue(self.p.who(key))
+    self.assertEqual(len(self.p.listed()), 1)
+    self.p.remove(self.p.who(key)["id"])
+    self.assertIsNone(self.p.who(key))
 
   def test_seen(self):
     key = self.key()
@@ -294,9 +410,14 @@ class ServerTest(unittest.TestCase):
     return self.ask("POST", "/api/phone/code", {}, self.token)[2]
 
   def sign_in(self, **headers):
-    c = self.code()
-    st, h, _ = self.ask("POST", "/api/phone/in", {"code": c["url"].partition("#")[2]}, User_Agent=IPHONE, **headers)
-    self.assertEqual(st, 200)
+    st, h, w = self.ask("POST", "/api/phone/in", {"code": self.code()["url"].partition("#")[2]}, User_Agent=IPHONE)
+    self.assertEqual((st, h["Set-Cookie"]), (200, None))
+    st, h, a = self.ask("POST", "/api/phone/wait", {"secret": w["secret"]})
+    self.assertEqual((st, h["Set-Cookie"], a), (200, None, {"state": "waiting"}))
+    self.assertIn({"name": "iPhone, Safari"}, self.ask("GET", "/api/phones", cookie=self.token)[2]["waiting"])
+    self.assertEqual(self.ask("POST", "/api/phone/number", {"number": w["number"]}, self.token)[2], {"name": "iPhone, Safari"})
+    st, h, a = self.ask("POST", "/api/phone/wait", {"secret": w["secret"]}, **headers)
+    self.assertEqual((st, a), (200, {"state": "in"}))
     return re.match(rf"shipyard_{self.port}=([\w-]+);", h["Set-Cookie"])[1], h["Set-Cookie"]
 
   def test_the_way_in(self):
@@ -314,6 +435,11 @@ class ServerTest(unittest.TestCase):
       self.assertIn(part, cookie)
     self.assertNotIn("Secure", self.sign_in()[1])  # (plain http: the browser would not keep it)
     self.assertEqual(self.ask("GET", "/api/state", cookie=key)[0], 200)
+    self.assertIn(f"Max-Age={phones.COOKIE_FOR}", cookie)
+    for etag in ({}, {"If_None_Match": "*"}):  # (opened again: its cookie anew, the same key; not the token's)
+      st, h, _ = self.ask("GET", "/", cookie=key, X_Forwarded_Proto="https", **etag)
+      self.assertEqual((st, h["Set-Cookie"]), (200, cookie))
+    self.assertIsNone(self.ask("GET", "/", cookie=self.token)[1]["Set-Cookie"])
     mine = [p for p in self.ask("GET", "/api/phones", cookie=key)[2]["phones"] if p["here"]]
     self.assertEqual([p["name"] for p in mine], ["iPhone, Safari"])
     self.assertEqual(self.ask("POST", f"/api/phone/{mine[0]['id']}/remove", {}, self.token)[2], {"name": "iPhone, Safari"})
@@ -323,14 +449,17 @@ class ServerTest(unittest.TestCase):
 
   def test_no_way_in(self):
     self.assertEqual(self.ask("POST", "/api/phone/in", {"code": "x" * 22})[0], 400)
-    self.assertEqual(self.ask("POST", "/api/phone/in", {})[0], 400)
+    self.assertEqual(self.ask("POST", "/api/phone/in", {"code": ""})[0], 400)
+    self.assertEqual(self.ask("POST", "/api/phone/in", {"code": None})[0], 400)
+    for no in ({}, {"secret": "x"}, {"secret": None}, {"number": "0000"}):
+      self.assertEqual(self.ask("POST", "/api/phone/wait", no)[::2], (200, {"state": "gone"}))
     self.assertEqual(self.ask("POST", "/api/phone/in", {"code": "x" * 5000})[0], 400)
     for t in ("text/plain", "text/plain; x=application/json", "application/jsonp"):  # (a page elsewhere can send that)
       self.assertEqual(self.ask("POST", "/api/phone/in", {"code": "x"}, Content_Type=t)[0], 415, t)
     for odd in ([1], 1, "x"):
       self.assertEqual(self.ask("POST", "/api/phone/in", odd)[0], 400, odd)
     self.assertEqual(self.ask("GET", f"/?token={self.sign_in()[0]}")[0], 401)  # (a phone's key is no token)
-    for method, path in (("POST", "/api/phone/code"), ("GET", "/api/phones"), ("POST", "/api/phone/1/remove")):
+    for method, path in (("POST", "/api/phone/code"), ("POST", "/api/phone/number"), ("GET", "/api/phones"), ("POST", "/api/phone/1/remove")):
       self.assertEqual(self.ask(method, path, {} if method == "POST" else None)[0], 401, path)
 
   def test_no_page_elsewhere(self):
@@ -395,17 +524,44 @@ class ServerTest(unittest.TestCase):
     r = self.sb.cli("phone", "-p", port, check=False)
     self.assertEqual((r.returncode, "No shipyard serve answers" in r.stderr), (2, True))
 
+  def scanned(self, **kw):
+    """shipyard phone, its code scanned: the process, what the phone was told."""
+    p = subprocess.Popen(self.sb.argv("phone", "-p", self.port), env=self.sb.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
+    self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close()))
+    m = next(m for line in p.stdout if (m := re.match(rf"https://{re.escape(NAME)}/phone#([\w-]+)$", line.strip())))
+    return p, self.ask("POST", "/api/phone/in", {"code": m[1]}, User_Agent=IPHONE)[2]
+
+  def test_cli_typed_in_the_page(self):
+    """The number typed in the page while the command asks for it, or where it has nobody to ask: it sees that, and ends."""
+    for stdin in (subprocess.PIPE, subprocess.DEVNULL):
+      with self.subTest(stdin=stdin):
+        p, w = self.scanned(stdin=stdin)
+        if stdin == subprocess.PIPE:
+          self.addCleanup(p.stdin.close)
+        time.sleep(1.5)
+        self.assertIsNone(p.poll())
+        self.ask("POST", "/api/phone/number", {"number": w["number"]}, self.token)
+        self.assertEqual(p.wait(10), 0)
+        out = p.stdout.read()
+        self.assertIn("Signed in: iPhone, Safari", out)
+        self.assertEqual("is to be typed in shipyard, under Open on a phone" in out, stdin == subprocess.DEVNULL, out)
+
+  def test_cli_a_server_of_before(self):
+    """One that asks for no number: who signed in by the code."""
+    says = iter([{"code": {"state": "waiting"}}, {"code": {"state": "used", "phone": "iPhone, Safari"}}])
+    with mock.patch.object(cli_phone, "ask", lambda *a: next(says)), mock.patch("builtins.print") as said:
+      self.assertEqual(cli_phone.wait_for(None, 1, "x"), 0)
+    said.assert_called_once_with("Signed in: iPhone, Safari")
+
   def test_cli_code(self):
-    """shipyard phone: the code, then who signed in by it."""
-    p = subprocess.Popen(self.sb.argv("phone", "-p", self.port), env=self.sb.env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    self.addCleanup(p.stdout.close)
-    self.addCleanup(p.kill)
-    for line in p.stdout:
-      if m := re.match(rf"https://{re.escape(NAME)}/phone#([\w-]+)$", line.strip()):
-        break
-    self.assertEqual(self.ask("POST", "/api/phone/in", {"code": m[1]}, User_Agent=IPHONE)[0], 200)
-    out = p.communicate(timeout=20)[0]
-    self.assertEqual((p.returncode, out.strip().splitlines()[-1]), (0, "Signed in: iPhone, Safari"))
+    """shipyard phone: the code, the number asked for (a wrong one: again), then who signed in."""
+    p, w = self.scanned(stdin=subprocess.PIPE)
+    out = p.communicate(f"{(int(w['number']) + 1) % 10000:04}\n\n{w['number']}\n", timeout=20)[0]
+    self.assertEqual(p.returncode, 0, out)
+    self.assertIn("iPhone, Safari waits. The number it shows: ", out)
+    self.assertIn("look again (2 tries left)", out)
+    self.assertTrue(out.strip().endswith("Signed in: iPhone, Safari"), out)
+    self.assertEqual(self.ask("POST", "/api/phone/wait", {"secret": w["secret"]})[2], {"state": "in"})
 
 
 class NoTokenTest(unittest.TestCase):
@@ -431,7 +587,7 @@ class RestartTest(unittest.TestCase):
     self.addCleanup(sb.close)
     y = sb.yard()
     p = Phones(y, 1)
-    key = p.sign_in(p.new_code()["code"], IPHONE)
+    key = sign_in(p)
     for args, left in (((), 1), (("--new-token",), 0)):
       with sb.server(token=True, args=args) as url:
         c = http.client.HTTPConnection(url.removeprefix("http://"), timeout=30)

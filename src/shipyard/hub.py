@@ -371,6 +371,7 @@ input { width: 100%; box-sizing: border-box; margin-bottom: 10px; font-family: u
 button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
 .ph { display: none; }
 @media (max-width: 700px), (max-height: 500px) and (pointer: coarse) { input, button { font-size: 16px; min-height: 40px; } form { box-sizing: border-box; } .ph { display: block; } }
+@media (pointer: coarse) { .ph { display: block; } }
 </style></head><body><form method="get" action="/">
 <h1>{title}</h1>{phone}<p>Enter the token that <code>{script}</code> printed in its terminal.</p>{error}
 <input name="token" type="password" autocomplete="current-password" placeholder="token" autofocus required>

@@ -537,17 +537,20 @@ is kept while the page refreshes, and in the browser.
 - **Security:** listens on 127.0.0.1, checks the `Host` header, takes JSON posts only, and needs the
   access token (`~/.shipyard/token`).
 - **From a phone:** press the phone in the page's header (*Open on a phone*), or run `shipyard phone`, and scan the QR code with
-  the phone's camera; the link opens in its browser, *Open shipyard* signs it in. The server stays on 127.0.0.1 of the
+  the phone's camera; the link opens in its browser. After *Open shipyard* the phone shows a number of 4 digits: type it on the computer,
+  where the code was, and the phone is in. The server stays on 127.0.0.1 of the
   computer it runs on; [Tailscale](https://tailscale.com), on it and on the phone (the same account, switched on), passes the
   page on, encrypted, to your own devices only. Once, on the computer:
   ```
   tailscale serve --bg 8766    # https://pc.tail1234.ts.net → 127.0.0.1:8766; stays on (off: tailscale serve --https=443 off)
   ```
   shipyard asks Tailscale for that address (a [Service](https://tailscale.com/docs/features/tailscale-services)'s name too) and takes requests for it; `--allow-host NAME` is only for a name
-  Tailscale does not know, e.g. of another proxy. A code signs in one browser, within 2 minutes; a picture of it is of no use after that.
-  Each phone has a key of its own for a year, not the token: *Remove* in the same dialog (`shipyard phone --list`, `--remove ID`)
-  signs it out at once, `shipyard serve --new-token` every phone and browser. The icon *Add to Home Screen* makes may have to be
-  signed in by itself. By hand: `https://pc.tail1234.ts.net/` and the token (`cat ~/.shipyard/token`).
+  Tailscale does not know, e.g. of another proxy. A code is good for one browser and 2 minutes. Who scans it off your screen before you is not in either: that phone's number is
+  one you do not type (yours then says the code was used: take a new one).
+  Each phone has a key of its own, not the token, and stays signed in until it is removed: *Remove* in the same dialog (`shipyard phone --list`,
+  `--remove ID`) signs it out at once, `shipyard serve --new-token` every phone and browser. Its browser keeps the key 400 days
+  after shipyard was last opened there, and loses it with the site's data. The icon *Add to Home Screen* makes may have to be
+  signed in by itself, without a code: *show a number here* on its page, typed on the computer as above. By hand: `https://pc.tail1234.ts.net/` and the token (`cat ~/.shipyard/token`).
   Whoever is signed in runs commands as you: a phone lost while signed in may have been used to read the token as well, so
   `--new-token` then. An address open to the whole internet (`tailscale funnel`) gets no code, and what
   comes in by it is refused; not so one as TCP (`tailscale funnel --tcp`), which shipyard cannot tell from this computer: never
