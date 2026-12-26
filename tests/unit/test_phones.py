@@ -185,6 +185,14 @@ class KeysTest(PhonesCase):
       self.y.db = db
     self.assertEqual((len(tried), db.in_transaction, self.p.listed()[0]["seen"]), (1, False, 0))
 
+  def test_no_transaction_left_open(self):
+    """A value the database cannot take: said, and the next write goes on."""
+    self.key()
+    for v in ("\ud83d", 1 << 70):
+      with self.assertRaises((UnicodeError, OverflowError)):
+        self.y.x("UPDATE phones SET name=?", (v,))
+      self.assertFalse(self.y.db.in_transaction)
+
   def test_after_a_year(self):
     key = self.key()
     self.y.x("UPDATE phones SET at=at-?", (phones.KEY_FOR + 1,))

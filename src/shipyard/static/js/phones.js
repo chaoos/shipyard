@@ -66,7 +66,7 @@ function openPhones() {
       const say = dl.querySelector('[data-phone-err]'), here = 'here' in b.dataset;
       say.textContent = '';
       try { await api(`/api/phone/${b.dataset.phoneOut}/remove`, {}); } catch (err) {
-        if (err.status !== 404) { say.textContent = `${b.dataset.name} is still signed in: ${err.message}`; return; }  // (404: gone already, the list says so)
+        if (err.status !== 404 && !(here && err.status === 401)) { say.textContent = `${b.dataset.name} is still signed in: ${err.message}`; return; }  // (404, of this one 401: gone already)
       }
       if (here) dl.close(); else look(dl);  // (this one: the header says it is signed out)
     }

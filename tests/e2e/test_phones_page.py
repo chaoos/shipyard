@@ -109,6 +109,26 @@ class PhonesPageTest(PageTest):
     expect(pg.locator("[data-phone-err]")).to_be_empty()
     self.assertTrue(pg.evaluate("document.activeElement.matches('[data-close]')"))
 
+  def test_removes_itself(self):
+    """A device with the button (a tablet) removes itself, also when it was removed meanwhile: the dialog goes, no error."""
+    for gone in (False, True):
+      with self.subTest(gone=gone):
+        cx = self.browser.new_context(viewport={"width": 1024, "height": 768})
+        self.addCleanup(cx.close)
+        t = cx.new_page()
+        t.goto(self.phone(self.link(self.page())).url)
+        t.click("#in")
+        t.wait_for_selector("html[data-ready]", state="attached")
+        t.click("#phone-open")
+        expect(t.locator("[data-phone-out][data-here]")).to_have_count(1)
+        t.once("dialog", lambda d: d.accept())
+        if gone:
+          with contextlib.closing(sqlite3.connect(self.sb.state / "shipyard.sqlite", timeout=30)) as db, db:
+            db.execute("DELETE FROM phones")
+        t.click("[data-phone-out][data-here]")
+        expect(t.locator("#phones-dlg")).to_have_count(0)
+        expect(t.locator("#conn-banner")).to_contain_text("Signed out")
+
   def test_from_another_page(self):
     """A page of another port here has the cookie sent with what it asks (the same site): no command of its is taken."""
     self.phone(self.link(self.page())).tap("#in")

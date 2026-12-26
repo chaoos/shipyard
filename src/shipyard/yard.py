@@ -165,7 +165,7 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
       try:
         cur = self.db.execute(sql, args)
         self.db.commit()
-      except sqlite3.Error:
+      except BaseException:  # (also a value it cannot take: half an emoji, a number too large)
         if own and self.db.in_transaction:  # (not left open: what is written next would be in it)
           self.db.rollback()
         raise
