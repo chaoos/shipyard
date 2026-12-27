@@ -391,7 +391,11 @@ class PhoneDialogTest(PhoneBase):
     for hash_, wait in (("#/builds", "#v-builds input"), ("#/runs", "#nav-run"), ("#/runs/demo/settings/where", "#study-form"), ("#/runs/demo/settings/varies", "#study-form"),
                         ("#/runs/demo/settings/toml", "#nav-run"), ("#/runs/many/points", "table.pgrid"), ("#/config/codes/demo/build", "#cfg-editor .ehead"), ("#/config/codes/demo/toml", "#cfg-raw")):
       with self.subTest(hash=hash_):
-        fields = self.phone(hash_, wait=wait).evaluate(small)
+        pg = self.phone(hash_, wait="#mfbtn" if hash_ == "#/builds" else wait)
+        if hash_ == "#/builds":  # (its field: behind Filter)
+          pg.locator("#mfbtn").tap()
+          pg.wait_for_selector(wait)
+        fields = pg.evaluate(small)
         seen += len(fields)
         self.assertEqual([f for f in fields if f[1] < 16], [])
     self.assertGreater(seen, 20)
@@ -493,18 +497,12 @@ class PhoneTablesTest(PhoneBase):
         expect(ticks).to_have_count(1)
 
   def test_others_scroll_in_their_box(self):
-    """Results and the Builds matrix: wider than the screen, in a box that scrolls; a build whole beside the code's name."""
+    """Results: wider than the screen, in a box that scrolls."""
     for size in (PORTRAIT, SMALL):
       with self.subTest(size=size):
         pg = self.phone(f"#/runs/{points.RES}/results", size, "#run-view .wrap table.runs")
         self.assertFits(pg)
         self.assertGreater(pg.locator("#run-view .wrap").evaluate("e => e.scrollWidth - e.clientWidth"), 0)
-        pg = self.phone("#/builds", size, "#matrix td.cell")
-        self.assertFits(pg)
-        code, cell, box = (pg.locator(s).first.bounding_box() for s in ("#matrix td.code", "#matrix td.cell", ".mwrap"))
-        self.assertLess(code["width"], size[0] / 2)
-        self.assertGreater(cell["width"], 120)
-        self.assertLessEqual(cell["x"] + min(cell["width"], 170), box["x"] + box["width"])
 
   def test_the_plan_of_run(self):
     pg = self.phone(f"#/runs/{points.NAME}/points", SMALL, "table.pgrid")

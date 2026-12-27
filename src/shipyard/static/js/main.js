@@ -5,6 +5,7 @@ import {wireAttention} from './attention.js';
 import {closeCell, wireActions} from './builds/actions.js';
 import {pollLog, wireDiagFlags, wireTargetFields} from './builds/detail.js';
 import {wireFilter, wireMatrix} from './builds/matrix.js';
+import {openFilter, wirePhoneMatrix} from './builds/phone.js';
 import {wireBuildSys} from './config/buildsys.js';
 import {wireCleanup} from './config/cleanup.js';
 import {closeCmd, wireCommands} from './config/commands.js';
@@ -78,6 +79,7 @@ wireActivity();  // (the start page; the numbers beside Builds and Runs show its
 wireAttention();  // (its Needs attention)
 wireNotify();  // (its head: desktop notifications)
 wireMatrix();
+wirePhoneMatrix();  // (a phone's matrix: the sheets of its cells and names, Filter, ⋯)
 wireMdFields();
 wireFilter();
 wireDiagFlags();
@@ -85,7 +87,7 @@ wireCombo();
 wireActKeys();  // (Enter and space on what is clicked but no button; after the combo box: an open list keeps its keys)
 wireShortcuts();  // (after the combo box: an open list keeps its keys)
 wireKeys();  // (the arrows in tabs, lists and the matrix)
-shortcut('/', () => view === 'builds' && !typing(), () => { $('#mq').focus(); $('#mq').select(); });
+shortcut('/', () => view === 'builds' && !typing(), () => { openFilter(); $('#mq').focus(); $('#mq').select(); });
 shortcut('/', () => view === 'run' && !typing(), () => { openList($('#run-list')); $('#run-q').focus(); });
 shortcut('Mod+s', () => view === 'config' && app.cfgTab !== 'history' && !!$('#cfg-editor .editor [data-cfg=save]'),
   () => $('#cfg-editor .editor [data-cfg=save]').click());  // (as a click: busy, its errors in sight)

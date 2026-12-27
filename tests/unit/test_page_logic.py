@@ -29,7 +29,7 @@ class NamesTest(unittest.TestCase):
 
   def test_imports_without_a_dom(self):
     self.assertEqual(run_js("lib/names.js", "Object.keys(m).sort()"),
-                     ["JOB_FOR", "JOB_OF", "buildMsgT", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shownNames", "shownVal", "sizeNames", "specWord", "tT", "targetHtml",
+                     ["JOB_FOR", "JOB_OF", "buildMsgT", "buildT", "buildsT", "cT", "inOrder", "instT", "mT", "msgT", "nameHtml", "reasonText", "setTitles", "shortNames", "shownNames", "shownVal", "sizeNames", "specWord", "tT", "targetHtml",
                       "titleOf", "valueTitle"])
 
   def test_title_of(self):

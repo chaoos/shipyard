@@ -56,7 +56,7 @@ class AppTabsTest(AppBase):
     """The numbers beside the signs: within their tab, a tap on them opens it."""
     pg = self.home(size=phone.SMALL)
     pg.route("**/api/state*", lambda r: self.numbers(r))
-    expect(pg.locator("#nav-attn")).to_have_text("12")
+    expect(pg.locator("#nav-attn")).to_have_text("12", timeout=20000)  # (with the page's next look at the state)
     expect(pg.locator("#nact-builds .run")).to_be_visible()
     for el, tab in (("#nav-attn", "#nav-activity"), ("#nact-builds", "#nav-builds")):
       x0, y0, x1, y1 = pg.locator(el).evaluate(BOX)
@@ -200,11 +200,9 @@ class AppTabsTest(AppBase):
         for view in TABS:
           inside(pg.locator(f"#nav-{view}").evaluate(BOX), view) if size == phone.LANDSCAPE else self.assertLessEqual(pg.locator(f"#nav-{view} .nic").evaluate(BOX)[3], size[1] - 34)
         self.assertGreaterEqual(pg.locator("#theme").evaluate(BOX)[1], e["top"])
-        if size == phone.PORTRAIT:  # (the matrix never higher than what is between the header and the tabs)
-          room = pg.evaluate("document.querySelector('nav').getBoundingClientRect().top - document.querySelector('header').offsetHeight")
-          pg.evaluate("dispatchEvent(new Event('resize')); const w = document.querySelector('.mwrap table'); w.style.height = '3000px'")
-          pg.wait_for_timeout(200)
-          self.assertLessEqual(pg.locator(".mwrap").evaluate("e => e.offsetHeight"), room)
+        pg.evaluate("document.querySelector('.mwrap table').style.height = '3000px'; scrollTo(0, 900)")  # (the machines' names stay below the header)
+        pg.wait_for_timeout(200)
+        self.assertAlmostEqual(pg.locator("#matrix thead").evaluate(BOX)[1], pg.locator("header").evaluate(BOX)[3], delta=1.5)
         pg.evaluate("""() => { const d = document.createElement('dialog'); d.id = 'dt'; d.innerHTML = '<form><h4>T</h4><div class="row"><button type="button" id="dq">OK</button><button type="button" id="dr" style="margin-left:auto">No</button></div></form>'; document.body.append(d); d.showModal(); }""")
         for s in ("#dt h4", "#dq", "#dr"):
           inside(pg.locator(s).evaluate(BOX), s)

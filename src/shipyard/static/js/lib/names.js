@@ -60,3 +60,14 @@ export const buildMsgT = msg => String(msg ?? '').replace(BUILD_NAMES, (all, pre
 export const specWord = (kind, id) => /^[\w.-]+$/.test(titleOf(kind, id)) ? titleOf(kind, id) : id;
 // a cell's reason by title: "{code} stale|rebuilt|not built" (the server's, by id: the code mapped)
 export const reasonText = r => { const m = /^(\S+)( stale| rebuilt| not built)$/.exec(r); return m ? cT(m[1]) + m[2] : r; };
+// Names of one kind (a machine's environments: gpu/mi300/prgenv-gnu/25.07:v12, cpu/mi300/…) each by what tells it from the
+// others, short enough for a phone's column: its parts (between / and _) that not all of them have, of those that come
+// together only the first; as they are where that says nothing
+export function shortNames(names) {
+  const parts = names.map(n => [...new Set(n.split(/[\/_]/).filter(Boolean))]), at = new Map(), keep = new Set();
+  parts.forEach((ps, i) => { for (const p of ps) at.set(p, (at.get(p) || '') + i + ' '); });
+  const seen = new Set([names.map((n, i) => i + ' ').join('')]);  // (in all of them)
+  for (const [p, where] of at) if (!seen.has(where)) { seen.add(where); keep.add(p); }
+  const out = parts.map(ps => ps.filter(p => keep.has(p)).join(' '));
+  return out.every((n, i) => n && out.indexOf(n) === i) ? out : names;
+}

@@ -44,5 +44,26 @@ class MatrixFitTest(unittest.TestCase):
     self.assertEqual(self.bands([], 800), [[]])
 
 
+class ShortNamesTest(unittest.TestCase):
+  """A phone's Builds: a machine's environments each by what tells it from the others (lib/names.js shortNames)."""
+  def setUp(self):
+    need_node(self)
+
+  def test_what_tells_them_apart(self):
+    for names, want in (([x.split("%")[1] for x in BEV], ["gpu mi300", "gpu mi200", "cpu mi300", "cpu mi200"]),
+                        # (what comes together: the first of it)
+                        (["hopper/linalg-complex/25.10:v1", "hopper/prgenv-gnu/25.6:v2", "grace/linalg-complex/25.10:v1", "grace/prgenv-gnu/25.6:v2"], ["hopper linalg-complex", "hopper prgenv-gnu", "grace linalg-complex", "grace prgenv-gnu"]),
+                        (["a100/st26_gcc-14-3_cuda-13_ompi", "a100/st26_gcc-14-3_cuda-13_psmpi", "epyc7742/st26_gcc-14-3_ompi", "epyc7742/st26_gcc-14-3_psmpi"], ["a100 ompi", "a100 psmpi", "epyc7742 ompi", "epyc7742 psmpi"]),
+                        (["gpu", "cpu"], ["gpu", "cpu"])):
+      with self.subTest(names=names):
+        self.assertEqual(run_js("lib/names.js", f"m.shortNames({json.dumps(names)})"), want)
+
+  def test_as_they_are(self):
+    """One alone, one that is all of another's and no more, the same parts in another order: whole."""
+    for names in (["gpu/mi300"], ["gnu", "gnu/debug"], ["a/b", "b/a"], []):
+      with self.subTest(names=names):
+        self.assertEqual(run_js("lib/names.js", f"m.shortNames({json.dumps(names)})"), names)
+
+
 if __name__ == "__main__":
   unittest.main()

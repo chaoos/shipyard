@@ -568,7 +568,12 @@ is kept while the page refreshes, and in the browser.
 - **On a phone** (a window up to 700 px wide, or a phone held sideways) the page is the same, everything in it, laid out for the
   screen: only the header stays as it scrolls, tabs and commands are lines that scroll sideways, *Save* and the commands on
   what is chosen are at the bottom of the screen. The list of the studies (the machines, the codes) is a line, open on a tap.
-  Tables are cards, a row each (sorted by the strip above them); the Builds matrix and Results scroll sideways in their box.
+  Tables are cards, a row each (sorted by the strip above them); Results scroll sideways in their box.
+  *Builds* has the whole matrix on one screen: a column per machine, a small square per environment, always in the same place
+  (more than 6 environments: how many of each state; more machines than fit: it scrolls sideways; *⋯* says what the colours mean, and has *Check remotes*). Tap a cell: a sheet with each of its builds, the environment's whole name, its state, error and *Update*; a line
+  opens the build, *‹ Builds* goes back to where you were. Tap a code's or variant's name: its commit, its remote and its builds on every machine. Tap a
+  machine's name: that machine alone, a column per environment; its name at the left, or *‹ all machines*: all of them again. *Filter* has the field, the machines and codes to pick, and rows and columns
+  swapped; codes and machines without a match are left out, the other squares of a cell dimmed. *Recent builds* are the last five, then *more*.
   Data points: a card each, a line per machine; tap a square, a machine's name or a tick to choose, *Select range* for what
   Shift does (the first, then the last), *Open* for what a double click does. **What the mouse is told by hovering, a finger held half a second
   on it is told** (a tablet too), of a button that is off a tap. In Settings and Configuration the placeholders are folded below the form; in *Plot* a plot's

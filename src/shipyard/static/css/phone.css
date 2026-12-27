@@ -147,7 +147,7 @@
   .mtest pre { max-width: 100%; }
   #ptatt:has(.attview, .pulse) { min-height: calc(100vh - var(--hdr, 52px) - 40px); }  /* (the attempt chosen: room to have its head at the top while it loads, a short one too) */
   .orphans[data-cards][data-cards] > * > tr.cgroup { display: block; margin-top: 14px; padding: 0 0 4px; border: 0; } .orphans[data-cards][data-cards] > * > tr.cgroup > th { display: block; padding: 0; border: 0; }
-  .recent[data-cards][data-cards] > tbody > tr[data-id] > td { white-space: normal; }
+  .recent[data-cards][data-cards] > tbody > tr[data-id] > td { white-space: normal; } #recent.few > tbody > tr:first-child:has(> th) { display: none; }  /* (the last few: nothing to sort) */
   .recent[data-cards][data-cards] > tbody > tr > td:nth-child(3) { flex: 1 1 calc(100% - 150px); }
   .recent[data-cards][data-cards] > tbody > tr > td:last-child:not(:empty) { flex-basis: 100%; }
   /* (the jobs Run… would submit: what a job is, its five numbers below, each under its name) */
@@ -157,7 +157,7 @@
   table[data-cards="nums"][data-cards] > * > tr > :is(th, td:last-child) { grid-column: 1 / -1; }
   table[data-cards="nums"][data-cards] > * > tr.pshape { display: block; padding: 6px 0 4px; margin: 0; border: 0; } table[data-cards="nums"][data-cards] > * > tr.pshape > th { display: block; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; pointer-events: none; }  /* (no head to sort by) */
 
-  /* --- the other tables: wrapped to the screen's width; what cannot (the Builds matrix, results) scrolls sideways in its box --- */
+  /* --- the other tables: wrapped to the screen's width; what cannot (results) scrolls sideways in its box --- */
   .kv { width: 100%; }
   .kv:not(.tgtable) th { width: 84px; min-width: 84px; white-space: normal; overflow-wrap: anywhere; padding: 6px 8px 6px 0; } .kv.vplaces th { width: 112px; min-width: 112px; } .kv td { padding: 6px 0; overflow-wrap: anywhere; }
   :is(.vhlist, .atthist), :is(.vhlist, .atthist) > tbody { display: block; }  /* (when and what in a line, the text below) */
@@ -173,14 +173,58 @@
   table:not([data-cards]) th select.tfilter { max-width: 130px; text-overflow: ellipsis; }  /* (a machine's list at the head of its column: no wider than what is in it) */
   ul.attnl li .evs { flex-basis: calc(100% - 3em); }  /* (beside its mark, not below it) */
   #ov table.ptbyh td:first-child { white-space: normal; overflow-wrap: anywhere; width: auto; }
-  /* (Builds: the codes' columns as builds/matrix.js counts them there) */
-  #matrix th:first-child, #matrix td.code { width: 120px; }
-  #matrix col.cg { width: 76px; } #matrix col.cl { width: 92px; } #matrix td.code.leaf { left: 76px; }
-  #matrix.compact th:first-child, #matrix.compact td.code { width: 104px; } #matrix.compact col.cg { width: 76px; } #matrix.compact col.cl { width: 76px; } #matrix.compact td.code.leaf { left: 76px; }
-  #matrix:not(.compact) td.code .ep { white-space: normal; overflow: visible; }
-  #matrix td.code .cellerr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }  /* (all of it: a finger held on it) */
-  #matrix td.code { padding: 6px; overflow-wrap: anywhere; } #matrix.compact td.code { padding: 3px 4px; }
-  #matrix :is(td.code, th.envh) .nic { display: none; } #matrix .cline > a.focus { flex-shrink: 0; max-width: calc(100% - 14px); } #matrix .cline > .cellerr { min-width: 0; }
+  /* --- Builds (builds/phone.js): one line of controls (the filter, and what is seldom wanted, behind a button each), the matrix on one
+     screen: a column per machine, a square per environment; the machines' names stay at the top of the page --- */
+  #v-builds { position: relative; }
+  #v-builds > h2:first-of-type { min-height: 36px; margin: 0 0 6px; gap: 0 6px; } #v-builds > h2:first-of-type > .nic { margin-right: 0; }
+  #v-builds > h2:first-of-type > .hsub { display: none; } #v-builds > h2:first-of-type > .row { display: contents; }
+  #mworking { position: absolute; left: 32px; top: 1px; font-size: 10px; line-height: 12px; }
+  #mfbtn { margin-left: auto; padding: 0 12px; } #mfbtn.on { border-color: var(--accent); color: var(--accent); } #mmore { min-width: 40px; }
+  #mfbtn[aria-expanded="true"], #mmore[aria-expanded="true"] { background: var(--code); }
+  #build-stale { margin-left: auto; padding: 0 10px; } #build-stale + #mfbtn { margin-left: 0; } #build-stale:disabled:not(.busy) { display: none; } #build-stale:disabled:not(.busy) + #mfbtn { margin-left: auto; }
+  @media (max-width: 350px) { #v-builds > h2:first-of-type { gap: 0 4px; } #v-builds > h2:first-of-type > .nic { display: none; } #v-builds > h2:first-of-type > .row > button, #mfbtn { padding: 0 8px; } #mworking { left: 0; } }  /* (all of it in the one line, also with a filter on) */
+  #v-builds:not(.mmopen) :is(#check-remotes, #rchecked:not(.now)) { display: none; }
+  #check-remotes, #rchecked { order: 2; } #rchecked { order: 3; font-weight: 400; } #rchecked.now { flex: 1 1 100%; } #v-builds.mmopen > h2:first-of-type::after { content: ''; order: 1; flex: 1 1 100%; height: 6px; }
+  #v-builds:not(.mfopen) :is(#mq, #mopts, #mfilt) { display: none; } #v-builds #mchips { order: -1; } #mopts [aria-label="Cells"] { display: none; }
+  #v-builds .mbar { margin-bottom: 6px; } #mfilt { padding-bottom: 6px; }
+  #mlegend { gap: 7px 14px; padding: 2px 2px 8px; } #mlegend .how { white-space: normal; }
+  :is(#mlegend, #matrix.phm) .sq { width: 13px; height: 13px; border-radius: 3px; font: 700 9px/13px system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex: none; }
+  :is(#mlegend, #matrix.phm) .sq.off { opacity: .22; } :is(#mlegend, #matrix.phm) .sq.off:is(.s-never-built, .s-cleaned, .s-configured, .s-checking, .s-cancelled) { opacity: .5; background: none; } :is(#mlegend, #matrix.phm) .sq.off:is(.s-never-built, .s-cleaned, .s-configured, .s-checking, .s-cancelled):not(.new) { box-shadow: inset 0 0 0 1px var(--muted); } :is(#mlegend, #matrix.phm) .sq.new { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--new); }
+  :is(#mlegend, #matrix.phm) .sq.gap { background: none; } :is(#mlegend, #matrix.phm) .sq.gap::before { content: ''; width: 3px; height: 3px; border-radius: 50%; background: var(--line); }
+  .pwarn { color: var(--err); }
+  .mwrap { overflow: visible; max-height: none; background: var(--panel); } .mwrap.sideways { overflow: auto; max-height: calc(100dvh - var(--hdr, 52px) - var(--low, 0px) - 8px); }
+  #matrix.phm col.pc { width: var(--pc, 44px); }
+  #matrix.phm > thead { top: var(--hdr, 52px); z-index: 2; } .mwrap.sideways > #matrix.phm > thead { top: 0; }
+  #matrix.phm :is(th, td) { width: auto; padding: 0; border: 0; vertical-align: middle; background: none; }
+  #matrix.phm > thead :is(th, td) { background: var(--panel); box-shadow: inset 0 -1px var(--line); text-align: center; } #matrix.phm > thead > tr:first-child > :first-child { border-radius: 10px 0 0; } #matrix.phm > thead > tr:first-child > :last-child { border-radius: 0 10px 0 0; }
+  #matrix.phm button:not(.small) { display: block; width: 100%; min-height: 36px; margin: 0; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; white-space: normal; }
+  #matrix.phm > thead button { padding: 2px 1px !important; color: var(--muted); font-size: 10.5px !important; line-height: 12px !important; font-weight: 600 !important; } #matrix.phm td.corner > button { padding-left: 9px !important; color: var(--accent); font-size: 12px !important; line-height: 14px !important; text-align: left; }
+  #matrix.phm th.code { position: static; text-align: left; } #matrix.phm .pname { display: flex !important; align-items: center; gap: 3px; padding: 0 3px 0 14px !important; color: var(--fg) !important; font-size: 12.5px !important; line-height: 15px !important; font-weight: 500 !important; text-align: left; }
+  #matrix.phm :is(.solo, .pg) .pname { padding-left: 9px !important; font-weight: 650 !important; font-size: 13px !important; }
+  #matrix.phm .pn { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; padding: 1px 0 2px; } #matrix.phm .pname > :not(.pn) { flex: none; font-size: 12px; }
+  #matrix.phm tr.pg > * { box-shadow: inset 0 1px var(--line); } #matrix.phm > tbody > tr:first-child > * { box-shadow: none; }
+  #matrix.phm tr.pg > th[colspan] .pname { min-height: 36px; margin: 0 0 -6px; } #matrix.phm td.cell { height: 38px; }
+  #matrix.phm td.cell > .cl { display: flex; align-items: center; justify-content: center; } #matrix.phm td.cell:hover { background: none; } #matrix.phm .cl:active, #matrix.phm .pname:active { background: var(--code); }
+  #matrix.phm td.na { text-align: center; opacity: .55; } #matrix.phm td.pnone { padding: 14px 10px; }
+  #matrix.phm .q { display: grid; gap: 3px; grid-template-columns: repeat(2, 13px); } #matrix.phm .q.n1 { grid-template-columns: 29px; } #matrix.phm .q.n1 > .sq { width: 29px; height: 20px; font-size: 12px; }
+  #matrix.phm.alone .q.n1 { grid-template-columns: 34px; } #matrix.phm.alone .q.n1 > .sq { width: 34px; height: 24px; }
+  #matrix.phm .q.n6 { grid-template-columns: repeat(3, 11px); gap: 2px; } #matrix.phm .q.n6 > .sq { width: 11px; height: 13px; } #matrix.phm .q.nn { display: flex; flex-wrap: wrap; justify-content: center; } #matrix.phm .q.nn > .sq { width: auto; min-width: 13px; padding: 0 2px; } #matrix.phm .q.nn > .s-up-to-date:not(.off) { background: color-mix(in srgb, var(--ok) 50%, var(--panel)); opacity: 1; } #matrix.phm .q.nn > .s-up-to-date > span { color: var(--fg); }
+  /* (a table wider than the screen: the names stay as it scrolls) */
+  .mwrap.sideways > #matrix.phm :is(th.code, td.corner) { position: sticky; left: 0; z-index: 1; background: var(--panel); } .mwrap.sideways tr.pg > th[colspan] > .pname { position: sticky; left: 0; width: max-content !important; } .mwrap.sideways > #matrix.phm > thead th[colspan] > button { position: sticky; left: 114px; width: max-content; }
+  #v-builds.unconfigured :is(#mfbtn, #mmore, #mone) { display: none; }
+  /* a cell's detail: all of the screen, back to the matrix by its first line */
+  #v-builds.cellon > :not(#detail, #banner) { display: none; }
+  #v-builds.cellon .detail { margin-top: 0; } .dback { margin: -4px 0 4px -4px; } .dback > button { padding: 0 10px 0 4px; border: 0; background: none; color: var(--accent); font-size: 14.5px; }
+  /* the sheet of a cell, of a name */
+  .msheet .shin { min-height: 60px; } .msheet h4 { font-size: 15.5px; } .msheet h4 .meta { font-weight: 400; font-size: 13px; } .msheet h4:focus { outline: none; } .msheet > .row > [data-shback] { font-size: 20px; border: 0; background: none; margin-left: -8px; }
+  .msheet h5 { margin: 12px 0 0; font-size: 13px; } .shls { list-style: none; margin: 0; padding: 0; }
+  .shl { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; } .shls:last-child > .shl:last-child { border-bottom: 0; }
+  .shl > .shm { flex: 1; min-width: 0; } .shl > button.shm { display: block; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; }
+  .shn { display: block; margin-bottom: 3px; font: 600 12.5px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-wrap: anywhere; color: var(--fg); } .shl .row { gap: 4px 8px; } .shl .meta { overflow-wrap: anywhere; } .shl .cellerr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+  .shl > .go { flex: none; color: var(--muted); font-size: 20px; line-height: 1; } .shl > button.small { flex: none; } .shl:active { background: var(--code); } .badge.newb { background: var(--new); color: #1a1a1a; }
+  .shinfo { padding-bottom: 6px; } .shinfo > * { margin: 0 0 6px; } .shinfo > .row { margin-top: 10px; } .shinfo a.btn { font-size: 13px; } button.shm > .rbs { margin: 0 0 5px; } .shfoot { justify-content: flex-end; padding-top: 10px; }
+  .shnote > summary > .meta { display: -webkit-inline-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; vertical-align: bottom; } .shnote[open] > summary > .meta { display: none; }
+  dialog > .toasts { bottom: auto; top: max(calc(var(--hdr, 52px) + 6px), 88px); }  /* (below its first line too, its ✕ free) */
 
   /* --- a list (the studies; the machines and codes) folded to a line that says the one shown, open on a tap (lib/listline.js) --- */
   .listline { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 40px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
@@ -243,13 +287,12 @@
   :is(input[type="checkbox"], input[type="radio"])[type] { flex: none; width: 24px; height: 24px; margin: 0 2px 0 0; vertical-align: middle; accent-color: var(--accent); }
   .mbar.ptbar input[type="checkbox"] { width: 24px; }
   button.small { padding: 1px 11px; font-size: 13px; } button.icon, button.icon.small { min-width: 36px; padding: 0 8px; }
-  button:is(.lnk, .subtog, .missb), .ced button, #matrix button.tw { min-height: 0; }
+  button:is(.lnk, .subtog, .missb), .ced button { min-height: 0; }
   a.btn, .segs > a { display: inline-flex; align-items: center; } .mval > summary { display: flex; align-items: center; }
   label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: 36px; } label:not(.choice, .tk, .askopt, .pcshdirs > *, .jpick-list *, .mval-list *, .picklist *):has(> input:is([type="checkbox"], [type="radio"])) { display: inline-flex; align-items: center; gap: 6px; }
   summary { min-height: 36px; align-content: center; } details:is(.more, .hint) > summary { min-height: 0; }
   /* (the links that do or open something, beside a text: their place around them) */
-  :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw) { position: relative; } :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a, #matrix a.focus, #matrix .tw)::after { content: ''; position: absolute; inset: -9px -6px; }
-  #matrix .tw { z-index: 1; } #matrix a.focus::after { left: 0; }  /* (the fold's mark beside the name: each its own place) */
+  :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a) { position: relative; } :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a)::after { content: ''; position: absolute; inset: -9px -6px; }
   .subtog { position: relative; } .subtog::after, a.phfrom::after { content: ''; position: absolute; inset: -11px -10px; }
   .badge:is(a, button, [role="button"]), a:has(> .badge), a.phfrom { position: relative; } .badge:is(a, button, [role="button"])::after, a:has(> .badge)::after { content: ''; position: absolute; inset: -9px -3px; }
 

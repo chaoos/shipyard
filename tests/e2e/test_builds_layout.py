@@ -313,7 +313,7 @@ class WideMatrixTest(PageTest):
     column, not scrolled: where the cell's text begins (compact too, with less padding)."""
     pg = self.open("")
     expect(pg.locator(M01)).to_have_count(1)
-    for compact, width in (("0", 900), ("1", 240)):  # (240: a phone's codes are narrower, at 340 all fits)
+    for compact, width in (("0", 870), ("1", 300)):  # (its box, not the window: below 700 that has a phone's table)
       with self.subTest(compact=compact):
         pg.locator(f'[data-mcompact="{compact}"]').click()
         pg.locator("#mq").fill("multi")
@@ -321,7 +321,7 @@ class WideMatrixTest(PageTest):
         self.assertAlmostEqual(pg.locator("#matrix .mglab").evaluate("""e => { const th = e.closest('th');
           return e.getBoundingClientRect().left - th.getBoundingClientRect().left - th.clientLeft - parseFloat(getComputedStyle(th).paddingLeft); }"""), 0, delta=1)
         pg.locator("#mq").fill("")
-        pg.set_viewport_size({"width": width, "height": 800})  # (it scrolls past multi's first)
+        pg.locator(".mwrap").evaluate("(e, w) => { e.style.maxWidth = w + 'px'; }", width)  # (it scrolls past multi's first)
         got = pg.evaluate("""() => { const w = document.querySelector('.mwrap'), box = e => e.getBoundingClientRect();
           const l = [...document.querySelectorAll('#matrix .mglab')].find(e => /multi/.test(e.textContent)), th = l.closest('th');
           const edge = box(document.querySelector('#matrix td.code')).right;
@@ -379,7 +379,7 @@ class WideMatrixTest(PageTest):
     expect(pg.locator("#matrix td.code .name")).to_be_visible()
     pg.locator('[data-mrows="machine"]').click()
     expect(pg.locator("#matrix thead .rb.up")).to_have_text("↑1395")
-    pg.set_viewport_size({"width": 340, "height": 800})
+    pg.set_viewport_size({"width": 720, "height": 800})  # (narrower: a phone's table, test_phone_builds)
     self.assertTrue(pg.evaluate("[...document.querySelectorAll('#matrix thead th')].every(e => e.scrollWidth <= e.clientWidth + 1)"))
     pg.locator('[data-mcompact="0"]').click()
     expect(up).to_have_text("↑ 1395 not pushed")

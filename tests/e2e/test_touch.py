@@ -266,7 +266,8 @@ class TouchTitlesTest(phone.PhoneBase):
 
   def test_the_browsers_own_menu(self):
     """Not over what says its title (a link neither followed); there for a link without one, for text in a log and in a field."""
-    pg = self.phone("#/builds", wait="#mq")
+    pg = self.phone("#/builds", wait="#mfbtn")
+    pg.locator("#mfbtn").tap()  # (the filter's field)
     pg.evaluate("""() => { document.querySelector('#v-builds').insertAdjacentHTML('afterbegin', `<div id="t" title="around"><a id="t1" href="#/config" title="where">a link</a><br>
       <pre id="t3">a log <b id="t4" title="a word">word</b></pre></div><p><a id="t2" href="#/config">a link</a></p>`); }""")
     asks = lambda s, *types: [pg.evaluate(ASKS, [pg.locator(s).element_handle(), t]) for t in types]

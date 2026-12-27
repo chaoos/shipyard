@@ -1342,7 +1342,8 @@ class RevealTest(PageTest):
     pg.wait_for_function("() => document.querySelector('header').offsetHeight > 60")  # (two lines)
     pg.wait_for_function("() => getComputedStyle(document.documentElement).getPropertyValue('--hdr')"
                          " === document.querySelector('header').offsetHeight + 'px'")
-    cell(pg).locator(".badge").click()
+    pg.locator("#matrix td.cell .cl").first.click()  # (as narrow, a phone's matrix: the cell's sheet, its line)
+    pg.locator("#msheet .shl").first.click()
     expect(pg.locator("#detail .detail h3")).to_have_accessible_name("demo@local%default")
     pg.wait_for_function("""() => { const h = document.querySelector('#detail .detail h3').getBoundingClientRect().top;
       return h >= document.querySelector('header').offsetHeight && h < innerHeight; }""")

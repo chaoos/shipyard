@@ -7,7 +7,7 @@ export const motion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 export function wireHeader() {
   const h = document.querySelector('header'), set = () => document.documentElement.style.setProperty('--hdr', h.offsetHeight + 'px');
   set();
-  new ResizeObserver(set).observe(h);
+  new ResizeObserver(set).observe(h, {box: 'border-box'});  // (its padding too: what an app leaves free for a notch)
   let w = innerWidth;  // (a phone turned: the field in focus in a dialog in sight again)
   window.addEventListener('resize', () => {
     if (innerWidth === w) return;

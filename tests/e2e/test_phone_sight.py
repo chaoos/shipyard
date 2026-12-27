@@ -228,21 +228,6 @@ class PhoneSightTest(phone.PhoneBase):
           self.assertTrue(on.evaluate(HIT), (size, on.evaluate("e => e.outerHTML.slice(0, 90)")))
       self.assertGreater(len(seen), 4)
 
-  def test_a_cell_closed(self):
-    """Builds: a cell's detail opened below the matrix, closed: back at the cell."""
-    pg = self.phone("#/builds", wait="#matrix td.cell a.cl")
-    pg.add_style_tag(content="#recent-wrap { min-height: 2000px; }")  # (a page as long as with many builds)
-    cell = pg.locator("#matrix td.cell a.cl").last
-    self.middle(cell)
-    y = pg.evaluate("scrollY")
-    cell.tap()
-    pg.locator("#detail .detail").wait_for()
-    pg.wait_for_function("y => scrollY > y + 50", arg=y)
-    pg.locator("#detail [data-do='close']").tap()
-    expect(pg.locator("#detail .detail")).to_have_count(0)
-    self.assertAlmostEqual(pg.evaluate("scrollY"), y, delta=2)
-    self.assertInSight(pg.locator("#matrix td.cell a.cl").last)
-
   def test_commands_scroll(self):
     """Commands: all of it scrolls, its title and ✕ in sight; in landscape the choice of the build beside them."""
     for size, most in ((PORTRAIT, 60), (LANDSCAPE, 60)):

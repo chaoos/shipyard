@@ -13,9 +13,10 @@ import {cellHash, formatRoute} from '../lib/route.js';
 import {mdPlain} from '../lib/md.js';
 import {$, ROW_TAB, agoT, agoTip, asBtn, badge, closeBtn, cls, dur, esc, fmtMem, foldBtn, ico, kindOf, partsHtml, pulse, shPath, shaText, shortPath} from '../lib/util.js';
 import {refreshSoon, state} from '../live.js';
-import {renderNav, syncRoute, view} from '../nav.js';
+import {navBuilds, renderNav, syncRoute, view} from '../nav.js';
 import {pend, remCheckTotal, remChecking} from './actions.js';
-import {btChip, memText, progBar, progText, testChip, warnChip} from './detail.js';
+import {btChip, memText, progBar, progText, renderDetail, testChip, warnChip} from './detail.js';
+import {closeSheet, drawBar, drawSheet, fitPhone, phoneTable} from './phone.js';
 // --- matrix -----------------------------------------------------------------------------------------
 // The view (remembered in this browser): rows codes ▸ variants and columns machines ▸ environments, or swapped;
 // a filter (the CLI's code@machine%env:variant, with * and ?, several separated by spaces or commas; machines and codes
@@ -43,7 +44,7 @@ export function setFilter(r) {
   $('#mq').value = mv.q;
 }
 const RANK = {failed: 0, lost: 0, skipped: 0, stale: 1, running: 2, starting: 2, queued: 2, 'never built': 3, configured: 4, cleaned: 4, checking: 5, 'up to date': 6};
-const rank = c => RANK[c.state] ?? 5;
+export const rank = c => RANK[c.state] ?? 5;
 const mOf = c => c.machine.split('%')[0];
 // what is shown: the filter, the state chip and the machines and codes picked (a name no longer there dropped first);
 // one predicate for the matrix's cells, the stale ones its Update takes (app.staleShown) and Recent. Its parts for the
@@ -74,18 +75,18 @@ function matrixAxes(s) {
 }
 const sub = g => g.kind === 'code' ? g.leaves.length > 1 || g.leaves[0].variant !== 'default' : g.leaves.some(l => l.env);
 const isCollapsed = g => !!mv.collapsed[g.kind + ':' + g.key] && g.leaves.length > 1;
-const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(tT(name))}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
+export const facts = (name, m) => Object.entries(m.facts || {}).map(([k, v]) => `<span class="fact" title="the var ${esc(k)} of ${esc(tT(name))}: codes choose by it">${esc(k)}=${esc(v)}</span>`).join('');
 // a target as one types it in the filter: its machine by title when that is a spec word (lib/names.js specWord)
-const specT = t => { const i = t.indexOf('%'); return i < 0 ? specWord('machines', t) : specWord('machines', t.slice(0, i)) + t.slice(i); };
+export const specT = t => { const i = t.indexOf('%'); return i < 0 ? specWord('machines', t) : specWord('machines', t.slice(0, i)) + t.slice(i); };
 // a name's tooltip: its id (if not its title), its description (only ever shown there), and what a click on it does
-const idLine = (kind, id) => titleOf(kind, id) === id ? '' : `id ${id}\n`;
+export const idLine = (kind, id) => titleOf(kind, id) === id ? '' : `id ${id}\n`;
 const tipOf = (desc, only, idl = '') => esc(idl + (desc ? mdPlain(desc) + '\n' : '') + `(click: only ${only})`);
 const tw = g => g.leaves.length > 1 ? `<span class="tw"${foldBtn(!isCollapsed(g), g.kind === 'code' ? cT(g.key) : mT(g.key))} data-k="tw:${esc(g.kind + ':' + g.key)}" data-toggle="${esc(g.kind + ':' + g.key)}" title="${isCollapsed(g) ? 'expand' : 'collapse'}">${isCollapsed(g) ? '▸' : '▾'}</span>` : '';
 
 // the remote of a code's variant (as last checked) and what is only in the clone; full: with words for the detail;
 // code: while its remote is being asked (Check remotes), checking… instead of what the last check said; short (compact):
 // each its sign and number, the words first in its title
-function remoteBadges(r, full, code, short = false) {
+export function remoteBadges(r, full, code, short = false) {
   if (!r || r.kind === 'none') return '';
   const o = esc(r.remote || 'origin'), at = r.remote_sha ? r.remote_sha.slice(0, 10) : '', out = [];
   const rb = (kind, sign, words, tip) => out.push(`<span class="rb ${kind}" title="${short ? words + ': ' : ''}${tip}">${short ? sign : words}</span>`);
@@ -146,7 +147,7 @@ readSeen();
 const seenKey = c => `${c.code}@${c.machine}:${c.variant}`;
 export const lastDone = c => Math.max(0, ...[c.ok, c.last, c.partial].filter(b => b && b.finished).map(b => b.id));
 export const unseen = (k, id) => !!seen && id > (seen[k] || 0);
-const isNew = c => unseen(seenKey(c), lastDone(c));
+export const isNew = c => unseen(seenKey(c), lastDone(c));
 // each cell's newest finished job and how it ended ({cell: [id, state]}; a hidden page has it from /api/counts)
 export const endedOf = rows => Object.fromEntries(rows.flatMap(r => Object.values(r.cells)).map(c => {
   const n = lastDone(c), j = [c.ok, c.last, c.partial].find(b => b && b.id === n);
@@ -174,7 +175,7 @@ export function syncSeen(ended) {
   }
   if (changed) try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { }
 }
-const noUpdate = c => c.stages && c.stages.update;  // (why it cannot be updated: its render failed)
+export const noUpdate = c => c.stages && c.stages.update;  // (why it cannot be updated: its render failed)
 const newTip = c => isNew(c) ? ` · new: build ${lastDone(c)} finished since you last looked (click)` : '';
 
 // what the configuration says of a cell (tip: in full, and what to do); those every cell of a code's variant has alike
@@ -186,20 +187,36 @@ function cellNotes(c) {
   if (c.missing && c.missing.length) { const text = 'not set: ' + c.missing.join(', '); out.push({key: 'missing', text, tip: text + ' (requires_env: the environment there does not set them)'}); }
   return out;
 }
-function sharedNotes(row) {
+export function sharedNotes(row) {
   const cs = Object.values(row.cells).map(cellNotes);
   return cs.length < 2 ? [] : cs[0].filter(n => cs.every(ns => ns.some(x => x.key === n.key && x.text === n.text)));
 }
-const notesTip = ns => esc(ns.map(n => n.tip).join('\n'));
+export const notesTip = ns => esc(ns.map(n => n.tip).join('\n'));
 
 // compact: a square's sign, not its color alone (none: up to date, never built …), and what the squares say
 const SQ_GLYPH = {failed: '✗', lost: '✗', skipped: '✗', stale: '↻', running: '▶', starting: '▶', queued: '◷'};
-const glyph = st => SQ_GLYPH[st] ? `<span aria-hidden="true">${SQ_GLYPH[st]}</span>` : '';
+export const glyph = st => SQ_GLYPH[st] ? `<span aria-hidden="true">${SQ_GLYPH[st]}</span>` : '';
 const legendHtml = () => [...['up to date', 'stale', 'failed', 'running', 'queued'].map(st => [cls(st), glyph(st), st]), [cls('never built'), '', 'never built / cleaned / configured'],
   ['lnew', '', 'new'], ['lrbh', '', '↓ remote ahead'], [cls('never built'), '<span>3</span>', 'a group: its builds']].map(([k, g, w]) => `<span><span class="sq ${k}">${g}</span> ${w}</span>`).join('')
   + '<span>— not built there</span>';
 
 const cellName = c => `${cT(c.code)}${c.variant !== 'default' ? ':' + c.variant : ''}@${tT(c.machine)}`;
+// its Update, and what is below its state (of the matrix's cell, and of a phone's line of it: builds/phone.js): how far it is, what is
+// built and when (bid: the build, as a link maybe), why it is stale, what failed; shared: its variant's sharedNotes
+export function updateBtn(c) {
+  const busy = pend.has('build:' + seenKey(c));
+  return `<button class="small${busy ? ' busy' : ''}" data-build aria-label="Update ${esc(cellName(c))}" title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : noUpdate(c) ? esc(noUpdate(c)) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || noUpdate(c) || busy ? 'disabled' : ''}>Update</button>`;
+}
+export function cellInfo(c, bid, shared, act = c.active.length ? c.active[c.active.length - 1] : null) {
+  const ok = c.ok;
+  return `${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
+    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}${bid} · ${agoT(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
+    ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${agoT(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
+    ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
+    ${c.reasons.length ? `<div class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</div>` : ''}
+    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr" title="${esc(buildMsgT(c.last.error || c.last.state))}">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(buildMsgT(c.last.error || c.last.state))} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
+    ${cellNotes(c).filter(n => !shared.some(x => x.key === n.key)).map(n => `<div class="cellerr" title="${notesTip([n])}">${esc(n.text)}</div>`).join('')}`;
+}
 // (a cell's link: what the click on the cell does, by keyboard, or in another tab; the one selected is where Tab stops,
 // else the first: renderMatrix)
 function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
@@ -218,14 +235,8 @@ function cellHtml(c, dim, shared) {  // (shared: its variant's sharedNotes)
   const utd = c.state === 'up to date' && !c.active.length && !pend.has('build:' + key);  // (nothing to update: its button on hover or focus)
   return `<td class="cell${issel ? ' sel' : ''}${dim ? ' dim' : ''}${isNew(c) ? ' new' : ''}${utd ? ' utd' : ''}" ${data} data-sort="${rank(c)}"${isNew(c) ? ` title="${esc(newTip(c).slice(3))}"` : ''}>
     <div class="row">${onBadge ? link(sb) : sb}${act ? `<span class="meta">${esc(act.state === 'running' ? dur(act) : '')}</span>` : ''}
-      <span style="margin-left:auto"><button class="small${pend.has('build:' + key) ? ' busy' : ''}" data-build aria-label="Update ${name}" title="${c.active.length ? 'a job of it is ' + esc(c.active[c.active.length - 1].state) : noUpdate(c) ? esc(noUpdate(c)) : 'Update: ' + esc(c.plan || 'what is needed')}" ${c.active.length || noUpdate(c) || pend.has('build:' + key) ? 'disabled' : ''}>Update</button></span></div>
-    ${act && act.state === 'running' && act.progress ? `${progBar(act.progress)}<div class="meta" style="color:var(--run)">${esc(progText(act.progress))}${act.progress.mem ? ' · ' + memText(act.progress) : ''}${act.progress.counts ? ' ' + warnChip(act) : ''}</div>` : ''}
-    ${ok ? `<div class="meta mono">${shaText(ok)}</div><div class="meta">${c.remote_behind ? '<span class="rdown" title="the remote has commits this build has not (as last checked)">↓</span> ' : ''}${onBadge ? bid : link(bid)} · ${agoT(ok.finished)}${c.build_type && (c.build_type.built || c.build_type.next) ? ' ' + btChip(c.build_type, true) : ''} ${warnChip(ok)} ${testChip(c.tests, true)}</div>` : c.build_type && c.build_type.next ? `<div class="meta">${btChip(c.build_type)}</div>` : ''}
-    ${c.partial ? `<div class="meta" title="the build directory has these targets built since${ok ? ` build ${ok.id}` : ''}: a test run tests them${ok ? '' : '; nothing else is built (Update builds all)'}"><span class="mono">${esc(c.partial.target)}</span> built only · build ${c.partial.id} · ${agoT(c.partial.finished)} ${warnChip(c.partial)}</div>` : ''}
-    ${c.instances ? `<div class="meta" title="builds of this variant for studies (their changes to the build, a pinned commit): in its detail">+${c.instances} study build${c.instances > 1 ? 's' : ''}</div>` : ''}
-    ${c.reasons.length ? `<div class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</div>` : ''}
-    ${c.state !== 'running' && c.last && ['failed', 'lost', 'skipped'].includes(c.last.state) ? `<div class="cellerr" title="${esc(buildMsgT(c.last.error || c.last.state))}">${c.last.target ? kindOf(c.last) : 'build'} ${c.last.id}: ${esc(buildMsgT(c.last.error || c.last.state))} ${c.last.errors ? warnChip({errors: c.last.errors, warnings: 0}) : ''}</div>` : ''}
-    ${cellNotes(c).filter(n => !shared.some(x => x.key === n.key)).map(n => `<div class="cellerr" title="${notesTip([n])}">${esc(n.text)}</div>`).join('')}
+      <span style="margin-left:auto">${updateBtn(c)}</span></div>
+    ${cellInfo(c, onBadge ? bid : link(bid), shared)}
     ${shared.length ? `<div class="cellerr" title="${notesTip(shared)}">⚠ config</div>` : ''}</td>`;
 }
 // a collapsed group's cell: a dot per cell (the shown ones), the worst state, and an Update of its stale ones (none
@@ -249,6 +260,7 @@ function groupCellHtml(cs, expand, na) {
 
 export function renderMatrix({poll = false} = {}) {
   const s = state, again = () => renderMatrix();  // (a poll's: once the user is done there)
+  const phone = isPhone();
   if (!s || !s.rows) return renderFrame();  // (before the first matrix; a filter typed or a cell closed meanwhile: drawn with it)
   renderNav();  // (a cell clicked: looked at)
   $('#banner').innerHTML = (s.config_error ? `<div class="banner err">${esc(s.config_error)}</div>` : '')
@@ -256,6 +268,7 @@ export function renderMatrix({poll = false} = {}) {
   const {codes, machs} = matrixAxes(s);
   const all = s.rows.flatMap(r => Object.values(r.cells));
   const pass = shownPred(s), {terms, chip, base, mOk, cOk, filtering} = pass;
+  drawBar(s);
   const inQuery = all.filter(c => queryOk(c, terms, app.titles) && mOk(c) && cOk(c));
   // the machines' and codes' chips: each counted with the other filters (not its own kind's)
   const pick = (kind, name, n, on) => {
@@ -269,11 +282,10 @@ export function renderMatrix({poll = false} = {}) {
       codes.map(g => pick('cs', g.key, all.filter(c => base(c) && mOk(c) && c.code === g.key).length, mv.cs.includes(g.key))).join('')}</span>`, {poll, again});
   // the bar: the state chips (counted within the query), the layout, compact
   paint($('#mchips'), `<button type="button" class="chip${!chip ? ' on' : ''}" aria-pressed="${!chip}" data-mst="all">all ${inQuery.length}</button>`
-    + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return `<button type="button" class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" aria-pressed="${mv.st === k}" data-mst="${k}">${l} ${n}</button>`; }).join('')
+    + ST_CHIPS.map(([k, l, f]) => { const n = inQuery.filter(f).length; return phone && !n && mv.st !== k ? '' : `<button type="button" class="chip${mv.st === k ? ' on' : ''}${n ? '' : ' zero'}" aria-pressed="${mv.st === k}" data-mst="${k}">${l} ${n}</button>`; }).join('')
     + (filtering ? '<button type="button" class="chip" data-mclear title="show everything">✕ clear</button>' : ''), {poll, again});
   paint($('#mopts'), optsHtml());
-  $('#mlegend').hidden = !mv.compact;
-  paint($('#mlegend'), mv.compact ? legendHtml() : '');
+  if (!phone) { $('#mlegend').hidden = !mv.compact; paint($('#mlegend'), mv.compact ? legendHtml() : ''); }
   const [R, C] = mv.rows === 'machine' ? [machs, codes] : [codes, machs];
   const get = (r, c) => { const [cl, ml] = mv.rows === 'machine' ? [c, r] : [r, c]; return cl.row.cells[ml.m.name] || null; };
   // what is shown: the leaves with a cell that passes (everything without a filter)
@@ -281,6 +293,12 @@ export function renderMatrix({poll = false} = {}) {
   const colLeafOk = l => !filtering || R.some(g => g.leaves.some(o => { const c = get(o, l); return c && pass(c); }));
   const rows = R.map(g => ({...g, vis: g.leaves.filter(rowLeafOk)})).filter(g => g.vis.length);
   const cols = C.map(g => ({...g, vis: g.leaves.filter(colLeafOk)})).filter(g => g.vis.length);
+  // the shared notes of each variant
+  const shared = new Map(codes.flatMap(g => g.leaves.map(l => [l.key, sharedNotes(l.row)])));
+  if (phone) {
+    phoneTable($('#matrix'), {s, rows, cols, get, filtering, pass, shared}, {poll, again});
+    return renderAround(s, all, pass, {poll});
+  }
   const folded = g => isCollapsed(g) && g.vis.length > 1;  // (one left by the filter: shown as it is)
   const colsOf = g => folded(g) ? [{group: g, leaves: g.vis}] : g.vis.map(l => ({group: g, leaves: [l]}));
   const flatCols = cols.flatMap(colsOf);
@@ -301,7 +319,6 @@ export function renderMatrix({poll = false} = {}) {
   const sl = app.sel, selLeaf = l => !!sl && (l.row ? l.row.code === sl.code && l.variant === sl.variant : l.m.name === sl.machine);
   const selIn = g => (!sub(g) || folded(g)) && g.vis.some(selLeaf);
   // (a folded group's cells show no notes: its row neither; compact: in the squares' tooltips)
-  const shared = new Map(codes.flatMap(g => g.leaves.map(l => [l.key, sharedNotes(l.row)])));
   const rowErr = (g, l) => mv.compact || folded(g) ? '' : shared.get(l.key).map(n => `<div class="cellerr rowerr" title="${notesTip([n])}">${esc(n.text)}</div>`).join('');
   // the header: groups, then (if any has them) environments or variants
   const corner = mv.rows === 'machine' ? 'machine' : 'code';
@@ -368,18 +385,25 @@ export function renderMatrix({poll = false} = {}) {
   if (!h.includes('<a class="cl" tabindex="0"')) h = h.replace('<a class="cl" tabindex="-1"', '<a class="cl" tabindex="0"');  // (none selected, or not shown)
   const t = $('#matrix');
   paint(t, h + '</tbody>', {poll, again});
+  t.classList.remove('phm');
   t.classList.toggle('compact', mv.compact);
-  const stick = isPhone() ? mv.compact ? (twoCols ? 152 : 104) : twoCols ? 168 : 120 : mv.compact ? (twoCols ? 250 : 200) : twoCols ? 340 : 260, narrow = flatCols.filter(c => isNa(c.leaves)).length;  // (stick: the columns that stay on the left; compact, the codes' columns: as wide as a remote's badge; a phone's: css/phone.css)
+  const stick = mv.compact ? (twoCols ? 250 : 200) : twoCols ? 340 : 260, narrow = flatCols.filter(c => isNa(c.leaves)).length;  // (stick: the columns that stay on the left; compact, the codes' columns: as wide as a remote's badge)
   t.style.setProperty('--stickw', stick + 'px');
-  t.style.minWidth = `${stick + (mv.compact ? (mv.rows === 'machine' ? 50 : 30) * flatCols.length : (isPhone() ? 170 : 190) * (flatCols.length - narrow) + 64 * narrow)}px`;
+  t.style.minWidth = `${stick + (mv.compact ? (mv.rows === 'machine' ? 50 : 30) * flatCols.length : 190 * (flatCols.length - narrow) + 64 * narrow)}px`;
   fitMatrix();
+  renderAround(s, all, pass, {poll});
+}
+// what is around the table: the buttons of the heading, Recent; on a phone the sheet of a cell too
+function renderAround(s, all, pass, {poll}) {
+  const {filtering} = pass, phone = isPhone();
   app.staleShown = all.filter(c => c.state === 'stale' && !noUpdate(c) && (!filtering || pass(c))).map(c => ({code: c.code, machine: c.machine, variant: c.variant}));
   const n = app.staleShown.length;
   paint($('#rchecked'), remChecking.size ? `checking remotes: ${remCheckTotal - remChecking.size} of ${remCheckTotal}…`
     : s.remotes_checked ? `remotes checked ${agoT(s.remotes_checked)}` : '');  // (anew only when it changed: its tooltip stays)
   $('#build-stale').disabled = !n;
   $('#build-stale').classList.toggle('primary', n > 0);
-  $('#build-stale').textContent = (filtering ? 'Update stale shown' : 'Update all stale') + (n ? ` (${n})` : '');
+  $('#build-stale').textContent = phone ? `Update ${n} stale` : (filtering ? 'Update stale shown' : 'Update all stale') + (n ? ` (${n})` : '');
+  $('#rchecked').classList.toggle('now', remChecking.size > 0);
   // (off until the state is there, with no code to check, and while checking: as pulse left it)
   const rb = $('#check-remotes'), remotes = s.rows.some(x => x.remote && ['branch', 'tag'].includes(x.remote.kind));
   rb.dataset.tip ||= rb.title;
@@ -387,6 +411,7 @@ export function renderMatrix({poll = false} = {}) {
   rb.title = remotes ? rb.dataset.tip : 'No code builds from a branch or tag of a remote';
   renderFirst(s);
   renderRecent({poll});  // (the filter's changes too)
+  drawSheet({poll});
 }
 // the layout and compact
 const optsHtml = () => tabsHtml([['code', 'codes × machines', 'rows: codes and their variants; columns: machines and their environments'],
@@ -395,9 +420,10 @@ const optsHtml = () => tabsHtml([['code', 'codes × machines', 'rows: codes and 
 // Before the first matrix (the page just opened, the server just started): its frame, the chips there but off and without
 // their numbers, 'loading the builds…' in a box of a small matrix's height (index.html has it so from the start); Recent too
 function renderFrame() {
+  drawBar(null);
   const off = (on, html) => `<button type="button" class="chip${on ? ' on' : ''}" disabled>${html}</button>`;
   paint($('#mfilt'), ['machine', 'code'].map(k => `<span class="chips"><span class="mflabel">${ico(k)}${k}s</span>${off(true, 'all')}</span>`).join('\n    '));
-  paint($('#mchips'), off(mv.st === 'all', 'all') + ST_CHIPS.map(([k, l]) => off(mv.st === k, l)).join(''));
+  paint($('#mchips'), off(mv.st === 'all', 'all') + ST_CHIPS.filter(([k]) => !isPhone() || mv.st === k).map(([k, l]) => off(mv.st === k, l)).join(''));
   paint($('#mopts'), optsHtml());
   if (!$('#matrix .mload')) paint($('#matrix'), `<tr><td class="mload">${loadingHtml('the builds')}</td></tr>`);
   if (!$('#recent .mload')) paint($('#recent'), '<tr><td class="mload"><p class="meta pulse">loading the last builds…</p></td></tr>');
@@ -418,24 +444,29 @@ function renderFirst(s) {
     + step(cs.length, 'a code: a git clone and how to build it', cs.length ? links('codes', cs) : ms.length ? '<a href="#/config/codes/_new">Add a code</a>' : '(after the machine)')
     + '</ol><p>Builds then shows each code × machine.</p></div>');
 }
-// the matrix's box down to the first screen's bottom, its sideways scrollbar in sight (shown: Builds); on a phone at least what
-// is between the header and the bars at the bottom (an app's tabs)
-const low = () => Math.max(60, parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0);
-const fitMatrix = () => { if (!$('#v-builds').hidden) fitHeight($('.mwrap'), {floor: isPhone() ? innerHeight - $('header').offsetHeight - low() : 300, gap: 16}); };
+// the matrix's box down to the first screen's bottom, its sideways scrollbar in sight (shown: Builds); a phone's: as high as it is
+const fitMatrix = () => { if ($('#v-builds').hidden) return; if (isPhone()) fitPhone(); else fitHeight($('.mwrap')); };
 // the view's controls
 export function wireMatrix() {
-  onPhone(() => { if (state) renderMatrix(); });  // (its columns: narrower on a phone)
+  onPhone(() => { renderMatrix(); renderDetail(); navBuilds(); });  // (another table, a cell's detail in place of it)
   let fitting = false;  // (a resize: fitted again, once a frame)
   window.addEventListener('resize', () => { if (!fitting) { fitting = true; requestAnimationFrame(() => { fitting = false; fitMatrix(); }); } });
   document.addEventListener('click', ev => {
     const t = ev.target;
     const set = (k, v) => { if (FILTER.includes(k)) kept = null; mv[k] = v; saveMv(); renderMatrix(); syncRoute(); };
     const a = t.closest('[data-mst]'); if (a) { newShown.clear(); return set('st', a.dataset.mst === mv.st ? 'all' : a.dataset.mst); }
-    if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; if (!ev.detail) $('#mq').focus(); return set('q', ''); }  // (by keyboard: it goes, the focus to the filter)
+    if (t.closest('[data-mclear]')) { newShown.clear(); mv.st = 'all'; mv.ms = []; mv.cs = []; $('#mq').value = ''; if (!ev.detail) $($('#mq').offsetParent ? '#mq' : '#mfbtn').focus(); return set('q', ''); }  // (by keyboard: it goes, the focus to the filter)
     const pk = t.closest('[data-mpick]');
     if (pk) {  // (a machine or code: in or out of those shown; all: none picked)
       const k = pk.dataset.mpick, n = pk.dataset.name;
       return set(k, !n ? [] : mv[k].includes(n) ? mv[k].filter(x => x !== n) : [...mv[k], n]);
+    }
+    const one = t.closest('[data-mone]');  // (a phone: only this machine, or code; the one shown so, or all: all of them)
+    if (one) {
+      const k = one.dataset.mone, n = one.dataset.name, was = mv[k][0], had = document.activeElement === one;
+      set(k, !n || mv[k].length === 1 && was === n ? [] : [n]);
+      if (had && !one.isConnected) document.querySelector(mv[k].length ? '#mone .chip.on' : `#matrix thead [data-name="${CSS.escape(n || was)}"]`)?.focus({preventScroll: true});  // (it went: to what says the same)
+      return;
     }
     const r = t.closest('[data-mrows]'); if (r) return set('rows', r.dataset.mrows);
     const cp = t.closest('[data-mcompact]'); if (cp) return set('compact', cp.dataset.mcompact === '1');
@@ -443,8 +474,10 @@ export function wireMatrix() {
     if (tg) { ev.stopPropagation(); mv.collapsed[tg.dataset.toggle] = !mv.collapsed[tg.dataset.toggle]; if (!mv.collapsed[tg.dataset.toggle]) delete mv.collapsed[tg.dataset.toggle]; saveMv(); return renderMatrix(); }
     const rm = t.closest('[data-rmore]');  // (Recent: more of the last builds)
     if (rm) { app.recentLimit += 100; pulse(rm, true); return refreshSoon(); }
-    const f = t.closest('#matrix [data-focus]');
-    if (f) { ev.preventDefault(); ev.stopPropagation(); $('#mq').value = f.dataset.focus; return set('q', f.dataset.focus); }
+    const ra = t.closest('[data-rall]');  // (a phone's Recent: all of those asked for)
+    if (ra) { recentAll = true; renderRecent(); if (!ev.detail) document.querySelectorAll('#recent tr[data-id] a.cl')[RECENT_FEW]?.focus(); return; }
+    const f = t.closest('#matrix [data-focus], #msheet [data-focus]');
+    if (f) { ev.preventDefault(); ev.stopPropagation(); closeSheet(); $('#mq').value = f.dataset.focus; return set('q', f.dataset.focus); }
   }, true);
 }
 export function wireFilter() {
@@ -458,13 +491,18 @@ export function wireFilter() {
 }
 
 // the last builds (app.recentLimit), those the matrix's filter shows: a build of a cell (a study's: of its variant's) as
-// the cell; one without a cell by its name and the picks, never under a state chip
+// the cell; one without a cell by its name and the picks, never under a state chip. A phone: the last 5 of them and those under
+// way, the others once asked for
+const RECENT_FEW = 5;
+let recentAll = false;
 function renderRecent({poll = false} = {}) {
   const pass = shownPred(), all = state.builds, n = all.length;
   const shown = !pass.filtering ? all : all.filter(b => {
     const k = instKey(b.variant), at = {code: b.code, machine: b.machine, variant: k ? k.base : b.variant}, c = matrixCell(at);
     return c ? pass(c) : !pass.chip && queryOk(at, pass.terms, app.titles) && pass.mOk(at) && pass.cOk(at);
   });
+  const few = isPhone() && !recentAll ? shown.filter((b, i) => i < RECENT_FEW || ACTIVE_STATES.includes(b.state)) : shown, more = shown.length - few.length;
+  $('#recent').classList.toggle('few', isPhone() && !recentAll);
   $('#recent-n').textContent = pass.filtering ? `${shown.length} of ${n}` : '';
   const what = b => {
     const k = instKey(b.variant), v = k ? k.base : b.variant;
@@ -473,12 +511,12 @@ function renderRecent({poll = false} = {}) {
     return `<a class="cl" href="${formatRoute({view: 'builds', build: b.id})}">${esc(cT(b.code))}${v !== 'default' ? ':' + esc(v) : ''}@${esc(tT(b.machine))}</a>${k ? `<span class="partchip" title="${esc(tip)}">study build</span>` : ''}`;
   };
   paint($('#recent'), '<tr><th>#</th><th data-l="">state</th><th data-l="">what</th><th>commit</th><th>when</th><th>took</th><th>error</th></tr>' +
-    (shown.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
+    (few.map(b => `<tr data-id="${b.id}" data-code="${esc(b.code)}" data-machine="${esc(b.machine)}" data-variant="${esc(b.variant)}">
       <td>${b.id}</td><td>${badge(b.state)}</td><td>${what(b)}<span class="meta"> · ${kindOf(b)}${b.kind === 'test' && b.tests_of ? ' of ' + b.tests_of : ''}</span></td>
       <td class="mono">${shaText(b)} ${warnChip(b)} ${testChip(b.tests && {...b.tests})}</td><td>${agoT(b.finished || b.started || b.queued)}</td><td>${dur(b)}${b.progress ? ` <span style="color:var(--run)">${esc(progText(b.progress))}</span>` : ''}${b.progress && b.progress.mem ? ' · ' + memText(b.progress) : b.peak_mem ? ` <span class="meta" title="the most memory its processes used at once">· peak ${fmtMem(b.peak_mem)}</span>` : ''}</td>
       <td class="meta">${esc(buildMsgT(b.error))}</td></tr>`).join('')
     || `<tr><td class="meta" colspan="7">${n ? `None of the last ${n} builds is shown by the filter.` : 'No builds yet.'}</td></tr>`)
-    + (n >= app.recentLimit ? '<tr class="rmore"><td colspan="7"><button class="small" data-rmore>older builds</button></td></tr>' : ''), {poll, again: () => renderRecent()});
+    + (more ? `<tr class="rmore"><td colspan="7"><button class="small" data-rall>${more} more</button></td></tr>` : n >= app.recentLimit ? '<tr class="rmore"><td colspan="7"><button class="small" data-rmore>older builds</button></td></tr>' : ''), {poll, again: () => renderRecent()});
 }
 
 const connSays = c => c.state === 'checking' ? 'not looked at yet' : c.state;

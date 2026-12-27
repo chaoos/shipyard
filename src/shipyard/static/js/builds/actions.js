@@ -95,12 +95,29 @@ async function remRefresh() {  // (one refresh at a time: one more after it if a
 let cellFrom = null;  // (where the page was scrolled to as a cell was opened: a phone's, back there once closed)
 // The cell detail closed (✕, Escape): the focus back on its cell, or its row in Recent (false: not shown)
 export function closeCell() {
-  const at = cellHash(app.sel);
-  app.sel = null; app.cellData = null; syncRoute(); renderDetail(); renderMatrix();
+  const at = app.sel ? cellHash(app.sel) : '';
+  app.sel = null; app.cellData = null; app.buildWait = null; syncRoute(); renderDetail(); renderMatrix();
   const back = focusBack('detail', `#matrix a.cl[href="${CSS.escape(at)}"]`);
-  if (isPhone()) { if (cellFrom !== null) window.scrollTo(0, cellFrom); else if (back) reveal(document.activeElement); }  // (the matrix is a screen above its detail there)
-  cellFrom = null;
+  if (!cellLeft() && back && isPhone()) reveal(document.activeElement);
   return back;
+}
+export function cellKept() { cellFrom = window.scrollY; }  // (one opened from the matrix by a link: as openFrom)
+// (a phone, where a cell's detail has the screen: the page as it was scrolled when it was opened; false: opened from elsewhere)
+export function cellLeft() {
+  const y = cellFrom;
+  cellFrom = null;
+  if (y === null || !isPhone()) return false;
+  window.scrollTo(0, y);
+  return true;
+}
+// A cell opened by a click: of the matrix, of Recent (id: that build), of a phone's sheet; the focus to its heading, and back to
+// opener (sel: that as drawn anew) once it is closed
+export function openFrom(c, {id = null, opener, sel, keep = true}) {
+  if (keep) cellKept();
+  const opened = openCell(c, id);
+  focusIn($('#detail'), {opener, sel});  // (in sight once loaded: applyReveal)
+  if (isPhone()) window.scrollTo(0, 0);  // (it has the screen: from its top)
+  return opened;
 }
 export function wireActions() {
   document.addEventListener('click', async ev => {
@@ -116,18 +133,16 @@ export function wireActions() {
       return;
     }
     if (t.closest('[data-build]')) {
-      const td = t.closest('td.cell');
+      const td = t.closest('[data-code]');
       ev.stopPropagation();
       return build([{code: td.dataset.code, machine: td.dataset.machine, variant: td.dataset.variant}], 'cell');
     }
-    const cell = t.closest('td.cell, .recent tr[data-id]');
+    const cell = t.closest('td.cell[data-code], .recent tr[data-id]');
     if (cell) {
       const lk = cell.querySelector('a.cl'), sel = linkSel(lk);
       if (t.closest('a.cl')) { if (!plainClick(ev)) return; ev.preventDefault(); }  // (in another tab: the browser's)
-      if (!app.sel || cell.closest('#matrix')) cellFrom = window.scrollY;
-      const opened = openCell({code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant}, cell.dataset.id ? +cell.dataset.id : null);
-      focusIn($('#detail'), {opener: lk, sel});  // (in sight once loaded: applyReveal)
-      return opened;
+      return openFrom({code: cell.dataset.code, machine: cell.dataset.machine, variant: cell.dataset.variant},
+        {id: cell.dataset.id ? +cell.dataset.id : null, opener: lk, sel, keep: !app.sel || !!cell.closest('#matrix')});
     }
     const hb = t.closest('.hist [data-b]');
     if (hb) {  // (another build: #/build/ID, or the cell's own for the one it opens on)
@@ -160,6 +175,7 @@ export function wireActions() {
       return;
     }
     const act = t.closest('[data-do]');
+    if (act && !app.sel && app.buildWait !== null && act.dataset.do === 'close') return closeCell();  // (a phone's ‹ Builds: a build whose cell is being looked up)
     if (act && app.sel) {
       const what = act.dataset.do;
       if (what === 'reload') { app.cellData = null; renderDetail(); return loadCell(); }  // (Try again: a failed load)

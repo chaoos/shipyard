@@ -1,6 +1,7 @@
 // The toasts: a stack at the bottom, newest last, at most 4. An info toast goes after its ms (not while the mouse or the
 // focus is on it); an error stays until closed (✕, or Escape on it). The same text again: that one counts (×2).
 import {buildMsgT, msgT} from './names.js';
+import {isPhone} from './phone.js';
 import {closeBtn, esc} from './util.js';
 
 const MAX = 4;
@@ -19,19 +20,31 @@ function hold(r) {
   if (r.t) { clearTimeout(r.t); r.t = null; r.left = Math.max(0, r.left - (Date.now() - r.since)); }
 }
 
+// Their box; on a phone in the dialog open, whose buttons may bring them (a sheet of builds, its Update): below it they could
+// neither be read nor closed. Once that is closed, in the one below it, else on
+// the page again
+let theBox = null;
+function boxOf() {
+  theBox ||= document.getElementById('toasts');
+  const d = isPhone() && [...document.querySelectorAll('dialog[open]')].pop(), to = d || document.body;
+  if (theBox && theBox.parentNode !== to) {
+    to.append(theBox);
+    if (d) d.addEventListener('close', boxOf, {once: true});
+  }
+  return theBox;
+}
 // opts: ms (a number, as it was), or {kind: 'info'|'error', ms, action: {label, fn}}
 export function toast(msg, opts = 3500) {
   const o = typeof opts === 'number' ? {ms: opts} : opts || {};
   const kind = o.kind === 'error' ? 'error' : 'info', ms = o.ms || 3500;
   msg = String(msg);
-  const was = shown.find(r => r.msg === msg && r.kind === kind);
+  const was = shown.find(r => r.msg === msg && r.kind === kind), box = boxOf();
   if (was) {
     was.n++; was.el.querySelector('.tmsg').textContent = `${msg} ×${was.n}`;
     was.left = ms; run(was);  // (its timer anew)
     const b = was.el.querySelector('.tact'); if (b && o.action) b.onclick = () => { close(was); o.action.fn(); };  // (Undo: the last one's)
     return;
   }
-  const box = document.getElementById('toasts');
   if (!box) return;
   const el = document.createElement('div');
   el.className = kind === 'error' ? 'toast err' : 'toast';

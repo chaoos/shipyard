@@ -11,7 +11,7 @@ import {$, ACTIVE, KIND, STAGE_ICON, ago, agoT, agoTip, api, asBtn, badge, close
 import {openedElsehow, tabsHtml} from '../lib/keys.js';
 import {buildMsgT, cT, nameHtml, reasonText, tT, targetHtml} from '../lib/names.js';
 import {paint} from '../lib/paint.js';
-import {oneWindow} from '../lib/phone.js';
+import {isPhone, oneWindow} from '../lib/phone.js';
 import {parseRoute} from '../lib/route.js';
 import {reveal, revealSel} from '../lib/reveal.js';
 import {combo, comboHtml, comboRender} from '../lib/widgets.js';
@@ -277,7 +277,10 @@ export function applyReveal() {
 const paneTabs = (items, pane, more = '') => tabsHtml(items, pane, 'pane', {cls: 'segs' + more, label: 'The part'});  // (of the log, of the warnings)
 export function renderDetail({poll = false} = {}) {
   setTitle();
-  if (!app.sel) { paint($('#detail'), app.buildWait !== null ? `<div class="detail">${loadingHtml(`build ${app.buildWait}`)}</div>` : ''); return; }  // (#/build/ID: its cell looked up)
+  // (a phone: it has the screen, what else Builds has is not shown: css/phone.css .cellon; its first line goes back to the matrix)
+  const back = isPhone() ? '<div class="dback"><button type="button" data-do="close">‹ Builds</button></div>' : '';
+  $('#v-builds').classList.toggle('cellon', !!app.sel || app.buildWait !== null);
+  if (!app.sel) { paint($('#detail'), app.buildWait !== null ? `<div class="detail">${back}${loadingHtml(`build ${app.buildWait}`)}</div>` : ''); return; }  // (#/build/ID: its cell looked up)
   // loading; failed: could not load it (404: no such cell, and no builds); gone: what it was asked for is not in the
   // configuration (its builds are shown); dead: either, why nothing can be done with it
   const loading = !app.cellData, failed = app.cellData && app.cellData.failed;
@@ -373,7 +376,7 @@ export function renderDetail({poll = false} = {}) {
     + (d.full && b && d.full.id === b.id && (d.full.settings || []).length
     ? `<div class="meta" title="The settings (configuration) it was made from: each a version in its history">made from ${d.full.settings.map(s => versionRef(s, `${{code: 'code', machine: 'machine', needs: 'needs'}[s.role]} ${s.title || s.shown}`)).join(', ')}</div>` : '');
   const held = !!document.activeElement && document.activeElement.matches('#logpre .ll.hit');
-  const wrote = paint($('#detail'), `<div class="detail">
+  const wrote = paint($('#detail'), `<div class="detail">${back}
     <div class="row"><h3>${ico('code', 'code')}${nameHtml('codes', app.sel.code)}<span class="dsep">@</span>${ico(app.sel.machine.includes('%') ? 'env' : 'machine', 'machine')}${targetHtml(app.sel.machine)}${app.sel.variant !== 'default' ? `<span class="dsep">:</span>${ico('variant', 'variant')}${esc(app.sel.variant)}` : ''}</h3>${gone ? '<span class="badge s-gone">gone</span>' : c ? buildBadge(c.state, app.sel.code, app.sel.machine, app.sel.variant, c.reasons) : ''}${c && c.partial ? `<span class="partchip" title="build ${c.partial.id} (${esc(agoTip(c.partial.finished))}) built only these targets${c.ok ? `, after build ${c.ok.id} of all` : '; nothing else is built'}: a test run tests the build directory as it is; Update builds all"><span class="mono">${esc(c.partial.target)}</span> built only</span>` : ''}
       ${c && c.reasons.length ? `<span class="reasons">${c.reasons.map(r => esc(reasonText(r))).join(', ')}</span>` : ''}
       <span style="margin-left:auto" class="row">
@@ -381,7 +384,7 @@ export function renderDetail({poll = false} = {}) {
         <span class="stages">${bbtn('configure', '', 'Configure: run the configure step (even if nothing changed), nothing else', stageLabel('configure', 'Configure', 'configure'), why('configure'))}${bbtn('compile', '', 'Build: run the build step only (no configure, no install, not the codes it needs), with the code as it is now', stageLabel('compile', 'Build', 'build'), why('compile'))}${bbtn('install', '', 'Install: run the install step only, of what is built', stageLabel('install', 'Install', 'install'), why('install'))}${bbtn('test', '', 'Test: run the tests against what is built (nothing rebuilt)', stageLabel('test', 'Test', 'test'), why('test'))}${bbtn('clean', 'danger', "Clean: remove the build directory (and untracked files in shipyard's checkout); the install prefix too, if you choose", stageLabel('clean', 'Clean'), why('clean'))}</span>
         <button data-do="check" class="${pend.has('check:' + ck) ? 'busy' : ''}" ${pend.has('check:' + ck) || dead || !c ? 'disabled' : ''} title="${esc(dead || (c ? 'Compare the environment on the machine now with the one of the last build' : 'loading'))}">${pend.has('check:' + ck) ? 'Checking…' : 'Check environment'}</button>
         ${active.length || pend.has('cancel:' + ck) ? `<button data-do="cancel" class="${pend.has('cancel:' + ck) ? 'busy' : ''}" ${pend.has('cancel:' + ck) ? 'disabled' : ''}>${pend.has('cancel:' + ck) ? 'Cancelling…' : `Cancel${active.length > 1 ? ' all' : ''}`}</button>` : ''}
-        ${closeBtn('data-do="close"', 'Close', '', 'Close (Esc)')}</span></div>
+        ${back ? '' : closeBtn('data-do="close"', 'Close', '', 'Close (Esc)')}</span></div>
     ${gone ? `<div class="banner err">${esc(buildMsgT(gone))}</div>` : failed ? `<div class="banner err">Could not load it: ${esc(failed.message)} <button class="small" data-do="reload">Try again</button></div>`
       : c && c.error ? `<div class="banner err">${esc(buildMsgT(c.error))} (<a href="#/config/codes/${esc(app.sel.code)}">edit</a>)</div>` : ''}
     ${c && c.local && !c.local.error ? `<div class="meta">${c.local.checked_out === false ? (c.local.sha.startsWith(c.local.branch) ? 'commit' : 'branch ' + esc(c.local.branch)) + ' of the local clone' : c.local.current ? 'current state of the local clone' : 'local clone'}: <span class="mono">${shaText(c.local)}</span> — ${esc(c.local.subject)}</div>` : ''}

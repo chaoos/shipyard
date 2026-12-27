@@ -77,10 +77,10 @@ function rovingKey(ev, box) {
   ev.preventDefault();
   rove(all, to); to.focus();
 }
-// The arrows in the matrix: the link of the next cell that way that has one (not '—', not a folded group), Home and
+// The arrows in the matrix: the link (a phone's: the button) of the next cell that way that has one (not '—', not a folded group), Home and
 // End: the row's first and last; in sight, not under the columns and rows that stay
 function gridKey(ev, link, grid) {
-  const rows = [...grid.tBodies].flatMap(b => [...b.rows]).map(r => [...r.cells].filter(c => !c.matches('.code')).map(c => c.querySelector('a.cl')));
+  const rows = [...grid.tBodies].flatMap(b => [...b.rows]).map(r => [...r.cells].filter(c => !c.matches('.code')).map(c => c.querySelector('.cl'))).filter(r => r.some(Boolean));
   const y = rows.findIndex(r => r.includes(link)), x = y < 0 ? -1 : rows[y].indexOf(link), row = y < 0 ? [] : rows[y].filter(Boolean);
   let to = ev.key === 'Home' ? row[0] : ev.key === 'End' ? row[row.length - 1] : null;
   const s = STEP[ev.key];
@@ -125,7 +125,7 @@ export function wireKeys() {
   document.addEventListener('keydown', () => by(false), true);
   document.addEventListener('keydown', ev => {
     if (ev.defaultPrevented || ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
-    const t = ev.target, grid = t.matches('a.cl') && t.closest('[data-grid]'), list = t.closest('[data-roving]');
+    const t = ev.target, grid = t.matches('.cl') && t.closest('[data-grid]'), list = t.closest('[data-roving]');
     if (t.matches('[role="tab"]')) tabKey(ev, t); else if (grid) gridKey(ev, t, grid); else if (list) rovingKey(ev, list);
   });
 }

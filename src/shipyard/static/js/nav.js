@@ -2,8 +2,9 @@
 import {renderActivity} from './activity.js';
 import {app} from './app.js';
 import {lookShown} from './attention.js';
-import {cellKey} from './builds/actions.js';
+import {cellKept, cellKey, cellLeft} from './builds/actions.js';
 import {defaultBuild, openCell, renderDetail, resetLog} from './builds/detail.js';
+import {closeSheet} from './builds/phone.js';
 import {endedOf, mv, readSeen, renderMatrix, setFilter, syncSeen, unseen} from './builds/matrix.js';
 import {cfgChanged} from './config/editor.js';
 import {cleanOpen} from './config/cleanup.js';
@@ -15,6 +16,7 @@ import {filterQuery} from './lib/filter.js';
 import {closeTip} from './lib/hold.js';
 import {focusIn, headOf, openedElsehow} from './lib/keys.js';
 import {cT, tT, titleOf} from './lib/names.js';
+import {isPhone} from './lib/phone.js';
 import {reveal} from './lib/reveal.js';
 import {DATA_TABS, formatRoute, parseRoute} from './lib/route.js';
 import {pageTitle, tabCounts} from './lib/title.js';
@@ -212,15 +214,24 @@ export function go(r, {push = true, merge = false, apply = true, load = true} = 
   if (push) { closeTip(); history.pushState({n: ++app.histN}, '', url); } else history.replaceState({...history.state, n: app.histN}, '', url);
   app.lastHash = location.hash;
   if (!apply) { setTitle(); if (state) markShown(); }  // (another tab: the Overview left)
-  if (!apply && view === 'builds') $('#nav-builds').setAttribute('href', h);  // (back to Builds: as it was left)
+  if (!apply && view === 'builds') navBuilds(h);
   if (apply) { app.cfgDirty = false; applyRoute(parseRoute(h), {load}); }  // (discarded: not asked again before it is drawn anew)
   return true;
+}
+// (where the tab Builds leads: from another view back to it as it was left; a phone, a cell's detail on all of its screen: from there
+// to the matrix)
+let buildsAt = '#/builds';
+export function navBuilds(h = buildsAt) {
+  buildsAt = h;
+  const inCell = isPhone() && view === 'builds' && (app.sel || app.buildWait !== null);
+  $('#nav-builds').setAttribute('href', inCell ? formatRoute({view: 'builds', cell: null, build: null, ...filterQuery(mv)}) : h);
 }
 // the URL as what is shown now (push: a new entry, e.g. a cell opened)
 export const syncRoute = ({push = false} = {}) => go(currentRoute(), {push, apply: false});
 
 function applyBuilds(r) {
   if (r.q || r.st || r.m || r.c) setFilter(r);
+  const waited = app.buildWait;
   app.buildWait = null;
   // (the cell a route names: it and its detail brought into sight once drawn, also when it was open already, e.g. back
   // from another view, where the matrix's box lost its scroll)
@@ -256,9 +267,10 @@ function applyBuilds(r) {
     const [c, m, v] = alts[alts.length > 1 && !(state && state.rows) ? 1 : 0], next = {code: c, machine: m, variant: v || 'default'};
     if (app.sel && q(app.sel) === q(next)) shown(null, r.tab); else open(next, null, r.tab);
     hashOpen = alts.length > 1 && !(state && state.rows);  // (read again when the matrix is there)
-  } else if (app.sel) {  // (Builds, no cell)
+  } else if (app.sel || waited !== null) {  // (Builds, no cell)
     app.sel = null; app.cellData = null; app.shownBuild = null; resetLog(); renderDetail();
     if (state) renderMatrix();
+    if (!cellLeft() && isPhone()) window.scrollTo(0, 0);  // (opened from elsewhere: how far the detail was scrolled says nothing here)
   }
 }
 function applyRuns(r) {
@@ -301,6 +313,7 @@ function applyRunId(r) {
 // What a route says is shown, set (the view's data then fetched, unless load is false: the caller does). exact: a URL as it is
 // (Back, Forward, typed in, loaded): the run tabs it names open, no others; else (a link, a command) those open stay
 function applyRoute(r, {load = true, exact = false} = {}) {
+  closeSheet();  // (a phone's, of builds: also when a link in a dialog above it leads elsewhere)
   if (r.view === 'unknown') { toast(`No such page: #${r.raw}`, {kind: 'error'}); return go({view: 'activity'}, {push: false, load}); }
   if (r.view === 'runid') return applyRunId(r);
   if (r.view === 'runs' && r.study && /^#\/runs\/[^/?]+\/runs(?:[/?]|$)|[?&]batch=/.test(location.hash)) {  // (a link to Runs of before: the URL Data points')
@@ -313,7 +326,10 @@ function applyRoute(r, {load = true, exact = false} = {}) {
   app.reveal = null;  // (a cell's route sets it: brought into sight once drawn)
   hashOpen = false;
   if (r.view === 'activity') { view = 'activity'; app.actFilter = {study: r.study, machine: r.machine, code: r.code, who: r.who}; }
-  else if (r.view === 'builds') { view = 'builds'; applyBuilds(r); }
+  else if (r.view === 'builds') {
+    if (isPhone() && view === 'builds' && !app.sel && app.buildWait === null && (r.cell || r.build !== null)) cellKept();
+    view = 'builds'; applyBuilds(r);
+  }
   else if (r.view === 'runs') {
     view = 'run';
     switched = another = applyRuns(r);
@@ -333,7 +349,8 @@ function applyRoute(r, {load = true, exact = false} = {}) {
     if (app.cfgSel) app.cfgStep = r.step || '';  // ('': its first)
   }
   showView();
-  if (view === 'builds') $('#nav-builds').setAttribute('href', formatRoute(r));
+  if (view === 'builds') buildsAt = formatRoute(r);
+  navBuilds();
   if (view === 'builds' && !(state && state.rows)) renderMatrix();  // (its frame, 'loading the builds…')
   if (view === 'config') { if (load) app.cfgShown = null; showConfig(); }  // (from what is known, at once: the list, the editor; asked anew below)
   if (switched) renderRun();  // (with what is known of it)
