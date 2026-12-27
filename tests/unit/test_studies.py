@@ -227,6 +227,24 @@ class PlotNamesTest(unittest.TestCase):
     self.assertIn('panels = "machine"', text)  # (one: a text, an older shipyard reads it)
     self.assertEqual(tomllib.loads(text)["plot"], got)
 
+  def test_baseline(self):
+    """baseline: the x whose value is t₀, a number above 0; of the page: none (empty), or a number, also as a text."""
+    for v in (1, 2, 0.5):
+      self.assertEqual(check_plots([{**self.P, "baseline": v}], "s")[0]["baseline"], v)
+    for bad in (0, -1, True, "2", None, [2], float("inf"), float("nan")):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "baseline = a number above 0"):
+        check_plots([{**self.P, "baseline": bad}], "s")
+    got = plots_from_form([{**self.P, "baseline": 2}, {**self.P, "name": "q", "baseline": ""}, {**self.P, "name": "r", "baseline": None},
+                           {**self.P, "name": "s", "baseline": "4"}, {**self.P, "name": "t", "baseline": 0.5}])
+    self.assertEqual([p.get("baseline") for p in got], [2, None, None, 4, 0.5])
+    self.assertEqual([p["name"] for p in got if "baseline" in p], ["p", "s", "t"])  # (none: no key)
+    for bad, why in ((0, "above 0"), ("x", "not a number"), (True, "not a number")):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, why):
+        plots_from_form([{**self.P, "baseline": bad}])
+    text = study_toml({"name": "s", "plot": got})
+    self.assertIn("baseline = 2\n", text)
+    self.assertEqual(tomllib.loads(text)["plot"], got)
+
   def test_rows_under_x(self):
     """x_also: values under the x-axis, a list (a text: a list of one), none empty, twice or x; their rows' own names texts."""
     self.assertEqual(check_plots([{**self.P, "x_also": ["L", "P"], "x_also_labels": {"L": "lattice {L}"}}], "s")[0]["x_also"], ["L", "P"])

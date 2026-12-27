@@ -1360,8 +1360,11 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `x_also`, as each new key. Each point is the mean, median or minimum of its repeats,
   and its error bar is their standard deviation, standard error, 95% confidence interval
   (t-distribution) or min–max. A plot shows the value, the speedup `t₀/t`, the parallel efficiency
-  (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; `t₀`, `x₀` are the smallest x of each line; the relative
-  errors of `t₀` and `t` are combined) or the value per x, with an ideal line (dashed). Templates:
+  (strong: `t₀·x₀/(x·t)`, weak: `t₀/t`; the relative errors of `t₀` and `t` are combined) or the
+  value per x, with an ideal line (dashed). `t₀` is the time at the *baseline*, `x₀`: none chosen, the
+  smallest x of each line; else an x of the points, e.g. `nodes = 2`, saved as `baseline = 2`. The plot (value,
+  ideal line, axes, downloads) then has this x and the larger ones only; a line without a point there has
+  no speedup, efficiency or ideal line, and is named. Another x chosen: no baseline. An older shipyard refuses the key. Templates:
   *strong scaling* (time, log–log, and the efficiency), *weak scaling*, *throughput*, *free*.
   Title, axis labels, legend, colours, lines and markers can be set, and the label of each line in
   the legend: one for all (*line label*, e.g. `{SOLVER} solver`) or a line's own (beside its colour).

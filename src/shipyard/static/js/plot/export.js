@@ -36,6 +36,8 @@ function plotCsv(p, P) {
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
 function plotPy(p, P) {
+  const drawn = P.list.filter(q => !q.d.none), columns = Math.min(P.cols, drawn.length);
+  if (P.panels) P = {...P, list: drawn, cols: columns, rows: Math.ceil(drawn.length / columns)};  // (a plot of a plot series without points: not in the script)
   const d = P.d, xsc = plotScale(p, 'x'), ysc = plotScale(p, 'y');
   const pyScale = (ax, sc, b) => sc.kind === 'log' ? `ax.set_${ax}scale("log"${b !== 10 ? `, base=${b}` : ''})\n`
     : sc.kind === 'symlog' ? `ax.set_${ax}scale("symlog"${b !== 10 ? `, base=${b}` : ''}${sc.lin ? `, linthresh=${sc.lin}` : ''})\n`
@@ -46,13 +48,13 @@ function plotPy(p, P) {
   const pan = plotNames(p.panels), panKey = q => pan.length > 1 ? pan.map(k => String(q.v[k])) : String(q.v[pan[0]]), cols = plotPanelCols(p), ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
   const colors = {}, marks = {}, styles = {};
   for (const q of P.list) q.d.lines.forEach((l, li) => {  // (a line: the same colour, line and marker in each plot)
-    const j = P.idx ? P.idx.get(l.label) ?? li : li, lk = plotLook(p, l, j);
+    const j = P.at(l, li), lk = plotLook(p, l, j);
     if (!(l.text in colors)) {
       colors[l.text] = plotColor(p, l, j, 'light'); styles[l.text] = PLOT_PYLS[lk.dash];
       marks[l.text] = PLOT_PYMK[lk.mark || (!lk.own && lk.dash !== 'none' && l.pts.length === 1 ? PLOT_MARKS[j % PLOT_MARKS.length] : '')] || '';
     }
   });
-  const fns = d.cat ? [] : plotFns(p, P.lines.length, 'light', d.vars), pyNum = v => v === null ? 'None' : String(v);
+  const fns = d.cat ? [] : plotFns(p, P.n, 'light', d.vars), pyNum = v => v === null ? 'None' : String(v);
   const title = plotTitle(p, d), legend = loc && (P.lines.length > 1 || (p.y || []).length > 1 || fns.length > 0);
   const places = [], {H, top} = (plotFigSvg(p, P, 'light', false, places), plotDims(p, P)), also = plotAlso(p).length > 0;  // (the rows under the x-axis: where the figure has their labels)
   const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;

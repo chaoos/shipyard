@@ -24,7 +24,8 @@ PLOT_NAMES = ("series", "panels")  # (a line, a plot per value of a name; of sev
 PLOT_FLAGS = ("ideal", "lines", "markers", "share_x", "share_y")
 PLOT_PANEL = ("columns", "share_x", "share_y", "panel_title")  # (a plot series: a plot per value of panels, side by side; columns per row)
 PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_NAMES) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns",
-                                                                                 "line_styles", "marker_styles", "functions", "x_also", "x_also_labels"}
+                                                                                 "line_styles", "marker_styles", "functions", "x_also", "x_also_labels", "baseline"}
+# baseline: the x whose value is t₀ (speedup, efficiency, ideal line); the plot from this x on (none: each line from its smallest)
 # x_also: further rows of labels under the x-axis, another value (or number) of the same points each; x_also_labels: {NAME:
 # a row's own name} (none: the value with its unit)
 # line_styles, marker_styles: {line: style}: how a line is drawn (over lines, markers of the plot); functions: lines
@@ -120,6 +121,9 @@ def check_plots(rows, where: str) -> list[dict]:
       v = p.get(k)
       if k in p and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or (k.endswith("_base") and v <= 1)):
         raise ValueError(f"{w}: {k} = a number" + (" above 1 (e.g. 2, 10, 2.718281828459045)" if k.endswith("_base") else " above 0"))
+    b = p.get("baseline")
+    if "baseline" in p and (isinstance(b, bool) or not isinstance(b, (int, float)) or not 0 < b < float("inf")):
+      raise ValueError(f"{w}: baseline = a number above 0 (the x whose value the speedup, the efficiency and the ideal line start from)")
     c = p.get("columns")
     if "columns" in p and (isinstance(c, bool) or not isinstance(c, int) or c < 1):
       raise ValueError(f"{w}: columns = a whole number, 1 or more (the plots in a row)")
@@ -226,6 +230,11 @@ def plots_from_form(rows) -> list[dict]:
             d[k] = number(d[k], f"plot {d.get('name')}: {k}")
           except ValueError as e:
             raise ValueError(str(e)) from None
+    if "baseline" in d:
+      if d["baseline"] in ("", None):
+        del d["baseline"]
+      else:
+        d["baseline"] = number(d["baseline"], f"plot {d.get('name')}: baseline")
     if not d.get("panels"):  # (a plot series' columns, shared axes: only with one)
       for k in PLOT_PANEL:
         d.pop(k, None)
