@@ -7,6 +7,7 @@ import {askAttn, attnHtml} from './attention.js';
 import {WHO_SAID, eventIcon, eventLink} from './lib/eventline.js';
 import {cT, inOrder, mT} from './lib/names.js';
 import {paint} from './lib/paint.js';
+import {isPhone} from './lib/phone.js';
 import {toastError} from './lib/toast.js';
 import {$, api, asBtn, esc, fmtWhenS, ico, q} from './lib/util.js';
 import {state} from './live.js';
@@ -17,6 +18,7 @@ import {underHtml} from './underway.js';
 let now = null, nowErr = null, nowAsked = false, nowAgain = false;  // (Under way now: the last answer, asked one at a time)
 // the log as shown: {key (of its filter), events newest first, more (older ones there), newest (the log's), left_off}
 let log = null, actErr = null, actAsked = false, actAgain = false;
+let drawnKey = null, room = 0;  // (the filter the log was last drawn with; how high its place stays for another: filterTo)
 const KIND_OF = {study: 'study', machine: 'machine', code: 'code'};
 const WHO_CHIPS = [['', 'everyone', 'What you did, what came of it, what was noticed'], ['you', 'you', 'What you did'],
   ['shipyard', 'shipyard', 'What came of it: batches and builds that ended, Fetch, Verify, the connection'], ['outside', 'outside', 'Files changed or removed outside shipyard']];
@@ -86,7 +88,7 @@ function filtHtml() {
   const known = new Set([...Object.keys(studies).map(s => `study:${s}`), ...ids(titles.machines).map(m => `machine:${m}`), ...ids(titles.codes).map(c => `code:${c}`)]);
   return `<label class="actof">of <select data-actof aria-label="Of which study, machine or code">${opt('', 'everything')}${cur && !known.has(cur) ? opt(cur, `${k} ${f[k]}`) : ''}`
     + `${group('Studies', 'study', Object.keys(studies).sort((a, b) => studyT(a).localeCompare(studyT(b))), studyT)}${group('Machines', 'machine', ids(titles.machines), mT)}${group('Codes', 'code', ids(titles.codes), cT)}</select></label>`
-    + `<span class="chips" role="group" aria-label="by whom">${WHO_CHIPS.map(([w, label, tip]) => `<button type="button" class="chip${f.who === w ? ' on' : ''}" aria-pressed="${f.who === w}" data-actwho="${w}" title="${esc(tip)}">${label}</button>`).join('')}</span>`;
+    + `<span class="chips" data-keep="actwho" role="group" aria-label="by whom">${WHO_CHIPS.map(([w, label, tip]) => `<button type="button" class="chip${f.who === w ? ' on' : ''}" aria-pressed="${f.who === w}" data-actwho="${w}" title="${esc(tip)}">${label}</button>`).join('')}</span>`;
 }
 // nothing configured yet (no machine or no code; not a configuration that does not read): the first steps, as Builds says them
 function firstHtml() {
@@ -103,16 +105,24 @@ function firstHtml() {
 export function renderActivity({poll = false} = {}) {
   if (view !== 'activity') return;
   drawNotify();  // (the browser's permission may have changed meanwhile)
-  const first = firstHtml();
+  const first = firstHtml(), key = actKey();
+  if (key !== drawnKey) { drawnKey = key; $('#act-log-body').style.minHeight = room > 0 ? `${room}px` : ''; }
   $('#act-first').hidden = !first;
   paint($('#act-first'), first, {poll});
   paint($('#act-attn-body'), attnHtml(), {poll});
   paint($('#act-now-body'), underHtml(now, nowErr), {poll});
   paint($('#act-filt'), filtHtml(), {poll});
   paint($('#act-log-body'), actLogHtml(), {poll});
-  const n = log && log.key === actKey() ? log.events.filter(evNew).length : 0, newest = (state && state.events && state.events.newest) || (log ? log.newest : 0);
+  const n = log && log.key === key ? log.events.filter(evNew).length : 0, newest = (state && state.events && state.events.newest) || (log ? log.newest : 0);
   $('#act-new').textContent = n ? `${n}${log.more && n === log.events.length ? '+' : ''} new` : '';
   $('#act-seen').hidden = !(newest > leftOff());
+}
+// Another filter. On a phone the page stays where it is, what was tapped under the finger: the log may be shorter then (loading…, a few
+// events), its place is as high as it takes for that
+function filterTo(f) {
+  room = isPhone() ? Math.ceil(window.scrollY + innerHeight - document.documentElement.scrollHeight + $('#act-log-body').offsetHeight) + 1 : 0;
+  go({...f, view: 'activity'}, {push: false});
+  room = 0;
 }
 async function askNow() {
   if (nowAsked) { nowAgain = true; return; }
@@ -188,11 +198,11 @@ export function wireActivity() {
     const s = ev.target.closest('[data-actof]');
     if (!s) return;
     const [k, ...rest] = s.value.split(':'), name = rest.join(':');
-    go({view: 'activity', study: '', machine: '', code: '', ...(k ? {[k]: name} : {}), who: filt().who}, {push: false});
+    filterTo({study: '', machine: '', code: '', ...(k ? {[k]: name} : {}), who: filt().who});
   });
   v.addEventListener('click', ev => {
     const w = ev.target.closest('[data-actwho]');
-    if (w) return go({...filt(), view: 'activity', who: w.dataset.actwho}, {push: false});
+    if (w) return filterTo({...filt(), who: w.dataset.actwho});
     if (ev.target.closest('[data-actolder]')) older();
   });
 }

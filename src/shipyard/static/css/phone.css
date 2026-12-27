@@ -318,6 +318,7 @@
   /* --- Activity: what needs you, its buttons on its last line where there is room --- */
   ul.attnl li { display: flow-root; position: relative; padding: 6px 0 6px 22px; border-bottom: 1px solid var(--line); } ul.attnl li:last-child { border-bottom: 0; }
   ul.attnl li .evmark { position: absolute; left: 2px; } ul.attnl li .evs { display: inline; } ul.attnl .attnacts { float: right; margin: 4px 0 0 10px; gap: 6px; } ul.attnl ul.attnb { clear: both; margin-left: 0; }
+  #act-log-h { column-gap: 8px; } #act-new { min-width: 4.5em; }  /* (how many are new, none too: the heading as many lines high whatever the log is filtered by) */
 
   /* --- the forms: a row of fields as a card, one field a line; what names its columns, not above them (each says it itself) --- */
   .srow.head { display: none; }

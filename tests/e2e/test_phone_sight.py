@@ -258,6 +258,95 @@ class PhoneSightTest(phone.PhoneBase):
         expect(how).to_have_attribute("open", "")
 
 
+class PhoneLogTest(phone.PhoneBase):
+  """Activity's log by whom, of what: another filter leaves the page where it is, what was tapped under the finger."""
+
+  @classmethod
+  def prepare(cls, sb):
+    with sb.patched_env():
+      y = sb.yard()
+      try:
+        now = time.time()
+        # (half of them yours, never new; a single one from outside: shorter than the screen)
+        y.db.executemany("INSERT INTO events (at, who, what, kind, subject, summary, attention) VALUES (?, ?, 'x', 'study', 'demo', ?, 0)",
+                         [(now - 3000 * (60 - i), "outside" if i == 30 else "you" if i % 2 else "shipyard", f"event {i} of the log, a line of it on a phone") for i in range(60)])
+        y.db.commit()
+      finally:
+        y.db.close()
+
+  def place(self, pg):
+    """How far the page is scrolled, where the choices are on the screen, how far they are scrolled sideways."""
+    return pg.locator("#act-filt .chips").evaluate("e => [scrollY, e.getBoundingClientRect().top, e.scrollLeft].map(Math.round)")
+
+  def tap_chip(self, pg, who):
+    """A finger there, wherever that is (tap() would scroll)."""
+    chip = pg.locator(f'[data-actwho="{who}"]')
+    b = chip.bounding_box()
+    pg.touchscreen.tap(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    expect(chip).to_have_attribute("aria-pressed", "true")
+
+  def under_header(self, pg, by):
+    pg.locator("#act-filt .chips").evaluate("(e, by) => scrollBy(0, e.getBoundingClientRect().top - document.querySelector('header').getBoundingClientRect().bottom - by)", by)
+    pg.wait_for_timeout(100)
+
+  def holding(self, pg):
+    """Whether the log's answers are held back, set."""
+    on, routes = [False], []
+    pg.route("**/api/activity?*", lambda r: routes.append(r) if on[0] else r.continue_())
+
+    def hold(yes):
+      on[0] = yes
+      while routes and not yes:
+        routes.pop().continue_()
+    return hold
+
+  def test_by_whom(self):
+    """While it loads (its answer held back) and once it is there; far fewer of them, and all again."""
+    for size in SIZES:
+      pg = self.phone("#/activity", size, "#act-log-body li")
+      hold = self.holding(pg)
+      for by in (4, 200):
+        for who, n in (("outside", 1), ("you", 30), ("shipyard", 29), ("outside", 1), ("", 60)):
+          with self.subTest(size=size, by=by, who=who):
+            self.under_header(pg, by)
+            was = self.place(pg)
+            self.assertGreater(was[0], 0)
+            hold(True)
+            self.tap_chip(pg, who)
+            expect(pg.locator("#act-log-body")).to_have_text("loading…")
+            self.assertEqual(self.place(pg), was)
+            hold(False)
+            expect(pg.locator("#act-log-body li", has_text="of the log")).to_have_count(n)
+            self.assertEqual(self.place(pg), was)
+      self.assertNoPageErrors(pg)
+
+  def test_of_what(self):
+    """The same of one machine (next to nothing of it); the menu's Activity: all of it again, no room left below it."""
+    pg = self.phone("#/activity", PORTRAIT, "#act-log-body li")
+    self.under_header(pg, 60)
+    was = self.place(pg)
+    pg.locator("[data-actof]").select_option("machine:local")
+    expect(pg.locator("#act-log-body .pulse, #act-log-body li:has-text('of the log')")).to_have_count(0)
+    self.assertEqual(self.place(pg), was)
+    room = "e => e.offsetHeight - e.lastElementChild.offsetTop - e.lastElementChild.offsetHeight + e.offsetTop"
+    self.assertGreater(pg.locator("#act-log-body").evaluate(room), 300)
+    pg.locator("#nav-activity").tap()
+    expect(pg.locator("#act-log-body li", has_text="of the log")).to_have_count(60)
+    self.assertLess(pg.locator("#act-log-body").evaluate(room), 40)
+
+  def test_the_choices_scrolled(self):
+    """More of them than the screen is wide (a larger text): those tapped stay in sight."""
+    pg = self.phone("#/activity", (250, 740), "#act-log-body li")
+    chips = pg.locator("#act-filt .chips")
+    self.under_header(pg, 60)
+    chips.evaluate("e => { e.scrollLeft = 999; }")
+    was = self.place(pg)
+    self.assertGreater(was[2], 20)
+    self.tap_chip(pg, "outside")
+    expect(pg.locator("#act-log-body li", has_text="of the log")).to_have_count(1)
+    self.assertEqual(self.place(pg), was)
+
+
 class NotAPhoneTest(PageTest):
   """What is of a phone alone: not on paper, not on a tablet; and an attempt's output, on any page."""
   viewport = {"width": 1500, "height": 1000}
