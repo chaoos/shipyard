@@ -371,7 +371,7 @@ itself. A study's Overview has its own *Since you last looked*: its events, thos
 while a shipyard tab is open, also in the background, a Run done, a build done or failed, something new in *Needs
 attention* (not what one of these said already) pop up; never what you did (nor what is new of a study, machine or code you
 just did something to: its attempts outdated by your save). More than three at once are one (*4 builds done, 1 build failed*); a click
-opens what it is about. What was there when the page came is no news, and another tab or a reload does not say it again. A tab in the
+opens what it is about, e.g. the very job, marked among its study's (`#/runs/S/jobs?job=ID`; a Run: `?run=ID`). What was there when the page came is no news, and another tab or a reload does not say it again. A tab in the
 background says it with its counts, up to a minute late. The browser allows them on localhost or https only: shipyard on
 another computer through a tunnel, `ssh -L 8766:localhost:8766 HOST`, then `http://localhost:8766`.
 
@@ -589,7 +589,8 @@ is kept while the page refreshes, and in the browser.
   An icon added before shipyard could do this: remove it, add it again.
 - **Notifications on a phone**, also with shipyard closed there: in the app, Activity or Settings → *Notify me on this phone* (an iPhone has them only for an
   app opened by its icon, iOS 16.4 on). The same as on a computer (*Notify me on this computer*, above), its own choice of which: *Settings*, in the app; more than three at once are one. The first one comes at once, to
-  show that they work; a tap opens what it is about (an iPhone at times only brings the app to the front). *Open on a phone* and `shipyard phone --list` say which phones have them on;
+  show that they work; a tap opens the very thing it is about: that job among its study's, marked, its attempts listed; that Run, build, machine
+  (an iPhone may bring the app to the front only: it then goes there by itself, a second later). Several as one: the study they are all of, else Activity. *Open on a phone* and `shipyard phone --list` say which phones have them on;
   one that is removed gets none any more. The computer must be awake and online, with `shipyard serve` running; what ended meanwhile is said once it is.
   Such a notification has to pass the push service of the phone's browser (Apple's, Google's, Mozilla's). shipyard sends an **empty signal** there: it learns when,
   and for which phone, nothing of your work. The phone then asks your computer what is new, by Tailscale; with that off it can only

@@ -285,7 +285,7 @@ class RouteTest(unittest.TestCase):
               "#/config", "#/config/machines/local/toml", "#/config/codes/demo/history", "#/config/machines/local/test",
               "#/config/machines/_new/test", "#/config/cleanup", "#/config/cleanup?machine=local", "#/config/settings",
               "#/runs/dp/point/local%25a/n=1_step=a", "#/runs/dp/point/local%25a/n=1_step=a?att=7&popen=local%25b/n=2_step=a,local%25a/n=1_step=a",
-              "#/runs/dp/points?popen=local/x", "#/runs/dp/settings?open=9&popen=local/x"):
+              "#/runs/dp/points?popen=local/x", "#/runs/dp/settings?open=9&popen=local/x", "#/runs/dp/jobs?job=7", "#/runs/dp/jobs?run=3&popen=local/x"):
       with self.subTest(h=h):
         self.assertEqual(run_js("lib/route.js", f"m.formatRoute(m.parseRoute({h!r}))"), h)
         self.assertTrue(run_js("lib/route.js", f"(r => JSON.stringify(m.parseRoute(m.formatRoute(r))) === JSON.stringify(r))(m.parseRoute({h!r}))"))
@@ -299,7 +299,9 @@ class RouteTest(unittest.TestCase):
     self.assertEqual([self.parse(h)["view"] for h in ("#/builds", "#?q=quda", "#?st=failed", "#?m=local", "#/build/3", "#demo@local%25default")], ["builds"] * 6)
     self.assertEqual(self.parse("#?q=quda")["q"], "quda")
     self.assertEqual(self.parse("#/run/124"), {"view": "runid", "run": 124})
-    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None, "open": None, "as": None, "point": None, "att": None, "popen": None})  # (an old link of a study)
+    self.assertEqual(self.parse("#/run/demo"), {"view": "runs", "study": "demo", "isNew": False, "tab": "overview", "step": None, "run": None, "batch": None, "data": None, "open": None, "as": None, "point": None, "att": None, "popen": None, "job": None, "collect": None})  # (an old link of a study)
+    got = [(r["tab"], r["job"], r["collect"]) for r in (self.parse("#/runs/dp/" + h) for h in ("jobs?job=7", "jobs?run=3", "jobs?job=7&run=3", "jobs?job=x", "points?job=7&run=3", "jobs"))]
+    self.assertEqual(got, [("jobs", 7, None), ("jobs", None, 3), ("jobs", 7, None), ("jobs", None, None), ("points", None, None), ("jobs", None, None)])  # (a job, a Run gone to: a notification's)
     self.assertEqual(self.parse("#/nope"), {"view": "unknown", "raw": "/nope"})
     self.assertEqual(self.parse("#atl:bad@scratchm%25default")["cell"], {"code": "atl", "machine": "scratchm%default", "variant": "bad"})
     self.assertEqual(self.parse("#/runs/demo/verify")["tab"], "verify")

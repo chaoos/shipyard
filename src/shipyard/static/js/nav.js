@@ -28,6 +28,7 @@ import {discardPlots} from './plot/tab.js';
 import {saveNote} from './runs/batches.js';
 import {chosenLoad} from './runs/chosen.js';
 import {ptChosenLoad} from './points/choose.js';
+import {askJob} from './points/jobs.js';
 import {ptRoute, ptTabKey, routePoints} from './points/ptab.js';
 import {tabLabel} from './runs/head.js';
 import {ovLogMarked, ovLogNewest} from './runs/overview.js';
@@ -320,7 +321,7 @@ function applyRoute(r, {load = true, exact = false} = {}) {
     history.replaceState({...history.state, n: app.histN}, '', formatRoute(r));
     app.lastHash = location.hash;
   }
-  app.runIdWait = null; app.cfgFocus = null;  // (gone on since: the item's opened before takes no focus)
+  app.runIdWait = null; app.cfgFocus = null; app.jobAsk = null;  // (gone on since: the item's opened before takes no focus)
   if ($('#batch-note')) saveNote();  // (being typed, not left: by Back)
   let switched = false, another = false;  // (another study: the list's highlight and its pane, loading, drawn at once)
   app.reveal = null;  // (a cell's route sets it: brought into sight once drawn)
@@ -340,6 +341,7 @@ function applyRoute(r, {load = true, exact = false} = {}) {
       if (['runs', 'run'].includes(r.tab)) app.runBatch = r.batch;
       if (DATA_TABS.includes(app.runTab)) { if (r.data) app.dataOf[r.study] = r.data; else delete app.dataOf[r.study]; }
       if (r.tab === 'settings') app.runFormTab = r.step || 'where';
+      if (r.job !== null || r.collect !== null) askJob(r);
     }
   } else {
     view = 'config';
@@ -414,6 +416,7 @@ function onNavigate() {
   }
   let n = history.state?.n;
   const fresh = n === undefined;  // (a link, a hash typed in: a new entry; else Back or Forward to one of the page's)
+  if (fresh) app.led = {hash: location.hash, at: Date.now()};
   if (fresh) { n = app.histN + 1; history.replaceState({...history.state, n}, ''); }
   if (location.hash === app.lastHash) { app.histN = n; return; }  // (popstate and hashchange of one step; '#' from no hash: a new entry too)
   if (!canLeave()) {
@@ -451,6 +454,7 @@ export function pickShown(panel, {a, keys}) {
 export function startNav() {
   if (history.state?.n === undefined) history.replaceState({n: 0, ...history.state}, '');
   app.histN = history.state.n;
+  app.led = {hash: location.hash, at: Date.now()};
   fromHash();
   // (Builds: the filter remembered from last time in the URL at once; not while the cell's reading waits for the matrix)
   if (view === 'builds' && !hashOpen) go({q: '', st: '', m: '', c: '', ...filterQuery(mv)}, {push: false, merge: true, apply: false});

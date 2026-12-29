@@ -100,9 +100,12 @@ async function news(came) {
 let turn = Promise.resolve();  // (one after the other: two at once would each show what is new)
 self.addEventListener('push', ev => { const came = Date.now(); ev.waitUntil(turn = turn.catch(() => null).then(() => news(came))); });
 self.addEventListener('notificationclick', ev => {
+  const href = (ev.notification.data || {}).href || '#/activity';
   ev.notification.close();
-  ev.waitUntil(open('/' + ((ev.notification.data || {}).href || '#/activity')));
+  ev.waitUntil(Promise.all([tapped(href), open('/' + href)]));
 });
+// (kept for the page as well: an iPhone may open the app where it starts, not at this address: js/push.js)
+const tapped = (href, at = Date.now()) => caches.open('shipyard-tap').then(c => c.put('/tap', new Response(JSON.stringify({href, at})))).catch(() => null);
 async function open(url) {
   const [w] = await self.clients.matchAll({type: 'window', includeUncontrolled: true});
   if (w) {

@@ -2,8 +2,11 @@
 // head and in Settings. The browser's address for them is made here (its push service's: Apple's, Google's) and looked at each time the app
 // is opened: a phone loses it by itself now and then. On or off is this browser's (localStorage shipyard.push). In a browser's
 // tab and on a computer: notify.js
+import {app} from './app.js';
 import {isPhone, oneWindow} from './lib/phone.js';
+import {parseRoute} from './lib/route.js';
 import {$, api, esc} from './lib/util.js';
+import {go} from './nav.js';
 import {WHICH} from './notify.js';
 
 const PUSH_ON = 'shipyard.push', HERE = () => isPhone() ? 'phone' : 'device';
@@ -105,8 +108,28 @@ function lookPush() {
   saying = '';  // (of a tap before)
   lookUnder = lookNow().then(() => { lookUnder = null; if (!switching) drawPush(); });
 }
+// A notification tapped: the worker leads the page to its address, which an iPhone before iOS 26 may not do, but open the app where it
+// starts (WebKit bug 263687). So the page looks which one it was (the worker keeps it), after a moment to be led there, and goes there itself
+const TAP_LOOKS = [1000, 3000], TAP_KEPT = 60000;  // ms
+let tapLook = null;
+async function tapped() {
+  const now = Date.now();
+  for (const ms of TAP_LOOKS) {
+    await new Promise(done => setTimeout(done, now + ms - Date.now()));
+    const c = await window.caches.open('shipyard-tap'), r = await c.match('/tap');
+    if (!r) continue;
+    const {href, at} = await r.json();
+    await c.delete('/tap');
+    if (Date.now() - at < TAP_KEPT && !(app.led.at >= at && app.led.hash === href)) go(parseRoute(href));  // (led there: also where it was not left, changes not saved)
+    return;
+  }
+}
+function lookTap() { if (!tapLook && !document.hidden) tapLook = tapped().catch(() => { }).then(() => { tapLook = null; }); }
 export function wirePush() {
   if (!can()) return;
+  document.addEventListener('visibilitychange', lookTap);
+  window.addEventListener('focus', lookTap);
+  lookTap();
   document.addEventListener('change', ev => { if (ev.target.dataset && 'push' in ev.target.dataset) switchPush(ev.target.checked); });
   document.addEventListener('click', ev => { if (ev.target.closest('[data-push-try]')) showOne(); });
   document.addEventListener('visibilitychange', lookPush);

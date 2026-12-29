@@ -318,6 +318,32 @@ class PushSignalTest(PushBase):
     expect(pg.locator("#v-builds")).to_be_visible()
     self.assertEqual(len(pg.context.pages), 1)
 
+  def test_a_tap_on_a_phone_that_opens_the_app_where_it_starts(self):
+    """An iPhone before iOS 26 may not lead the app to the notification's address (WebKit bug 263687): the page looks which one it was. Once; one it was led to: not again."""
+    pg = self.app()
+    self.on(pg)
+    self.wake(pg)
+    tap = """async ([href, led]) => { if (!led) self.open = async () => null; await registration.showNotification('x', {tag: 'x', data: {href}});
+      const [x] = await registration.getNotifications({tag: 'x'}); self.dispatchEvent(new NotificationEvent('notificationclick', {notification: x})); }"""
+    kept = "async () => !!await (await caches.open('shipyard-tap')).match('/tap')"
+    w = pg.context.service_workers[0]
+    w.evaluate(tap, ["#/config/machines/local", True])
+    expect(pg.locator("#v-config")).to_be_visible()
+    entries = pg.evaluate("history.length")
+    pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    self.until(lambda: not pg.evaluate(kept))
+    self.assertEqual((pg.evaluate("location.hash"), pg.evaluate("history.length")), ("#/config/machines/local", entries))
+    w.evaluate(tap, ["#/builds", False])
+    self.until(lambda: pg.evaluate(kept))
+    pg.evaluate("window.dispatchEvent(new Event('focus'))")  # (in front again, as it was)
+    expect(pg.locator("#v-builds")).to_be_visible()
+    self.until(lambda: not pg.evaluate(kept))
+    w.evaluate(tap, ["#/config/machines/local", False])
+    self.until(lambda: pg.evaluate(kept))
+    pg.goto("about:blank")
+    pg.goto(self.url + "/")  # (started: at its first page)
+    expect(pg.locator("#v-config")).to_be_visible()
+
   def test_not_in_a_browser(self):
     pg = self.open_at(f"?token={(self.sb.state / 'token').read_text().strip()}#/activity", "#act-log-body", None)
     expect(pg.locator("#act-push")).to_be_hidden()

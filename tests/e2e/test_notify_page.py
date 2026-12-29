@@ -157,7 +157,7 @@ class NotifyTest(PageTest):
     self.assertEqual(self.notes(pg, 1), [["study demo", "#2 done: 2 ✓, 1 failed (exit 15)", f"shipyard-event-{a}"]])
     self.assertLess(before, a)
     pg.evaluate("window.notes[0].onclick()")
-    expect(pg).to_have_url(re.compile(r"#/runs/demo/points$"))
+    expect(pg).to_have_url(re.compile(r"#/runs/demo/jobs$"))  # (that Run, among its jobs)
     self.y.lock.acquire()
     try:  # (all of them at one look)
       with self.y.db:
@@ -185,6 +185,9 @@ class NotifyTest(PageTest):
     self.y.x("UPDATE jobs SET state='timeout' WHERE id=?", (uid,))
     self.assertEqual(self.notes(pg, 1), [["study demo", "job 4711 of #3 on local timeout", pg.evaluate("window.notes[0].tag")]])
     self.assertRegex(pg.evaluate("window.notes[0].tag"), rf"^shipyard-job-{uid}-\d+$")
+    pg.evaluate("window.notes[0].onclick()")  # (a click: that very job)
+    expect(pg.locator(f"#run-view tr.jfocus[data-job='{uid}']")).to_be_in_viewport()
+    pg.go_back()
     pg.locator("[data-kinds-reset]").click()
     expect(box("build_done")).to_be_checked()
     expect(pg.locator("[data-kinds-reset]")).to_be_disabled()

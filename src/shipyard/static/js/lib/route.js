@@ -3,10 +3,10 @@
 //   {view: 'activity', study, machine, code, who}  (the start page: '' each but the one its log is filtered by)
 //   {view: 'builds', cell: {code, machine, variant} | null, alts: [[c, m, v] …], build: ID | null, tab, q, st, m, c}
 //   {view: 'runs', study | null, isNew, tab, step, run: ID | null, batch: ID | null, data: TEXT | null, open: [ID …] | null, as: 'list' | null,
-//    point: 'TARGET/SLUG' | null, att: ID | null, popen: ['TARGET/SLUG' …] | null}
+//    point: 'TARGET/SLUG' | null, att: ID | null, popen: ['TARGET/SLUG' …] | null, job: ID | null, collect: ID | null}
 //     (tab: overview, the study's own page, first; run, batch, as: null (the runs of before: their links read as /run/ID,
 //     Data points); open: the run tabs open, in their order; point: a data point's tab shown, tab 'point', att: the attempt
-//     shown in it; popen: the data points' tabs open, in their order)
+//     shown in it; popen: the data points' tabs open, in their order; job, collect: of tab jobs, the job (its id here) or the Run gone to)
 //   {view: 'runid', run: ID}  (a run by its id alone)
 //   {view: 'config', kind | null, name | null, isNew, tab, step}
 //   {view: 'config', kind: 'cleanup', name: null, isNew: false, tab: 'form', step: null, machine | null}  (Clean up: of all machines, or one)
@@ -18,7 +18,8 @@
 // Runs: /runs, /runs/+new, /runs/STUDY[/TAB[/STEP]] (none: its Overview; TAB: points, jobs, builds, verify, process, plot,
 // results, settings; STEP: of settings; runs, a link of before: points), /runs/STUDY/run/ID (a run's tab of before: /run/ID);
 // /runs/STUDY/point/TARGET/SLUG (a data point's tab; ?att=ID: the attempt
-// shown in it); ?popen=TARGET/SLUG,… (the data points' tabs open, as open); ?batch= (a link of before: Data points); ?data= (the runs
+// shown in it); /runs/STUDY/jobs?job=ID, ?run=ID (this job, this Run brought into sight, once: a notification's; the URL then without);
+// ?popen=TARGET/SLUG,… (the data points' tabs open, as open); ?batch= (a link of before: Data points); ?data= (the runs
 // process, plot and results take: a selection, lib/selection.js, or the name of a saved one; none: the current ones);
 // ?trial, ?kept=K of an old link: nothing now. /run/ID: a run; /run/NAME: an old link, a study.
 // Config: /config[/KIND[/NAME|_new[/toml|test|history|STEP]]] (test: a machine's only), /config/cleanup?machine=M (Clean up, M
@@ -60,7 +61,7 @@ function readQuery(s) {
 const builds = (cell, alts, build, o) => ({view: 'builds', cell, alts, build, tab: (cell || build !== null) && BUILD_TABS.includes(o.tab) ? o.tab : 'log',
   q: o.q || '', st: ST_KEYS.includes(o.st) ? o.st : '', m: o.m || '', c: o.c || ''});
 const runs = (study, more = {}) => ({view: 'runs', study, isNew: false, tab: 'overview', step: null, run: null, batch: null, data: null, open: null, as: null,
-  point: null, att: null, popen: null, ...more});
+  point: null, att: null, popen: null, job: null, collect: null, ...more});
 // (a data point's tab: TARGET/SLUG, neither with a / or a comma)
 const PT_KEY = /^[^,\/]+\/[^,\/]+$/;
 const encPt = x => enc(x).replace(/%3D/g, '=');  // (a slug's n=1: as it is)
@@ -105,7 +106,8 @@ export function parseRoute(hash) {
     if (s[2] === 'run' && /^\d+$/.test(s[3] || '')) return {view: 'runid', run: +s[3]};  // (a run's tab of before: its attempt, by its id)
     const tab = s[2] === 'runs' || (batch !== null && !s[2]) ? 'points' : RUN_TABS.includes(s[2]) ? s[2] : 'overview';  // (Runs, a batch of before: Data points)
     const st = OLD_STEPS[s[3]] || s[3], step = tab === 'settings' && FORM_STEPS.includes(st) && st !== FORM_STEPS[0] ? st : null;
-    return runs(s[1], {tab, step, data: (DATA_TABS.includes(tab) && (o.data || '').trim()) || null, open, popen});
+    const id = k => tab === 'jobs' && /^\d+$/.test(o[k] || '') ? +o[k] : null, job = id('job');
+    return runs(s[1], {tab, step, data: (DATA_TABS.includes(tab) && (o.data || '').trim()) || null, open, popen, job, collect: job === null ? id('run') : null});
   }
   if (s[0] === 'config') {
     if (!s[1]) return config(null, null, false, 'form', null);
@@ -137,7 +139,7 @@ export function formatRoute(r) {
     const sub = pt ? `/point/${encPt(pt[0])}/${encPt(pt[1])}` : tab !== 'overview' ? `/${tab}${tab === 'settings' && r.step && r.step !== FORM_STEPS[0] ? '/' + r.step : ''}` : '';
     const open = (r.open || []).length ? r.open.join(',') : '';
     const popen = (r.popen || []).length && !(pt && r.popen.length === 1 && r.popen[0] === r.point) ? r.popen.map(encPt).join(',') : '';
-    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}${qs([...DATA_TABS.includes(tab) ? [['data', r.data === 'current' ? '' : r.data]] : [], ...pt ? [['att', r.att]] : [], ['open', open], ['popen', popen, true]])}` : '');
+    return '#/runs' + (r.isNew ? '/+new' : r.study ? `/${encodeURIComponent(r.study)}${sub}${qs([...DATA_TABS.includes(tab) ? [['data', r.data === 'current' ? '' : r.data]] : [], ...pt ? [['att', r.att]] : [], ...tab === 'jobs' ? [['job', r.job], ['run', r.job == null ? r.collect : null]] : [], ['open', open], ['popen', popen, true]])}` : '');
   }
   if (r.view === 'runid') return `#/run/${r.run}`;
   if (r.view === 'config' && r.kind === 'cleanup') return '#/config/cleanup' + qs([['machine', r.machine]]);

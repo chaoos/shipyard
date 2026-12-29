@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from urllib.parse import quote
 
 from .attention import study_href
 from .common import KIND_LABEL
@@ -65,6 +66,19 @@ def not_told(choice: dict) -> list[str]:
   return [k[0] for k in KINDS if not choice.get(k[0], k[3])]
 
 
+def run_href(study, batch=None, job=None) -> str:
+  """Where a Run or one of its jobs (by its id here) is to be seen: brought into sight among the study's jobs (js/points/jobs.js)."""
+  return study_href(study, "jobs") + (f"?job={job}" if job is not None else f"?run={batch}" if batch is not None else "")
+
+
+def where_all(hrefs: list[str]) -> str:
+  """What several are all about: the same page, else the same study; else the log."""
+  for of in (lambda h: h, lambda h: h.split("?")[0], lambda h: "/".join(h.split("?")[0].split("/")[:3]) if h.startswith("#/runs/") else None):
+    if len(got := {of(h) for h in hrefs}) == 1 and None not in got:
+      return got.pop()
+  return "#/activity"
+
+
 def grouped(notes: list[dict]) -> dict:
   """More than MOST as one: '7 builds done, 1 build failed, 2 new in Needs attention'."""
   n: dict = {}
@@ -73,7 +87,7 @@ def grouped(notes: list[dict]) -> dict:
   parts = [f"{n[k]} {more if n[k] > 1 else one}" for k, _, _, _, one, more in KINDS if one and k in n]
   other, more = sum(i for k, i in n.items() if k in ITEMS), sum(i for k, i in n.items() if k not in {x[0] for x in KINDS})  # (more: of a shipyard of before)
   body = ", ".join([*parts, *([f"{other} new in Needs attention"] if other else []), *([f"{more} more"] if more else [])])
-  return {"title": TITLE, "body": body, "tag": f"shipyard-{notes[-1]['id']}", "href": "#/activity"}
+  return {"title": TITLE, "body": body, "tag": f"shipyard-{notes[-1]['id']}", "href": where_all([x["href"] for x in notes])}
 
 
 def as_shown(rows: list[dict]) -> list[dict]:
@@ -185,8 +199,10 @@ class News:
 
   def of_event(self, e, what) -> dict:
     refs, s = e["refs"], e["subject"] if e["kind"] == "study" else None
-    builds = refs.get("builds") or []
-    href = (study_href(s) if refs.get("batch") is not None and s else f"#/build/{builds[0]}" if len(builds) == 1 else study_href(s, None) if s else "#/activity")
+    builds, runs = refs.get("builds") or [], refs.get("runs") or []
+    href = (run_href(s, refs["batch"]) if refs.get("batch") is not None and s else f"#/build/{builds[0]}" if len(builds) == 1
+            else f"#/run/{runs[0]}" if len(runs) == 1 else study_href(s, None) if s
+            else f"#/config/machines/{quote(str(e['subject']), safe='')}" if e["kind"] == "machine" and e["subject"] else "#/activity")
     return {"what": what, "title": self.titled(e["kind"], e["subject"]), "body": e["summary"], "tag": f"shipyard-event-{e['id']}", "href": href}
 
   def building(self) -> list[dict]:
@@ -229,7 +245,7 @@ class News:
           said = r["what"].replace("_", " ") if r["what"] in JOB_BAD else "done" if what == "job_ok" else "ended"
           counts = ", ".join(x for x in (ok and f"{ok} ✓", bad and f"{bad} failed", off and f"{off} not run") if x)
           body = f"{job} {said}" + (f": {counts}" if counts else "")
-        notes.append({"what": what, "title": self.titled("study", r["study"]), "body": body, "tag": f"shipyard-job-{r['uid']}-{r['id']}", "href": study_href(r["study"], "jobs")})
+        notes.append({"what": what, "title": self.titled("study", r["study"]), "body": body, "tag": f"shipyard-job-{r['uid']}-{r['id']}", "href": run_href(r["study"], job=r["uid"])})
     return self.note("push_jobs", marks["push_jobs"], json.dumps(last), notes)
 
   def new_items(self) -> bool:
@@ -247,7 +263,8 @@ class News:
     mine = set()
     for e in y.events_of(since=time.time() - MINE, who="you", limit=1000)["events"]:
       mine |= {(e["kind"], e["subject"]), *((k, n) for k, ns in e["of"].items() for n in ns)}
-    notes = [{"what": x["kind"], "title": x["title"] or TITLE, "body": x["text"], "tag": f"shipyard-{x['item']}", "href": x["href"]}
+    notes = [{"what": x["kind"], "title": x["title"] or TITLE, "body": x["text"], "tag": f"shipyard-{x['item']}",
+              "href": run_href(x["study"], x["batch"]) if x.get("batch") is not None else x["href"]}  # (what is pending long: its Run)
              for x in items if x["item"] not in seen and x["kind"] in ITEMS and not (x["kind"] == "stuck" and now - float(y.setting("pending_hours_at") or 0) < MINE) and not any((k, n) in mine for k, ns in x["of"].items() for n in ns)]
     return self.note("push_items", old, new, notes)
 

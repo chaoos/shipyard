@@ -26,7 +26,7 @@ import {attAfter} from '../points/attempt.js';
 import {isPoints, pBadge, stateChips} from '../points/facts.js';
 import {pointsTabHtml} from '../points/grid.js';
 import {pointTabHtml, ptTabKey} from '../points/ptab.js';
-import {jobsTabHtml} from '../points/jobs.js';
+import {jobInSight, jobsTabHtml} from '../points/jobs.js';
 import {accBadge} from './accept.js';
 import {batchLink} from './batches.js';
 import {DONE_MARK, countChips} from './chips.js';
@@ -126,6 +126,7 @@ export function renderRunInnerKeep({poll = false, caretEnd = false} = {}) {
   sheadWatch(v, v.querySelector('#study-form > .shead, #study-toml > .shead'));  // (the study's sticky head: --ehead)
   svhWatch(document.documentElement, v.querySelector('.svhead'));  // (the study's head and tabs: --svh)
   logsTo(v, logs); logFollow(v); attAfter(v);  // (an attempt's file opened at an error's line: the line marked, in sight once)
+  jobInSight(v);  // (a job gone to)
   if ($('#study-form') && !app.runPrev && !runPrevBusy) schedulePreview(50);
   if ($('#study-raw')) tomlCheckPaint();
   if ($('#study-form') || $('#study-raw')) formCheck.kick();  // (checked as drawn: the same form not sent again)

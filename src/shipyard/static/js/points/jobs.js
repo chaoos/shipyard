@@ -6,9 +6,10 @@ import {app} from '../app.js';
 import {askingHtml, failedHtml, loadingHtml} from '../lib/load.js';
 import {logView} from '../lib/log.js';
 import {mT, tT} from '../lib/names.js';
+import {isPhone} from '../lib/phone.js';
 import {toast, toastError} from '../lib/toast.js';
-import {$, api, apiKept, badge, cls, esc, fmtH, fmtSecs, fmtWhen, q, tagOf} from '../lib/util.js';
-import {view} from '../nav.js';
+import {api, apiKept, badge, cls, esc, fmtH, fmtSecs, fmtWhen, q, tagOf} from '../lib/util.js';
+import {syncRoute, view} from '../nav.js';
 import {showRunTab} from '../runs/events.js';
 import {machineOf} from '../runs/glance.js';
 import {renderRun} from '../runs/view.js';
@@ -23,7 +24,7 @@ export async function loadJobs(now = false) {
   const name = app.runSel;
   try {
     const r = await apiKept(`/api/study/${encodeURIComponent(name)}/jobs`, {now});
-    if (app.runSel === name && r.data) app.jobsData = {name, data: r.data};
+    if (app.runSel === name && r.data) { app.jobsData = {name, data: r.data}; seekJob(!r.working); }
   } catch (e) { if (app.runSel === name) app.jobsData = {name, failed: e}; }
 }
 const jobsNow = () => app.jobsData && app.jobsData.name === app.runSel && !app.jobsData.failed ? app.jobsData.data : null;
@@ -31,15 +32,48 @@ export const jobsTag = () => app.runTab === 'jobs' && app.jobsData && app.jobsDa
 // (a Run unfolded: the one the user chose so, else the newest and those with jobs under way)
 const collectOpen = (c, i) => app.jobsOpen.has(c.id) ? app.jobsOpen.get(c.id) : i === 0 || c.jobs.some(j => JOB_UNDER_WAY.includes(j.state));
 
-// A job (none: its Run) shown, from an attempt's view: the tab Jobs, its Run unfolded, the job's attempts listed (att, the
-// attempt, marked), it marked and scrolled to
-export async function showJob({collect, job = null, att = null}) {
-  app.jobFocus = {study: app.runSel, collect, job, att};
-  app.jobsOpen.set(collect, true);
-  if (job) app.jobAtts.add(job);
-  if (!await showRunTab('jobs', {push: true})) return;  // (Back: the attempt again)
-  const el = $(job ? `#run-view tr[data-job="${job}"]` : `#run-view summary[data-jcfold="${collect ?? ''}"]`);
-  if (el) { el.scrollIntoView({block: 'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
+// A job (none: its Run) gone to, by a link (nav.js: #/runs/STUDY/jobs?job=ID, ?run=ID, a notification's) or from an attempt's
+// view (att: marked): once it is among the jobs known (now, or as they come in) its Run is unfolded, its attempts listed, it
+// marked; once drawn (jobInSight) brought into sight. app.jobAsk: {study, job, collect, att, there, at (when first in sight), top, y (where it is on the screen, how far
+// the page is scrolled then)}
+export function askJob({job = null, collect = null, att = null}) {
+  app.jobAsk = {study: app.runSel, job, collect, att, there: false, at: 0, top: 0, y: 0};
+  seekJob();
+}
+function seekJob(all = false) {  // (all: the jobs as they are now: one not among them is gone)
+  const A = app.jobAsk, J = jobsNow();
+  if (!A || A.there || A.study !== app.runSel || !J) return;
+  const c = J.collects.find(c => A.job === null ? c.id === A.collect : c.jobs.some(j => j.id === A.job));
+  if (c) {
+    A.there = true;
+    app.jobFocus = {study: A.study, collect: c.id, job: A.job, att: A.att};
+    app.jobsOpen.set(c.id, true);
+    if (A.job !== null) app.jobAtts.add(A.job);
+  } else if (all) {
+    app.jobAsk = null;
+    if (app.runTab === 'jobs') syncRoute();
+    if (A.job !== null || A.collect !== null) toast(`${A.job === null ? `Run #${A.collect}` : 'That job'} is no longer there: deleted since`);
+  }
+}
+// (the study drawn, runs/view.js) The one gone to in sight, once; then where it is on the screen while the rest of the study
+// comes in above it, till the user does something (wireJobs). The URL is the tab's again: the same link leads there again
+export function jobInSight(v) {
+  const A = app.jobAsk;
+  if (!A || !A.there || A.study !== app.runSel || app.runTab !== 'jobs') return;
+  const el = v.querySelector(A.job === null ? `summary[data-jcfold="${A.collect ?? ''}"]` : `tr[data-job="${A.job}"]`);
+  if (!el || !el.offsetParent) return;
+  const first = !A.at, top = () => el.getBoundingClientRect().top;
+  if (first) {
+    A.at = Date.now();
+    el.scrollIntoView({block: isPhone() && (A.job === null || el.offsetHeight > innerHeight / 2) ? 'start' : 'center'});
+  } else window.scrollBy(0, top() - A.top);
+  A.top = top(); A.y = window.scrollY;
+  if (Date.now() - A.at < 1200) el.classList.add('flash');  // (drawn anew meanwhile: still)
+  if (first) syncRoute();
+}
+export async function showJob(which) {
+  askJob(which);
+  if (!await showRunTab('jobs', {push: true})) app.jobAsk = null;  // (Back: the attempt again)
 }
 const focusOf = () => app.jobFocus && app.jobFocus.study === app.runSel ? app.jobFocus : {};
 
@@ -109,6 +143,9 @@ async function loadJobFile() {
 
 export function wireJobs() {
   const v = document.querySelector('#run-view');
+  // (the user does something, or scrolls without the page being told of it, e.g. a tap on an iPhone's clock: from here on the page is theirs)
+  const theirs = ev => { const A = app.jobAsk; if (A && A.at && (ev.type !== 'scroll' || Math.abs(window.scrollY - A.y) > 2)) app.jobAsk = null; };
+  for (const e of ['pointerdown', 'wheel', 'keydown', 'scroll']) window.addEventListener(e, theirs, {capture: e !== 'scroll', passive: true});
   v.addEventListener('click', async ev => {
     if (view !== 'run' || app.runTab !== 'jobs') return;
     const t = ev.target, J = jobsNow();

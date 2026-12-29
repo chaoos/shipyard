@@ -234,7 +234,7 @@ class NewsTest(unittest.TestCase):
     for _ in range(3):
       self.push.tick()
     self.assertEqual(sorted(self.sent), ["https://fcm.googleapis.com/fcm/send/b", APPLE])
-    want = [("study demo", "#1 done: 2 ✓", "#/runs/demo/points"), ("code demo", "build 7 on local failed", "#/build/7")]
+    want = [("study demo", "#1 done: 2 ✓", "#/runs/demo/jobs?run=3"), ("code demo", "build 7 on local failed", "#/build/7")]
     self.assertEqual((self.shown(a), self.shown(a)), (want, "quiet"))
     self.assertEqual(self.shown(b), want)  # (off till now: still)
     self.batch(text="#2 done: 1 ✓")
@@ -248,7 +248,24 @@ class NewsTest(unittest.TestCase):
     self.batch(what="build_failed")
     self.batch()
     self.push.tick()
-    self.assertEqual((len(self.sent), self.shown(a)), (1, [("shipyard", "1 Run done, 3 builds done, 1 build failed", "#/activity")]))
+    self.assertEqual((len(self.sent), self.shown(a)), (1, [("shipyard", "1 Run done, 3 builds done, 1 build failed", "#/runs/demo/jobs")]))
+
+  def test_where_it_leads(self):
+    """To the very thing: a Run, a build, a machine, an attempt; several as one: to what they are all about."""
+    one = lambda kind, name, refs: self.push.new.of_event({"id": 1, "kind": kind, "subject": name, "summary": "s", "refs": refs}, "x")["href"]
+    self.assertEqual([one("study", "demo", {"batch": 7}), one("code", "demo", {"builds": [4]}), one("study", "demo", {"runs": [9]}), one("study", "demo", {"runs": [9, 10]}),
+                      one("machine", "far", {}), one("", "", {})],
+                     ["#/runs/demo/jobs?run=7", "#/build/4", "#/run/9", "#/runs/demo", "#/config/machines/far", "#/activity"])
+    for hrefs, to in ((("#/build/4",) * 4, "#/build/4"), (("#/build/4", "#/build/5"), "#/activity"), (("#/runs/a/jobs?job=1", "#/runs/a/jobs?job=2", "#/runs/a/jobs?run=1"), "#/runs/a/jobs"),
+                      (("#/runs/a/jobs?job=1", "#/runs/a/points"), "#/runs/a"), (("#/runs/a/jobs?job=1", "#/runs/ab/jobs?job=2"), "#/activity"), (("#/runs/a", "#/activity"), "#/activity")):
+      self.assertEqual(news.where_all(list(hrefs)), to, hrefs)
+    self.phone()
+    y = self.y
+    y.set_setting("push_items", "{}")
+    item = {"item": "stuck:5", "kind": "stuck", "title": "x", "text": "t", "study": "demo", "batch": 5, "href": "#/runs/demo/points", "of": {}}
+    with mock.patch.object(y, "attention", lambda **k: {"items": [item]}):
+      self.push.new.new_items()
+    self.assertEqual(y.q("SELECT href FROM news"), [{"href": "#/runs/demo/jobs?run=5"}])  # (pending for long: that Run)
 
   def test_not_shown_is_asked_again(self):
     """The phone was woken but did not say that it showed it (no network): with the next signal, both."""
@@ -362,7 +379,7 @@ class NewsTest(unittest.TestCase):
     self.push.tick()
     self.push.tick()
     self.assertEqual((len(self.sent), self.shown(a)), (1, [("code demo", f"build {b} of debug on local started", f"#/build/{b}"),
-                                                           ("study demo", "job 0 of #3 on local started", "#/runs/demo/jobs")]))
+                                                           ("study demo", "job 0 of #3 on local started", f"#/runs/demo/jobs?job={ids[0]}")]))
     for state in ("completed", "completed", "failed"):
       att(ids[1], state)
     att(ids[0], "completed")
@@ -414,7 +431,7 @@ class NewsTest(unittest.TestCase):
       self.push.new.new_items()
     self.assertEqual(y.q("SELECT what FROM news"), [{"what": "test"}])
     self.assertIn("stuck:1", y.setting("push_items"))
-    row = lambda what: {"id": 1, "what": what}
+    row = lambda what: {"id": 1, "what": what, "href": "#/"}
     self.assertEqual(news.grouped([row("batch_done"), row("batch_done"), row("build_done"), row("test"), row("")])["body"], "1 build done, 1 new in Needs attention, 3 more")
 
   def test_which(self):

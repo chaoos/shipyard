@@ -33,6 +33,14 @@ class PhoneSightTest(phone.PhoneBase):
       finally:
         y.db.close()
 
+  def number(self, sql):
+    with self.sb.patched_env():
+      y = self.sb.yard()
+      try:
+        return y.q(sql)[0]["n"]
+      finally:
+        y.db.close()
+
   def top(self, loc):
     return loc.evaluate("e => e.getBoundingClientRect().top")
 
@@ -100,6 +108,54 @@ class PhoneSightTest(phone.PhoneBase):
         pg.locator("table.pgrid .q.s-failed").first.tap()
         pg.locator(".footbar [data-ptact='open']").tap()
         self.assertInSight(pg.locator(".attview #att-head"))
+
+  def test_the_job_of_a_notification(self):
+    """Its address (news.py run_href) leads to the very job, of a Run folded below another's twelve: in sight, marked, its attempts listed; the app
+    started by it, open elsewhere, or there already. It stays in sight as the rest comes in, till the user scrolls."""
+    job, last = self.jobs[1], self.number("SELECT MAX(id) AS n FROM jobs")
+    row, attempts, there = f"tr.jfocus[data-job='{job}']", "tr.jatts [data-jatt]", f"location.hash === '{S}jobs'"
+    for size in SIZES:
+      with self.subTest(size=size):
+        pg = self.phone(f"{S}jobs?job={job}", size, row)
+        page_modules(pg)
+        self.assertInSight(pg.locator(row).locator("td").first)
+        expect(pg.locator(attempts).first).to_be_visible()
+        pg.wait_for_function(there)  # (the tab's address again)
+        was = self.top(pg.locator(row))
+        pg.evaluate("document.querySelector('#v-run').insertAdjacentHTML('afterbegin', '<div id=above style=\"height: 300px\">x</div>'); shipyard.renderRunInnerKeep()")
+        self.assertAlmostEqual(self.top(pg.locator(row)), was, delta=2)
+        pg.evaluate("document.querySelector('#above').remove(); shipyard.renderRunInnerKeep()")
+        # another one, of the Run above, tapped while the tab is there; and the first again
+        for j in (last, job, job):
+          self.scroll(pg, 0)
+          pg.evaluate(f"location.hash = '{S}jobs?job={j}'")
+          self.assertInSight(pg.locator(f"tr.jfocus[data-job='{j}'] td").first)
+          expect(pg.locator("tr.jfocus")).to_have_count(1)
+          pg.wait_for_function(there)
+        # (the user scrolls: left alone)
+        self.scroll(pg, 0)
+        pg.evaluate("shipyard.loadJobs(true).then(() => shipyard.renderRun())")
+        pg.wait_for_timeout(300)
+        self.assertEqual(pg.evaluate("scrollY"), 0)
+        # from elsewhere, and Back there
+        pg = self.phone("#/activity", size, "#act-log-body")
+        pg.evaluate(f"location.hash = '{S}jobs?job={job}'")
+        self.assertInSight(pg.locator(row).locator("td").first)
+        pg.go_back()
+        expect(pg.locator("#v-activity")).to_be_visible()
+
+  def test_the_run_of_a_notification(self):
+    """A Run done: it unfolded, its first job in sight. One deleted since is said, a job too: the tab Jobs then."""
+    run = self.number(f"SELECT batch AS n FROM jobs WHERE id={self.jobs[1]}")
+    for size in SIZES:
+      with self.subTest(size=size):
+        pg = self.phone(f"{S}jobs?run={run}", size, f"details[open] > summary[data-jcfold='{run}']")
+        self.assertInSight(pg.locator(f"summary[data-jcfold='{run}']"))
+        self.assertInSight(pg.locator(f"details:has(> summary[data-jcfold='{run}']) tr[data-job] td").first)
+    for what, said in (("job=9999", "That job is no longer there"), ("run=9999", "Run #9999 is no longer there")):
+      pg = self.phone(f"{S}jobs?{what}", wait="table.jobs")
+      expect(pg.locator(".toast", has_text=said)).to_be_visible()
+      pg.wait_for_function(f"location.hash === '{S}jobs'")
 
   def test_the_times_readable(self):
     """Times…: the figure's texts at their size inside it, the table a card per machine; the phone turned: drawn for that."""
