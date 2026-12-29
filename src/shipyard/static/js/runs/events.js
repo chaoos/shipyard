@@ -24,6 +24,7 @@ import {loadDataTab} from './data.js';
 import {askBuildCommits, movedPins} from './dialogs.js';
 import {matrixChoose} from './matrix.js';
 import {loadOvAttn, loadOvLog, ovAttnItem} from './overview.js';
+import {loadOvStorage, ovMeasure, ovStorageDraw} from './storage.js';
 import {loadPost, loadPostPreview, scheduleOutMatches} from './post.js';
 import {leaveTab} from './runtabs.js';
 import {bOn, bselKey, loadRun, loadStudyForm, needsBuild, repsDirty, repsNow, runBuildSel, runBusy, runMeta, runSettled, runToml, studyTitle} from './study.js';
@@ -82,7 +83,7 @@ export async function showRunTab(tab, {push = false} = {}) {  // (push: a new en
   if (tab === 'jobs') { renderRun(); await loadJobs(true); renderRun(); return true; }
   if (tab === 'runs') { renderRun(); if (app.tabScroll.runs != null) window.scrollTo(0, app.tabScroll.runs); return true; }
   if (tab === 'verify') { renderRun(); await loadVerify(); return true; }
-  if (tab === 'overview') { renderRun(); await Promise.all([loadVerify(false), loadOvAttn(), loadOvLog(app.runSel, true)]); renderRun(); return true; }  // (its Verify line, Needs attention, its log: as they are now)
+  if (tab === 'overview') { renderRun(); loadOvStorage(app.runSel, true).then(() => ovStorageDraw(renderRun)); await Promise.all([loadVerify(false), loadOvAttn(), loadOvLog(app.runSel, true)]); renderRun(); return true; }  // (its Verify line, Needs attention, its log: as they are now)
   renderRun();
   if (tab === 'process' || tab === 'results') await loadDataTab();  // (the runs chosen meanwhile, in another tab)
   return true;
@@ -203,6 +204,7 @@ export function wireRunView() {
       return renderRun();
     }
     if (t.closest('[data-ovseen]')) { await ovSeenNow(t.closest('[data-ovseen]')); return renderRun(); }  // (Since you last looked: seen now)
+    if (t.closest('[data-ovmeasure]')) return ovMeasure(app.runSel, renderRun);  // (Storage: on its machines, now)
     if (t.closest('a[data-ovhist]') && plainClick(ev)) {  // (all of its history: Settings → History)
       ev.preventDefault();
       app.runHistOpen = app.runSel;

@@ -1208,7 +1208,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   collected, 93 failed, 1,302 not run (warm-up failed), 1,116 queued (daint)*); a count chooses those repeats on Data
   points; the node-hours its jobs used, of each machine and environment and in all (each job's as Slurm has it,
   its elapsed × its nodes; one not ended yet: its attempts' that did; a run converted to data points: its job's, its steps'
-  own times were never kept). **Data points**: a row per data point (grouped by their values, then step;
+  own times were never kept); *Storage*, what it takes on disk, by machine and environment too: here (its files copied back,
+  with what scripts made of them here, e.g. a profiler report exported to `.sqlite`; its results and own files; as `du` counts
+  it, a file with several links once) and, once asked (*Measure on the machines*: `du` of its directory there, of many files a
+  minute or more; kept, with when it was), on its machines (its attempts' directories, its shared data and jobs). **Data points**: a row per data point (grouped by their values, then step;
   *+ Filter…*: a value's dropdown, the data points of the values ticked, as Results, Post-process and Plot have; or
   *machine*: the columns of the machines ticked), a
   column per machine (the machine over its environments); a cell is the data point's repeats as small squares, the

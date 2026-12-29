@@ -25,6 +25,7 @@ from ..studies.values import point_values
 from .helpers import UNDER_WAY, dir_kb
 from .repeats import UNDER_WAY as ATT_UNDER_WAY
 from .migrate import ANEW, Busy, migrate
+from .storage import STORED
 from .states import run_order
 from .steps import loads
 
@@ -372,7 +373,7 @@ class Catalog:
         self.x(f"DELETE FROM {table} WHERE attempt IN (SELECT id FROM attempts WHERE study=?)", (name,))
       for table in ("arrays", "runs", "attempts", "jobs", "batches", "selections", "version_names", "verifications"):  # (verifications: tab Verify, what it verified)
         self.x(f"DELETE FROM {table} WHERE study=?", (name,))
-      self.x("DELETE FROM settings WHERE key=?", (ANEW + name,))
+      self.x("DELETE FROM settings WHERE key IN (?, ?)", (ANEW + name, STORED + name))
       self.x("DELETE FROM studies WHERE name=?", (name,))
       self.history_sync("studies", name)
     with self.history_hold("studies", name), self.event_as("removed", "you", said, {"runs": n, "kb": kb, "batches": len({r["batch"] for r in [*rows, *atts] if r["batch"]})}):

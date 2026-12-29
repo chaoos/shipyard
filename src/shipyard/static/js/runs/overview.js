@@ -1,6 +1,6 @@
 // A study's Overview, the tab it opens on: its description; what needs you of it (Needs attention's items, its settings'
 // problems), its repeats and what is under way; its builds and Verify, how it went on each machine, its Runs, its
-// node-hours, what it is (folded); since you last looked: its events (points/overview.js: the parts of data points). Drawn at once from what is known (h: headNow), a grey bar
+// node-hours, what it takes on disk (storage.js), what it is (folded); since you last looked: its events (points/overview.js: the parts of data points). Drawn at once from what is known (h: headNow), a grey bar
 // (.ph) where what needs its plan (d) comes
 import {WHO_SAID, eventAbout, eventIcon, eventLink} from '../lib/eventline.js';
 import {isFailed} from '../lib/load.js';
@@ -11,6 +11,7 @@ import {formatRoute} from '../lib/route.js';
 import {api, esc, fmtH, fmtWhen, fmtWhenS, pathCopy, q, shPath} from '../lib/util.js';
 import {state} from '../live.js';
 import {attnOfStudy, buildsSaid, goingOn, sinceOf, verifySaid} from './glance.js';
+import {ovStorageHtml} from './storage.js';
 import {runList} from './study.js';
 import {verifyKnown} from './verify.js';
 import {CONVERTED_BTN, convSeen} from './convert.js';
@@ -31,6 +32,7 @@ export function studyOverviewHtml(h, d, failed = false) {
     <h4>By machine</h4>${ovMachinesHtml()}
     ${ovCollectsHtml(ovLog && ovLog.study === h.name && !ovLog.failed ? ovLog.seen_at : null)}
     ${hours ? `<h4>Node-hours</h4>${hoursBy.length ? `<table class="bym ptbyh">${hoursBy.map(([t, x]) => `<tr><td>${esc(tT(t))}</td><td class="num">${esc(fmtH(x))}</td></tr>`).join('')}${hoursBy.length > 1 ? `<tr class="sum"><td>in all</td><td class="num">${esc(fmtH(hours))}</td></tr>` : ''}</table>` : `<div class="meta">${esc(fmtH(hours))} used</div>`}` : ''}
+    ${ovStorageHtml(h.name, !!hours)}
     <h4>The study</h4>
     <details class="about" data-k="about"><summary><b>${esc(codes.map(cT).join(', '))}</b> · ${targetsIn(h).length} target${targetsIn(h).length !== 1 ? 's' : ''}${what ? ` · ${what}` : ''}</summary>
       <div class="meta">${h.targets_of ? whatHtml(h) : ph('30%')} · ${what || (failed ? 'its data points could not be loaded' : ph('22em'))}${h.launcher ? ' · launcher ' + esc(h.launcher) : ''}</div>

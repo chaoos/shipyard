@@ -103,7 +103,8 @@ table.jobs td:first-child { font-size: 12px; }
 .ptov-bar > a.s-never-run { background: var(--line); }
 .ptov-bar > a:hover { filter: brightness(.9); }
 #ov table.ptbym .ptov-bar { height: 8px; margin: 3px 0; max-width: 360px; }
-#ov table.ptbyh td { padding: 2px 14px 2px 0; } #ov table.ptbyh tr.sum td { border-top: 1px solid var(--line); font-weight: 600; }
+#ov table:is(.ptbyh, .ptstore) td { padding: 2px 14px 2px 0; } #ov table:is(.ptbyh, .ptstore) tr.sum td { border-top: 1px solid var(--line); font-weight: 600; }
+#ov table.ptstore th { padding: 0 14px 2px 0; text-align: left; font-weight: 400; color: var(--muted); } #ov table.ptstore .num { white-space: nowrap; } #ov table.ptstore + .meta { margin: 6px 0 0; }
 #ov .bl { font-size: 12.5px; padding: 3px 0; }
 #ov .bl.new > a b::after { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--new); margin-left: 4px; vertical-align: middle; }
 #ov .chips.counts a.badge { text-decoration: none; }

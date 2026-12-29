@@ -62,7 +62,8 @@ class PointsView:
     """study_summary of a study of data points: counts: its repeats by state (STATES' order), done: every repeat collected
     (but those never run); kept beside it for Needs attention: {outdated: [ids of outdated attempts that count but for that],
     fetchable: [completed ones with files missing that Fetch could copy back (fetchable), not being fetched], verify: summary_verify's of the
-    machines where attempts wait or are queued, kind: "points"}; node_hours: its jobs' (job_hours), node_hours_by: {target: theirs}."""
+    machines where attempts wait or are queued, kind: "points"}; node_hours: its jobs' (job_hours), node_hours_by: {target: theirs};
+    files_at: when an attempt's files were last copied back."""
     rows = self.q("SELECT t.*, j.batch FROM attempts t LEFT JOIN jobs j ON j.id = t.job WHERE t.study=?", (s.name,))
     by = self.job_hours(s, rows)
     hours = sum(by.values())
@@ -85,7 +86,7 @@ class PointsView:
     out, cache = {"done": done, "counts": counts}, self.__dict__.setdefault("_summary", {})
     verify = self.summary_verify(s, {a["target"] for a in rows if a["state"] in ("waiting", "queued")}, (cache.get(s.name) or (None, None, None))[2])
     cache[s.name] = (None, out, {"outdated": outdated, "fetchable": fetch, "verify": verify, "kind": "points"})
-    return {**out, "node_hours": hours, "node_hours_by": by, "points": True}
+    return {**out, "node_hours": hours, "node_hours_by": by, "files_at": max((a["copied_at"] or 0 for a in rows), default=0), "points": True}
 
 
   def job_hours(self, s, rows) -> dict:

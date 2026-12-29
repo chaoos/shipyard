@@ -172,7 +172,7 @@
   .flisting td { overflow-wrap: anywhere; }
   table:not([data-cards]) th select.tfilter { max-width: 130px; text-overflow: ellipsis; }  /* (a machine's list at the head of its column: no wider than what is in it) */
   ul.attnl li .evs { flex-basis: calc(100% - 3em); }  /* (beside its mark, not below it) */
-  #ov table.ptbyh td:first-child { white-space: normal; overflow-wrap: anywhere; width: auto; }
+  #ov table:is(.ptbyh, .ptstore) td:first-child { white-space: normal; overflow-wrap: anywhere; width: auto; }
   /* --- Builds (builds/phone.js): one line of controls (the filter, and what is seldom wanted, behind a button each), the matrix on one
      screen: a column per machine, a square per environment; the machines' names stay at the top of the page --- */
   #v-builds { position: relative; }

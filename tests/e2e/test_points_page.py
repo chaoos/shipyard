@@ -820,6 +820,31 @@ class PointsOverviewTest(PageTest):
   def bar(self, pg):
     return pg.locator(".ptbar")
 
+  def test_what_it_takes_on_disk_here_and_once_asked_on_its_machines(self):
+    here, there = self.sb.studies / NAME / "runs" / "local@default" / "p" / "1", self.sb.root / "studies" / NAME
+    for d, n in ((here, 3 << 20), (there / "runs" / "local@default" / "p" / "1", 7 << 20), (there / "shared", 2 << 20)):
+      d.mkdir(parents=True, exist_ok=True)
+      (d / "big").write_bytes(b"x" * n)
+    pg = self.overview()
+    table, note = pg.locator("#ov table.ptstore"), pg.locator("#ov table.ptstore + .meta")
+    row = table.locator("tr", has_text=re.compile("default"))
+    expect(row).to_have_text(re.compile(r"default\s*3 MB$"))  # (here only: the machine is not asked by itself)
+    expect(table.locator("tr.sum")).to_have_text(re.compile(r"in all here\s*3 MB"))
+    expect(note).to_contain_text("Here: 3 MB copied back")
+    pg.locator("[data-ovmeasure]").click()
+    expect(row).to_have_text(re.compile(r"default\s*3 MB\s*7 MB$"))
+    expect(table.locator("tr", has_text="shared data")).to_have_text(re.compile(r"–\s*2 MB$"))
+    expect(table.locator("tr.sum")).to_have_text(re.compile(r"in all\s*3 MB\s*9 MB"))
+    expect(note).to_contain_text("On the machines: as of")
+    expect(pg.locator("[data-ovmeasure]")).to_have_text("Measure the machines again")
+    pg.reload()
+    expect(row).to_have_text(re.compile(r"default\s*3 MB\s*7 MB$"))  # (kept)
+    pg.route("**/storage", lambda r: r.fulfill(status=400, json={"error": "no answer from it"}) if r.request.method == "POST" else r.continue_())
+    pg.locator("[data-ovmeasure]").click()  # (it does not answer: said, what was measured stays)
+    expect(pg.locator("#ov p.bad")).to_contain_text("no answer from it")
+    expect(row).to_have_text(re.compile(r"default\s*3 MB\s*7 MB$"))
+    pg.errors.clear()  # (the 400)
+
   def test_the_repeats_by_machine_and_collects_each_count_chooses(self):
     pg = self.overview()
     ov = pg.locator("#ov")
