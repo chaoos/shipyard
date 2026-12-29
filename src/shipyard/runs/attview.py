@@ -7,7 +7,9 @@ import json
 
 from ..hub import NotFound
 from ..names import base_of
+from ..studies import run_files
 from .attcopy import attempt_values
+from .helpers import ran_profiled, reports_left
 from .repeats import UNDER_WAY, exit_text
 
 SHOWN = ("id", "rep", "warm", "state", "reason", "error", "started", "finished", "elapsed", "node_hours", "settings", "replaces",
@@ -49,7 +51,7 @@ class AttemptView:
   def attempt_info(self, aid) -> dict:
     """An attempt's view: attempt_brief, and {study, target, slug, key, values (as it ran, computed ones too), collect: {id, note,
     created}, job: {id, job, state, kind}, dir, history: [{at, what, text}], errors: attempt_errors, wheres (where its files
-    can be browsed), where (the default), outputs: run_env's}."""
+    can be browsed), where (the default), outputs: run_env's, left: the reports its profiler left on the machine (reports_left)}."""
     a = self.attempt_row(aid)
     s = self.points_study(a["study"])
     rs = self.repeat_states(s)
@@ -57,10 +59,12 @@ class AttemptView:
     b = self.q("SELECT id, note, created FROM batches WHERE id=?", (a["batch"],)) if a["batch"] else []
     self.saw_dirs(self.attempt_local(s, a))  # (its errors, stdout and stderr of its files here: anew once they change)
     wheres = self.attempt_wheres(s, a)
+    mine = (s.target_settings(a["target"])["profile"] or {}).get("collect", []) if a["copied"] and ran_profiled(s, a) else []
+    left = [p for p in reports_left(s, a) if p in mine and not run_files(self.attempt_local(s, a), p)]
     return {**attempt_brief(a, e), "study": s.name, "target": a["target"], "slug": a["slug"], "key": e.get("key") or a["pkey"], "values": attempt_values(a),
             "collect": b[0] if b else None, "job": {"id": a["job"], "job": a["jobid"] or None, "state": a["job_state"], "kind": a["job_kind"]} if a["job"] else None,
             "dir": a["dir"], "history": self.attempt_history(s.name, a["id"]), "errors": self.attempt_errors(s.name, a["id"]), "wheres": wheres,
-            "where": self.attempt_where(a, wheres), "gone": a["id"] in rs["gone"]}
+            "where": self.attempt_where(a, wheres), "gone": a["id"] in rs["gone"], "left": left}
 
   # its files (browse.py's, of an attempt's directories)
   def attempt_wheres(self, s, a) -> list[str]:

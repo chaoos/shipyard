@@ -5,7 +5,7 @@ machines when the page is narrow; a link to Runs of before lands on it; a study 
 
 import re
 
-from tests.e2e.base import PageTest, expect, page_modules
+from tests.e2e.base import PageTest, expect, page_modules, patched
 
 NAME = "dp"
 ENVS = ["default", "e2", "e3", "e4", "e5"]
@@ -490,6 +490,21 @@ class PointTabTest(PageTest):
     expect(box.locator("input[value='old']")).to_have_count(0)
     self.assertFalse((self.sb.root / "studies" / NAME / "shared" / "old").exists())
     dl.locator("button[value='no']").click()
+
+  def test_reports_left_on_the_machine(self):
+    """A warm-up's profiler reports are not copied back: its view says so, and how to have them; one that left none says nothing."""
+    pg = self.grid()
+    left = []
+    patched(pg, re.compile(rf"/api/attempt/{self.failed}(\?|$)"), lambda d: d.update(left=left))
+    self.sq(pg, "step=a_n=1", 3).dblclick()
+    v = pg.locator(".attview")
+    expect(v.locator("#att-head")).to_have_text(f"Attempt #{self.failed}")
+    expect(v).not_to_contain_text("stay on the machine")
+    left += ["*.nsys-rep", "rocprof"]
+    pg.reload()
+    say = v.locator("p.meta", has_text="stay on the machine")
+    expect(say).to_have_text("Its profiler's reports (*.nsys-rep, rocprof) stay on the machine: a warm-up's are not copied back")
+    self.assertIn('collect = ["*.nsys-rep", "rocprof"]', say.get_attribute("title"))
 
   def test_an_attempts_job_and_run_in_the_tab_jobs(self):
     pg = self.grid()

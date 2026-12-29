@@ -372,16 +372,17 @@ class Collecting:
       shutil.rmtree(top, ignore_errors=True)
       self.rmdir_empty(local)
 
-  def collect_run(self, m, s: Study, r, problems: list | None = None, table="runs", extra=None) -> Path:
+  def collect_run(self, m, s: Study, r, problems: list | None = None, table="runs", extra=None, left=()) -> Path:
     """The run's files (stdout, stderr, what collect names) into <study dir>/runs/TARGET/POINT/ID/, unpacked as they
     come into a directory of its own beside it (.ID.copying-…), in its place once all are there: a copy that fails
     leaves what was there, as does one of a run whose directory is gone (a scratch emptied, a file system not mounted). problems:
-    the files that could not be read or unpacked are added to it."""
+    the files that could not be read or unpacked are added to it. left: patterns of collect not asked for."""
     if extra is not None:  # (an attempt's: its own files, the outputs it is expected to have of those with a condition)
       more, asked = extra
     else:
       more, asked = self.collect_now(s, r) if getattr(s, "collect_if", None) else ([], [])  # (an output whose condition is False of all its points: not asked for)
-    pats = " ".join(shlex.quote(p) for p in dict.fromkeys(ALWAYS_COLLECT + s.collect + more))  # (expanded once, below: a name with spaces stays one)
+    mine = [p for p in s.collect if p not in left]
+    pats = " ".join(shlex.quote(p) for p in dict.fromkeys(ALWAYS_COLLECT + mine + more))  # (expanded once, below: a name with spaces stays one)
     skip = " ".join(sorted(RESERVED_FILES - set(ALWAYS_COLLECT) - set(more)))  # (shipyard's own: not with a wildcard such as *; an attempt's own: asked for)
     # (a directory a pattern matches: the files in it; each file once; tar's 1: one changed while it was read)
     no_dir = shlex.quote(f"its directory is not there: {sh_path(r['run_dir'])}")
@@ -433,7 +434,7 @@ class Collecting:
         st = f.stat()
         copied[str(f.relative_to(local))] = [st.st_size, int(st.st_mtime)]
     self.x(f"UPDATE {table} SET copied=?, asked=?, copied_at=?, times=? WHERE id=?",
-           (json.dumps(copied), json.dumps(s.collect + asked), time.time(), json.dumps({k: v for k, v in times.items() if k in copied}), r["id"]))
+           (json.dumps(copied), json.dumps(mine + asked), time.time(), json.dumps({k: v for k, v in times.items() if k in copied}), r["id"]))
     return local
 
   @staticmethod

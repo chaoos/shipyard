@@ -322,6 +322,15 @@ def ran_profiled(s: Study, r, blob_get=None) -> bool:
   return pr.get("old_runs") == "all" or str(r["rep"]) == "1"
 
 
+def reports_left(s: Study, r) -> list[str]:
+  """The profiler's reports (their patterns) that an attempt (its row) leaves in its directory on the machine: a warm-up's. They are
+  large (GBs), and what is looked at is a repeat's. What the study asks for itself (collect, an output, a file values are
+  taken from) is copied back of a warm-up too."""
+  if not s.data_points or not r.get("warm"):
+    return []
+  return [p for p in dict.fromkeys(p for pr in (s.profile, s.target_settings(r["target"])["profile"]) for p in (pr or {}).get("collect", [])) if p not in s.named]
+
+
 def run_texts(rr: dict, root: str) -> dict:
   """What the fingerprint of a run is of, as text (to show how it changed): {files: {name: text}, env, sbatch}."""
   norm = run_norm(rr["run_dir"], rr["shared_dir"], root)

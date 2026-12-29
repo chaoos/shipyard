@@ -12,7 +12,7 @@ from ..params import split_instance, value_text
 from ..studies import (ALWAYS_COLLECT, FINAL, PROFILERS, STD_FILES, build_id, collect_globs, dirs_stamp, file_pattern, glob_re, listing_cache,
                        path_matches, point_dir_of, point_rows, run_files, split_multi)
 from ..studies.values import point_values, row_points
-from .helpers import UNDER_WAY, code_of, ran_profiled
+from .helpers import UNDER_WAY, code_of, ran_profiled, reports_left
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -343,7 +343,8 @@ class States:
     else:
       mine, profiles = s.for_target(r["target"]).profile, [j.profile for j in s.all_jobs()]
     mine = mine if ran_profiled(s, r) else None
-    reports = [p for p in (mine or {}).get("collect", []) if p not in known]
+    left = reports_left(s, r)  # (a warm-up's: they stay on the machine, not missing)
+    reports = [p for p in (mine or {}).get("collect", []) if p not in known and p not in left]
     tool = [p for p in reports if p in PROFILERS[mine["tool"]]["collect"]]  # (as its version names them: one of them)
     known |= {p for pr in profiles for p in (pr or {}).get("collect", [])}  # (another machine's, or of runs not profiled: not missing)
     more = [p for p in s.collect if p not in known] + [p for p in reports if p not in tool]

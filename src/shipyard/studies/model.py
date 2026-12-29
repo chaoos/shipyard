@@ -246,6 +246,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     self.profile = self.check_profile(d.get("profile"))
     if self.data_points:
       self.check_machine_profiles()
+    self.named = set(self.collect)  # (the patterns the study asks for itself, not only its profiler's: helpers.py reports_left)
     for pat in (self.profile or {}).get("collect", []):
       if pat not in self.collect:
         self.collect.append(pat)
@@ -296,6 +297,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
       except ValueError as x:
         raise ValueError(f"{self.name}: {x}") from None
       for glob_pat in collect_globs(o["path"]):
+        self.named.add(glob_pat)
         if o["name"] in self.whens:
           cond.append((self.whens[o["name"]], o["path"], glob_pat))
         elif glob_pat not in ALWAYS_COLLECT + self.collect:
@@ -309,6 +311,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
       f = e.get("file") or "stdout"
       pat = self.output_paths.get(f, f)
       for glob_pat in collect_globs(pat):
+        self.named.add(glob_pat)
         if f in self.when_of:
           cond.append((self.when_of[f], pat, glob_pat))
         elif glob_pat not in ALWAYS_COLLECT + self.collect:

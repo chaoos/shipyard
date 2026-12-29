@@ -2,7 +2,7 @@
 directory's stdout, stderr, step.sh, shipyard.step and the outputs of its step copied back into the study's
 runs/TARGET/POINT/ID (as runs' are), its values taken (extract of its step), why it failed from its files; then the results:
 results.csv a row per attempt that counts (repeat_states), its warm-ups as today. Files missing: an output of its step whose
-condition holds that is not here (Fetch)."""
+condition holds that is not here (Fetch). A warm-up's profiler reports stay on the machine (helpers.py reports_left)."""
 
 from __future__ import annotations
 import json
@@ -17,6 +17,7 @@ from ..studies import CURRENT, extract_metrics, failure_reason, results_csv, run
 from ..studies.when import run_res, when_env
 from ..studies.keys import STEP_FILE, STEP_SCRIPT
 from .follow import ATT_OWN_END
+from .helpers import reports_left
 
 if TYPE_CHECKING:
   from ..studies import Study
@@ -109,11 +110,12 @@ class AttemptCopying:
       local = self.attempt_local(s, a)
       off = self.attempt_off(s, a)
       more = [g for w, path, globs in getattr(s, "collect_if", []) if self.holds_for(s, w, a, values) is not False for g in globs]
+      left = reports_left(s, a)
       if s.data_points:  # (the reports of its machine's profiler, [[machine]]'s: s.collect has the study's only)
-        more += [p for p in (s.target_settings(a["target"])["profile"] or {}).get("collect", []) if p not in s.collect + more]
+        more += [p for p in (s.target_settings(a["target"])["profile"] or {}).get("collect", []) if p not in s.collect + more + left]
       try:
         if a["dir"]:
-          self.collect_run(m, s, {**a, "run_dir": a["dir"], "points": None}, problems, table="attempts", extra=([STEP_SCRIPT, STEP_FILE, *more], more))
+          self.collect_run(m, s, {**a, "run_dir": a["dir"], "points": None}, problems, table="attempts", extra=([STEP_SCRIPT, STEP_FILE, *more], more), left=left)
       except Exception as e:
         problems.append(f"collect: {e}")
       if not self.q("SELECT 1 FROM attempts WHERE id=?", (aid,)):  # (deleted meanwhile)

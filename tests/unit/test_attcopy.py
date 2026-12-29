@@ -6,6 +6,7 @@ import csv
 import io
 import json
 import shutil
+from pathlib import Path
 
 from tests.unit.test_collect_submit import STUDY
 from tests.unit.test_collect_submit import CollectCase
@@ -123,7 +124,7 @@ class AttemptCopyTest(AttemptCase):
 
   def test_the_reports_of_its_machines_profiler(self):
     """Another profiler on this machine ([[machine]]) than the study's: its reports are asked for and copied back (a directory
-    whole; as the study's further patterns too, once), nothing is missing. (They were left there: files missing, though written.)"""
+    whole; as the study's further patterns too, once), nothing is missing. (They were left there: files missing, though written.) A repeat's: next test."""
     self.name = self.id().rpartition(".")[2]
     study = OUT.replace("{{launcher}} bash -c '", "{{launcher}} {{profile}} bash -c 'mkdir -p rocprof/h.1; echo r > rocprof/h.1/1_trace.csv; echo m > more.txt; ", 1)
     self.assertIn("rocprof/h.1", study)
@@ -139,12 +140,52 @@ profile = {tool = "rocprofv3", command = "env A=1", collect = ["more.txt", "out.
     self.follow()
     self.copied()
     s = self.y.study(self.name)
-    for a in self.attempts():
+    repeats = [a for a in self.attempts() if not a["warm"]]
+    self.assertEqual(len(repeats), 4)
+    for a in repeats:
       local = self.y.attempt_local(s, a)
       self.assertEqual(((local / "rocprof/h.1/1_trace.csv").read_text(), (local / "more.txt").read_text()), ("r\n", "m\n"))
       asked = json.loads(a["asked"])
       self.assertEqual((len(asked), {"rocprof", "more.txt", "out.txt"} - set(asked)), (len(set(asked)), set()))
     self.assertEqual(self.y.repeat_states(s)["counts"], {"collected": 6})
+
+  def test_a_warm_ups_reports_stay_on_the_machine(self):
+    """They are large: not asked for, not missing, its view says so; a repeat's are copied back. One the study asks for itself (collect), also later: a warm-up's too."""
+    self.name = self.id().rpartition(".")[2]
+    study = OUT.replace("{{launcher}} bash -c '", "{{launcher}} {{profile}} bash -c 'mkdir -p rocprof/h.1; echo r > rocprof/h.1/1_trace.csv; echo n > p.nsys-rep; ", 1).format(name=self.name)
+    self.assertIn("p.nsys-rep", study)
+    profiled = """
+[profile]
+tool = "nsys"
+command = "env A=1"
+[[machine]]
+machines = ["local%default"]
+profile = {tool = "rocprofv3", command = "env A=1"}
+"""
+    self.sb.add_study(self.name, study + profiled)
+    self.collect()
+    self.go(2)
+    self.follow()
+    self.copied()
+    s = self.y.study(self.name)
+    warm, others = [a for a in self.attempts() if a["warm"]], [a for a in self.attempts() if not a["warm"]]
+    self.assertTrue(warm and others)
+    for a in warm + others:
+      local, asked = self.y.attempt_local(s, a), json.loads(a["asked"])
+      here = [(local / p).exists() for p in ("stdout", "out.txt", "rocprof/h.1/1_trace.csv", "p.nsys-rep")]
+      self.assertEqual((here, "rocprof" in asked, "*.nsys-rep" in asked), ([True, True] + [not a["warm"]] * 2, not a["warm"], not a["warm"]))
+      self.assertTrue((Path(a["dir"]) / "rocprof/h.1/1_trace.csv").exists())
+      self.assertEqual((self.y.attempt_missing(s, a), self.y.attempt_info(a["id"])["left"]), ([], ["rocprof"] if a["warm"] else []))  # (the profiler of that machine)
+    self.assertEqual(self.y.repeat_states(s)["counts"], {"collected": 6})
+    self.assertEqual(self.y.fetch_runs(self.name, wait=True)["runs"], [])
+    p = self.sb.studies / self.name / "study.toml"
+    p.write_text('collect = ["rocprof"]\n' + p.read_text())
+    self.assertEqual(self.y.fetch_runs(self.name, wait=True)["runs"], [a["id"] for a in warm])
+    s = self.y.study(self.name)
+    for a in (a for a in self.attempts() if a["warm"]):
+      local = self.y.attempt_local(s, a)
+      self.assertEqual(((local / "rocprof/h.1/1_trace.csv").exists(), (local / "p.nsys-rep").exists()), (True, False))
+      self.assertEqual((self.y.attempt_missing(s, a), self.y.attempt_info(a["id"])["left"]), ([], []))
 
   def test_a_copy_cut_short_is_done_again(self):
     s = self.run_all()
