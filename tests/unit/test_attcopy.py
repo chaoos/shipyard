@@ -121,6 +121,31 @@ class AttemptCopyTest(AttemptCase):
     self.copied()
     self.assertEqual(self.y.repeat_states(s)["counts"], {"collected": 6})
 
+  def test_the_reports_of_its_machines_profiler(self):
+    """Another profiler on this machine ([[machine]]) than the study's: its reports are asked for and copied back (a directory
+    whole; as the study's further patterns too, once), nothing is missing. (They were left there: files missing, though written.)"""
+    self.name = self.id().rpartition(".")[2]
+    study = OUT.replace("{{launcher}} bash -c '", "{{launcher}} {{profile}} bash -c 'mkdir -p rocprof/h.1; echo r > rocprof/h.1/1_trace.csv; echo m > more.txt; ", 1)
+    self.assertIn("rocprof/h.1", study)
+    self.sb.add_study(self.name, study.format(name=self.name) + """
+[profile]
+tool = "nsys"
+[[machine]]
+machines = ["local%default"]
+profile = {tool = "rocprofv3", command = "env A=1", collect = ["more.txt", "out.txt"]}
+""")
+    self.collect()
+    self.go(2)
+    self.follow()
+    self.copied()
+    s = self.y.study(self.name)
+    for a in self.attempts():
+      local = self.y.attempt_local(s, a)
+      self.assertEqual(((local / "rocprof/h.1/1_trace.csv").read_text(), (local / "more.txt").read_text()), ("r\n", "m\n"))
+      asked = json.loads(a["asked"])
+      self.assertEqual((len(asked), {"rocprof", "more.txt", "out.txt"} - set(asked)), (len(set(asked)), set()))
+    self.assertEqual(self.y.repeat_states(s)["counts"], {"collected": 6})
+
   def test_a_copy_cut_short_is_done_again(self):
     s = self.run_all()
     a = self.attempts()[0]

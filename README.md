@@ -913,7 +913,7 @@ examples:
    Setup lines make the tool available (`module load nsight-systems`); *Check on the machines* looks for it on a login
    node of each machine, in the environment an attempt has there before its launch, inside its uenv if it runs in one.
    The reports (`*.nsys-rep`, `*.ncu-rep`; the AMD tools' directories: `rocprof/`, `rocprof-sys/`, `workloads/`) are
-   copied back with the outputs.
+   copied back with the outputs, on a machine with a profiler of its own that one's too.
    **`shipyard_capture`** (in a step script; optional: one that does not use it runs as written): a command's stdout
    and/or stderr into a file, each line marked as one or the other and, if asked, timed:
    ```bash

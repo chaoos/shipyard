@@ -109,6 +109,8 @@ class AttemptCopying:
       local = self.attempt_local(s, a)
       off = self.attempt_off(s, a)
       more = [g for w, path, globs in getattr(s, "collect_if", []) if self.holds_for(s, w, a, values) is not False for g in globs]
+      if s.data_points:  # (the reports of its machine's profiler, [[machine]]'s: s.collect has the study's only)
+        more += [p for p in (s.target_settings(a["target"])["profile"] or {}).get("collect", []) if p not in s.collect + more]
       try:
         if a["dir"]:
           self.collect_run(m, s, {**a, "run_dir": a["dir"], "points": None}, problems, table="attempts", extra=([STEP_SCRIPT, STEP_FILE, *more], more))
