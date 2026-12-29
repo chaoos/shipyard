@@ -11,7 +11,7 @@ import time
 from collections import defaultdict
 from typing import TYPE_CHECKING
 
-from ..hub import SSH_BASE
+from ..oneconn import SSH_BASE
 from ..common import ACTIVE, HUB_DIR, JOB_KINDS, KIND_LABEL, POLL_SECONDS
 from ..logs import LOG_PARTS, PhaseFilter, tests_text
 from ..machinetest import test_ok
@@ -552,16 +552,19 @@ def cmd_connect(y: Yard, args):
   name = label(cfg.titles(), "machines", m.name)
   if m.local:
     raise ValueError("This machine needs no connection")
-  if m.connected() is not None:
-    print(f"{name}: already connected")
-    if not m.disconnected:  # (nothing done)
-      return 0
-  else:
-    rc = subprocess.call([*["BatchMode=no" if a == "BatchMode=yes" else a for a in SSH_BASE], "-o", "ControlMaster=yes",
-                          "-o", "ControlPersist=yes", "-fN", m.host])
-    if rc:
-      return rc
-    print(f"{name}: connected")
+  with m.opening() as path:
+    if m.connected() is not None:
+      print(f"{name}: already connected")
+      if not m.disconnected:  # (nothing done)
+        return 0
+    elif stuck := m.clear_socket(path):
+      raise RuntimeError(f"{name}: {stuck}")
+    else:
+      rc = subprocess.call([*["BatchMode=no" if a == "BatchMode=yes" else a for a in SSH_BASE], "-o", "ControlMaster=yes",
+                            "-o", "ControlPersist=yes", "-fN", m.host])
+      if rc:
+        return rc
+      print(f"{name}: connected")
   y.connected_by_hand(m.name)
   return 0
 

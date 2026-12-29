@@ -3,11 +3,12 @@ Shared parts of the hubs (shipyard, and plot_hub.py in the scripts repository, w
 connection, detached jobs that report through files, and the local web server with its access
 token. Standard library only.
 
-ssh runs non-interactively (BatchMode) over a shared connection (ControlMaster) whose socket
+ssh runs non-interactively (BatchMode) over ONE shared connection per host (ControlMaster; oneconn.py) whose socket
 all hubs use, so a host connected once (by hand for a password or MFA: MASTER_HINT) serves them all.
 """
 
 from __future__ import annotations
+import contextlib
 import gzip
 import hashlib
 import hmac
@@ -27,15 +28,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlencode, urlparse
 
+from .oneconn import Cancelled, Disconnected, NoAnswer, NotIn, OneConnection, check_in
+
 LOOPBACK = ("localhost", "127.0.0.1", "::1")
-CONTROL_PATH = "~/.ssh/plot_hub-%C"  # (the name from before there were several hubs: open connections stay valid)
-SSH_BASE = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30",
-            "-o", f"ControlPath={CONTROL_PATH}"]
-SSH = [*SSH_BASE, "-o", "ControlMaster=auto", "-o", "ControlPersist=30m"]  # shares (or opens) one connection
 ARG_MAX = 131072  # bytes of one argument of a command (Linux): a longer script goes to bash's stdin here too, as over ssh
-MASTER_HINT = f"ssh -o ControlMaster=yes -o ControlPath={CONTROL_PATH} -o ControlPersist=yes -fN"
 EOF = "PLOT_HUB_EOF"  # here-document delimiter in the scripts sent to the machines
 HEARTBEAT_STALE = 90  # s without a heartbeat: the job is lost (killed, machine rebooted)
+LONG_FROM = 300  # s: a script that may take more is a long one (oneconn.py)
 
 # Prefixes every line (and every \r segment, e.g. of a progress bar) of a job's output with the time,
 # passing it on at once. Runs on the target with its system python3.
@@ -106,14 +105,6 @@ class Conflict(Exception):
     self.extra = extra
 
 
-class Disconnected(RuntimeError):
-  """The target was disconnected in the hub: no ssh calls until it is connected again."""
-
-
-class NoAnswer(RuntimeError):
-  """ssh itself failed (no connection, or it broke): what the script did is not known."""
-
-
 def git(*args, cwd=None, timeout=120, env=None) -> str:
   env = dict(os.environ, GIT_TERMINAL_PROMPT="0", **(env or {}))
   r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -149,12 +140,11 @@ class Output:
     return out
 
 
-class SshTarget:
+class SshTarget(OneConnection):
   """This machine (no host) or an ssh host. Needs name, host, local and disconnected, and a hub
   with contact_ok(name) and contact_failed(name, error)."""
 
-  hub = name = host = None
-  local = disconnected = False
+  local = False
 
   def sh(self, script, data: bytes | None = None, timeout=60, env: dict | None = None) -> bytes:
     """Run a bash script on the target (data goes to stdin, then the script must be one line). env: variables
@@ -168,14 +158,14 @@ class SshTarget:
       cmd, inp = ["bash", "-c", script], data
       if data is None and len(script) * 4 >= ARG_MAX and len(script.encode()) >= ARG_MAX:
         cmd, inp = ["bash", "-s"], script.encode()
-    elif data is None:
-      cmd, inp = [*SSH, self.host, "bash -s"], script.encode()
-    else:
-      cmd, inp = [*SSH, self.host, "bash -c " + shlex.quote(script)], data
+      return self.sh_run(cmd, inp, timeout, env)
+    cmd, inp = ("bash -s", script.encode()) if data is None else ("bash -c " + shlex.quote(script), data)
+    return self.in_line(lambda ssh: self.sh_run([*ssh, self.host, cmd], inp, timeout), long=timeout > LONG_FROM, wait=max(timeout, 60))
+
+  def sh_run(self, cmd, inp, timeout, env=None) -> bytes:
     kw = {"input": inp} if inp is not None else {"stdin": subprocess.DEVNULL}
     try:
-      r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=Path.home(),
-                         env={**os.environ, **env} if env and self.local else None, **kw)
+      r = subprocess.run(cmd, capture_output=True, timeout=timeout, cwd=Path.home(), env={**os.environ, **env} if env else None, **kw)
     except subprocess.TimeoutExpired:
       if not self.local:
         self.hub.contact_failed(self.name, f"no answer within {timeout} s")
@@ -183,6 +173,7 @@ class SshTarget:
     if r.returncode:
       err = r.stderr.decode(errors="replace").strip() or f"exit code {r.returncode}"
       if not self.local and r.returncode == 255:  # ssh itself failed (a command failing is no connection problem)
+        check_in(err)
         self.hub.contact_failed(self.name, err)
         raise NoAnswer(f"{self.name}: {err}")
       raise RuntimeError(f"{self.name}: {err}")
@@ -197,20 +188,27 @@ class SshTarget:
     What it wrote to stderr (the end of it)."""
     if self.disconnected and not self.local:
       raise Disconnected(f"{self.name} is disconnected (connect it in the connection overlay)")
+    if self.local:
+      return self.stream_run(["bash", "-c", script], None, read, timeout)
+    return self.in_line(lambda ssh: self.stream_run([*ssh, self.host, "bash -s"], script, read, timeout), long=True)
+
+  def stream_run(self, cmd, script, read, timeout) -> str:
     # (stderr and the script in files: no pipe that fills while the other is read)
     with tempfile.TemporaryFile() as err, tempfile.TemporaryFile() as inp:
-      if not self.local:
+      if script is not None:
         inp.write(script.encode())
         inp.seek(0)
-      p = subprocess.Popen(["bash", "-c", script] if self.local else [*SSH, self.host, "bash -s"], stdin=inp, bufsize=0,
-                           stdout=subprocess.PIPE, stderr=err, cwd=Path.home(), start_new_session=self.local)
+      p = subprocess.Popen(cmd, stdin=inp, bufsize=0, stdout=subprocess.PIPE, stderr=err, cwd=Path.home(), start_new_session=self.local)
       out, failed = Output(p, timeout), None
       try:
         try:
+          if not self.local and not out.fill() and p.wait(timeout) == 255:  # (nothing came: read is not asked if it did not get in)
+            err.seek(0)
+            check_in(err.read(65536).decode(errors="replace"))
           read(out)
           while out.fill():  # (what it did not read: the padding of an archive)
             out.buf = b""
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, NotIn):
           raise
         except Exception as e:
           if not out.ended:
@@ -249,10 +247,21 @@ class SshTarget:
       raise Disconnected(f"{self.name} is disconnected (connect it in the connection overlay)")
     # (the script's process group, to stop it: its first line, pgid N)
     script = "echo pgid $(ps -o pgid= $$ | tr -d ' ')\n" + script
-    cmd = ["bash", "-s"] if self.local else [*SSH, self.host, "bash -s"]
+    if self.local:
+      return self.lines_run([], script, on_line, cancelled, timeout)
+    try:
+      return self.in_line(lambda ssh: self.lines_run(ssh, script, on_line, cancelled, timeout), long=True, cancelled=cancelled)
+    except Cancelled:
+      return False
+
+  def lines_run(self, ssh, script, on_line, cancelled, timeout) -> bool:
+    cmd = ["bash", "-s"] if self.local else [*ssh, self.host, "bash -s"]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=Path.home(),
                          start_new_session=self.local)
-    p.stdin.write(script.encode()); p.stdin.close()
+    with contextlib.suppress(BrokenPipeError):  # (it ended already: why, below)
+      p.stdin.write(script.encode())
+    with contextlib.suppress(BrokenPipeError):
+      p.stdin.close()
     sel, buf, pgid, err, start = selectors.DefaultSelector(), b"", None, b"", time.time()
     sel.register(p.stdout, selectors.EVENT_READ); sel.register(p.stderr, selectors.EVENT_READ)
     stop = False
@@ -284,7 +293,15 @@ class SshTarget:
         if self.local:  # (a session of its own: its process group is its pid, the pgid line read or not yet)
           os.killpg(p.pid, 15)
         elif pgid and pgid.isdigit():
-          subprocess.run([*SSH, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
+          for _ in range(20):  # (beside its own place in the line; the connection full: again)
+            r = subprocess.run([*ssh, self.host, f"kill -TERM -- -{pgid} 2>/dev/null; true"], capture_output=True, timeout=30)
+            try:
+              check_in(r.stderr.decode(errors="replace"))
+              break
+            except NotIn as e:
+              if not e.full:
+                break
+              time.sleep(0.5)
       except (OSError, subprocess.TimeoutExpired):
         pass
       try:
@@ -299,61 +316,22 @@ class SshTarget:
     if rc:
       msg = err.decode(errors="replace").strip() or f"exit code {rc}"
       if not self.local and rc == 255:
+        check_in(msg)
         self.hub.contact_failed(self.name, msg)
       raise RuntimeError(f"{self.name}: {msg}")
     if not self.local:
       self.hub.contact_ok(self.name)
     return True
 
-  def connected(self) -> int | None:
-    """The pid of the shared ssh connection if it is open (asks the local master, never logs in)."""
-    try:
-      r = subprocess.run([*SSH, "-O", "check", self.host], capture_output=True, timeout=5)
-    except subprocess.TimeoutExpired:
-      return None
-    m = re.search(rb"pid=(\d+)", r.stderr)
-    return (int(m[1]) if m else 0) if r.returncode == 0 else None
-
-  def connect(self) -> str:
-    """Open the shared connection, kept until disconnected. Without prompts (BatchMode): a host
-    that needs a password or MFA must be connected in a terminal (MASTER_HINT)."""
-    if self.connected() is not None:
-      return "Already connected."
-    msg = ""
-    for attempt in range(2):
-      with tempfile.TemporaryFile() as err:  # ssh -f keeps running: no pipes it would hold open
-        r = subprocess.run([*SSH_BASE, "-o", "ControlMaster=yes", "-o", "ControlPersist=yes", "-fN", self.host],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, timeout=30)
-        err.seek(0)
-        msg = err.read().decode(errors="replace").strip()
-      # ssh may complain about the new master (e.g. another call opened one at the same time, or
-      # an old one was still closing): what counts is whether a connection is open now.
-      for _ in range(10):
-        if self.connected() is not None:
-          return f"Connected to {self.host}."
-        if r.returncode and "Permission denied" in msg:
-          break
-        time.sleep(0.3)
-      if "Permission denied" in msg or "Could not resolve" in msg:
-        break
-    self.hub.contact_failed(self.name, msg or f"exit code {r.returncode}")
-    why = (msg.splitlines() or [""])[-1].strip().rstrip(".")  # (before it: the login banner, all of it in contact)
-    raise RuntimeError(f"Connecting to {self.host} failed: {why or r.returncode}. If it needs a password "
-                       f"or MFA, connect in a terminal: {MASTER_HINT} {self.host}")
-
-  def disconnect(self) -> str:
-    """Close the shared connection and wait until it is gone (a new one must not meet the old one)."""
-    if self.connected() is None:
-      return "Not connected."
-    r = subprocess.run([*SSH_BASE, "-O", "exit", self.host], capture_output=True, timeout=15)
-    if r.returncode:
-      raise RuntimeError(r.stderr.decode(errors="replace").strip() or f"exit code {r.returncode}")
-    for _ in range(20):
-      if self.connected() is None:
-        break
-      time.sleep(0.25)
-    time.sleep(0.5)  # it removes its socket when it is done
-    return f"Disconnected from {self.host}."
+  def git(self, *args, cwd, timeout) -> str:
+    """git here with a repository on the target, through its connection."""
+    def run(ssh):
+      try:
+        return git(*args, cwd=cwd, env={"GIT_SSH_COMMAND": shlex.join(ssh)}, timeout=timeout)
+      except RuntimeError as e:
+        check_in(str(e))
+        raise
+    return git(*args, cwd=cwd, timeout=timeout) if self.local else self.in_line(run, long=True, wait=timeout)
 
 
 # --- Web server -----------------------------------------------------------------------------------

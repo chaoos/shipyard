@@ -16,6 +16,9 @@ class Machine(SshTarget):
     self.max_builds = int(cfg.get("max_builds", 1))
     self.disconnected = disconnected
 
+  def off(self) -> bool:
+    return self.disconnected or self.hub.setting(f"disconnected:{self.name}") == "1"
+
   def root_sh(self) -> str:
     """The root as a shell word: ~ is $HOME, $VARIABLES are expanded on the machine (` and $( ) are text)."""
     r = self.root_expr

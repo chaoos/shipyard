@@ -192,6 +192,7 @@ class Submitting:
     try:
       step(f"connecting to {base_of(target)}")
       m = self.machine(target)
+      m.first = True
       root = self.root(m)
       replace = {}  # (the build's own paths: their snapshot's)
       if isinstance(build_id, dict):

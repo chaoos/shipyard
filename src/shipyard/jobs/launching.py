@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..hub import EOF, SSH, TIMESTAMPER, git, job_script
+from ..hub import EOF, TIMESTAMPER, job_script
 from ..common import CONFIGURED, KEEP_JOBS, KIND_LABEL, STAGES, log
 from ..logs import fingerprint_sh
 from ..names import on_branch, ref_name
@@ -199,8 +199,7 @@ echo $? > "$d/test_exit"
 [ -d "$r" ] || {{ mkdir -p "$(dirname "$r")" && t=$(mktemp -d "$r.XXXXXX") && chmod "$(umask -S)" "$t" && git init -q --bare "$t" \\
   && {{ mv "$t" "$r" 2>/dev/null; rm -rf "${{t:?}}" "${{r:?}}/${{t##*/}}"; [ -d "$r" ]; }}; }}""", timeout=60)
     url = repo if m.local else f"{m.host}:{repo}"
-    git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{ref_name(target, variant)}", cwd=Path(path).expanduser(),
-        env={"GIT_SSH_COMMAND": shlex.join(SSH)}, timeout=3600)
+    m.git("push", "-q", "--no-verify", url, f"+{sha}:refs/shipyard/{ref_name(target, variant)}", cwd=Path(path).expanduser(), timeout=3600)
 
   def launch(self, m: Machine, build_id, jobdir, repo, snap, r, *, checkout=True, clean=False, configure="auto",
              build=True, install=None, test=False, env=True, label="update", keep_build_sh=False) -> tuple[int, str]:

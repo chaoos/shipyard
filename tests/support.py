@@ -72,7 +72,7 @@ DEMO_JOB = """\
 SLOW_SSH = """\
 #!/bin/sh
 d=$(dirname "$0")
-for a in "$@"; do [ "$a" = "-O" ] && { echo "Control socket connect(x): No such file or directory" >&2; exit 255; }; done
+for a in "$@"; do [ "$a" = "-G" ] && { echo "controlpath $d/none"; exit 0; }; [ "$a" = "-O" ] && { echo "Control socket connect(x): No such file or directory" >&2; exit 255; }; done
 echo login >> "$d/calls"
 case "$(cat)" in *NOFILE*) a="$d/file";; *) a="$d/answer";; esac  # (a run's file; the rest)
 [ -e "$a" ] && { cat "$a"; exit 0; }

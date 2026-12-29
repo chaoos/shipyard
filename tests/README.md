@@ -22,6 +22,7 @@ take about 4–5 minutes (without Playwright, about 3: the page tests are skippe
   tasks of an array at once in the background; a file `pend` or `hold` in `$FAKESLURM_STATE`
   keeps them pending or running, a file `gate` pending until it is removed; `--dependency` (aftercorr, afterok) as Slurm does.
   In a job each `srun` is a step: `sacct` (without `-X`) prints those that ended, `squeue -s` those running (`now_JOB_TASK.N`).
+- `unit/test_oneconn.py`: with an sshd of its own on 127.0.0.1 and an ssh configuration of its own (skipped without `sshd`).
 - `speed.py`: no test: how long the page's answers take, on a copy of real data (`unit/test_speed_work.py` counts their work).
 - The page: `src/shipyard/static/` (`index.html`, the shell; `css/`; `js/`, ES modules, no build step;
   `js/main.js` wires them up in order and starts the page). `unit/test_page_script.py`: each module parses

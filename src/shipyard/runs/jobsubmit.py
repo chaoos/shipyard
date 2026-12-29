@@ -225,6 +225,7 @@ class JobSubmitting:
       target = js[0]["target"]
       self.attempts_step(ids, f"connecting to {base_of(target)}")
       m = self.machine(target)
+      m.first = True
       root = self.root(m)
       snaps = {}
       for b in sorted({a["build"] for a in atts}):

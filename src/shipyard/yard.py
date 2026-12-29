@@ -9,7 +9,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from .hub import MASTER_HINT, NotFound
+from .hub import NotFound
 from .asks import Asks
 from .attention import Attention
 from .cleanup import Cleanup
@@ -22,6 +22,7 @@ from .jobs import Jobs
 from .kept import Kept
 from .looks import Looks
 from .machines import Machine
+from .oneconn import MASTER_HINT
 from .machinetest import TESTS_AT_ONCE, MachineTest
 from .names import base_of
 from .params import base_variant, split_instance

@@ -1414,6 +1414,14 @@ No prompts (BatchMode) and one shared connection per host (ControlMaster, socket
 `~/.ssh/plot_hub-%C`, also used by plot_hub). For a password or MFA, run `shipyard connect daint`
 once: it asks in the terminal and keeps the connection open.
 
+Everything goes through that one connection: each command is a session in it, and none logs in by itself (ssh would, wherever
+the connection does not take one more: a machine's sshd lets 10 sessions into one by default, `MaxSessions`). If none is open,
+the first command opens it, one login for all that wait (it ends 30 minutes after the last command; one connected by hand
+stays). At most 6 commands of a shipyard are under way in it at a time, the others wait their turn: what submits jobs goes
+first, and what may take long (files copied back, a Fetch, a push, a clean-up) never has more than 3 of the places. A
+connection that is full all the same (another shipyard, plot_hub, a command that hangs on the machine) is waited for:
+nothing has run there then, so no attempt fails by it.
+
 ### Tunnel
 
 For servers that answer this computer but not the machines (e.g. a GitLab that turns away a

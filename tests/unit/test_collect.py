@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tests.support import SRC, Sandbox
-from shipyard import hub
+from shipyard import oneconn
 from shipyard.common import read_end
 from shipyard.hub import Disconnected, SshTarget
 from shipyard.runs.collect import Collecting
@@ -78,9 +78,9 @@ class Case(unittest.TestCase):
     ssh = self.tmp / "ssh"
     ssh.write_text(FAKE_SSH)
     ssh.chmod(0o755)
-    p = mock.patch.object(hub, "SSH", [str(ssh)])
-    p.start()
-    self.addCleanup(p.stop)
+    for p in (mock.patch.object(SshTarget, "through", lambda m, path: [str(ssh)]), mock.patch.object(SshTarget, "socket_path", lambda m: str(self.tmp / "none"))):
+      p.start()
+      self.addCleanup(p.stop)
 
   def cut(self, n):
     p = mock.patch.dict(os.environ, {"CUT": str(n)})
@@ -109,7 +109,7 @@ class ConnectTest(Case):
     ssh.chmod(0o755)
     m, said = Target(False), {}
     m.hub.contact_failed = lambda name, error: said.update({name: error})
-    with mock.patch.object(hub, "SSH", [str(ssh)]), mock.patch.object(hub, "SSH_BASE", [str(ssh)]), self.assertRaises(RuntimeError) as e:
+    with mock.patch.object(oneconn, "SSH_BASE", [str(ssh)]), self.assertRaises(RuntimeError) as e:
       m.connect()
     self.assertRegex(str(e.exception), r"^Connecting to there failed: x@there: Permission denied \(publickey\)\. If it needs a password or MFA, ")
     self.assertNotIn("greeting", str(e.exception))

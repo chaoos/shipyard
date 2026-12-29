@@ -30,7 +30,7 @@ class PhoneScreensTest(phone.PhoneBase):
     points.PointsResultsTest.prepare.__func__(cls, sb)
     sb.add_study("odd", phone.ODD)
     ssh = sb.slow_ssh() / "ssh"  # (one that refuses at once)
-    ssh.write_text(f'#!/bin/sh\necho login >> "{ssh.parent}/calls"\necho "x@far.invalid: Permission denied (publickey)." >&2\nexit 255\n')
+    ssh.write_text(f'#!/bin/sh\n[ "$9" = -G ] && {{ echo "controlpath {ssh.parent}/none"; exit; }}\necho login >> "{ssh.parent}/calls"\necho "x@far.invalid: Permission denied (publickey)." >&2\nexit 255\n')
     sb.write("machines/far.toml", '[machines.far]\nhost = "far.invalid"\nroot = "/x"\n[machines.far.envs.default]\n')
     with sb.patched_env():
       y = sb.yard()
