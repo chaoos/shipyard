@@ -226,12 +226,11 @@
   .shl > .go { flex: none; color: var(--muted); font-size: 20px; line-height: 1; } .shl > button.small { flex: none; } .shl:active { background: var(--code); } .badge.newb { background: var(--new); color: #1a1a1a; }
   .shinfo { padding-bottom: 6px; } .shinfo > * { margin: 0 0 6px; } .shinfo > .row { margin-top: 10px; } .shinfo a.btn { font-size: 13px; } button.shm > .rbs { margin: 0 0 5px; } .shfoot { justify-content: flex-end; padding-top: 10px; }
   .shnote > summary > .meta { display: -webkit-inline-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; vertical-align: bottom; } .shnote[open] > summary > .meta { display: none; }
-  /* --- a log: one line over it that says how it is shown, the choices in a sheet (lib/log.js). A line's time only where it is
-     another one than the line's before --- */
+  /* --- a log: one line over it that says how it is shown, the choices in a sheet (lib/log.js) --- */
   .logopts:has(+ .logbar) { display: none; }
   .logbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 12.5px; } .logbar > .meta { min-width: 0; } .logbar > button { flex: none; border-radius: 999px; padding: 0 13px; font-size: 13px; }
   .logbox > pre.log { padding: 2px 1.5ch 10px; } .logbox .logtime button { min-height: 34px; }
-  pre.log.tS .ts.ss, pre.log.tC .ts.sc { visibility: hidden; } pre.log.tS { --wt: calc(var(--tw, 5ch) + 1.5ch); } pre.log.tC { --wt: 9.5ch; } pre.log:is(.tS, .tC) .ts { padding-right: 1.5ch; }
+  pre.log.tS { --wt: calc(var(--tw, 5ch) + 1.5ch); } pre.log.tC { --wt: 9.5ch; } pre.log:is(.tS, .tC) .ts { padding-right: 1.5ch; }
   .logsheet .lrow { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 6px 14px; min-height: 52px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 14.5px; } .logsheet > .row + .lrow { border-top: 0; }
   .logsheet .lrow > span:first-child > .meta { display: block; font-size: 12.5px; } .logsheet .lrow.times { flex-wrap: wrap; padding-bottom: 12px; }
   .logsheet .logtime { display: flex; flex: 1 0 100%; } .logsheet .logtime button { flex: 1; min-height: 42px; font-size: 14px; text-align: center; }

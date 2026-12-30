@@ -944,10 +944,9 @@ class LogLineTest(unittest.TestCase):
       r'(<span class="day" data-day="[^"]+"></span>)?<span class="ll"><span class="(ts[^"]*)" data-s="([^"]*)"(?: data-c="([^"]*)")? title="([^"]*)">', run_js("lib/logline.js", expr))]
 
   def test_stamps(self):
-    """The seconds since the first line, the time of day; the day before the line where it changes; what is as the line
-    before (.ss, .sc)."""
+    """The seconds since the first line, the time of day; the day before the line where it changes."""
     got = self.stamps("m.fmtLog('2026-10-04 23:59:58 a\\nno stamp\\n2026-10-04 23:59:58 b\\n2026-10-05 00:00:01 \\x1b[31mc')")
-    self.assertEqual(got, [(True, "ts", "0", "23:59:58", "2026-10-04 23:59:58, 0 s after the start"), (False, "ts ss sc", "0", "23:59:58", "2026-10-04 23:59:58, 0 s after the start"),
+    self.assertEqual(got, [(True, "ts", "0", "23:59:58", "2026-10-04 23:59:58, 0 s after the start"), (False, "ts", "0", "23:59:58", "2026-10-04 23:59:58, 0 s after the start"),
                            (True, "ts", "3", "00:00:01", "2026-10-05 00:00:01, 3 s after the start")])
     self.assertIn('<span class="ll"><span class="ts"></span>no stamp</span>', run_js("lib/logline.js", "m.fmtLog('2026-10-04 23:59:58 a\\nno stamp')"))  # (in its column too)
     self.assertEqual(run_js("lib/logline.js", "m.fmtLog('no stamp')"), '<span class="ll">no stamp</span>')
@@ -960,8 +959,8 @@ class LogLineTest(unittest.TestCase):
     lines = ["0.500 out| setup", "0.500 err| warning: x", "12.750 err+| 1.0 out| y", "12.751 out| <b>", "torn off"]
     text = json.dumps("\n".join(lines))
     html = f"m.fmtLog({text}, 'log', {{time: true, stream: true, t0: {t0}}})"
-    self.assertEqual([x[:4] for x in self.stamps(html)], [(True, "ts", "0.500", clock(.5)), (False, "ts ss sc", "0.500", clock(.5)), (False, "ts", "12.750", clock(12.75)),
-                                                           (False, "ts sc", "12.751", clock(12.751))])
+    self.assertEqual([x[:4] for x in self.stamps(html)], [(True, "ts", "0.500", clock(.5)), (False, "ts", "0.500", clock(.5)), (False, "ts", "12.750", clock(12.75)),
+                                                           (False, "ts", "12.751", clock(12.751))])
     body = lambda h: [re.sub(r'<span class="(ts|day)[^>]*></span>', "", x) for x in run_js("lib/logline.js", h).split("\n")]
     ll = lambda h: f'<span class="ll">{h}</span>'
     self.assertEqual(body(html), [ll("setup"), ll('<span class="e">warning: x</span>'), ll('<span class="e">1.0 out| y</span>'), ll("&lt;b&gt;"), ll("torn off")])

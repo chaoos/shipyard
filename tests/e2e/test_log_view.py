@@ -12,13 +12,13 @@ from tests.e2e.base import PageTest, expect
 
 T0 = time.mktime((2025, 12, 17, 23, 59, 55, 0, 0, -1)) + .25  # (its step's start: just before midnight)
 LONG = "a line far longer than a phone is wide, " * 6 + "its end"
-LINES = [("0.500", "out", "setup done"), ("0.500", "err", "a warning of it"), ("7.250", "out", LONG), ("7.250", "out", "after it"), ("1307.125", "err", "error: at the end"), ("1307.130", "out", "bye")]
-CLOCKS = ["23:59:55", "23:59:55", "00:00:02", "00:00:02", "00:21:42", "00:21:42"]
+LINES = [("0.500", "out", "setup done"), ("0.500", "err", "a warning of it"), ("7.250", "out", LONG), ("7.250", "out", "after it"), ("1307.125", "err", "error: at the end"), ("1307.130", "out", ""), ("1307.130", "out", "bye")]
+CLOCKS = ["23:59:55", "23:59:55", "00:00:02", "00:00:02", "00:21:42", "00:21:42", "00:21:42"]
 ON = re.compile(r"\bon\b")
 # of each line: what is drawn as its time (None: hidden), where its text begins, how wide its time is
 ROWS = """e => [...e.querySelectorAll('.ll')].map(l => { const t = l.querySelector('.ts'), s = getComputedStyle(t), r = document.createRange(), x = [...l.childNodes].pop();
   r.selectNodeContents(x); const c = getComputedStyle(t, '::before').content;
-  return [s.display === 'none' || s.visibility === 'hidden' ? null : c.replaceAll('"', ''), Math.round(r.getClientRects()[0].left), Math.round(t.getBoundingClientRect().width)]; })"""
+  return [s.display === 'none' || s.visibility === 'hidden' ? null : c.replaceAll('"', ''), Math.round(x === t ? t.getBoundingClientRect().right : r.getClientRects()[0].left), Math.round(t.getBoundingClientRect().width)]; })"""
 
 
 def prepare(cls, sb):
@@ -169,7 +169,7 @@ class PhoneLogViewTest(phone.PhoneBase):
         self.assertLessEqual(pg.evaluate("document.documentElement.scrollWidth"), size[0])
         self.assertFalse(pre.evaluate("e => e.scrollWidth > e.clientWidth"))
         rows = pre.evaluate(ROWS)
-        self.assertEqual([t for t, _, _ in rows], ["0.500", None, "7.250", None, "1307.125", "1307.130"])  # (once: the next has the same)
+        self.assertEqual([t for t, _, _ in rows], [t for t, _, _ in LINES])  # (of every line)
         self.assertEqual(len({x for _, x, _ in rows}), 1)
         pg.locator(".attview [data-logview]").tap()
         expect(sheet).to_be_visible()
@@ -178,7 +178,7 @@ class PhoneLogViewTest(phone.PhoneBase):
         self.assertEqual(sheet.locator("label.lrow").evaluate_all("ls => new Set(ls.map(l => l.getBoundingClientRect().width)).size"), 1)
         sheet.locator("[data-logtime=c]").tap()
         expect(sheet.locator("[data-logtime=c]")).to_have_attribute("aria-pressed", "true")
-        self.assertEqual([t for t, _, _ in pre.evaluate(ROWS)], ["23:59:55", None, "00:00:02", None, "00:21:42", None])
+        self.assertEqual([t for t, _, _ in pre.evaluate(ROWS)], CLOCKS)
         expect(say).to_have_text("clock time · long lines wrapped")
         sheet.locator("label.lrow", has_text="Wrap long lines").tap()
         expect(say).to_have_text("clock time · lines not wrapped")

@@ -51,14 +51,14 @@ function ansiLine(line) {
   return out;
 }
 // A line's time: as seconds since the start (data-s) and as the time of day (data-c); the class of its log says which is
-// drawn (.tS, .tC: css/base.css), its title has both. .ss, .sc: the same as the line's before (a phone leaves it out). Where the
-// day changes: the day, before the line (drawn with the time of day only)
+// drawn (.tS, .tC: css/base.css), its title has both. Where the day changes: the day, before the line (drawn with the time of
+// day only)
 const longDay = day => new Date(`${day}T00:00`).toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
 function stampHtml(at, s, day, c) {
-  const anew = day && day !== at.day, cls = `ts${s === at.s ? ' ss' : ''}${c && c === at.c && !anew ? ' sc' : ''}`;
-  Object.assign(at, {s, c, day: day || at.day, w: Math.max(at.w || 0, s.length)});
+  const anew = day && day !== at.day;
+  Object.assign(at, {s, day: day || at.day, w: Math.max(at.w || 0, s.length)});
   return [anew ? `<span class="day" data-day="${esc(longDay(day))}"></span>` : '',
-    `<span class="${cls}" data-s="${s}"${c ? ` data-c="${c}"` : ''} title="${day ? `${day} ${c}, ` : ''}${s} s after the start"></span>`];
+    `<span class="ts" data-s="${s}"${c ? ` data-c="${c}"` : ''} title="${day ? `${day} ${c}, ` : ''}${s} s after the start"></span>`];
 }
 // what shipyard_capture put before a line (capture.py): marks: {time, stream: whether, t0: when its seconds began, if known}
 const captureRe = marks => new RegExp(`^${marks.time ? '(?:(\\d+\\.\\d+) )?' : '()'}${marks.stream ? '(?:(out|err)\\+?\\| )?' : '()'}`);
