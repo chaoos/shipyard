@@ -1,5 +1,6 @@
-// The lines of a log as HTML: ANSI colours, timestamps, shipyard's own lines and errors marked; a log read in pieces
+// The lines of a log as HTML: ANSI colours, their times, shipyard's own lines and errors marked; a log read in pieces
 import {app} from '../app.js';
+import {two} from './hm.js';
 import {api, esc} from './util.js';
 // ANSI escape sequences: SGR (colors, bold, ...) as spans, everything else (erase line, cursor, OSC) dropped.
 // The state carries over lines and chunks of the same log (ansiState, reset with the log).
@@ -49,15 +50,41 @@ function ansiLine(line) {
   seg(line.slice(last));
   return out;
 }
-// the lines of a log as HTML; a timestamp with its date where the day changes, else the time (the date in its title):
-// app.tsDays has the last day of each dayKey (the parts of a build's log: each begins with the date)
-export function fmtLog(text, dayKey = 'log') {
+// A line's time: as seconds since the start (data-s) and as the time of day (data-c); the class of its log says which is
+// drawn (.tS, .tC: css/base.css), its title has both. .ss, .sc: the same as the line's before (a phone leaves it out). Where the
+// day changes: the day, before the line (drawn with the time of day only)
+const longDay = day => new Date(`${day}T00:00`).toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
+function stampHtml(at, s, day, c) {
+  const anew = day && day !== at.day, cls = `ts${s === at.s ? ' ss' : ''}${c && c === at.c && !anew ? ' sc' : ''}`;
+  Object.assign(at, {s, c, day: day || at.day, w: Math.max(at.w || 0, s.length)});
+  return [anew ? `<span class="day" data-day="${esc(longDay(day))}"></span>` : '',
+    `<span class="${cls}" data-s="${s}"${c ? ` data-c="${c}"` : ''} title="${day ? `${day} ${c}, ` : ''}${s} s after the start"></span>`];
+}
+// what shipyard_capture put before a line (capture.py): marks: {time, stream: whether, t0: when its seconds began, if known}
+const captureRe = marks => new RegExp(`^${marks.time ? '(?:(\\d+\\.\\d+) )?' : '()'}${marks.stream ? '(?:(out|err)\\+?\\| )?' : '()'}`);
+// the lines of a log as HTML. Their times: of a build's log each line's own (its seconds: since the first), of a file of
+// shipyard_capture (marks) before each, its stream too, stderr's red. app.tsDays has the last time and day of each dayKey
+// (the parts of a build's log)
+export function fmtLog(text, dayKey = 'log', marks = null) {
+  const at = app.tsDays[dayKey] = app.tsDays[dayKey] || {}, capture = marks && captureRe(marks);
   return text.split('\n').map(l => {
-    const ts = l.match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d )/);
-    const rest = ts ? l.slice(ts[0].length) : l;
-    const head = !ts ? '' : app.tsDays[dayKey] === ts[1] ? `<span class="ts" data-ts="${ts[2]}" title="${ts[1]}"></span>` : `<span class="ts" data-ts="${ts[0]}"></span>`;
-    if (ts) app.tsDays[dayKey] = ts[1];
-    const ll = h => `<span class="ll">${h}</span>`;  // (a line: its number is drawn before it)
+    let rest = l, err = false, day = '', head = '';
+    if (capture) {
+      const [all, s, stream] = l.match(capture);
+      rest = l.slice(all.length); err = stream === 'err';
+      const d = s && marks.t0 ? new Date((marks.t0 + +s) * 1000) : null;
+      if (s) [day, head] = stampHtml(at, s, ...d ? [`${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`] : ['', '']);
+    } else {
+      const ts = l.match(/^((\d{4})-(\d\d)-(\d\d)) ((\d\d):(\d\d):(\d\d)) /);
+      if (ts) {
+        const t = Date.UTC(+ts[2], ts[3] - 1, +ts[4], +ts[6], +ts[7], +ts[8]) / 1000;
+        if (at.t0 === undefined) at.t0 = t;
+        rest = l.slice(ts[0].length); [day, head] = stampHtml(at, String(t - at.t0), ts[1], ts[5]);
+      }
+    }
+    if (!head && at.s !== undefined) head = '<span class="ts"></span>';  // (a line without one among others: its column empty)
+    const ll = h => `${day}<span class="ll">${h}</span>`;  // (a line: its number is drawn before it)
+    if (err) return ll(head + `<span class="e">${ansiLine(rest)}</span>`);
     if (/^\[shipyard\]/.test(rest)) return ll(head + `<span class="sy">${esc(rest.replace(ANSI, ''))}</span>`);
     if (!rest.includes('\x1b') && !ansiStyle(app.ansiState) && /\b(?:error|Error|ERROR)\b/.test(rest))
       return ll(head + `<span class="e">${esc(rest)}</span>`);  // (uncolored output: errors in red)

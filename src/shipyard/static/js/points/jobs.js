@@ -161,7 +161,7 @@ function jobFileHtml(j) {
   if (!j.dir) return '<p class="meta">Not there yet: it has no directory on the machine.</p>';
   if (!F || F.busy) return F && F.wait ? askingHtml(F.wait.on, F.wait.since) : '<p class="meta pulse">loading…</p>';
   if (F.err) return `<div class="banner err">${esc(F.err)}</div>`;
-  return f && f.text ? `${f.cut ? '<p class="meta">its end only</p>' : ''}${logView(f.text, `style="max-height:40vh" data-keep="job:${j.id}:${F.which}"`)}` : '<p class="meta">(empty)</p>';
+  return f && f.text ? `${f.cut ? '<p class="meta">its end only</p>' : ''}${logView(f.text, `data-keep="job:${j.id}:${F.which}"`)}` : '<p class="meta">(empty)</p>';
 }
 async function loadJobFile(id) {
   const F = {which: paneOf(id), busy: true}, mine = () => app.jobFiles.get(id) === F;

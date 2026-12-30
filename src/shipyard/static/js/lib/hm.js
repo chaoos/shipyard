@@ -13,7 +13,7 @@ function slurmSeconds(t) {
   const [d, a, b, c] = m.slice(1).map(x => x === undefined ? undefined : +x), n = x => x || 0;
   return d !== undefined ? d * 86400 + a * 3600 + n(b) * 60 + n(c) : b === undefined ? a * 60 : c === undefined ? a * 60 + b : a * 3600 + b * 60 + c;
 }
-const two = x => String(x).padStart(2, '0');
+export const two = x => String(x).padStart(2, '0');
 const hmsText = t => `${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
 const split = t => [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60];
 const parts = t => { const v = slurmSeconds(t); return !v ? ['', '', ''] : split(v); };

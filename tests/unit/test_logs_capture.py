@@ -15,8 +15,8 @@ from pathlib import Path
 
 from tests.support import GIT_ENV  # (first: puts src/ on sys.path)
 from shipyard import logs
-from shipyard.capture import (CAPTURE_SH, MANIFEST, SYNOPSIS, add_capture, capture_problem, code_lines,
-                              parse_captures, strip_capture, uses_capture)
+from shipyard.capture import (CAPTURE_SH, MANIFEST, SYNOPSIS, add_capture, capture_marks, capture_problem, code_lines, parse_captures,
+                              strip_capture, uses_capture)
 from shipyard.logs import (COUNT_SH, PROGRESS_GREP, PhaseFilter, detect_build_type, fingerprint_diff, fingerprint_sh,
                            log_sections, make_targets, missing_of, parse_listing, parse_progress, parse_tests,
                            project_build_types, project_targets, scan_diagnostics, tests_text)
@@ -569,6 +569,16 @@ class CaptureScriptTest(unittest.TestCase):
     self.assertEqual((c[1]["file"], c[1]["perl"], c[1]["end"], c[1]["exit"]), ("name\twith tab", False, None, None))
     self.assertEqual((c[2]["start"], c[2]["unbuffered"], c[2]["exit"], c[2]["file"]), (None, True, -15, "/abs/e.txt"))
     self.assertEqual(parse_captures(None), [])
+
+  def test_capture_marks(self):
+    """What is before each line of a file, by the calls that wrote it."""
+    call = lambda f, mode="b", flags="t", how="perl": f"start\t1\t0.1\t{mode}\t{flags}\t{how}\t{f}\n"
+    both, none = {"time": True, "stream": True}, None
+    for text, rel, want in [(call("run.out"), "run.out", both), (call("./a/../run.out"), "run.out", both), (call("run.out"), "other", none), (call("run.out", how="noperl"), "run.out", none),
+                            (call("run.out", "o"), "run.out", {"time": True, "stream": False}), (call("run.out", "b", ""), "run.out", {"time": False, "stream": True}),
+                            (call("run.out", "e", ""), "run.out", none), (call("run.out", "o", "") + call("run.out", "b", "at"), "run.out", both), ("", "run.out", none)]:
+      with self.subTest(text=text, rel=rel):
+        self.assertEqual(capture_marks(text, rel), want)
 
 
 # --- capture: the function, run in bash --------------------------------------------------------------------------

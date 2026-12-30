@@ -59,6 +59,39 @@ class AttemptViewTest(AttemptCase):
     self.assertEqual(self.y.attempt_asks(bad, "machine"), "local")
     self.assertTrue(self.y.attempt_local(s, self.y.attempt_row(bad)).is_dir())
 
+  def test_a_file_of_shipyard_capture(self):
+    """What it put before its lines (marks) and when its seconds began (t0), here and on the machine; not of another file;
+    its end begins at a line."""
+    s = self.run_all()
+    a = self.y.q("SELECT * FROM attempts WHERE study=? AND state='completed'", (self.name,))[0]
+    aid, here, there = a["id"], self.y.attempt_local(s, a), self.sb.home / "there it is"
+    there.mkdir()
+    self.y.x("UPDATE attempts SET dir=?, dir_gone=0 WHERE id=?", (str(there), aid))
+    text = "".join(f"{i}.000 out| line {i}\n" for i in range(1, 3001))
+    for where, d in (("local", here), ("machine", there)):
+      with self.subTest(where):
+        (d / "run.out").write_text(text)
+        (d / "plain.out").write_text(text)
+        (d / "shipyard.capture").write_text("start\t1\t0.003\tb\tt\tperl\trun.out\nend\t1\t9.0\t0\n")
+        (d / "shipyard.step").write_text("0 1766000000.250000000 1766000100.5\n")
+        read = lambda f="run.out", **kw: self.y.attempt_file(aid, where, f, **kw)
+        f = read(start=True)
+        self.assertEqual((f["marks"], f["t0"], f["text"][:18], f["size"]), ({"time": True, "stream": True}, 1766000000.25, "1.000 out| line 1\n", len(text)))
+        self.assertNotIn("beside", f)
+        self.assertRegex(read()["text"], r"^\d{4}\.000 out\| line \d{4}\n")  # (not within one)
+        self.assertTrue(read()["text"].endswith("line 3000\n"))
+        at = read(at=text.index("1500.000"))
+        self.assertEqual((at["text"].split("\n")[at["at_line"] - at["from_line"]], at["t0"]), ("1500.000 out| line 1500", 1766000000.25))
+        f = read("plain.out")
+        self.assertEqual((f["marks"], f["t0"]), (None, None))
+        (d / "shipyard.step").unlink()  # (under way: since it was started; else as the attempt has it)
+        (d / "shipyard.started").write_text("1766000001.5 nid1\n")
+        self.assertEqual(read()["t0"], 1766000001.5)
+        (d / "shipyard.started").unlink()
+        self.assertEqual(read()["t0"], a["started"])
+        (d / "shipyard.capture").unlink()
+        self.assertIsNone(read()["marks"])
+
   def test_an_attempts_shared_directory(self):
     """Its shared directory ({shared_dir}, when its job used one): browsed on the machine, never where its files are
     shown first."""

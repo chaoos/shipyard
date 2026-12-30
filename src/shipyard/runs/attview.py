@@ -5,15 +5,26 @@ with, its history, state and why, its errors, stdout, stderr and files, here and
 from __future__ import annotations
 import json
 
+from ..capture import MANIFEST as CAPTURES, capture_marks
 from ..hub import NotFound
 from ..names import base_of
 from ..studies import run_files
+from ..studies.keys import STEP_FILE
 from .attcopy import attempt_values
 from .helpers import ran_profiled, reports_left
+from .jobscript import read_step
 from .repeats import UNDER_WAY, exit_text
 
 SHOWN = ("id", "rep", "warm", "state", "reason", "error", "started", "finished", "elapsed", "node_hours", "settings", "replaces",
          "dont_count", "do_count", "fetching", "copying")  # (an attempt's own columns the page shows)
+STARTED_FILE = "shipyard.started"  # (in its directory: START HOST)
+
+
+def first_number(text) -> float | None:
+  try:
+    return float((text or "").split()[0])
+  except (IndexError, ValueError):
+    return None
 
 
 class AttemptView:
@@ -127,14 +138,22 @@ class AttemptView:
 
   def attempt_file(self, aid, where, rel, start=False, nbytes=20000, at=None) -> dict:
     """A slice of one of an attempt's files (run_file's answer): its end, its start, or (at: a byte of it, an error's) the
-    lines around it."""
+    lines around it. marks: what shipyard_capture put before each of its lines ({time, stream}; None: nothing), t0: when
+    those times began (the step's start; None: not known)."""
     a = self.attempt_row(aid)
     rel = self.browse_rel(rel)
     if not rel:
       raise ValueError("which file?")
     root, m = self.attempt_root(a, where)
     times = json.loads(a["times"] or "{}") if where == "local" else None
-    return self.file_at(root, m, where, rel, start, max(1000, min(int(nbytes), 4_000_000)), at, times)
+    mine = where != "shared"  # (what is beside it: of its own directory)
+    out = self.file_at(root, m, where, rel, start, max(1000, min(int(nbytes), 4_000_000)), at, times, (CAPTURES, STEP_FILE, STARTED_FILE) if mine else ())
+    said = out.pop("beside", None) or {}
+    marks = capture_marks(said.get(CAPTURES, ""), rel)
+    if marks and out["cut"] and not start and at is None:  # (its end, begun within a line: that one's mark is cut off)
+      out["text"] = out["text"].partition("\n")[2] or out["text"]
+    began = (read_step(said.get(STEP_FILE)) or {}).get("started") or first_number(said.get(STARTED_FILE)) or a["started"]
+    return {**out, "marks": marks, "t0": began if marks and marks["time"] else None}
 
 
 def attempt_shared(a) -> str | None:

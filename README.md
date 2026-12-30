@@ -381,7 +381,7 @@ Verify failed, files to fetch, a Fetch done; a machine's connection lost, back, 
 above; not each job, a build's start or skip, a Fetch done and a connection that is back. Each browser has its own choice, and each phone.
 
 *Settings* (`#/config/settings`, below *Clean up*) has what is of shipyard itself, no machine or code: the theme, the notifications (*Show
-one* tries them), the phones signed in (*Open on a phone…*, *Remove*), how a log opens (line numbers, timestamps, wrap, autoscroll), after how many
+one* tries them), the phones signed in (*Open on a phone…*, *Remove*), how a log opens (its times, line numbers, wrap, autoscroll), after how many
 hours pending is long (kept by the server, for every browser), where its files are, and *Forget it*: how tables are sorted, filters,
 widths and help folded out as at first in this browser. The header's buttons for a phone and the theme do the same as before.
 
@@ -945,8 +945,9 @@ examples:
    newer) writes the file. Without perl on the node it is a plain redirect (`> FILE 2>&1`, `>>` with
    `-a`): no marks, no times. Each call is recorded in the attempt's `shipyard.capture` (copied back, one of
    its files: its start and end in seconds, exit code, file and flags), and the attempt's view shows a
-   capture file with its streams (stderr red), its times under the timestamps box and the call above
-   it (flags, exit code, how long). It is an ordinary file otherwise: an output (Output), read by
+   capture file without these marks: stderr's lines red, the times in a column beside them, as seconds
+   since the step's start, as the time of day (that start and the seconds; the day where it changes) or
+   not at all. It is an ordinary file otherwise: an output (Output), read by
    Post-process with a regex like any other (`^([0-9.]+) out\| solve done` for a time; a derived column
    for the time between two lines). A call without `-f`, with an unknown option, two of `-o -e -b` or
    no `--` before the command is a problem of the study, as is a function of that name of its own.

@@ -3,7 +3,7 @@
 // browser (a phone's kinds of news: with the phone, push.py), or by the server for all of them (said there)
 import {app} from '../app.js';
 import {failedHtml} from '../lib/load.js';
-import {logOptsHtml} from '../lib/log.js';
+import {logChoiceHtml} from '../lib/log.js';
 import {paint} from '../lib/paint.js';
 import {oneWindow} from '../lib/phone.js';
 import {$, api, esc, fileHtml, ico} from '../lib/util.js';
@@ -47,7 +47,7 @@ function settingsHtml() {
     ${setPart('theme', 'Theme', 'this browser', themes)}
     ${setPart('notify', 'Notifications', oneWindow() ? 'this phone' : 'this browser', noticesHtml(d))}
     ${setPart('phones', 'Phones', 'signed in to shipyard', phones)}
-    ${setPart('logs', 'Logs', 'this browser', `${logOptsHtml()}<p class="help">How a log opens; the same boxes are over each log.</p>`)}
+    ${setPart('logs', 'Logs', 'this browser', `${logChoiceHtml()}<p class="help">How a log opens; the same choice is over each log (on a phone: <i>View…</i>). Until one is chosen the times are the clock's in a build's log, seconds in what a step printed.</p>`)}
     ${setPart('server', 'Shipyard', 'for every browser and phone', server)}
     ${setPart('page', 'What this browser remembers', 'this browser', `<p class="row"><button type="button" data-set-forget>Forget it</button> <span class="meta">how tables are sorted, the filter of Builds, widths, help folded out: as at first (what is chosen on this page stays)</span></p>`)}
   </div>`;

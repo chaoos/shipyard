@@ -8,9 +8,10 @@ small perl program reads the command's streams (named pipes) and writes the file
 as > FILE or 2> FILE would; -b (the default): both, each line marked; -t: each line begins with its time. Without
 perl (or Time::HiRes) on the node: plain redirects (> FILE, 2> FILE, > FILE 2>&1; >> with -a), no marks, no times.
 Each call is recorded in the run's shipyard.capture (start, end, exit code, the file, how): the run view shows a
-capture file with its streams (stderr red) and the box timestamps; Post-process reads it as any file."""
+capture file without these marks: its times beside its lines, stderr's lines red; Post-process reads it as any file."""
 
 from __future__ import annotations
+import posixpath
 import re
 import shlex
 
@@ -18,7 +19,7 @@ MANIFEST = "shipyard.capture"  # (in the run's directory: a line per start and e
 SYNOPSIS = "shipyard_capture -f FILE [-o | -e | -b] [-a] [-t] [-u] -- COMMAND [ARGS…]"
 FLAGS = {"o": "out", "e": "err", "b": "both", "a": "append", "t": "timestamp", "u": "unbuffered"}
 # what the reader puts before a line of the file (-t: its time; -b: its stream, out+| err+| the rest of one broken), as
-# the run view (lib/log.js) takes it off
+# the attempt's view (lib/logline.js) takes it off
 CAPTURE_RE = re.compile(r"^(?:(\d+\.\d+) )?(?:(out|err)(\+?)\| )?")
 
 # the name where a command begins: at the start of a line, after ; & | ( ) { } !, or then, do, else, time
@@ -227,6 +228,14 @@ def parse_captures(text: str) -> list[dict]:
     elif p[0] == "end" and len(p) >= 4 and p[1] in by:
       by[p[1]].update(end=num(p[2]), exit=int(p[3]) if p[3].lstrip("-").isdigit() else p[3])
   return out
+
+
+def capture_marks(manifest: str, rel: str) -> dict | None:
+  """What is before each line of a file (rel: its path below the run's directory), of its calls in shipyard.capture: {time,
+  stream: whether}; None: nothing, it is as the command wrote it (-o or -e without -t, no perl there, none of its files)."""
+  cs = [c for c in parse_captures(manifest) if c["perl"] and posixpath.normpath(c["file"]) == posixpath.normpath(rel)]
+  marks = {"time": any(c["timestamp"] for c in cs), "stream": any(c["mode"] == "b" for c in cs)}
+  return marks if any(marks.values()) else None
 
 
 def num(x):

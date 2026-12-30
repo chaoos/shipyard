@@ -336,7 +336,7 @@ export function renderDetail({poll = false} = {}) {
     const failed = b && b.tests && b.tests.failed_tests && b.tests.failed_tests.length && pane === 'test'
       ? `<div class="cellerr" style="margin-bottom:6px">failed: ${b.tests.failed_tests.map(f => `<code>${esc(f.name)}</code> (${esc(f.why)})`).join(', ')}</div>` : '';
     body = b ? `${paneTabs(PANES.map(([p, l]) => label(p, l)), pane)}${firstErrorBtn(srcJob, pane)}${logFileRow(srcJob, pane, b, d.full && d.full.id === b.id ? d.full : null)}${failed}${verSel}${oldNote}
-      ${buildLogAskHtml(b)}<div class="logbox">${logOptsHtml()}<pre class="${logPreCls()}" id="logpre" data-logv>${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
+      ${buildLogAskHtml(b)}<div class="logbox">${logOptsHtml('cs')}<pre class="${logPreCls('cs')}" id="logpre" data-logv="cs">${text ? logChunks(text) : (pane === 'configure' && (logNote || b.configured === 'skipped') ? '<span class="meta">The configure step did not run: ' + (logNote === 'none' ? 'the code has none.' : 'nothing had changed since the last one (Configure runs it anyway).') + '</span>' : '')}</pre></div>`
       : '<p class="meta">Never built.</p>';
   }
   else if (['env', 'configure', 'build', 'install', 'test'].includes(app.tab)) {

@@ -6,6 +6,7 @@ form (form/spots.js), a log's lines (lib/logline.js: the timestamps), the values
 
 import json
 import re
+import time
 import unittest
 from types import SimpleNamespace
 
@@ -938,17 +939,42 @@ class LogLineTest(unittest.TestCase):
     need_node(self)
 
   def stamps(self, expr):
-    return re.findall(r'data-ts="([^"]*)"(?: title="([^"]*)")?', run_js("lib/logline.js", expr))
+    """Of each line's time: the day drawn before it, its classes, seconds, time of day, title."""
+    return [(bool(d), c, s, t or None, title) for d, c, s, t, title in re.findall(
+      r'(<span class="day" data-day="[^"]+"></span>)?<span class="ll"><span class="(ts[^"]*)" data-s="([^"]*)"(?: data-c="([^"]*)")? title="([^"]*)">', run_js("lib/logline.js", expr))]
 
   def test_stamps(self):
-    """The date where the day changes, else the time (the date in its title)."""
-    got = self.stamps("m.fmtLog('2026-10-04 23:59:58 a\\nno stamp\\n2026-10-04 23:59:59 b\\n2026-10-05 00:00:01 \\x1b[31mc')")
-    self.assertEqual(got, [("2026-10-04 23:59:58 ", ""), ("23:59:59 ", "2026-10-04"), ("2026-10-05 00:00:01 ", "")])
+    """The seconds since the first line, the time of day; the day before the line where it changes; what is as the line
+    before (.ss, .sc)."""
+    got = self.stamps("m.fmtLog('2026-10-04 23:59:58 a\\nno stamp\\n2026-10-04 23:59:58 b\\n2026-10-05 00:00:01 \\x1b[31mc')")
+    self.assertEqual(got, [(True, "ts", "0", "23:59:58", "2026-10-04 23:59:58, 0 s after the start"), (False, "ts ss sc", "0", "23:59:58", "2026-10-04 23:59:58, 0 s after the start"),
+                           (True, "ts", "3", "00:00:01", "2026-10-05 00:00:01, 3 s after the start")])
+    self.assertIn('<span class="ll"><span class="ts"></span>no stamp</span>', run_js("lib/logline.js", "m.fmtLog('2026-10-04 23:59:58 a\\nno stamp')"))  # (in its column too)
+    self.assertEqual(run_js("lib/logline.js", "m.fmtLog('no stamp')"), '<span class="ll">no stamp</span>')
+
+  def test_a_capture(self):
+    """The marks of shipyard_capture taken off, only what it put there: the seconds as they are, the time of day of when they
+    began, stderr's lines red."""
+    t0 = 1766000000.25
+    clock = lambda s: time.strftime("%H:%M:%S", time.localtime(t0 + s))
+    lines = ["0.500 out| setup", "0.500 err| warning: x", "12.750 err+| 1.0 out| y", "12.751 out| <b>", "torn off"]
+    text = json.dumps("\n".join(lines))
+    html = f"m.fmtLog({text}, 'log', {{time: true, stream: true, t0: {t0}}})"
+    self.assertEqual([x[:4] for x in self.stamps(html)], [(True, "ts", "0.500", clock(.5)), (False, "ts ss sc", "0.500", clock(.5)), (False, "ts", "12.750", clock(12.75)),
+                                                           (False, "ts sc", "12.751", clock(12.751))])
+    body = lambda h: [re.sub(r'<span class="(ts|day)[^>]*></span>', "", x) for x in run_js("lib/logline.js", h).split("\n")]
+    ll = lambda h: f'<span class="ll">{h}</span>'
+    self.assertEqual(body(html), [ll("setup"), ll('<span class="e">warning: x</span>'), ll('<span class="e">1.0 out| y</span>'), ll("&lt;b&gt;"), ll("torn off")])
+    # not known when: the seconds alone; without -t, without -b: only what is there
+    self.assertEqual([x[:4] for x in self.stamps(f"m.fmtLog({text}, 'log', {{time: true, stream: true, t0: null}})")][2:], [(False, "ts", "12.750", None), (False, "ts", "12.751", None)])
+    self.assertEqual(body("m.fmtLog('err| 1.5 a\\nout| b', 'log', {time: false, stream: true})"), [ll('<span class="e">1.5 a</span>'), ll("b")])
+    self.assertEqual(body("m.fmtLog('1.500 out| a', 'log', {time: true, stream: false})"), [ll("out| a")])
+    self.assertEqual(body("m.fmtLog('1.500 out| a')"), [ll("1.500 out| a")])  # (no file of it)
 
   def test_stamps_by_part(self):
-    """Each part of a log begins with the date, and goes on where it was (a log read in pieces)."""
+    """Each part of a log begins with its day, its seconds with its first line, and goes on where it was (a log read in pieces)."""
     got = self.stamps("""['prep', 'build', 'prep', 'build'].map((p, i) => m.fmtLog(`2026-10-04 10:00:0${i} x`, p)).join('')""")
-    self.assertEqual([t for t, _ in got], ["2026-10-04 10:00:00 ", "2026-10-04 10:00:01 ", "10:00:02 ", "10:00:03 "])
+    self.assertEqual([x[:4] for x in got], [(True, "ts", "0", "10:00:00"), (True, "ts", "0", "10:00:01"), (False, "ts", "2", "10:00:02"), (False, "ts", "2", "10:00:03")])
 
   def test_part_read_in_pieces(self):
     """A line cut where a piece ends is one line (the server's line numbers count on it); its end without a newline too."""

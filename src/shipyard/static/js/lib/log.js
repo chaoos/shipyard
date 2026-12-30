@@ -1,15 +1,27 @@
-// Logs and file views: their lines in blocks, the boxes over them (line numbers, timestamps, wrap, autoscroll)
+// Logs and file views: their lines in blocks, what is chosen over them (the times, line numbers, wrap, autoscroll)
 import {app} from '../app.js';
 import {partVer, renderDetail} from '../builds/detail.js';
 import {fmtLog} from './logline.js';
-import {esc} from './util.js';
-// the options of the log view (kept in the browser): autoscroll, timestamps, line numbers, long lines wrapped; by default
-// timestamps only
+import {isPhone, onPhone} from './phone.js';
+import {closeBtn, esc} from './util.js';
+import {openDialog} from './widgets.js';
+// what is chosen of the log view (kept in this browser, the same for every log): autoscroll; time (none, s: seconds since the
+// start, c: the time of day), ln: line numbers, wrap: long lines wrapped. Not chosen yet: the times as each log has them
+// first (timeOf), wrapped on a phone only
 let autoScroll = false;
-export let logOpt = {ts: true, ln: false, wrap: false};
+export let logOpt = {};
 try { autoScroll = localStorage.getItem('shipyard.autoscroll') === '1'; } catch { }
-try { logOpt = {...logOpt, ...JSON.parse(localStorage.getItem('shipyard.logopts') || '{}')}; } catch { }
-export const logPreCls = () => `log${logOpt.ts ? '' : ' nots'}${logOpt.ln ? ' lnum' : ''}${logOpt.wrap ? ' wrapped' : ''}`;
+try {
+  const o = JSON.parse(localStorage.getItem('shipyard.logopts') || '{}');
+  // (as it was kept before, ts: whether there are times, all three with the first one chosen: what is not as it was at first)
+  logOpt = 'ts' in o ? {...o.ts ? {} : {time: 'none'}, ...o.ln ? {ln: true} : {}, ...o.wrap ? {wrap: true} : {}} : o;
+} catch { }
+const isOn = o => o === 'as' ? autoScroll : o === 'wrap' ? logOpt.wrap ?? isPhone() : !!logOpt.ln;
+// ways: how a log's times can be shown, first as they are until one is chosen: 'cs' a build's (each line has its time of
+// day), 'sc' a file's of shipyard_capture (seconds; 's': the time it began is not known), '': it has none; ANY: every log's
+const ANY = 'any', hasWay = (ways, k) => ways === ANY || !!ways && (k === 'none' || ways.includes(k));
+const timeOf = ways => ways === ANY || hasWay(ways, logOpt.time) ? logOpt.time : ways[0] || 'none';
+export const logPreCls = ways => `log${{s: ' tS', c: ' tC'}[timeOf(ways)] || ''}${logOpt.ln ? ' lnum' : ''}${isOn('wrap') ? ' wrapped' : ''}`;
 // the log in blocks of LOGCHUNK lines (html: lines of fmtLog, each ending with a newline), numbered on from `from`
 const LOGCHUNK = 250;
 const chunk = (lines, from) => `<span class="lc" data-from="${from}" data-n="${lines.length}" style="--n:${lines.length}"><span class="lci" style="counter-reset:ln ${from}">${lines.join('\n')}</span></span>`;
@@ -32,18 +44,39 @@ export function logAppend(pre, html) {  // (new lines: the last block filled up,
   }
   if (i < lines.length) pre.insertAdjacentHTML('beforeend', logChunks(lines.slice(i).join('\n'), from));
 }
-export const lnWidth = pre => {
+export const lnWidth = pre => {  // (how wide the numbers are, and the seconds: the last ones are the longest)
   const last = pre && pre.lastElementChild;
-  if (last && last.classList.contains('lc')) pre.style.setProperty('--lnw', String(+last.dataset.from + +last.dataset.n).length + 'ch');
+  if (!last || !last.classList.contains('lc')) return;
+  pre.style.setProperty('--lnw', String(+last.dataset.from + +last.dataset.n).length + 'ch');
+  const ts = [...last.querySelectorAll('.ts[data-s]')].pop();
+  if (ts) pre.style.setProperty('--tw', ts.dataset.s.length + 'ch');
 };
-// the boxes of a log view (the same in every one: a choice holds for all of them); ts: whether its lines have timestamps
-export const logOptsHtml = (ts = true) => `<div class="logopts">
-  <label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label>
-  <label title="${ts ? 'when each line was written; not copied with the text' : 'this log has no timestamps'}"${ts ? '' : ' class="dis"'}><input type="checkbox" data-logopt="ts" ${logOpt.ts ? 'checked' : ''} ${ts ? '' : 'disabled'}>timestamps</label>
-  <label title="long lines wrapped: nothing to scroll sideways"><input type="checkbox" data-logopt="wrap" ${logOpt.wrap ? 'checked' : ''}>wrap</label>
-  <label title="keep the newest lines in view; off: scroll freely"><input type="checkbox" data-logopt="as" ${autoScroll ? 'checked' : ''}>autoscroll</label></div>`;
-// the line numbers box alone, of a file view (no timestamps, nothing to follow): the same choice as the logs'
-export const lnOptsHtml = () => `<div class="logopts"><label title="the number of each line; not copied with the text"><input type="checkbox" data-logopt="ln" ${logOpt.ln ? 'checked' : ''}>line numbers</label></div>`;
+// how the times are shown: one of three (ways: of this log)
+const TIMES = [['none', 'no time', 'the lines alone'], ['s', 'seconds', 'the seconds since the start (of a build\'s part: since its first line)'], ['c', 'clock', 'the time of day']];
+const timesHtml = (ways, none = 'no time') => `<span class="segs logtime" role="group" aria-label="times" data-ways="${ways}"${ways ? '' : ' title="this log has no times"'}>${TIMES.map(([k, l, tip]) => {
+  const on = ways && timeOf(ways) === k, ok = hasWay(ways, k);
+  return `<button type="button" data-logtime="${k}" class="${on ? 'on' : ''}" aria-pressed="${!!on}" ${ways ? `title="${esc(ok ? tip : 'when it began is not known')}"` : ''}${ok ? '' : ' disabled'}>${k === 'none' ? none : l}</button>`;
+}).join('')}</span>`;
+const optHtml = (o, label, title) => `<label title="${title}"><input type="checkbox" data-logopt="${o}" ${isOn(o) ? 'checked' : ''}>${label}</label>`;
+const LN = ['ln', 'line numbers', 'the number of each line; not copied with the text'];
+// what is chosen over a log (the same in every one: a choice holds for all of them), and in Settings (ANY)
+export const logChoiceHtml = (ways = ANY) => `<div class="logopts"><span class="logtl">time ${timesHtml(ways)}</span>
+  ${optHtml(...LN)}${optHtml('wrap', 'wrap', 'long lines wrapped: nothing to scroll sideways')}${optHtml('as', 'autoscroll', 'keep the newest lines in view; off: scroll freely')}</div>`;
+// on a phone in its place (css/phone.css): one line that says it, and View…, a sheet with the same choices
+const logSay = ways => [ways && {none: 'no times', s: 'seconds since the start', c: 'clock time'}[timeOf(ways)], isOn('wrap') ? 'long lines wrapped' : 'lines not wrapped', isOn('ln') && 'line numbers', isOn('as') && 'autoscroll'].filter(Boolean).join(' · ');
+export const logOptsHtml = ways => `${logChoiceHtml(ways)}<div class="logbar"><span class="meta" data-logsay="${ways}">${logSay(ways)}</span><button type="button" data-logview="${ways}">View…</button></div>`;
+function logSheet(ways) {
+  const row = (o, label, about) => `<label class="lrow"><span>${label}<span class="meta">${about}</span></span><input type="checkbox" role="switch" data-logopt="${o}" ${isOn(o) ? 'checked' : ''}></label>`;
+  const d = openDialog(`<div class="row"><h4 style="margin:0">View of logs</h4><span style="margin-left:auto">${closeBtn('data-lvclose', 'Close', '')}</span></div>
+    <div class="lrow times"><span>Times<span class="meta">${ways ? 'seconds since the start, or the time of day' : 'this log has none'}</span></span>${timesHtml(ways, 'none')}</div>
+    ${row('wrap', 'Wrap long lines', 'nothing to scroll sideways')}${row('ln', 'Line numbers', 'not copied with the text')}${row('as', 'Autoscroll', 'the newest lines stay in view')}`, {id: 'logsheet', cls: 'ask logsheet'});
+  d.addEventListener('click', ev => {
+    const b = d.getBoundingClientRect();
+    if (ev.target.closest('[data-lvclose]') || ev.target === d && ev.detail && (ev.clientY < b.top || ev.clientX < b.left || ev.clientX > b.right)) d.close();  // (or beside it)
+  });
+}
+// the line numbers box alone, of a file view (no times, nothing to follow): the same choice as the logs'
+export const lnOptsHtml = () => `<div class="logopts">${optHtml(...LN)}</div>`;
 // a script view (the build's env.sh, configure.sh …): highlighted, with the line numbers box of the logs (the same choice)
 export const scriptView = (text, lang = 'sh') => `<div class="logbox">${lnOptsHtml()}<pre data-lang="${lang}" data-scriptv class="${logOpt.ln ? '' : 'noln'}">${esc(text)}</pre></div>`;
 // html (escaped text, its marks) in lines: a tag open at a line's end closed there and opened again on the next line
@@ -65,13 +98,13 @@ export function textView(html, attrs = '', cls = '') {
   const ls = htmlLines(html);
   return `<div class="logbox">${lnOptsHtml()}<pre class="log${logOpt.ln ? ' lnum' : ''}${cls ? ' ' + cls : ''}" data-textv style="--lnw:${String(ls.length).length}ch" ${attrs}>${logChunks(ls.map(l => `<span class="ll">${l}</span>`).join('\n'))}</pre></div>`;
 }
-// a log view: the text of a log (its colours, its timestamps) in blocks, with the boxes; from: the number of lines before it
-// (a tail); attrs: of its pre (an id, data-keep …, a max-height)
-export function logView(text, attrs = '', from = 0) {
+// a log view: the text of a log (its colours, its times) in blocks, with what is chosen; from: the number of lines before it
+// (a tail); attrs: of its pre (an id, data-keep …, a max-height); marks: what shipyard_capture put before its lines (fmtLog)
+export function logView(text, attrs = '', from = 0, marks = null) {
   const keep = [app.ansiState, app.tsDays]; app.ansiState = {}; app.tsDays = {};  // (its colours, its days: its own)
-  const html = fmtLog(text.replace(/\n$/, '')); [app.ansiState, app.tsDays] = keep;
-  const n = from + text.replace(/\n$/, '').split('\n').length;
-  return `<div class="logbox">${logOptsHtml(html.includes('class="ts"'))}<pre class="${logPreCls()}" data-logv style="--lnw:${String(n).length}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
+  const html = fmtLog(text.replace(/\n$/, ''), 'log', marks), {s, w, day} = app.tsDays.log; [app.ansiState, app.tsDays] = keep;
+  const n = from + text.replace(/\n$/, '').split('\n').length, ways = s === undefined ? '' : !marks ? 'cs' : day ? 'sc' : 's';
+  return `<div class="logbox">${logOptsHtml(ways)}<pre class="${logPreCls(ways)}" data-logv="${ways}" style="--lnw:${String(n).length}ch;--tw:${w || 0}ch" ${attrs}>${logChunks(html, from)}</pre></div>`;
 }
 export const logLine = (pre, at) => {
   const lc = [...pre.querySelectorAll('.lc')].find(c => +c.dataset.from <= at && at < +c.dataset.from + +c.dataset.n);
@@ -122,27 +155,35 @@ export function logFollow(root, frames = 5) {
   (root || document).querySelectorAll('pre[data-logv]').forEach(p => { p.scrollTop = p.scrollHeight; });
   if (frames) requestAnimationFrame(() => logFollow(root, frames - 1));
 }
+// every log and file shown, and what is chosen over them, as chosen now; the line read stays in view (the heights change)
+function logsAnew() {
+  const ps = [...document.querySelectorAll('pre[data-logv]')], at = ps.map(logPlace);
+  for (const p of ps) p.className = logPreCls(p.dataset.logv);
+  if (autoScroll) logFollow(); else ps.forEach((p, i) => logTo(p, {...at[i], off: Math.max(at[i].off, 0)}));
+  document.querySelectorAll('pre[data-scriptv]').forEach(p => p.classList.toggle('noln', !logOpt.ln));
+  document.querySelectorAll('pre[data-textv]').forEach(p => p.classList.toggle('lnum', !!logOpt.ln));
+  document.querySelectorAll('[data-logopt]').forEach(b => { b.checked = isOn(b.dataset.logopt); });
+  document.querySelectorAll('.logtime').forEach(g => g.querySelectorAll('[data-logtime]').forEach(b => {
+    const on = !!g.dataset.ways && timeOf(g.dataset.ways) === b.dataset.logtime;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  }));
+  document.querySelectorAll('[data-logsay]').forEach(e => { e.textContent = logSay(e.dataset.logsay); });
+}
+function choose(o, v) {
+  if (o === 'as') autoScroll = v; else logOpt[o] = v;
+  try { localStorage.setItem(...o === 'as' ? ['shipyard.autoscroll', v ? '1' : '0'] : ['shipyard.logopts', JSON.stringify(logOpt)]); } catch { }
+  logsAnew();
+}
 export function wireLogOptions() {
+  document.addEventListener('click', ev => {
+    const t = ev.target.closest && ev.target.closest('[data-logtime], [data-logview]');
+    if (t) { if (t.dataset.logtime) choose('time', t.dataset.logtime); else logSheet(t.dataset.logview); }
+  });
+  onPhone(logsAnew);  // (a phone turned: wrapped on one, until chosen)
   document.addEventListener('change', ev => {
     const pv = ev.target.closest && ev.target.closest('[data-partver]');
     if (pv) { partVer[pv.dataset.partver] = +pv.value; renderDetail(); return; }
     const lo = ev.target.dataset && ev.target.dataset.logopt;
-    if (!lo) return;
-    const on = ev.target.checked;
-    document.querySelectorAll(`[data-logopt="${lo}"]`).forEach(b => { b.checked = on; });  // (every log view shown)
-    if (lo === 'as') {
-      autoScroll = on;
-      try { localStorage.setItem('shipyard.autoscroll', on ? '1' : '0'); } catch { }
-      return logFollow();
-    }
-    logOpt[lo] = on;
-    try { localStorage.setItem('shipyard.logopts', JSON.stringify(logOpt)); } catch { }
-    const ps = [...document.querySelectorAll('pre[data-logv]')], at = ps.map(logPlace);
-    for (const p of ps) p.className = logPreCls();
-    if (autoScroll) logFollow(); else ps.forEach((p, i) => logTo(p, {...at[i], off: Math.max(at[i].off, 0)}));  // (its lines' heights may have changed: the one read stays in view)
-    if (lo === 'ln') {
-      document.querySelectorAll('pre[data-scriptv]').forEach(p => p.classList.toggle('noln', !on));
-      document.querySelectorAll('pre[data-textv]').forEach(p => p.classList.toggle('lnum', on));
-    }
+    if (lo) choose(lo, ev.target.checked);
   });
 }

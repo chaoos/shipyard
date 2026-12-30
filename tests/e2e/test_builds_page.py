@@ -520,9 +520,9 @@ class FinishedBuildsTest(PageTest):
     expect(hit).to_have_count(1)  # (still marked)
 
   def test_log_stamps(self):
-    """Each part's first line with its date, the next with the time alone (the date in its title); a part of another
+    """The time of day before each line, its day once above each part's first; or the seconds since that; a part of another
     job too."""
-    full, short = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d $"), re.compile(r"^\d\d:\d\d:\d\d $")
+    clock, drawn = re.compile(r"^\d\d:\d\d:\d\d$"), "e => [getComputedStyle(e, '::before').content, Math.round(e.getBoundingClientRect().width)]"
     for b, parts in ((self.d1, ("prep", "build")), (self.d2, ("configure",))):
       pg = self.open(f"#/build/{b['id']}")
       for p in parts:
@@ -530,13 +530,20 @@ class FinishedBuildsTest(PageTest):
           pane(pg, p).click()
           expect(pane(pg, p)).to_have_class(ON)
           ts = pg.locator("#logpre .ts")
-          expect(ts.first).to_have_attribute("data-ts", full)
-          expect(ts.nth(1)).to_have_attribute("data-ts", short)
-          expect(ts.nth(1)).to_have_attribute("title", re.compile(r"^\d{4}-\d\d-\d\d$"))
+          expect(ts.first).to_have_attribute("data-c", clock)
+          expect(ts.nth(1)).to_have_attribute("title", re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d, \d+ s after the start$"))
+          expect(pg.locator("#logpre .day")).to_have_count(1)
+          expect(pg.locator("#logpre .day")).to_be_visible()
+          (a, w), (_, w2) = ts.first.evaluate(drawn), ts.nth(1).evaluate(drawn)
+          self.assertEqual((a, w), (f'"{ts.first.get_attribute("data-c")}"', w2))
+          pg.locator("#detail [data-logtime=s]").click()
+          expect(pg.locator("#logpre .day")).to_be_hidden()
+          self.assertEqual(ts.first.evaluate(drawn)[0], '"0"')
+          pg.locator("#detail [data-logtime=c]").click()
 
   def test_log_wrap(self):
     """Long lines wrapped, when chosen: nothing to scroll sideways; remembered. With autoscroll, its end stays in view."""
-    pg = self.open(f"#/build/{self.f1['id']}", setup=lambda p: p.set_viewport_size({"width": 700, "height": 700}))
+    pg = self.open(f"#/build/{self.f1['id']}", setup=lambda p: p.set_viewport_size({"width": 720, "height": 700}))
     log, box = pg.locator("#logpre"), pg.locator('#detail [data-logopt="wrap"]')
     wide = "() => { const e = document.querySelector('#logpre'); e.scrollIntoView(); return e.scrollWidth > e.clientWidth; }"  # (out of view: not drawn, no width)
     expect(log).to_contain_text("error:")
@@ -927,7 +934,7 @@ class LongLogTest(PageTest):
   def test_wrapped_stays_where_read(self):
     """Wrapped or not, and drawn anew meanwhile: the line read stays where it is (the heights of the blocks not drawn yet
     are estimates); a line far down in a block is drawn when gone to; the log's box is as it was."""
-    pg = self.open(f"#/build/{self.b1}", setup=lambda p: p.set_viewport_size({"width": 700, "height": 800}))
+    pg = self.open(f"#/build/{self.b1}", setup=lambda p: p.set_viewport_size({"width": 720, "height": 800}))
     page_modules(pg)
     log, box = pg.locator("#logpre"), pg.locator('#detail [data-logopt="wrap"]')
     first = """() => { const p = document.querySelector('#logpre'), at = p.getBoundingClientRect().top + 5, below = e => e.getBoundingClientRect().bottom > at;

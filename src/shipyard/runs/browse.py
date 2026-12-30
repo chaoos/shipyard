@@ -1,6 +1,7 @@
 """A run's logs and files: browsing them, here and on the machine."""
 
 from __future__ import annotations
+import base64
 import io
 import json
 import os
@@ -19,10 +20,20 @@ from ..studies.values import point_values
 from .helpers import RUN_FILES_SHOWN
 
 
+def read_start(path, nbytes: int) -> str:
+  """The first nbytes of a file as text ('': it is not there)."""
+  try:
+    with open(path, "rb") as f:
+      return f.read(nbytes).decode("utf-8", "replace")
+  except OSError:
+    return ""
+
+
 class Browsing:
   """Yard: a run's logs and files."""
 
   SHARED_TAB = "@shared/"  # (a file of the run's shared directory, as run_log names it)
+  BESIDE_MAX = 64_000  # bytes of a small file read with another
   PANE_SSH = 20  # s what a pane shows waits for the machine (ConnectTimeout is 15)
 
   def run_info(self, run_id) -> dict:
@@ -266,8 +277,9 @@ class Browsing:
       out.update({k: v for k, v in self.output_of(r, [{"name": rel}])[0].items() if k in ("output", "output_path", "not_expected")})
     return {**out, **self.file_at(root, m, where, rel, start, nbytes, at, json.loads(r["times"] or "{}") if where == "local" else None)}
 
-  def file_at(self, root, m, where, rel, start=False, nbytes=20000, at=None, times=None) -> dict:
-    """run_file of a file below root, here (m None) or on the machine (times: the originals' of files copied back)."""
+  def file_at(self, root, m, where, rel, start=False, nbytes=20000, at=None, times=None, beside=()) -> dict:
+    """run_file of a file below root, here (m None) or on the machine (times: the originals' of files copied back). beside:
+    small files of root read with a text, by the same command: {beside: {name: its text, '' if it is not there}}."""
     out = {"where": where, "path": rel, "start": bool(start)}
     # (its stdout, stderr not there (yet: a run under way, nothing written): empty, as the log has them)
     empty = {**out, "size": 0, "cut": False, "text": ""} if where != "shared" and rel in ("stdout", "stderr") else None
@@ -279,6 +291,8 @@ class Browsing:
         raise NotFound(f"no file {sh_path(rel)} {self.BROWSE_WHERE[where]}")
       st = f.stat()
       size, out["mtime"] = st.st_size, st.st_mtime
+      if beside:
+        out["beside"] = {n: read_start(Path(root) / n, self.BESIDE_MAX) for n in beside}
       if times and (t := times.get(rel)):  # (the original's: copied back since they are kept)
         out.update(ctime_there=t[1], btime_there=t[2])
       with open(f, "rb") as fh:
@@ -295,10 +309,11 @@ class Browsing:
         data = fh.read(nbytes)
       return {**out, "size": size, "cut": size > nbytes, "text": data.decode("utf-8", "replace")}
     f = shlex.quote(f"{root}/{rel}")
+    more = "".join(f""" "x$(head -c {self.BESIDE_MAX} {shlex.quote(f'{root}/{n}')} 2>/dev/null | base64 | tr -d '\\n')\"""" for n in beside)
     text = m.sh(f"f={f}; [ -f \"$f\" ] || {{ echo NOFILE; exit 0; }}\n"
                 "z=$(stat -c %s:%Y:%Z:%W \"$f\"); a=$(head -c 4096 \"$f\" | wc -c); b=$(head -c 4096 \"$f\" | tr -d '\\000' | wc -c)\n"
                 "if [ \"$a\" != \"$b\" ]; then echo \"$z bin $(file -b \"$f\" 2>/dev/null | head -c 200)\"; exit 0; fi\n"
-                f"echo \"$z text\"; {self.remote_slice(start, nbytes, at)}\n", timeout=self.PANE_SSH)
+                f"echo \"$z text\"{more}; {self.remote_slice(start, nbytes, at)}\n", timeout=self.PANE_SSH)
     first, _, data = text.partition(b"\n")
     first = first.decode("utf-8", "replace")
     if first.startswith("NOFILE") and empty:
@@ -310,6 +325,8 @@ class Browsing:
     out.update({k: float(v) if v.isdigit() and int(v) > 0 else None for k, v in zip(("mtime", "ctime", "btime"), ts)})
     if kind == "bin":
       return {**out, "size": int(z), "binary": True, "kind": rest.strip()}
+    if beside:
+      out["beside"] = {n: base64.b64decode(x[1:]).decode("utf-8", "replace") for n, x in zip(beside, rest.split())}
     if at is not None:  # (the lines before it, then the slice: as slice_at)
       before, _, data = data.partition(b"\n")
       first = int(before) if before.strip().isdigit() else 0
