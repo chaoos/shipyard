@@ -4,7 +4,7 @@ import {toast} from '../lib/toast.js';
 import {studyTitle} from '../runs/study.js';
 import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotAlso, plotAlsoText, plotFns, plotLook, plotNames, plotNum, plotTitle, plotXText, plotYText} from './data.js';
 import {pdfOf} from './pdf.js';
-import {plotAll, plotColor, plotDims, plotFigSvg, plotScale} from './svg.js';
+import {plotAll, plotColor, plotDims, plotFigDims, plotFigSvg, plotOutside, plotScale} from './svg.js';
 // --- downloads: made here (light) ---
 function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
@@ -55,7 +55,15 @@ function plotPy(p, P) {
     }
   });
   const fns = d.cat ? [] : plotFns(p, P.n, 'light', d.vars), pyNum = v => v === null ? 'None' : String(v);
-  const title = plotTitle(p, d), legend = loc && (P.all.length > 1 || (p.y || []).length > 1 || fns.length > 0);
+  const title = plotTitle(p, d), out = plotOutside(p), named = (loc || out) && (P.all.length > 1 || (p.y || []).length > 1 || fns.length > 0), legend = named && loc;
+  // (outside the plots, one for all: put there once they have their place, the files as much larger)
+  const outside = !named || !out ? '' : `${P.panels ? `handles = {}  # (the legend: each line once)
+for ax in axes.flat[:len(PLOTS)]:
+    for h, label in zip(*ax.get_legend_handles_labels()):
+        handles.setdefault(label, h)
+` : ''}${p.legend === 'outside below' ? 'fig.legend' : P.panels ? 'axes[0][-1].legend' : 'ax.legend'}(*ordered(${P.panels ? 'list(handles.values()), list(handles.keys())' : '*ax.get_legend_handles_labels()'}), ${p.legend === 'outside below'
+    ? `loc="upper center", bbox_to_anchor=(0.5, 0), ncol=${plotFigDims(p, P).n}` : 'loc="upper left", bbox_to_anchor=(1.02, 1), borderaxespad=0'}, frameon=False, fontsize=9)
+`, tight = outside ? ', bbox_inches="tight"' : '';
   const places = [], {H, top} = (plotFigSvg(p, P, 'light', false, places), plotDims(p, P)), also = plotAlso(p).length > 0;  // (the rows under the x-axis: where the figure has their labels)
   const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;
   const main = !P.panels ? `fig, ax = plt.subplots(figsize=(7.6, ${H / 100}))
@@ -159,12 +167,12 @@ ${fns.length ? `    xs = sorted({num(r[${py(p.x)}]) for r in rows if r[${py(p.x)
 ` : ''}${ind(axes)}
 
 ${main}fig.tight_layout()
-fig.savefig(${py(name + '.pdf')})
-fig.savefig(${py(name + '.png')}, dpi=200)
+${outside}fig.savefig(${py(name + '.pdf')}${tight})
+fig.savefig(${py(name + '.png')}, dpi=200${tight})
 `;
 }
 export function plotDownload(i, kind) {
-  const p = app.runPlot.plots[i], P = plotAll(p), name = plotFile(p), {W, H} = plotDims(p, P);
+  const p = app.runPlot.plots[i], P = plotAll(p), name = plotFile(p), {W, H} = plotFigDims(p, P);
   if (P.none) return toast('Nothing to download: the plot has no points');
   if (kind === 'csv') return plotSave(name + '.csv', new Blob([plotCsv(p, P)], {type: 'text/csv'}));
   if (kind === 'py') return plotSave(name + '.py', new Blob([plotPy(p, P)], {type: 'text/x-python'}));
@@ -185,7 +193,7 @@ export function plotPdfAll() {
   const figs = [];
   let none = 0;
   for (const p of app.runPlot.plots) {
-    const P = plotAll(p), {W, H} = plotDims(p, P);
+    const P = plotAll(p), {W, H} = plotFigDims(p, P);
     if (P.none) none++; else figs.push({svg: plotFigSvg(p, P, 'light', false), W, H});
   }
   if (!figs.length) return toast(`Nothing to download: ${none > 1 ? 'no plot has' : 'the plot has no'} points`);

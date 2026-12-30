@@ -15,7 +15,7 @@ PLOT_SCALES = ("linear", "log", "symlog", "logit", "asinh")  # (an axis: as matp
 PLOT_NUMS = ("x_base", "y_base", "x_linthresh", "y_linthresh")
 PLOT_CHOICES = {"as": ("value", "speedup", "efficiency", "per_x"), "scaling": ("strong", "weak"),
                 "stat": ("mean", "median", "min"), "error": ("std", "sem", "ci95", "minmax", "none"),
-                "legend": ("top right", "top left", "bottom right", "bottom left", "none"),
+                "legend": ("top right", "top left", "bottom right", "bottom left", "outside right", "outside below", "none"),
                 "template": ("strong", "weak", "throughput", "free"),
                 "x_scale": PLOT_SCALES, "y_scale": PLOT_SCALES}
 PLOT_TEXT = ("name", "x", "title", "xlabel", "ylabel", "label", "panel_title", "data")  # (title, labels: {NAME} of the values filled in)

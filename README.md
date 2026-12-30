@@ -1358,7 +1358,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   differ in a value, and when there are more than 20 lines). Values that vary together (paired in `[zip]`, a code with its variants) are fixed together:
   one fixed fixes the others to what goes with it, *all* frees them too; one that x, the series or the plot series decides is not offered. A plot series (`panels = "NAME"`, or several: `panels = ["machine", "P"]`, a plot per combination there is) draws a plot per value of NAME,
   side by side, `columns` of them in a row (none: up to 3), each with the series' lines (one colour and
-  marker per line in all of them; the legend in the first), titled `panel_title` (none: `NAME = {NAME}`)
+  marker per line in all of them; the legend in the first, or outside them all), titled `panel_title` (none: `NAME = {NAME}`)
   under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
   label once (under the bottom row, in the left column), as matplotlib's `sharex`, `sharey`; the
   downloads have them all (the data a column per NAME, the script `plt.subplots`). A name is x, a series or a plot series, never two: the last one chosen.
@@ -1379,6 +1379,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *strong scaling* (time, log–log, and the efficiency), *weak scaling*, *throughput*, *free*.
   Title, axis labels, legend, colours, lines and markers can be set, and the label of each line in
   the legend: one for all (*line label*, e.g. `{SOLVER} solver`) or a line's own (beside its colour).
+  The legend is in a corner of the plot (of a plot series: of its first one; labels cut at 36 letters) or
+  outside, on the right or below (`legend = "outside right"`, `"outside below"`): one for all the plots of a
+  plot series, its labels in full, the plots as large as without it, the figure and its downloads that much wider or
+  higher. A phone always has it below. An older shipyard refuses these two.
   Where markers lie on top of each other, a line can be moved sideways by hand (*x-shift*, after
   its colour: pixels, negative to the left; saved as `offsets = {"BRANCH=main" = 6}` in `[[plot]]`,
   also in the matplotlib script); its values stay as they are. Each line can have a line of its own (solid,

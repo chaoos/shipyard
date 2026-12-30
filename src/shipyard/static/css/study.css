@@ -338,7 +338,7 @@ mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outl
 .plotctl.plines > button, .plotctl.plines > .row:not(.pline) { justify-self: start; }
 .pline.off > :not(label) { opacity: .5; }  /* (a line not ticked: not in the plot) */
 .pline input.plab { flex: 1 1 160px; min-width: 0; }  /* (on a narrow page: a row of its own) */
-.plotfig svg { width: 100%; max-width: 860px; height: auto; display: block; margin-top: 6px; border-radius: 6px; }
+.plotfig > svg { width: 100%; max-width: 860px; height: auto; display: block; margin-top: 6px; border-radius: 6px; }
 .plotpick { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .plotpick table { margin-top: 4px; }
 .plottip { position: absolute; pointer-events: none; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.45; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); display: none; z-index: 5; max-width: 340px; }

@@ -257,6 +257,14 @@ class PlotNamesTest(unittest.TestCase):
     text = study_toml({"name": "s", "plot": got})
     self.assertEqual(tomllib.loads(text)["plot"], got)
 
+  def test_legend(self):
+    """legend: a corner of the plot, or outside of it: on the right, below."""
+    for ok in ("top right", "outside right", "outside below", "none"):
+      self.assertEqual(check_plots([{**self.P, "legend": ok}], "s")[0]["legend"], ok)
+    for bad in ("outside", "outside left", "right", 1):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "legend"):
+        check_plots([{**self.P, "legend": bad}], "s")
+
   def test_rows_under_x(self):
     """x_also: values under the x-axis, a list (a text: a list of one), none empty, twice or x; their rows' own names texts."""
     self.assertEqual(check_plots([{**self.P, "x_also": ["L", "P"], "x_also_labels": {"L": "lattice {L}"}}], "s")[0]["x_also"], ["L", "P"])
