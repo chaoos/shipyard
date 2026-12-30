@@ -19,15 +19,18 @@ class JobsView:
   def points_jobs(self, name) -> dict:
     """{name, collects: [{id, note, created, counts (its attempts count), jobs: [{id, job (the scheduler's), target, kind, shape:
     [options], state, reason, est_start, time_limit, submitted, started, finished, exit, nodes, nodelist, elapsed, node_hours,
-    error, array, task, after, files (where its own are: True on the machine), attempts: [{id, slug, rep, warm, state, exit}],
+    error, array, task, after, files (where its own are: True on the machine), attempts: [{id, slug, rep, warm, state, exit,
+    took (s, once it ended and where known), since (when it started, of one running)}],
     history: job_history}],
     states: {state: n} of its jobs}] (the newest first), offline: {machine: {state, since}}, under_way: n}."""
     s = self.points_study(name)
     batches = self.q("SELECT * FROM batches WHERE study=? AND kind='collect' ORDER BY id DESC", (s.name,))
     jobs = self.q("SELECT * FROM jobs WHERE study=? ORDER BY id", (s.name,))
     atts: dict = {}
-    for a in self.q("SELECT id, job, slug, rep, warm, state, exit_code FROM attempts WHERE study=? ORDER BY seq, id", (s.name,)):
-      atts.setdefault(a["job"], []).append({"id": a["id"], "slug": a["slug"], "rep": a["rep"], "warm": bool(a["warm"]), "state": a["state"], "exit": a["exit_code"]})
+    for a in self.q("SELECT id, job, slug, rep, warm, state, exit_code, started, elapsed FROM attempts WHERE study=? ORDER BY seq, id", (s.name,)):
+      atts.setdefault(a["job"], []).append({"id": a["id"], "slug": a["slug"], "rep": a["rep"], "warm": bool(a["warm"]), "state": a["state"], "exit": a["exit_code"],
+                                            **({"since": a["started"]} if a["state"] == "running" and a["started"] else {}),
+                                            **({"took": a["elapsed"]} if a["state"] != "running" and a["elapsed"] is not None else {})})
     evs: dict = {}
     for e in self.q("SELECT e.job, e.at, e.what, e.text FROM job_events e JOIN jobs j ON j.id = e.job WHERE j.study=? ORDER BY e.id", (s.name,)):
       evs.setdefault(e["job"], []).append({"at": e["at"], "what": e["what"], "text": e["text"]})

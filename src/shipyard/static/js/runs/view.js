@@ -17,7 +17,7 @@ import {findByKey, focusKey, paint, paintAround} from '../lib/paint.js';
 import {isPhone} from '../lib/phone.js';
 import {headWatcher, listReveal} from '../lib/reveal.js';
 import {DATA_TABS, formatRoute} from '../lib/route.js';
-import {$, cls, esc, fmtH, fmtSecs, ico, shPath, sumOf, valText} from '../lib/util.js';
+import {$, cls, esc, fmtH, fmtSecs, fmtTook, ico, shPath, sumOf, valText} from '../lib/util.js';
 import {codeEnhance} from '../lib/widgets.js';
 import {canLeave, go, runsNew, setTitle, unreadHtml, view} from '../nav.js';
 import {unitOf} from '../plot/svg.js';
@@ -191,7 +191,7 @@ export function wireRunList() {
     if (canLeave()) { startNewStudy(); renderRun(); }  // (the new one shown: started again)
   });
 
-  setInterval(() => document.querySelectorAll('[data-since]').forEach(e => { e.textContent = (t => e.dataset.post == null ? t : `${t} · ${e.dataset.post}`)(fmtSecs(Date.now() / 1000 - +e.dataset.since)); }), 1000);
+  setInterval(() => document.querySelectorAll('[data-since]').forEach(e => { e.textContent = (t => e.dataset.post == null ? t : `${t} · ${e.dataset.post}`)((e.dataset.took == null ? fmtSecs : fmtTook)(Date.now() / 1000 - +e.dataset.since)); }), 1000);
 }
 
 // a run's state: 'new' (not run yet) a hollow 'to run' (a cancelled one keeps its filled grey); of the run x, some of its job

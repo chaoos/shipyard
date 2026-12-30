@@ -450,7 +450,7 @@ class PhoneTablesTest(PhoneBase):
     self.assertEqual((out["bad"], out["roles"], out["past"]), ([], 0, []))
 
   def test_jobs(self):
-    """Jobs: a card each; its history, attempts and files opened in it, also once sorted by a column's head."""
+    """Jobs: a card each; opened in it: its attempts, history and files, also once sorted by a column's head."""
     for size in (PORTRAIT, SMALL, LANDSCAPE):
       with self.subTest(size=size):
         pg = self.phone(f"#/runs/{points.NAME}/jobs", size, "table.jobs")
@@ -458,11 +458,14 @@ class PhoneTablesTest(PhoneBase):
         self.assertCards(pg, "table.jobs")
         one = pg.locator(f"tr[data-job='{self.jobs[0]}']")
         expect(pg.get_by_role("row").filter(has=pg.get_by_role("cell", name="702"))).to_have_count(1)
-        for what in ("jhist", "jatts", "jfile"):
-          one.locator(f"[data-{what}]").tap()
-        expect(pg.locator("tr.jfiles")).to_contain_text("job says hi")
+        one.locator("td").nth(1).tap()
+        at = pg.locator("tr.jpanel")
+        for tab, there in (("History", "made"), ("stdout", "job says hi"), ("Attempts", "step=a_n=3")):
+          at.get_by_role("tab", name=tab).tap()
+          expect(at).to_contain_text(there)
+          self.assertFits(pg)
         ids = "() => [...document.querySelector('table.jobs').rows].slice(1).map(r => r.dataset.job || r.className)"
-        opened = [str(self.jobs[0]), "jhist", "jatts", "jfiles"]
+        opened = [str(self.jobs[0]), "jpanel"]
         self.assertEqual(pg.evaluate(ids), [*opened, str(self.jobs[1]), str(self.jobs[2])])
         head = pg.locator("table.jobs th.sortable", has_text=re.compile("^job$")).first
         head.tap()
@@ -470,7 +473,7 @@ class PhoneTablesTest(PhoneBase):
         self.assertEqual(pg.evaluate(ids), [str(self.jobs[1]), *opened, str(self.jobs[2])])
         self.assertFits(pg)
         self.assertCards(pg, "table.jobs")
-        pg.locator("tr.jatts [data-jatt]").tap()
+        at.locator("[data-jatt]").tap()
         expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=3")
 
   def test_repeats(self):

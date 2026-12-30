@@ -4,6 +4,7 @@ saying why and which attempt; the filter of the values; the head's counts and th
 machines when the page is narrow; a link to Runs of before lands on it; a study of runs keeps Runs."""
 
 import re
+import time
 
 from tests.e2e.base import PageTest, expect, page_modules, patched
 
@@ -519,12 +520,12 @@ class PointTabTest(PageTest):
     expect(row).to_have_attribute("data-job", str(job["id"]))
     expect(row).to_contain_text(job["job"])
     expect(row).to_be_in_viewport()
-    expect(pg.locator("#run-view tr.jatts div.jfocus")).to_contain_text(f"#{self.failed}")
+    expect(pg.locator("#run-view tr.jpanel tr.attfocus")).to_contain_text(f"#{self.failed}")
     pg.go_back()  # (back: the data point's tab, the attempt shown)
     expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.failed}")
     pg.locator(".attview [data-attrun]").click()  # (its Run: in Jobs, unfolded)
     expect(pg.locator(f"#run-view details.jcollect:has(summary[data-jcfold='{self.batch}'])")).to_have_attribute("open", "")
-    pg.locator("#run-view tr.jatts div.jfocus a[data-jatt]").click()  # (and to the attempt again)
+    pg.locator("#run-view tr.jpanel tr.attfocus a[data-jatt]").click()  # (and to the attempt again)
     expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.failed}")
 
   def test_several_tabs_kept_through_a_reload_and_closed(self):
@@ -726,26 +727,79 @@ class JobsTabTest(PageTest):
     row = pg.locator(f"tr[data-job='{self.job}']")
     expect(row).to_contain_text("777")
     expect(row).to_contain_text("--nodes=1 --time=00:05:00")
-    expect(row).to_contain_text("2 attempts")
     expect(row).not_to_contain_text("None")  # (Slurm's reason of a job waiting: of one queued only)
     expect(row.locator(".chips .badge")).not_to_have_count(0)  # (its attempts by state, as following has them: running, queued)
     expect(row.locator(".jprog")).to_have_attribute("aria-valuenow", "0")  # (its steps: none ended yet)
     expect(row.locator(".jprog + .meta")).to_have_text("0 of 2 steps ended")
     expect(pg.locator(f"tr[data-job='{self.job2}'] .jprog")).to_have_count(0)  # (queued: not started)
-    row.locator("[data-jatts]").click()
-    expect(pg.locator("tr.jatts")).to_contain_text("step=a_n=3")
-    row.locator("[data-jfile]").click()
-    expect(pg.locator("tr.jfiles")).to_contain_text("job says hi")
-    pg.locator("tr.jfiles [data-jwhich='job.sh']").click()
-    expect(pg.locator("tr.jfiles")).to_contain_text("echo the job")
+    row.locator("[data-jopen]").click()
+    at = self.panel(pg, self.job)
+    expect(at.get_by_role("tab", selected=True)).to_have_text("Attempts 2")
+    expect(at).to_contain_text("step=a_n=3")
+    at.get_by_role("tab", name="stdout").click()
+    expect(at).to_contain_text("job says hi")
+    at.get_by_role("tab", name="job.sh").click()
+    expect(at).to_contain_text("echo the job")
+    at.get_by_role("tab", name="Attempts").click()
     cs.nth(1).locator("summary").click()
     expect(cs.nth(1)).to_have_attribute("open", "")
     expect(cs.nth(1).locator(".jprog .jp-ok").first).to_be_visible()  # (jobs ended: their steps by how they ended)
     expect(cs.nth(1).locator(".jprog .jp-err").first).to_be_attached()
     expect(cs.nth(1).locator(".jprog + .meta").first).to_have_text(re.compile(r"^1 of 1 step ended$"))
-    pg.locator(f"tr.jatts [data-jatt='{self.going}']").click()
+    at.locator(f"[data-jatt='{self.going}']").click()
     expect(pg.locator("#pt-head")).to_have_text("Data point step=a_n=3")
     expect(pg.locator(".attview #att-head")).to_have_text(f"Attempt #{self.going}")
+
+  def panel(self, pg, job):
+    return pg.locator(f"tr.jpanel[data-of='{job}']")
+
+  def test_a_job_opened_and_closed(self):
+    """By its caret, or a click anywhere in its row but on some text chosen; several at once, each with its own tab, kept once it is closed."""
+    pg = self.jobs()
+    row, caret, at = [[pg.locator(sel.format(j)) for j in (self.job, self.job2)] for sel in ("tr[data-job='{}']", "tr[data-job='{}'] [data-jopen]", "tr.jpanel[data-of='{}']")]
+    expect(caret[0]).to_have_attribute("aria-expanded", "false")
+    row[0].locator("td").nth(1).click(position={"x": 5, "y": 5})
+    expect(caret[0]).to_have_attribute("aria-expanded", "true")
+    at[0].get_by_role("tab", name="stdout").click()
+    expect(at[0]).to_contain_text("job says hi")
+    caret[1].focus()
+    pg.keyboard.press("Enter")
+    expect(at[1]).to_contain_text("step=b_n=3")
+    expect(caret[1]).to_be_focused()
+    at[1].get_by_role("tab", name="Attempts").focus()
+    pg.keyboard.press("ArrowRight")
+    expect(at[1].get_by_role("tab", selected=True)).to_have_text(re.compile("^History"))
+    pg.keyboard.press("End")  # (stderr: nothing in it; the other's as it was)
+    expect(at[1].get_by_role("tab", name="stderr")).to_be_focused()
+    expect(at[1]).to_contain_text("(empty)")
+    expect(at[0]).to_contain_text("job says hi")
+    row[0].locator("td").nth(4).click()
+    expect(at[0]).to_have_count(0)
+    caret[0].click()
+    expect(at[0].get_by_role("tab", selected=True)).to_have_text("stdout")
+    expect(at[0]).to_contain_text("job says hi")
+    b = row[0].locator(".jshape .nobr").last.bounding_box()  # (some of its text chosen: open still)
+    pg.mouse.move(b["x"] + 2, b["y"] + b["height"] / 2)
+    pg.mouse.down()
+    pg.mouse.move(b["x"] + b["width"] - 4, b["y"] + b["height"] / 2, steps=4)
+    pg.mouse.up()
+    self.assertIn("time", pg.evaluate("getSelection().toString()"))
+    expect(at[0]).to_have_count(1)
+
+  def test_how_long_an_attempt_took(self):
+    """Minutes from 60 s on; so far, of the one running (it goes on); none of one queued or not run; a dash where it is not known."""
+    def said(d):
+      for j in (j for c in d["collects"] for j in c["jobs"] if j["id"] == self.job):
+        a = j["attempts"][0]
+        j["started"] = 1
+        j["attempts"] = [{**a, "id": 9000 + i, "state": s, **more} for i, (s, more) in enumerate((("completed", {"took": 41.2}), ("completed", {"took": 86}), ("failed", {"took": 3725}), ("completed", {}), ("running", {"since": time.time() - 70}), ("queued", {}), ("not run", {})))]
+    pg = self.open(f"#/runs/{NAME}/jobs", wait="details.jcollect", setup=lambda pg: patched(pg, re.compile(r"/api/study/[^/]+/jobs"), said))
+    pg.locator(f"tr[data-job='{self.job}'] [data-jopen]").click()
+    took = self.panel(pg, self.job).locator("td.jtook")
+    expect(took).to_have_text(["41s", "1m 26s", "1h 2m", "–", re.compile(r"^1m 1\ds so far$"), "", ""])
+    was = took.nth(4).inner_text()
+    expect(took.nth(4)).not_to_have_text(was)
+    expect(took.nth(4)).to_have_text(re.compile(r"^1m \d+s so far$"))
 
   def test_fits_a_narrow_page(self):
     """Also a job of many nodes (its node list long), with an error naming a long path: broken, the table in its box."""
@@ -782,14 +836,12 @@ class JobsTabTest(PageTest):
     expect(pg.locator(f"tr[data-job='{self.job2}'] td").nth(3)).to_contain_text("cancelled by you")  # (pending, scancel'd: the job cancelled too)
     expect(pg.locator(f"tr[data-job='{self.job2}'] td .badge").first).to_have_text("cancelled")
     expect(pg.locator(f"tr[data-job='{self.job2}'] [data-jcancel]")).to_have_count(0)
-    h = pg.locator(f"tr[data-job='{self.job2}'] [data-jhist]")  # (its history: made, cancel asked)
-    expect(h).to_have_text(re.compile(r"history \(\d+\)"))
-    h.click()
-    hist = pg.locator("tr.jhist")
-    expect(hist.locator("tr").first).to_contain_text("made")
+    pg.locator(f"tr[data-job='{self.job2}'] [data-jopen]").click()
+    hist = self.panel(pg, self.job2)
+    hist.get_by_role("tab", name=re.compile(r"^History \d+$")).click()  # (made, cancel asked)
+    expect(hist.locator(".atthist tr").first).to_contain_text("made")
     expect(hist).to_contain_text("cancel asked")
     expect(hist).to_contain_text("of 2 attempts")
-    expect(h).to_have_text("fold")
 
 
 class PointsOverviewTest(PageTest):

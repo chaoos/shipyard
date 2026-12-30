@@ -138,9 +138,11 @@
   table.jobs > tbody > tr > td[data-lt] { order: -2; } table.jobs > tbody > tr > td[data-l="state"] { order: -1; }  /* (its state next) */
   table.jobs .chips { display: inline-flex; flex-wrap: wrap; gap: 3px; vertical-align: middle; }
   table.jobs > tbody > tr > td.jshape { max-width: none; }
-  table.jobs > tbody > tr > td.jacts { display: flex !important; grid-column: 1 / -1; gap: 8px; padding-top: 6px !important; }
+  table.jobs tr.jrow.open:not(.jfocus) { background: var(--panel); } .jbox { margin-left: 0; padding-left: 10px; }  /* (a card: its line at the left says what is of it) */
+  .jbox > .jattl, .jbox > .jattl > tbody { display: block; } .jbox > .jattl tr { display: grid; grid-template-columns: auto auto 1fr auto; gap: 0 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); } .jbox > .jattl tr:last-child { border: 0; }  /* (its name on a line of its own) */
+  .jbox > .jattl td { display: block; padding: 0; } .jbox > .jattl td.jslug { order: 1; grid-column: 1 / -1; font-size: 12px; color: var(--muted); } .jbox > .jattl td.jst { text-align: right; }
   /* (of those in a line: what is long, on lines of its own) */
-  table[data-cards~="line"][data-cards] > tbody > tr > td:is([data-l="why"], .atts, .jacts, [data-l="changes"], [data-l="programs"], [data-l="problem, output"]), table.blist[data-cards][data-cards] > tbody > tr > td:is([data-lt], [data-l="state"]), .orphans[data-cards][data-cards] > tbody > tr > td[data-lt] { flex-basis: 100%; }
+  table[data-cards~="line"][data-cards] > tbody > tr > td:is([data-l="why"], .atts, [data-l="changes"], [data-l="programs"], [data-l="problem, output"]), table.blist[data-cards][data-cards] > tbody > tr > td:is([data-lt], [data-l="state"]), .orphans[data-cards][data-cards] > tbody > tr > td[data-lt] { flex-basis: 100%; }
   table.ptreps[data-cards][data-cards] > tbody > tr > td.atts { display: flex; align-items: center; gap: 6px; }
   table.mtest[data-cards][data-cards] > tbody > tr > td[data-l="problem, output"]::before { display: block; }
   .mtest .mtreq { margin: 0; padding-left: 0; list-style: none; } .mtest .mtreq > li { margin: 4px 0 8px; }
@@ -292,7 +294,7 @@
   label:has(> input:is([type="checkbox"], [type="radio"])) { min-height: 36px; } label:not(.choice, .tk, .askopt, .pcshdirs > *, .jpick-list *, .mval-list *, .picklist *):has(> input:is([type="checkbox"], [type="radio"])) { display: inline-flex; align-items: center; gap: 6px; }
   summary { min-height: 36px; align-content: center; } details:is(.more, .hint) > summary { min-height: 0; }
   /* (the links that do or open something, beside a text: their place around them) */
-  :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a) { position: relative; } :is([data-jatts], [data-jhist], [data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a)::after { content: ''; position: absolute; inset: -9px -6px; }
+  :is([data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a) { position: relative; } :is([data-tconnect], [data-cconnect], .tmark, .recent a.cl, .blist td > a, #sf-builds td a.small, #ov h4 a, #ov .bl a, #ov .bv > a)::after { content: ''; position: absolute; inset: -9px -6px; }
   .subtog { position: relative; } .subtog::after, a.phfrom::after { content: ''; position: absolute; inset: -11px -10px; }
   .badge:is(a, button, [role="button"]), a:has(> .badge), a.phfrom { position: relative; } .badge:is(a, button, [role="button"])::after, a:has(> .badge)::after { content: ''; position: absolute; inset: -9px -3px; }
 

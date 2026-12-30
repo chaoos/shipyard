@@ -119,6 +119,11 @@ class JobsViewTest(AttemptCase):
     self.assertIsInstance(j["shape"], list)
     self.assertEqual(sum(c["states"].values()), len(c["jobs"]))
     self.assertEqual((v["offline"], v["under_way"]), ({}, 0))
+    a, b = j["attempts"][0]["id"], next(a["id"] for a in j["attempts"][1:])  # (how long each took; since when one runs)
+    self.y.x("UPDATE attempts SET elapsed=41, started=5 WHERE id=?", (a,))
+    self.y.x("UPDATE attempts SET state='running', elapsed=NULL, started=7 WHERE id=?", (b,))
+    by = {x["id"]: x for c in self.y.points_jobs(self.name)["collects"] for k in c["jobs"] for x in k["attempts"]}
+    self.assertEqual([(by[i].get("took"), by[i].get("since")) for i in (a, b)], [(41, None), (None, 7)])
     f = self.y.job_file(j["id"], "job.sh")
     self.assertTrue(f["text"])
     with self.assertRaises(ValueError):

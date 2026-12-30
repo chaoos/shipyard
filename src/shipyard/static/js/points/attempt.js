@@ -111,7 +111,7 @@ export function attemptHtml(id, warmup) {
     : a.state === 'completed' ? `<span class="meta" title="${esc([...a.why, a.aside, a.dont_count ? 'you said not to count it' : ''].filter(Boolean).join('\n'))}">does not count${a.dont_count ? ' (Don\'t count)' : a.aside ? `: ${esc(a.aside)}` : a.current === 'outdated' ? ': outdated' : ''}</span>` : '';
   const head = `<div class="row atthead"><b id="att-head" tabindex="-1">Attempt #${a.id}</b><span class="meta">${esc(rep)} of ${esc(a.slug)} on ${esc(tT(a.target))}</span>${badge(a.state)}${missBadge(a)}${counts}
     <span style="margin-left:auto" class="row">${attActs(a)}</span></div>`;
-  const job = a.job ? `<a href="#" data-attjob="${a.job.id}" title="The job in the tab Jobs: its Run, state, times, history, script and log, its other attempts">job ${a.job.job ? `<span class="mono">${esc(a.job.job)}</span>` : '(not submitted)'}</a>${a.job.state ? ` ${esc(a.job.state)}` : ''}, step <span class="mono">${esc(a.step)}</span>` : 'no job';
+  const job = a.job ? `<a href="#" data-attjob="${a.job.id}" title="The job in the tab Jobs: its Run, state, times, history, script and output, its other attempts">job ${a.job.job ? `<span class="mono">${esc(a.job.job)}</span>` : '(not submitted)'}</a>${a.job.state ? ` ${esc(a.job.state)}` : ''}, step <span class="mono">${esc(a.step)}</span>` : 'no job';
   const run = a.collect ? `<a href="#" data-attrun="${a.collect.id}" title="The Run in the tab Jobs: its jobs">Run #${a.collect.id}</a>${a.collect.note ? ` “${esc(a.collect.note)}”` : ''} of ${esc(fmtWhen(a.collect.created))}` : '';
   const facts = [run, job,
     a.settings ? `the study's version ${a.settings}` : '', a.replaces ? `a rerun of #${a.replaces}` : '',
@@ -148,7 +148,7 @@ function panesHtml(id) {
   const path = A.pane === 'file' ? A.open : A.pane;
   return strip + attFileHtml(id, A.files[`${A.where}:${path}`], path);
 }
-const attHistHtml = hs => hs.length ? `<table class="atthist">${hs.map(h => `<tr><td class="meta nobr">${esc(fmtWhen(h.at))}</td><td class="mono">${esc(h.what)}</td><td>${esc(h.text || '')}</td></tr>`).join('')}</table>` : '<p class="meta">Nothing yet.</p>';
+export const attHistHtml = hs => hs.length ? `<table class="atthist">${hs.map(h => `<tr><td class="meta nobr">${esc(fmtWhen(h.at))}</td><td class="mono">${esc(h.what)}</td><td>${esc(h.text || '')}</td></tr>`).join('')}</table>` : '<p class="meta">Nothing yet.</p>';
 // a file's pane: its end (a long one: the start, the end, more: 4 times as much), or around an error's line
 function attFileHtml(id, f, path) {
   if (!f || f.busy && f.text === undefined && !f.binary) return f && f.wait ? askingHtml(f.wait.on, f.wait.since) : '<p class="meta pulse">loading…</p>';

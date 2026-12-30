@@ -90,8 +90,8 @@ class PhoneSightTest(phone.PhoneBase):
         pg = self.phone(S + "jobs", size, "table.jobs")
         page_modules(pg)
         one = pg.locator(f"tr[data-job='{self.jobs[1]}']")
-        one.locator("[data-jatts]").tap()
-        pg.locator("tr.jatts [data-jatt]").first.tap()
+        one.locator("[data-jopen]").tap()
+        pg.locator("tr.jpanel [data-jatt]").first.tap()
         head = pg.locator(".attview #att-head")
         self.assertInSight(head)
         was = head.inner_text()
@@ -113,7 +113,7 @@ class PhoneSightTest(phone.PhoneBase):
     """Its address (news.py run_href) leads to the very job, of a Run folded below another's twelve: in sight, marked, its attempts listed; the app
     started by it, open elsewhere, or there already. It stays in sight as the rest comes in, till the user scrolls."""
     job, last = self.jobs[1], self.number("SELECT MAX(id) AS n FROM jobs")
-    row, attempts, there = f"tr.jfocus[data-job='{job}']", "tr.jatts [data-jatt]", f"location.hash === '{S}jobs'"
+    row, attempts, there = f"tr.jfocus[data-job='{job}']", "tr.jpanel [data-jatt]", f"location.hash === '{S}jobs'"
     for size in SIZES:
       with self.subTest(size=size):
         pg = self.phone(f"{S}jobs?job={job}", size, row)
@@ -238,12 +238,12 @@ class PhoneSightTest(phone.PhoneBase):
       with self.subTest(size=size):
         pg = self.phone(S + "jobs", size, "table.jobs")
         page_modules(pg)
-        link = pg.locator("[data-jatts]").nth(8)
+        link = pg.locator("[data-jopen]").nth(8)
         self.middle(link)
         y, at = pg.evaluate("scrollY"), self.top(link)
         self.assertGreater(y, 300)
         link.tap()
-        expect(pg.locator("tr.jatts")).to_have_count(1)
+        expect(pg.locator("tr.jpanel")).to_have_count(1)
         pg.wait_for_timeout(200)
         self.assertAlmostEqual(self.top(link), at, delta=2)
         n = [0]
@@ -255,7 +255,7 @@ class PhoneSightTest(phone.PhoneBase):
         for _ in range(3):
           link.evaluate("e => { e.old = true; }")
           pg.evaluate("shipyard.loadJobs(true).then(() => shipyard.renderRun())")
-          pg.wait_for_function("!document.querySelectorAll('[data-jatts]')[8].old")
+          pg.wait_for_function("!document.querySelectorAll('[data-jopen]')[8].old")
           pg.wait_for_timeout(150)
           self.assertAlmostEqual(self.top(link), at, delta=2)
 

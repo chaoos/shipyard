@@ -155,6 +155,8 @@ export const fmtWhenS = t => t ? new Date(t * 1000).toLocaleString(undefined, {d
 // node-hours; pre: what comes before the number (~, ≤), not before a '<0.01'
 export const fmtH = (h, pre = '') => h == null ? '' : h > 0 && h < 0.005 ? '<0.01' : pre + (h === 0 ? '0' : h < 10 ? h.toFixed(2) : h.toFixed(1));
 export const fmtSecs = s => s == null ? '' : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.floor(s / 3600)}h ${Math.round(s / 60 % 60)}m`;
+// (in a column: minutes from 60 s on, 86 s beside 1m 32s are hard to compare)
+export const fmtTook = s => (s = Math.round(s)) < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
 export const valText = v => Array.isArray(v) ? v.join('x') : String(v);
 export const sortedJson = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x);
 // A path where it would be cut off: ~ for the home directory (the server's: setHome, from /api/state or /api/config);
