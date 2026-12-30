@@ -336,6 +336,7 @@ mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outl
 .plotctl.plines { display: grid; gap: 6px; }  /* (a row per line, its label to the end; a grid: a flex column measures a row
    before its width is known, and its label wrapped: twice as high) */
 .plotctl.plines > button, .plotctl.plines > .row:not(.pline) { justify-self: start; }
+.pline.off > :not(label) { opacity: .5; }  /* (a line not ticked: not in the plot) */
 .pline input.plab { flex: 1 1 160px; min-width: 0; }  /* (on a narrow page: a row of its own) */
 .plotfig svg { width: 100%; max-width: 860px; height: auto; display: block; margin-top: 6px; border-radius: 6px; }
 .plotpick { margin-top: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }

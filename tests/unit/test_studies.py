@@ -245,6 +245,18 @@ class PlotNamesTest(unittest.TestCase):
     self.assertIn("baseline = 2\n", text)
     self.assertEqual(tomllib.loads(text)["plot"], got)
 
+  def test_hidden_lines(self):
+    """hidden: the lines not drawn, a list of their names; none: no key."""
+    self.assertEqual(check_plots([{**self.P, "hidden": ["L=8", "daint"]}], "s")[0]["hidden"], ["L=8", "daint"])
+    for bad in ("L=8", [1], [""], {"L=8": True}, True, None):
+      with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, r"hidden = \[the lines not drawn"):
+        check_plots([{**self.P, "hidden": bad}], "s")
+    got = plots_from_form([{**self.P, "hidden": ["L=8", "", "L=4", "L=8"]}, {**self.P, "name": "q", "hidden": []}, {**self.P, "name": "r", "hidden": None}])
+    self.assertEqual([p.get("hidden") for p in got], [["L=8", "L=4"], None, None])
+    self.assertEqual([p["name"] for p in got if "hidden" in p], ["p"])
+    text = study_toml({"name": "s", "plot": got})
+    self.assertEqual(tomllib.loads(text)["plot"], got)
+
   def test_rows_under_x(self):
     """x_also: values under the x-axis, a list (a text: a list of one), none empty, twice or x; their rows' own names texts."""
     self.assertEqual(check_plots([{**self.P, "x_also": ["L", "P"], "x_also_labels": {"L": "lattice {L}"}}], "s")[0]["x_also"], ["L", "P"])

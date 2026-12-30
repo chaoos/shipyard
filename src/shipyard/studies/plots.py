@@ -24,7 +24,7 @@ PLOT_NAMES = ("series", "panels")  # (a line, a plot per value of a name; of sev
 PLOT_FLAGS = ("ideal", "lines", "markers", "share_x", "share_y")
 PLOT_PANEL = ("columns", "share_x", "share_y", "panel_title")  # (a plot series: a plot per value of panels, side by side; columns per row)
 PLOT_KEYS = set(PLOT_CHOICES) | set(PLOT_TEXT) | set(PLOT_NAMES) | set(PLOT_FLAGS) | set(PLOT_NUMS) | {"y", "fixed", "colors", "labels", "offsets", "columns",
-                                                                                 "line_styles", "marker_styles", "functions", "x_also", "x_also_labels", "baseline"}
+                                                                                 "line_styles", "marker_styles", "functions", "x_also", "x_also_labels", "baseline", "hidden"}
 # baseline: the x whose value is t₀ (speedup, efficiency, ideal line); the plot from this x on (none: each line from its smallest)
 # x_also: further rows of labels under the x-axis, another value (or number) of the same points each; x_also_labels: {NAME:
 # a row's own name} (none: the value with its unit)
@@ -34,6 +34,7 @@ LINE_STYLES = ("solid", "dashed", "dotted", "dashdot", "none")
 MARKER_STYLES = ("circle", "square", "triangle", "diamond", "down", "cross", "none")
 FUNC_KEYS = ("expr", "label", "color", "line_style", "marker", "from", "to")
 PLOT_FUNCS = ("sqrt", "exp", "log", "log2", "log10", "abs", "sin", "cos", "tan", "min", "max", "pow")  # (and x, pi, e)
+# hidden: [lines] not drawn (their boxes not ticked): the plot as if they were not there, the others' colours as with them
 # offsets: {line: pixels}: a line's markers moved sideways by hand (points on top of each other), its values as they are
 
 
@@ -148,6 +149,9 @@ def check_plots(rows, where: str) -> list[dict]:
     for k in ("fixed", "colors", "labels", "offsets"):
       if k in p and (not isinstance(p[k], dict) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in p[k].values())):
         raise ValueError(f"{w}: {k} = {{ NAME = value, … }}")
+    h = p.get("hidden", [])
+    if not isinstance(h, list) or not all(isinstance(v, str) and v for v in h):
+      raise ValueError(f"{w}: hidden = [the lines not drawn, by their names as in colors, labels]")
     if any(not isinstance(v, str) for v in p.get("labels", {}).values()):
       raise ValueError(f"{w}: labels: each a text (a line's label in the legend)")
     if any(isinstance(v, str) or abs(v) > 200 for v in p.get("offsets", {}).values()):
@@ -252,6 +256,10 @@ def plots_from_form(rows) -> list[dict]:
         d[k] = {str(a): v for a, v in (d[k] or {}).items() if v not in (None, "")}
         if not d[k]:
           del d[k]
+    if "hidden" in d:
+      d["hidden"] = list(dict.fromkeys(str(v) for v in d["hidden"] or [] if v))
+      if not d["hidden"]:
+        del d["hidden"]
     if "functions" in d:  # (each with what it has; from, to: numbers; one without a formula: away)
       fs = []
       for f in d["functions"] or []:

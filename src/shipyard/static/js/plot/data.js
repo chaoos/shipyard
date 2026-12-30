@@ -219,7 +219,8 @@ export const BASE_NAMES = 'the baseline needs x as numbers: not used';
 // the runs of the points drawn in the plots of a plot series ([{d}]), by their y
 const plotRunKey = (y, id, slug) => `${y}\u0000${id}\u0000${slug ?? ''}`;
 export const plotDrawnIn = list => new Set(list.flatMap(q => q.d.lines.flatMap(l => l.pts.flatMap(t => t.runs.map(r => plotRunKey(l.y, r.id ?? r.name, r.slug))))));
-// What a plot shows: {lines: [{label, y, key, at, pts: [{x, y, lo, hi, n, runs, also}], ideal: [[x, y]]}], order (the labels of all
+// What a plot shows: {lines: [{label, y, key, at, pts: [{x, y, lo, hi, n, runs, also}], ideal: [[x, y]]}], all (those and the
+// ones not ticked, p.hidden: as if not there, but for their place), off (none of them ticked), order (the labels of all
 // its lines, also of those the baseline leaves out: a line's place there, at, is its colour and marker), cat (x not numbers),
 // cats, bases (the x its baseline can be), noBase (the lines without a point there), warn: [why it may mislead], mixed: [values
 // mixed into a point], none (why there is nothing)}. With a baseline (p.baseline, an x): of the runs from this x on only.
@@ -228,7 +229,7 @@ export function plotData(p, only = null) {
   const all = plotRuns(p), fixed = p.fixed || {}, ser = plotNames(p.series), as = p.as || 'value', scaling = p.scaling || 'strong';
   let runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
   const also = plotAlso(p), axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
-  const out = {lines: [], warn: [], mixed: [], cat: false, cats: [], bases: [], noBase: [], order: []};
+  const out = {lines: [], all: [], off: false, warn: [], mixed: [], cat: false, cats: [], bases: [], noBase: [], order: []};
   if (!all.length) {  // (none: those there outdated; or none ended yet)
     const own = plotOwn(p), n = own || plotChosen() ? '' : leftOutText(runsOfStudy().left);
     out.none = own || plotChosen() ? `None of ${own ? 'its runs (data)' : 'the runs chosen (Data above)'} ended${(app.runPlot.out || {}).warmup ? ` (${repsText()})` : ''}, or none is in the results (Post-process → Runs).` : n ? `No current runs: ${n}.`
@@ -236,12 +237,18 @@ export function plotData(p, only = null) {
     return out;
   }
   if (!runs.length) { out.none = 'No run has the values chosen under “fixed”.'; return out; }
+  // (a line's key: y if several, then each name's value, k=value, the machine's alone; of one name as it always was: colours, labels … of saved plots go on)
+  const nameOf = (y, tu, show) => [p.y.length > 1 ? y : '', ...ser.map(k => (v => k === 'machine' ? v : `${k}=${v}`)(show ? plotShown(k, tu[k]) : String(tu[k])))].filter(Boolean).join(' · ') || y;
+  const each = runs, hide = new Set(p.hidden || []);  // (each: the lines are of all of them)
+  if (hide.size) {  // (what the plot is of: the runs of the lines ticked)
+    const on = runs.filter(r => { const tu = Object.fromEntries(ser.map(k => [k, plotField(r, k)])); return (p.y || []).some(y => !hide.has(nameOf(y, tu))); });
+    if (on.length) runs = on;
+  }
   const xs = runs.map(r => plotField(r, p.x)).filter(v => v !== undefined && v !== null);
   out.cat = xs.some(v => !plotNum(v));
   const base = out.cat ? null : p.baseline ?? null, first = pts => base === null ? pts[0] : pts.find(q => q.x === base);  // (x₀, t₀: at the baseline; none: each line's smallest x)
   if (out.cat && p.baseline !== undefined) out.warn.push(BASE_NAMES);
-  else out.bases = plotBases(runs, p, ser);
-  const each = runs;  // (the lines: of all of them)
+  else out.bases = plotBases(each, p, ser);
   if (base !== null) runs = runs.filter(r => plotField(r, p.x) >= base);
   out.cats = out.cat ? plotDistinct(runs, p.x).map(String) : [];
   out.vars = plotVars(runs, all);
@@ -264,18 +271,18 @@ export function plotData(p, only = null) {
       return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state})),
         also: Object.fromEntries(also.map(k => [k, plotDistinct(g.rs.map(q => q.r), k)]).filter(([, vs]) => vs.length))};  // (under the x-axis: each value of its runs once)
     });
-    // (its key: y if several, then each name's value, k=value, the machine's alone; of one name as it always was: colours, labels … of saved plots go on)
-    const name = show => [p.y.length > 1 ? y : '', ...ser.map(k => (v => k === 'machine' ? v : `${k}=${v}`)(show ? plotShown(k, tu[k]) : String(tu[k])))].filter(Boolean).join(' · ') || y, label = name(false);
-    const vars = {y, ...out.vars, ...tu};
+    const label = nameOf(y, tu, false), vars = {y, ...out.vars, ...tu};
     if (!('nruns' in out.vars)) vars.nruns = plotNruns(pts);  // (in a line's label: the runs of the line)
     const own = (p.labels || {})[label], set = own !== undefined && own !== '' ? own : p.label;
-    const shown = name(true), text = plotFill(set || shown, shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)
+    const shown = nameOf(y, tu, true), text = plotFill(set || shown, shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)
     const line = {label, shown, text, data, y, key: sk, at: out.order.length, pts, ideal: []};
     if (!any) continue;
     out.order.push(label);
     const derived = as === 'speedup' || as === 'efficiency', b = first(pts), numeric = !out.cat && pts.every(q => q.x > 0);
-    if (base !== null && !b && (derived || p.ideal && pts.length)) out.noBase.push(text);
+    if (base !== null && !b && (derived || p.ideal && pts.length) && !hide.has(label)) out.noBase.push(text);
     if (!pts.length || base !== null && !b && derived) continue;  // (nothing from the baseline on, or nothing to divide by)
+    out.all.push(line);
+    if (hide.has(label)) continue;
     if (as !== 'value' || p.ideal) {
       if (!numeric) { if (as !== 'value') out.warn.push(`${PLOT_AS.find(a => a[0] === as)[1]} needs x as positive numbers`); }
       else {
@@ -316,7 +323,9 @@ export function plotData(p, only = null) {
     if (out.cat) out.warn.push('the functions (y = f(x)) need x as numbers: not drawn');
     (p.functions || []).forEach((f, j) => { const e = String(f.expr || '').trim() && plotExpr(f.expr); if (e && e.error) out.warn.push(`function ${j + 1}: ${esc(e.error)}`); });
   }
-  if (!out.lines.length) out.none = out.order.length ? `${out.noBase.length ? 'No line has a point at the baseline' : 'No points from the baseline on'} (<code>${esc(p.x)}</code> = ${base}): choose another.` : `No numbers of ${(p.y || []).map(y => `<code>${esc(y)}</code>`).join(', ') || 'y'} over <code>${esc(p.x)}</code> in these runs.`;
+  out.off = !out.lines.length && out.all.length > 0 && !out.noBase.length;
+  if (out.off) out.none = 'No line is shown: tick one of them.';
+  else if (!out.lines.length) out.none = out.order.length ? `${out.noBase.length ? `No line${out.all.length ? ' shown' : ''} has a point at the baseline` : 'No points from the baseline on'} (<code>${esc(p.x)}</code> = ${base}): choose another.` : `No numbers of ${(p.y || []).map(y => `<code>${esc(y)}</code>`).join(', ') || 'y'} over <code>${esc(p.x)}</code> in these runs.`;
   return out;
 }
 // The values one plot's texts can name ({NAME}, {NAME[i]}: a part of 4x8): those with one value in its runs (fixed, or

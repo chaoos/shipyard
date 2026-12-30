@@ -1384,7 +1384,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   also in the matplotlib script); its values stay as they are. Each line can have a line of its own (solid,
   dashed, dotted, dash-dot, none: `line_styles = {"solver=cg" = "dashed"}`) and a marker of its own (circle, square,
   triangle, diamond, down, cross, none: `marker_styles`), beside its colour; unset, the plot's *lines* and
-  *markers* hold. **+ function** draws a line y = f(x) into the plot, e.g. `2x + 1`, `x^2`, `3*log(x)`
+  *markers* hold. Each line has a box before its colour, ticked at first; one not
+  ticked is not in the plot: its axes, texts and downloads are of the lines ticked, which keep their colours and
+  markers (in every plot of a plot series; one with no line ticked is left out). *Show all* ticks them all again. Saved
+  as `hidden = ["solver=cg"]`; an older shipyard refuses the key. **+ function** draws a line y = f(x) into the plot, e.g. `2x + 1`, `x^2`, `3*log(x)`
   (numbers, `x`, `+ - * / ^`, `2x` for `2*x`, `( )`, `pi`, `e`, `sqrt exp log log2 log10 abs sin cos tan min max
   pow`; `log` is the natural one), with its colour, line, markers (at the x of the plot's points), label (none:
   `y = …`) and x range (none: the points'); in each plot of a plot series, in the downloads too (the script

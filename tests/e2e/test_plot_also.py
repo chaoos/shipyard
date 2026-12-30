@@ -117,8 +117,8 @@ class PlotAlsoTest(PageTest):
     page_modules(pg)
     got = pg.evaluate("""() => {
       const pts = [...Array(31).keys()].map(i => ({x: 100 + i, y: i, lo: i, hi: i, n: 1, runs: [], also: {L: [1000 + i]}}));
-      const p = {name: 'many', x: 'size', y: ['t'], x_also: ['L']}, d = {lines: [{label: 't', text: 't', y: 't', pts, ideal: []}], cat: false, cats: [], vars: {}};
-      const div = document.createElement('div'); div.innerHTML = shipyard.plotFigSvg(p, {panels: false, d, list: [{d}], lines: d.lines}, 'light', false); document.body.append(div);
+      const p = {name: 'many', x: 'size', y: ['t'], x_also: ['L']}, lines = [{label: 't', text: 't', y: 't', pts, ideal: []}], d = {lines, all: lines, cat: false, cats: [], vars: {}};
+      const div = document.createElement('div'); div.innerHTML = shipyard.plotFigSvg(p, {panels: false, d, list: [{d}], lines, all: lines}, 'light', false); document.body.append(div);
       const ts = [...div.querySelectorAll('svg > text[font-size="11"]')].filter(t => /^10[0-3]\\d$/.test(t.textContent)).map(t => { const b = t.getBBox(); return [b.x, b.x + b.width, t.textContent]; });
       const marks = [...div.querySelectorAll('svg > line')].filter(l => +l.getAttribute('y2') - +l.getAttribute('y1') === 3).length;
       div.remove(); return {ts, marks}; }""")

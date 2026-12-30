@@ -55,7 +55,7 @@ function plotPy(p, P) {
     }
   });
   const fns = d.cat ? [] : plotFns(p, P.n, 'light', d.vars), pyNum = v => v === null ? 'None' : String(v);
-  const title = plotTitle(p, d), legend = loc && (P.lines.length > 1 || (p.y || []).length > 1 || fns.length > 0);
+  const title = plotTitle(p, d), legend = loc && (P.all.length > 1 || (p.y || []).length > 1 || fns.length > 0);
   const places = [], {H, top} = (plotFigSvg(p, P, 'light', false, places), plotDims(p, P)), also = plotAlso(p).length > 0;  // (the rows under the x-axis: where the figure has their labels)
   const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;
   const main = !P.panels ? `fig, ax = plt.subplots(figsize=(7.6, ${H / 100}))

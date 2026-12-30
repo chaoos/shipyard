@@ -144,6 +144,7 @@ function plotAlsoSvg(p, d, ks, lines, sx, y0, x0, x1, th, out) {
 // o (a plot of a plot series): k its index (data-pt="k:line:point"), at [x, y] in the figure, title, idx (line label →
 // its index in all: the same colour and marker in each), cat, cats, xv, yv (shared axes: all the plots' values in its
 // range), noXLab, noYLab (shared: the ticks' numbers and the label once, bottom row, left column), ent (the legend; null: none),
+// some (lines of the figure are not ticked: its legend also of one line),
 // alsoN (the rows under the x-axis it has room for; none: all), alsoLines (their points: shared x, of all the column's plots),
 // places (an array: the rows' places pushed, the script's), small (on a phone, W wide on the screen as here: less at its sides, its
 // title in lines, its ticks named where there is room, a legend below it, by who draws it)
@@ -246,9 +247,9 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   const ent = o.ent !== undefined ? o.ent || [] : [...L.map((l, li) => ({label: l.text, c: plotColor(p, l, gi(l, li), mode), look: plotLook(p, l, gi(l, li))})),
     ...fns.map(f => ({label: f.label, c: f.c, look: f.look}))];
   if (o.ent === undefined && L.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
-  const where = p.legend || 'top right';
-  if (sm) o.small.ent = where !== 'none' && ent.length > 1 ? ent : [];
-  else if (where !== 'none' && ent.length && (ent.length > 1 || (p.y || []).length > 1)) {
+  const where = p.legend || 'top right', some = o.some ?? d.all.length > L.length;  // (some: of several lines those ticked, one of them named too)
+  if (sm) o.small.ent = where !== 'none' && (ent.length > 1 || some) ? ent : [];
+  else if (where !== 'none' && ent.length && (ent.length > 1 || (p.y || []).length > 1 || some)) {
     const lw = Math.min(280, Math.max(...ent.map(legendWidth))), lh = 8 + 18 * ent.length;
     const lx = where.endsWith('left') ? ml + 10 : ml + pw - lw - 10, ly = where.startsWith('top') ? mt + 8 : mt + ph - lh - 8;
     svg += `<rect x="${lx}" y="${ly}" width="${lw}" height="${lh}" rx="5" fill="${th.bg}" fill-opacity=".88" stroke="${th.grid}"/>`;
@@ -258,26 +259,27 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
 }
 // A plot, or a plot series (panels: a plot per value of p.panels, of several names per combination of theirs there is, side
 // by side, columns of them in a row): {d (the plot of all its runs: its title, the values of its texts), list: [{v ({name:
-// value} of the plot), d, title}] (one: the plot), lines (each label once), at (a line and its place in lines → that of its colour and
+// value} of the plot), d, title}] (one: the plot; without those that have no line ticked), lines (each label once), all (with
+// those not ticked, in their order), at (a line and its place in lines → that of its colour and
 // marker, the same in every plot; idx: by its label, of a plot series), n (how many those are), cols, rows, warn, none, panels}
 export const plotPanelTitle = pan => pan.map(k => `${k} = {${k}}`).join(' · ');
 export function plotAll(p) {
   const pan = plotNames(p.panels);
-  if (!pan.length) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, at: (l, j) => l.at ?? j, n: d.order.length, cols: 1, rows: 1, warn: [...d.warn, ...(d.none ? [] : plotNoBase(p, [{d}])), ...plotMany(d.lines.length), ...plotAlsoNone(p, d.lines)], note: d.note, none: d.none, panels: false}; }
+  if (!pan.length) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, all: d.all, at: (l, j) => l.at ?? j, n: d.order.length, cols: 1, rows: 1, warn: [...d.warn, ...(d.none ? [] : plotNoBase(p, [{d}])), ...plotMany(d.lines.length), ...plotAlsoNone(p, d.lines)], note: d.note, none: d.none, panels: false}; }
   const fixed = {...(p.fixed || {})}; for (const k of pan) delete fixed[k];
   const all = plotData({...p, fixed}), names = all.cat && p.baseline !== undefined, runs = plotRuns(p).filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
-  const list = all.none ? [] : plotTuples(runs, pan).map(v => {
+  const every = all.none ? [] : plotTuples(runs, pan).map(v => {
     const pd = plotData({...p, baseline: names ? undefined : p.baseline, fixed: {...fixed, ...v}});  // (names in one of the plots: names in all)
     return {v, d: pd, title: plotFill(p.panel_title || plotPanelTitle(pan), {...(pd.vars || all.vars || {}), ...Object.fromEntries(pan.map(k => [k, plotShown(k, v[k])]))})};
-  });
+  }), list = every.filter(q => !q.d.off);
   // (a line the baseline leaves out of one plot, not of all: the figure's texts, {nruns}, of what is drawn)
   const d = list.some(q => q.d.noBase.length) && list.some(q => !q.d.none) ? plotData({...p, fixed}, plotDrawnIn(list)) : all;
-  const seen = new Map();
-  for (const l of [...d.lines, ...list.flatMap(q => q.d.lines)]) if (!seen.has(l.label)) seen.set(l.label, l);
-  const lines = [...seen.values()], n = list.length, cols = Math.max(1, Math.min(Math.round(+p.columns) || Math.min(n, 3), n || 1));
-  const none = d.none || (!n ? `No run has a value of ${pan.length > 1 ? 'each of ' : ''}${pan.map(k => `<code>${esc(k)}</code>`).join(', ')}.` : list.every(q => q.d.none) ? list[0].d.none : null);
-  const idx = new Map([...new Set([d, ...list.map(q => q.d)].flatMap(x => x.order))].map((l, j) => [l, j]));
-  return {d, list, lines, idx, at: (l, j) => idx.get(l.label) ?? j, n: idx.size, cols, rows: Math.ceil(n / cols), panels: true, none, note: d.note,
+  const once = ls => { const seen = new Map(); for (const l of ls) if (!seen.has(l.label)) seen.set(l.label, l); return [...seen.values()]; };
+  const lines = once([...d.lines, ...list.flatMap(q => q.d.lines)]), n = list.length, cols = Math.max(1, Math.min(Math.round(+p.columns) || Math.min(n, 3), n || 1));
+  const none = d.none || (!n ? every.length ? every[0].d.none : `No run has a value of ${pan.length > 1 ? 'each of ' : ''}${pan.map(k => `<code>${esc(k)}</code>`).join(', ')}.` : list.every(q => q.d.none) ? list[0].d.none : null);
+  const idx = new Map([...new Set([d, ...every.map(q => q.d)].flatMap(x => x.order))].map((l, j) => [l, j]));
+  const those = once([...lines, ...all.all, ...every.flatMap(q => q.d.all)]).sort((a, b) => idx.get(a.label) - idx.get(b.label));
+  return {d, list, lines, all: those, idx, at: (l, j) => idx.get(l.label) ?? j, n: idx.size, cols, rows: Math.ceil(n / cols), panels: true, none, note: d.note,
     warn: [...new Set([...(names ? [BASE_NAMES] : []), ...list.flatMap(q => q.d.warn)]), ...(none ? [] : plotNoBase(p, list)), ...plotMany(lines.length), ...plotAlsoNone(p, list.flatMap(q => q.d.lines))]};
 }
 // a row under the x-axis no point has a value of: said (its name stays, empty)
@@ -314,7 +316,7 @@ export function plotFigSvg(p, P, mode, hit = true, places = null, small = null) 
   const ent = [...P.lines.map((l, j) => ({label: l.text, c: plotColor(p, l, P.at(l, j), mode), look: plotLook(p, l, P.at(l, j))})),
     ...(P.d.cat ? [] : plotFns(p, P.n, mode, P.d.vars).map(f => ({label: f.label, c: f.c, look: f.look})))];
   if (ls.some(l => l.ideal.length > 1)) ent.push({label: 'ideal', c: th.muted, ideal: true});
-  const lg = small && (p.legend || 'top right') !== 'none' && ent.length > 1 ? legendBelow(ent, W, H, th) : {svg: '', h: 0};
+  const some = P.all.length > P.lines.length, lg = small && (p.legend || 'top right') !== 'none' && (ent.length > 1 || some) ? legendBelow(ent, W, H, th) : {svg: '', h: 0};
   let svg = figOpen(W, H + lg.h, th) + lg.svg;
   if (small && title) plotLines(title, 16, W - 20).forEach((t, i) => { svg += `<text x="10" y="${22 + 20 * i}" font-size="16" font-weight="600" fill="${th.ink}">${esc(t)}</text>`; });
   else if (title) svg += `<text x="16" y="24" font-size="16" font-weight="600" fill="${th.ink}">${esc(title)}</text>`;
@@ -324,7 +326,7 @@ export function plotFigSvg(p, P, mode, hit = true, places = null, small = null) 
     if (places) places[k] = [];
     if (q.d.none) { svg += `<svg x="${at[0]}" y="${at[1]}" width="${pw}" height="${h}"><text x="70" y="22" font-size="14" font-weight="600" fill="${th.ink}">${esc(q.title)}</text><text x="${pw / 2}" y="${ph / 2}" text-anchor="middle" font-size="12" fill="${th.muted}">no points</text></svg>`; return; }
     const cats = !cat ? null : p.share_x ? P.d.cats : q.d.cat ? q.d.cats : [...new Set(q.d.lines.flatMap(l => l.pts.map(x => String(x.x))))];
-    svg += plotSvg(p, q.d, mode, pw, h, hit, {k, at, title: q.title, idx: P.idx, cat, cats, xv, yv, ent: k === first ? ent : null, small: small && {},
+    svg += plotSvg(p, q.d, mode, pw, h, hit, {k, at, title: q.title, idx: P.idx, cat, cats, xv, yv, ent: k === first ? ent : null, some, small: small && {},
       noYLab: !!p.share_y && P.list.some((x, j) => j < k && Math.floor(j / P.cols) === r && !x.d.none), noXLab: !plotAlsoHere(p, P, k), alsoN: h > ph ? nA : 0, places: places ? places[k] : undefined,
       alsoLines: p.share_x ? P.list.filter((_, j) => j % P.cols === k % P.cols).flatMap(x => x.d.lines) : undefined});
   });
