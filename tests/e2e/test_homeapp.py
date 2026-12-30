@@ -63,7 +63,9 @@ class AppTabsTest(AppBase):
       a = pg.locator(tab).evaluate(BOX)
       self.assertTrue(a[0] <= x0 < x1 <= a[2] and a[1] <= y0 < y1 <= a[3], (el, x0, y0, x1, y1, a))
     x0, y0, x1, y1 = pg.locator("#nact-builds").evaluate(BOX)
-    pg.touchscreen.tap((x0 + x1) / 2, (y0 + y1) / 2)
+    at = [(x0 + x1) / 2, (y0 + y1) / 2]
+    pg.wait_for_function("at => document.elementFromPoint(...at)?.closest('#nav-builds')", arg=at)  # (the tab, not the number; none takes a tap in its first 0.4 s: tabsback in css/phone.css)
+    pg.touchscreen.tap(*at)
     expect(pg.locator("#v-builds")).to_be_visible()
 
   def numbers(self, route):

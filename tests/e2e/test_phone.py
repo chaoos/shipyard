@@ -7,6 +7,8 @@ from tests.e2e import test_points_page as points
 from tests.e2e.base import PageTest, expect, page_modules
 
 PORTRAIT, SMALL, LANDSCAPE = (390, 844), (360, 740), (844, 390)
+# (letters about as wide as a phone's: what fits in a line is looked at. The font of a system may be much wider, e.g. DejaVu Sans, a plain Ubuntu's; Arial, or one of its widths, is there on all)
+FONT = "const s = new CSSStyleSheet(); s.replaceSync('body { font-family: Arial, sans-serif; }'); document.adoptedStyleSheets = [s];"
 # (whether all of an element is in the window, below the page's header and above what is at the bottom)
 IN_SIGHT = """e => { const r = e.getBoundingClientRect(), h = document.querySelector('header').getBoundingClientRect().bottom;
   return r.width > 0 && r.left >= -1 && r.right <= innerWidth + 1 && (r.top >= h - 1 || !!e.closest('header')) && r.bottom <= innerHeight + 1; }"""
@@ -47,6 +49,7 @@ class PhoneBase(PageTest):
     pg.errors = []
     pg.on("pageerror", lambda e: pg.errors.append(f"pageerror: {e}"))
     pg.set_default_timeout(15000)
+    pg.add_init_script(FONT)
     self.pages.append(pg)
     if setup:
       setup(pg)

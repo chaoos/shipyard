@@ -163,9 +163,13 @@ Host far
   ProxyJump jump
 """)
     (self.tmp / "known").write_text(f"[127.0.0.1]:{port} {(self.tmp / 'host.pub').read_text()}")
+    # (from OpenSSH 9.8 on an address whose logins failed is turned away for a while, after three of them: not wanted here; an older one does not know the option)
+    run = [SSHD, "-f", self.tmp / "sshd_config"]
+    if subprocess.run([*run, "-t", "-o", "PerSourcePenalties=no"], capture_output=True).returncode == 0:
+      run += ["-o", "PerSourcePenalties=no"]
     self.log = self.tmp / "log"
     with self.log.open("w") as f:
-      self.sshd = subprocess.Popen([SSHD, "-D", "-e", "-f", self.tmp / "sshd_config"], stdin=subprocess.DEVNULL, stdout=f, stderr=f)
+      self.sshd = subprocess.Popen([*run, "-D", "-e"], stdin=subprocess.DEVNULL, stdout=f, stderr=f)
     self.addCleanup(self.sshd.wait, 10)
     self.addCleanup(self.sshd.terminate)
     end = time.time() + 10

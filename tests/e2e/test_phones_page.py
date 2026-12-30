@@ -287,7 +287,7 @@ class PhonesListTest(PhonesBase):
             db.execute("DELETE FROM phones")
         t.click("[data-phone-out][data-here]")
         expect(t.locator("#phones-dlg")).to_have_count(0)
-        expect(t.locator("#conn-banner")).to_contain_text("Signed out")
+        expect(t.locator("#conn-banner")).to_contain_text("Signed out", timeout=20000)  # (removed meanwhile: with the page's next look at the state, 12 s at most)
 
   def test_from_another_page(self):
     """A page of another port here has the cookie sent with what it asks (the same site): no command of its is taken."""
