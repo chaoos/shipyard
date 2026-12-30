@@ -5,7 +5,7 @@ with, its history, state and why, its errors, stdout, stderr and files, here and
 from __future__ import annotations
 import json
 
-from ..capture import MANIFEST as CAPTURES, capture_marks
+from ..capture import MANIFEST as CAPTURES, capture_marks, times_lost
 from ..hub import NotFound
 from ..names import base_of
 from ..studies import run_files
@@ -139,7 +139,7 @@ class AttemptView:
   def attempt_file(self, aid, where, rel, start=False, nbytes=20000, at=None) -> dict:
     """A slice of one of an attempt's files (run_file's answer): its end, its start, or (at: a byte of it, an error's) the
     lines around it. marks: what shipyard_capture put before each of its lines ({time, stream}; None: nothing), t0: when
-    those times began (the step's start; None: not known)."""
+    those times began (the step's start; None: not known), lost: whether its times were asked for and could not be written."""
     a = self.attempt_row(aid)
     rel = self.browse_rel(rel)
     if not rel:
@@ -153,7 +153,7 @@ class AttemptView:
     if marks and out["cut"] and not start and at is None:  # (its end, begun within a line: that one's mark is cut off)
       out["text"] = out["text"].partition("\n")[2] or out["text"]
     began = (read_step(said.get(STEP_FILE)) or {}).get("started") or first_number(said.get(STARTED_FILE)) or a["started"]
-    return {**out, "marks": marks, "t0": began if marks and marks["time"] else None}
+    return {**out, "marks": marks, "lost": times_lost(said.get(CAPTURES, ""), rel), "t0": began if marks and marks["time"] else None}
 
 
 def attempt_shared(a) -> str | None:

@@ -28,7 +28,8 @@ def prepare(cls, sb):
     try:
       d = y.attempt_local(y.study(points.NAME), y.one("SELECT * FROM attempts WHERE id=?", (cls.failed,)))
       (d / "run.out").write_text("".join(f"{t} {s}| {x}\n" for t, s, x in LINES))
-      (d / "shipyard.capture").write_text("start\t1\t0.010\tb\tt\tperl\trun.out\nend\t1\t1307.2\t0\n")
+      (d / "shipyard.capture").write_text("start\t1\t0.010\tb\tt\tperl\trun.out\nend\t1\t1307.2\t0\nstart\t2\t1307.3\tb\tt\tnoperl\tplain.out\n")
+      (d / "plain.out").write_text("no perl here\n")
       (d / "shipyard.step").write_text(f"3 {T0} {T0 + 1308}\n")
     finally:
       y.db.close()
@@ -134,9 +135,18 @@ class LogViewTest(PageTest):
     pg.locator(".attview [data-attpane='stdout']").click()
     expect(pg.locator(".attview pre.log")).to_contain_text("hello out")
     expect(pg.locator(".attview pre.log")).to_have_class("log")
-    expect(pg.locator(".attview .logtime")).to_have_attribute("title", "this log has no times")
+    expect(pg.locator(".attview .logtime")).to_have_attribute("title", "No times: this log has none")
     self.assertEqual(pg.locator(".attview .logtime button").evaluate_all("bs => bs.map(b => b.disabled)"), [True] * 3)
     expect(pg.locator(".attview .logbar")).to_be_hidden()  # (a phone's)
+
+  def test_times_asked_for_and_not_written(self):
+    """No perl on its node: said, not as of a log that never had any."""
+    pg, _ = self.log()
+    pg.locator(".attview [data-attpane='files']").click()
+    pg.locator(".attview tr[data-attopen='plain.out']").click()
+    expect(pg.locator(".attview pre.log")).to_contain_text("no perl here")
+    expect(pg.locator(".attview .logtime")).to_have_attribute("title", re.compile("the step asked for them, but the perl of its node could not"))
+    self.assertEqual(pg.locator(".attview .logtime button").evaluate_all("bs => bs.map(b => b.disabled)"), [True] * 3)
 
 
 class PhoneLogViewTest(phone.PhoneBase):
@@ -181,6 +191,14 @@ class PhoneLogViewTest(phone.PhoneBase):
         expect(pg.locator(".attview [data-logview]")).to_be_focused()
         self.assertEqual(json.loads(pg.evaluate("localStorage.getItem('shipyard.logopts')")), {"time": "none", "wrap": False, "ln": True})
         self.assertNoPageErrors(pg)
+
+  def test_times_asked_for_and_not_written(self):
+    pg, _ = self.log()
+    pg.locator(".attview [data-attpane='files']").tap()
+    pg.locator(".attview tr[data-attopen='plain.out']").tap()
+    expect(pg.locator(".attview .logbar .meta")).to_have_text("times not recorded · long lines wrapped")
+    pg.locator(".attview [data-logview]").tap()
+    expect(pg.locator("#logsheet .times")).to_contain_text("the step asked for them, but the perl of its node could not write them")
 
   def test_beside_the_sheet(self):
     pg, _ = self.log()

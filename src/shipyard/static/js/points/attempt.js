@@ -56,7 +56,7 @@ async function readFile(id, path, A, f, o) {
   Object.assign(f, o, {busy: true, err: null});
   try {
     const x = await api(`/api/attempt/${id}/file?${q({where: A.where, path, bytes: f.bytes, ...f.at != null ? {at: f.at} : f.start ? {from: 'start'} : {}})}`);
-    Object.assign(f, {text: undefined, binary: false, kind: '', from_line: null, at_line: null, marks: null}, x);
+    Object.assign(f, {text: undefined, binary: false, kind: '', from_line: null, at_line: null, marks: null, lost: false}, x);
   } catch (e) { f.err = e.message; }
   f.busy = false;
 }
@@ -159,7 +159,7 @@ function attFileHtml(id, f, path) {
     ${around ? ` · <span class="brat">around line ${(f.hit ?? f.at_line) + 1} shown</span> (${fmtSize(shown)})` : f.cut ? ` · ${f.start ? 'its start' : 'its end'} shown (${fmtSize(Math.min(shown, f.size))})` : ''}
     ${around ? btn('data-attfrom="start"', 'the start', 'Its start') + btn('data-attfrom="end"', 'the end', 'Its end') : f.cut ? btn(`data-attfrom="${f.start ? 'end' : 'start'}"`, f.start ? 'the end' : 'the start', f.start ? 'Its end' : 'Its start') : ''}${f.cut && (f.bytes || 0) < 4000000 ? btn('data-attmore', 'more', '4 times as much') : ''}${f.busy ? ' <span class="pulse">…</span>' : ''}</div>`;
   if (f.binary) return head + `<p class="meta">Not text${f.kind ? `: ${esc(f.kind)}` : ''}.</p>`;
-  return head + (f.text ? logView(f.text, `data-keep="att:${id}:${esc(path)}"`, f.from_line || 0, f.marks && {...f.marks, t0: f.t0}) : '<p class="meta">(empty)</p>');
+  return head + (f.text ? logView(f.text, `data-keep="att:${id}:${esc(path)}"`, f.from_line || 0, f.marks && {...f.marks, t0: f.t0}, f.lost) : '<p class="meta">(empty)</p>');
 }
 function lsHtml(id) {
   const A = attOf(id), d = A.ls;

@@ -16,7 +16,7 @@ from pathlib import Path
 from tests.support import GIT_ENV  # (first: puts src/ on sys.path)
 from shipyard import logs
 from shipyard.capture import (CAPTURE_SH, MANIFEST, SYNOPSIS, add_capture, capture_marks, capture_problem, code_lines, parse_captures,
-                              strip_capture, uses_capture)
+                              strip_capture, times_lost, uses_capture)
 from shipyard.logs import (COUNT_SH, PROGRESS_GREP, PhaseFilter, detect_build_type, fingerprint_diff, fingerprint_sh,
                            log_sections, make_targets, missing_of, parse_listing, parse_progress, parse_tests,
                            project_build_types, project_targets, scan_diagnostics, tests_text)
@@ -579,11 +579,14 @@ class CaptureScriptTest(unittest.TestCase):
                             (call("run.out", "e", ""), "run.out", none), (call("run.out", "o", "") + call("run.out", "b", "at"), "run.out", both), ("", "run.out", none)]:
       with self.subTest(text=text, rel=rel):
         self.assertEqual(capture_marks(text, rel), want)
+    for text, want in [(call("run.out"), False), (call("run.out", how="noperl"), True), (call("run.out", "b", "", "noperl"), False), (call("other", how="noperl"), False), ("", False)]:
+      with self.subTest(text=text, lost=want):
+        self.assertEqual(times_lost(text, "run.out"), want)
 
 
 # --- capture: the function, run in bash --------------------------------------------------------------------------
 
-HAS_PERL = shutil.which("perl") and subprocess.run(["perl", "-MIO::Select", "-MTime::HiRes", "-e", "1"],
+HAS_PERL = shutil.which("perl") and subprocess.run(["perl", "-MIO::Select", "-e", "1"],
                                                    capture_output=True).returncode == 0
 
 
@@ -636,6 +639,23 @@ class CaptureRunTest(unittest.TestCase):
     self.assertRegex((d / "t.txt").read_text(), r"^\d+\.\d{3} out\| timed\n$")
     self.assertRegex((d / "t2.txt").read_text(), r"^\d+\.\d{3} plain\n$")
     self.assertTrue(all(c["timestamp"] for c in self.captures(d)))
+
+  def test_timestamps_without_time_hires(self):
+    """A perl without Time::HiRes (Red Hat's, its package not installed: jureca): the same marks, the times to the ms."""
+    d = tmpdir(self)
+    (d / "lib" / "Time").mkdir(parents=True)
+    (d / "lib" / "Time" / "HiRes.pm").write_text('die "not installed\\n";\n')
+    env = {"PERL5LIB": str(d / "lib")}
+    self.assertNotEqual(subprocess.run(["perl", "-MTime::HiRes", "-e", "1"], env={**os.environ, **env}, capture_output=True).returncode, 0)
+    r, d = self.run_sh("shipyard_capture -t -f t.txt -- sh -c 'echo a; sleep 0.25; echo b >&2; sleep 0.25; echo c'\n", d, {**env, "shipyard_t0": f"{time.time():.3f}"})
+    self.assertEqual(r.stderr, "")
+    ls = [re.fullmatch(r"(\d+\.\d{3}) (out|err)\| (.)", x) for x in (d / "t.txt").read_text().splitlines()]
+    self.assertEqual([(m[2], m[3]) for m in ls], [("out", "a"), ("err", "b"), ("out", "c")])
+    a, b, c = (float(m[1]) for m in ls)
+    self.assertTrue(0 <= a < 30 and 0.2 < b - a < 5 and 0.2 < c - b < 5, (a, b, c))
+    self.assertGreater(len({x % 1 for x in (a, b, c)}), 1)  # (not whole seconds)
+    [x] = self.captures(d)
+    self.assertTrue(x["perl"] and x["start"] <= a and c <= x["end"], (x, a, c))
 
   def test_times_since_the_run_started(self):
     # (shipyard_t0: when the job script started; the lines' times and the manifest's count from it)

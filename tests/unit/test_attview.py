@@ -83,14 +83,16 @@ class AttemptViewTest(AttemptCase):
         at = read(at=text.index("1500.000"))
         self.assertEqual((at["text"].split("\n")[at["at_line"] - at["from_line"]], at["t0"]), ("1500.000 out| line 1500", 1766000000.25))
         f = read("plain.out")
-        self.assertEqual((f["marks"], f["t0"]), (None, None))
+        self.assertEqual((f["marks"], f["t0"], f["lost"]), (None, None, False))
         (d / "shipyard.step").unlink()  # (under way: since it was started; else as the attempt has it)
         (d / "shipyard.started").write_text("1766000001.5 nid1\n")
         self.assertEqual(read()["t0"], 1766000001.5)
         (d / "shipyard.started").unlink()
         self.assertEqual(read()["t0"], a["started"])
+        (d / "shipyard.capture").write_text("start\t1\t0.003\tb\tt\tnoperl\trun.out\n")  # (its times asked for, no perl there)
+        self.assertEqual((read()["marks"], read()["t0"], read()["lost"]), (None, None, True))
         (d / "shipyard.capture").unlink()
-        self.assertIsNone(read()["marks"])
+        self.assertEqual((read()["marks"], read()["lost"]), (None, False))
 
   def test_an_attempts_shared_directory(self):
     """Its shared directory ({shared_dir}, when its job used one): browsed on the machine, never where its files are

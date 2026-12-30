@@ -941,9 +941,9 @@ examples:
    own, its rest on the next (`out+|`, `err+|`); lines the two write within the same moment (well under
    a millisecond) may come in either order: two streams have no common order. Shipyard puts the function
    into the attempt's `step.sh` when the step script calls it (it does not count for
-   whether an attempt is outdated); a small perl program (`IO::Select`, `Time::HiRes`, in any perl 5.8 or
-   newer) writes the file. Without perl on the node it is a plain redirect (`> FILE 2>&1`, `>>` with
-   `-a`): no marks, no times. Each call is recorded in the attempt's `shipyard.capture` (copied back, one of
+   whether an attempt is outdated); a small perl program (in any perl 5.8 or newer) writes the file.
+   Without perl on the node it is a plain redirect (`> FILE 2>&1`, `>>` with `-a`): no marks, no times,
+   and the view of the file says so. Each call is recorded in the attempt's `shipyard.capture` (copied back, one of
    its files: its start and end in seconds, exit code, file and flags), and the attempt's view shows a
    capture file without these marks: stderr's lines red, the times in a column beside them, as seconds
    since the step's start, as the time of day (that start and the seconds; the day where it changes) or
