@@ -24,6 +24,7 @@ from .helpers import cells_of, refused
 from .jobscript import DONE_FILE, STEP_SCRIPT, attempt_files, job_text, step_label
 from .pack import hms, step_study, step_limit
 from .repeats import own_key, point_key
+from .steptimes import time_seconds
 
 JOB_LINE = r"(shell)?[0-9]+(;.*)?"
 AS_SAID = {"collect": "Run…", "rerun": "Rerun…", "more": "N more…"}  # (what a Run was asked as: its event says it)
@@ -126,10 +127,11 @@ class JobSubmitting:
   def add_attempt(self, s: Study, x, job, seq, after, settings) -> int:
     p = x["point"]
     return self.db.execute(
-      "INSERT INTO attempts (study, target, pkey, slug, point, rep, warm, job, seq, after, replaces, variant, state, settings) "
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)",
+      "INSERT INTO attempts (study, target, pkey, slug, point, rep, warm, job, seq, after, replaces, variant, state, settings, limit_s) "
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
       (s.name, x["target"], x["key"], p["slug"], json.dumps({**p["values"], **({"code": p["code"]} if s.multi else {})}), x["rep"],
-       int(bool(x["warm"])), job, seq, after, x.get("replaces"), p["instance"], settings)).lastrowid
+       int(bool(x["warm"])), job, seq, after, x.get("replaces"), p["instance"], settings,
+       time_seconds(step_limit(s.step_for(p["step"], x["target"]), bool(x["warm"]))))).lastrowid
 
   def fail_attempts(self, rows, error, jobs=()) -> None:
     """Attempts that did not go in: failed; refused by sbatch: submission failed. jobs: theirs, likewise."""
@@ -314,11 +316,12 @@ class JobSubmitting:
       k = (p["target"], p["key"])
       if k not in parts:
         parts[k] = self.keep_what(s, p)
+    limits = {x["id"]: x["limit"] for t in tasks for x in t}  # (as the job script has them: the study's may have changed since the Run)
     with self.lock:
       for j in js:
         self.db.execute("UPDATE jobs SET dir=? WHERE id=?", (jobdir, j["id"]))
       for a, p, rr in resolved:
-        self.db.execute("UPDATE attempts SET dir=?, run_env=? WHERE id=?", (rr["run_dir"], json.dumps({
+        self.db.execute("UPDATE attempts SET dir=?, limit_s=?, run_env=? WHERE id=?", (rr["run_dir"], limits[a["id"]], json.dumps({
           "fp": p["fp"], "parts": parts[(p["target"], p["key"])], "env": rr["run_env"], "launch": f"bash {STEP_SCRIPT}", "sbatch": rr["sbatch"], "env_file": True,
           "res": {k: rr["res"][k] for k in ("nodes", "ntasks") if k in (rr.get("res") or {})}, "profiled": bool(rr.get("profiled")),
           **({"shared_dir": rr["shared_dir"]} if rr["shared_used"] else {})}), a["id"]))
@@ -465,11 +468,6 @@ echo "JOB $c"
 """, timeout=60).decode("utf-8", "replace").splitlines()
     job = next((x[4:] for x in out if x.startswith("JOB ")), "again").split(";")[0].strip()
     return None if job in ("again", "") or not re.fullmatch(JOB_LINE, job) else job
-
-
-def time_seconds(t) -> float:
-  from ..studies.values import time_hours
-  return (time_hours(t) or 0) * 3600
 
 
 __all__ = ["JobSubmitting", "point_key"]

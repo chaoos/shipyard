@@ -1,18 +1,45 @@
 """What a step's data points took (Settings → Steps, its time's Times…; a data point's tab): on each machine and
 environment, the time of each attempt that completed, or ran out of its time, a warm-up or a repeat; to choose a step's
-time limit by. Of no attempt there: none (the page says it never ran there)."""
+time limit by. Of no attempt there: none (the page says it never ran there). And each attempt's own limit, of those made
+before shipyard kept it (fill_limits)."""
 
 from __future__ import annotations
 import json
+import tomllib
 
 from ..hub import NotFound
 from ..studies.steps import step_limit
+from ..studies.values import time_hours
 
 TIMED = ("completed", "timeout")  # (the states whose time says how long it takes: done, or at least its limit)
 
 
+def time_seconds(t) -> float:
+  return (time_hours(t) or 0) * 3600
+
+
 class StepTimes:
   """Yard: a step's times."""
+
+  def fill_limits(self) -> None:
+    """(once: a database opened whose attempts have had no limit_s till now) The time limit of each, its step's in the
+    study's version its Run was made of; not of the jobs that were runs of before."""
+    steps, limits = {}, []
+    for a in self.q("SELECT t.id, t.settings, t.warm, t.point, v.files FROM attempts t JOIN jobs j ON j.id = t.job JOIN versions v ON v.id = t.settings "
+                    "WHERE t.limit_s IS NULL AND j.old_run IS NULL"):
+      if a["settings"] not in steps:
+        try:
+          steps[a["settings"]] = {x["name"]: x for x in tomllib.loads(self.history_files(a).get("study.toml", "")).get("step", [])}
+        except (tomllib.TOMLDecodeError, KeyError, TypeError):
+          steps[a["settings"]] = {}
+      st = steps[a["settings"]].get((json.loads(a["point"] or "{}") or {}).get("step"))
+      try:
+        limits.append((time_seconds(step_limit(st, bool(a["warm"]))), a["id"]))
+      except (KeyError, TypeError, ValueError):  # (no such step in it, or a time that is none: not known)
+        pass
+    with self.lock:
+      self.db.executemany("UPDATE attempts SET limit_s=? WHERE id=?", limits)
+      self.db.commit()
 
   def step_times(self, name, step="", key="") -> dict:
     """{name, step, key, slug (of key), limit (the step's time: "00:00:00": none of its own), targets: [{target, points (of

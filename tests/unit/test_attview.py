@@ -5,6 +5,7 @@ machine (browse.py's listing and slices)."""
 from pathlib import Path
 from unittest import mock
 
+from shipyard.runs.jobsview import job_limit
 from tests.unit.test_attcopy import AttemptCase
 
 
@@ -124,11 +125,21 @@ class JobsViewTest(AttemptCase):
     self.y.x("UPDATE attempts SET state='running', elapsed=NULL, started=7 WHERE id=?", (b,))
     by = {x["id"]: x for c in self.y.points_jobs(self.name)["collects"] for k in c["jobs"] for x in k["attempts"]}
     self.assertEqual([(by[i].get("took"), by[i].get("since")) for i in (a, b)], [(41, None), (None, 7)])
+    self.assertEqual({(a["warm"], a["limit"]) for k in c["jobs"] for a in k["attempts"]}, {(True, 300), (False, 300)})  # (its step's: 00:05:00)
+    self.y.x("UPDATE attempts SET limit_s=NULL WHERE id=?", (a,))  # (not known, of a run of before; none of its own)
+    self.y.x("UPDATE attempts SET limit_s=0 WHERE id=?", (b,))
+    by = {x["id"]: x for c in self.y.points_jobs(self.name)["collects"] for k in c["jobs"] for x in k["attempts"]}
+    self.assertEqual([by[i].get("limit") for i in (a, b)], [None, 0])
     f = self.y.job_file(j["id"], "job.sh")
     self.assertTrue(f["text"])
     with self.assertRaises(ValueError):
       self.y.job_file(j["id"], "../etc")
     self.assertEqual(self.y.job_asks(j["id"]), "local")
+
+  def test_a_jobs_time_limit(self):
+    """Its --time, in seconds; none of a run of before, nor without Slurm (nothing holds it to it)."""
+    for given, job, said in (("01:30:00", "9001_2", 5400), ("1-00:00:00", None, 86400), (None, "9001", None), ("01:30:00", "shell4711", None)):
+      self.assertEqual(job_limit({"time_limit": given, "job": job}), said, (given, job))
 
   def test_a_collect_newer_first(self):
     self.run_all(bad=True)

@@ -76,9 +76,12 @@ class Yard(Editing, Cleanup, MachineTest, Render, Remotes, Status, Jobs, Runs, H
     self.db.row_factory = sqlite3.Row
     self.db.execute("PRAGMA journal_mode=WAL")
     self.db.executescript(SCHEMA)
+    added = [(table, col) for table, col, _ in COLUMNS if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}]
     for table, col, decl in COLUMNS:
-      if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+      if (table, col) in added:
         self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+    if ("attempts", "limit_s") in added:
+      self.fill_limits()
     for sql in TRIGGERS:  # (a run's history: they name columns of COLUMNS)
       self.db.execute(sql)
     was = self.db.execute("SELECT sql FROM sqlite_master WHERE type='view' AND name='batch_items'").fetchone()

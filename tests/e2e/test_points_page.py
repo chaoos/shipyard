@@ -801,6 +801,41 @@ class JobsTabTest(PageTest):
     expect(took.nth(4)).not_to_have_text(was)
     expect(took.nth(4)).to_have_text(re.compile(r"^1m \d+s so far$"))
 
+  def test_times_of_their_limits(self):
+    """A job's time and each attempt's beside its limit: red once it ran out of it, amber close to it; the limit alone
+    before it started; nothing of one not known, "no limit" of a step without one."""
+    def said(d):
+      jobs = [j for c in d["collects"] for j in c["jobs"]]
+      j, k = (next(j for j in jobs if j["id"] == i) for i in (self.job, self.job2))
+      a = j["attempts"][0]
+      j.update(started=time.time() - 700, limit=10800)
+      k.update(limit=5400)
+      j["attempts"] = [{**a, "id": 9000 + i, "since": None, "took": None, "exit": None, "state": s, **more} for i, (s, more) in enumerate((
+        ("completed", {"took": 75, "limit": 600}), ("timeout", {"took": 605, "limit": 600, "exit": "0:15"}), ("completed", {"took": 541, "limit": 600}),
+        ("timeout", {"took": 40, "limit": 600, "exit": "1:0"}), ("completed", {"took": 20, "limit": 0}), ("completed", {"took": 20}), ("running", {"since": time.time() - 70, "limit": 900}),
+        ("queued", {"limit": 5400}), ("not run", {"limit": 90}), ("queued", {"limit": 0}), ("queued", {})))]
+      for c in d["collects"][1:]:
+        c["jobs"][0].update(elapsed=739, limit=720, state="timeout")
+        c["jobs"][1].update(elapsed=3725, limit=None)
+    pg = self.open(f"#/runs/{NAME}/jobs", wait="details.jcollect", setup=lambda pg: patched(pg, re.compile(r"/api/study/[^/]+/jobs"), said))
+    row = pg.locator(f"tr[data-job='{self.job}']")
+    expect(row.locator(".jtime")).to_have_text(re.compile(r"^11m \d+s so far of 3h$"))
+    expect(row.locator(".jprog + .meta")).to_have_text(re.compile(r"^7 of 11 steps ended · step 7 running, 1m \d+s of 15m$"))
+    expect(pg.locator(f"tr[data-job='{self.job2}'] .jtime")).to_have_text("limit 1h 30m")
+    row.locator("[data-jopen]").click()
+    at = self.panel(pg, self.job).locator(".jattl tr")
+    cells = [" ".join(x.split()) for x in at.evaluate_all("rs => rs.map(r => r.querySelector('.jtook').innerText + ' ' + r.querySelector('.jlimit').innerText)")]
+    self.assertRegex(cells.pop(6), r"^1m \d+s of 15m$")
+    self.assertEqual(cells, ["1m 15s of 10m", "10m 5s of 10m", "9m 1s of 10m", "40s of 10m", "20s no limit", "20s", "limit 1h 30m", "limit 1m 30s", "no limit", ""])
+    self.assertEqual(at.evaluate_all("rs => rs.map(r => r.querySelector('.lout') ? 'out' : r.querySelector('.lnear') ? 'near' : '')"), ["", "out", "near", *[""] * 8])
+    expect(at.nth(1)).not_to_contain_text("exit")  # (Slurm ended it at its limit; another's is said)
+    expect(at.nth(3)).to_contain_text("exit 1:0")
+    pg.locator("details.jcollect").nth(1).locator("summary").click()
+    old = pg.locator("details.jcollect").nth(1).locator(".jtime")
+    expect(old.nth(0)).to_have_text("took 12m 19s of 12m")
+    expect(old.nth(0).locator(".lout")).to_have_text("12m 19s")
+    expect(old.nth(1)).to_have_text("took 1h 2m")
+
   def test_fits_a_narrow_page(self):
     """Also a job of many nodes (its node list long), with an error naming a long path: broken, the table in its box."""
     with self.sb.patched_env():

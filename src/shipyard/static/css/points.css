@@ -85,7 +85,8 @@ table.jobs tr.jrow.open { background: color-mix(in srgb, var(--accent) 6%, var(-
 .jcar::before { content: '▸'; } .jcar[aria-expanded="true"]::before { content: '▾'; }
 table.jobs tr.jpanel > td { padding-top: 0; } .jbox { margin: 0 0 8px 6px; padding: 2px 0 2px 14px; border-left: 3px solid var(--accent); } .jbox > .tabs { margin: 6px 0; } .jbox > .tabs .tsep { width: 1px; align-self: stretch; background: var(--line); margin: 4px 6px; }
 .jn { font-size: 11px; font-weight: 600; color: var(--muted); background: var(--none-bg); border-radius: 999px; padding: 0 6px; margin-left: 2px; }
-.jbox > :is(.jattl, .atthist) { width: auto; } .jbox > :is(.jattl, .atthist) td { border: 0; padding: 2px 16px 2px 0; font-size: 13px; vertical-align: baseline; } .jbox > .jattl .jtook { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jbox > :is(.jattl, .atthist) { width: auto; } .jbox > :is(.jattl, .atthist) td { border: 0; padding: 2px 16px 2px 0; font-size: 13px; vertical-align: baseline; } .jbox > .jattl .jtook { text-align: right; padding-right: 5px; } .jbox > .jattl :is(.jtook, .jlimit) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.jtime { color: var(--fg); } .jtime b { white-space: nowrap; font-variant-numeric: tabular-nums; } .lout, .lnear { font-weight: 600; color: var(--err); } .lnear { color: var(--warn); }
 table.jobs .stale { font-style: italic; }
 table.jobs .err { color: var(--err); }
 .jprog { display: flex; width: 100%; max-width: 160px; min-width: 60px; height: 6px; margin: 5px 0 2px; border-radius: 3px; overflow: hidden; background: var(--none-bg); box-shadow: inset 0 0 0 1px var(--line); }

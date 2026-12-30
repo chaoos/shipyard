@@ -1,8 +1,8 @@
 // The tab Jobs of a study of data points (../../docs/plan/40-data-points.md §5): its jobs by Run, the newest first (the
 // newest and those with jobs under way unfolded), each job a row: the scheduler's id, where, its kind, shape (sbatch options),
-// state (of a machine not connected: what was last known, said so, since when), its steps ended (a bar), times, node-hours, its attempts by state,
-// Cancel. Its caret, or a click anywhere in its row, opens it: its tabs below, its attempts (a line each, how long it took: a click opens its
-// data point's tab), its history, its own job.sh, stdout, stderr (on the machine)
+// state (of a machine not connected: what was last known, said so, since when), its steps ended (a bar), times (how long it took, or so far, of its time limit), node-hours, its attempts by state,
+// Cancel. Its caret, or a click anywhere in its row, opens it: its tabs below, its attempts (a line each, how long it took of its limit: a click opens
+// its data point's tab), its history, its own job.sh, stdout, stderr (on the machine)
 import {app} from '../app.js';
 import {tabsHtml} from '../lib/keys.js';
 import {askingHtml, failedHtml, loadingHtml} from '../lib/load.js';
@@ -10,7 +10,7 @@ import {logView} from '../lib/log.js';
 import {mT, tT} from '../lib/names.js';
 import {isPhone} from '../lib/phone.js';
 import {toast, toastError} from '../lib/toast.js';
-import {api, apiKept, badge, cls, esc, fmtH, fmtSecs, fmtTook, fmtWhen, q, tagOf} from '../lib/util.js';
+import {api, apiKept, badge, cls, esc, fmtH, fmtLimit, fmtTook, fmtWhen, q, tagOf} from '../lib/util.js';
 import {syncRoute, view} from '../nav.js';
 import {showRunTab} from '../runs/events.js';
 import {machineOf} from '../runs/glance.js';
@@ -103,30 +103,40 @@ function collectHtml(c, open, offline) {
 // failed, not run) and the one running; none before it started (nor of one that never did)
 const STEP_ENDS = [['completed', 'jp-ok', 'completed'], ['failed', 'jp-err', 'failed'], ['not run', 'jp-none', 'not run or cancelled']];
 const stepEnd = st => st === 'completed' ? 'completed' : ['not run', 'cancelled'].includes(st) ? 'not run' : ['waiting', 'submitting', 'queued', 'running'].includes(st) ? null : 'failed';
-function jobProgressHtml(j) {
+// a time that goes on, since then (ticking: runs/view.js); a time beside its limit: it ran out of it, or came close to it
+const sinceHtml = t => `<span data-since="${t}" data-took>${fmtTook(Date.now() / 1000 - t)}</span>`;
+const nearCls = (t, limit, state) => !limit || t < .9 * limit ? '' : state === 'timeout' ? ' class="lout"' : ' class="lnear"';
+const ofLimit = limit => limit ? ` of <span class="nobr">${fmtLimit(limit)}</span>` : '';
+function jobProgressHtml(j, off) {
   const n = j.attempts.length;
   const ran = j.started || j.state === 'running' || j.attempts.some(a => !['waiting', 'submitting', 'queued', 'cancelled', 'not run', 'submission failed'].includes(a.state));
   if (!n || !ran) return '';  // (one cancelled before it started: none)
   const by = {completed: 0, failed: 0, 'not run': 0};
   for (const a of j.attempts) { const e = stepEnd(a.state); if (e) by[e]++; }
-  const ended = by.completed + by.failed + by['not run'], run = j.attempts.findIndex(a => a.state === 'running');
+  const ended = by.completed + by.failed + by['not run'], run = j.attempts.findIndex(a => a.state === 'running'), now = run >= 0 && !off ? j.attempts[run] : {};
   const seg = (k, c) => k ? `<span class="${c}" style="width:${(100 * k / n).toFixed(2)}%"></span>` : '';
   const tip = [...STEP_ENDS.map(([k, , w]) => by[k] ? `${by[k]} ${w}` : ''), run >= 0 ? `step ${run + 1} running` : '', n - ended - (run >= 0) ? `${n - ended - (run >= 0)} to come` : ''].filter(Boolean).join(', ');
-  return `<div class="jprog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${ended}" aria-label="steps ended" title="${esc(tip)}">${STEP_ENDS.map(([k, c]) => seg(by[k], c)).join('')}${run >= 0 ? seg(1, 'jp-run') : ''}</div><div class="meta">${ended} of ${n} step${n === 1 ? '' : 's'} ended${run >= 0 ? ` · step ${run + 1} running` : ''}</div>`;
+  return `<div class="jprog" role="progressbar" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${ended}" aria-label="steps ended" title="${esc(tip)}">${STEP_ENDS.map(([k, c]) => seg(by[k], c)).join('')}${run >= 0 ? seg(1, 'jp-run') : ''}</div><div class="meta">${ended} of ${n} step${n === 1 ? '' : 's'} ended${run >= 0 ? ` · step ${run + 1} running${now.since ? `, <span class="nobr">${sinceHtml(now.since)}</span>${ofLimit(now.limit)}` : ''}` : ''}</div>`;
 }
 // (Slurm's reason of a job waiting, Priority, Resources, None …: of one queued only)
 const pendWhy = j => j.reason && !(/^[A-Z][A-Za-z]+$/.test(j.reason) && j.state !== 'queued') ? j.reason : null;
+// how long a job took, or so far (not of a machine not connected), of its limit; its limit only, before it started
+function jobTimeHtml(j, off) {
+  const on = j.state === 'running' && j.started && !off, t = on ? Date.now() / 1000 - j.started : j.elapsed;
+  return t ? `<div class="jtime">${on ? '' : 'took '}<b${nearCls(t, j.limit, j.state)}>${on ? sinceHtml(j.started) : fmtTook(t)}</b>${on ? ' so far' : ''}${ofLimit(j.limit)}</div>`
+    : j.limit ? `<div class="jtime">limit <b>${fmtLimit(j.limit)}</b></div>` : '';
+}
 function jobRowHtml(j, offline, shapes = true) {
   const m = machineOf(j.target), off = JOB_UNDER_WAY.includes(j.state) && offline[m];
-  const state = `${badge(j.state || 'not submitted')}${off ? ` <span class="meta stale" title="${esc(mT(m))} is not connected: what was last known">last known${off.since ? `; not connected since ${esc(fmtWhen(off.since))}` : ''}</span>` : ''}${pendWhy(j) ? ` <span class="meta">${esc(pendWhy(j))}</span>` : ''}${j.est_start && j.state === 'queued' ? ` <span class="meta">starts ~${esc(j.est_start)}</span>` : ''}${j.error ? `<div class="meta err">${esc(j.error)}</div>` : ''}${jobProgressHtml(j)}`;
-  const times = [j.submitted ? `submitted ${fmtWhen(j.submitted)}` : '', j.started ? `started ${fmtWhen(j.started)}` : '', j.finished ? `ended ${fmtWhen(j.finished)}` : '', j.elapsed ? `took ${fmtSecs(j.elapsed)}` : ''].filter(Boolean).join(' · ');
+  const state = `${badge(j.state || 'not submitted')}${off ? ` <span class="meta stale" title="${esc(mT(m))} is not connected: what was last known">last known${off.since ? `; not connected since ${esc(fmtWhen(off.since))}` : ''}</span>` : ''}${pendWhy(j) ? ` <span class="meta">${esc(pendWhy(j))}</span>` : ''}${j.est_start && j.state === 'queued' ? ` <span class="meta">starts ~${esc(j.est_start)}</span>` : ''}${j.error ? `<div class="meta err">${esc(j.error)}</div>` : ''}${jobProgressHtml(j, !!off)}`;
+  const times = [j.submitted ? `submitted ${fmtWhen(j.submitted)}` : '', j.started ? `started ${fmtWhen(j.started)}` : '', j.finished ? `ended ${fmtWhen(j.finished)}` : ''].filter(Boolean).join(' · ');
   const by = {};
   for (const a of j.attempts) by[a.state] = (by[a.state] || 0) + 1;
   const going = j.attempts.filter(a => JOB_UNDER_WAY.includes(a.state)), open = app.jobOpen.has(j.id), said = j.job || `#${j.id}`;
   const atts = `<span class="chips">${Object.entries(by).map(([s, n]) => `<span class="badge ${cls(s)}">${n} ${esc(s)}</span>`).join('')}</span>${going.length ? `<div class="jacts"><button class="small" data-jcancel="${j.id}" title="Cancel its ${going.length} attempt${going.length === 1 ? '' : 's'} under way: waiting or queued, skipped; running, its step cancelled">Cancel</button></div>` : ''}`;
   const caret = `<button type="button" class="subtog jcar" data-jopen="${j.id}" aria-expanded="${open}" aria-label="job ${esc(said)}: its attempts, history, script and output" title="${open ? 'Close' : 'Open'}: its attempts, its history, its script and output"></button>`;
   const row = `<tr data-job="${j.id}" class="jrow${open ? ' open' : ''}${focusOf().job === j.id ? ' jfocus' : ''}"><td class="mono" title="job ${j.id} here${j.array ? `, task ${j.task} of the array of job ${j.array}` : ''}${j.after ? `; after job ${j.after}` : ''}">${caret}${j.job ? esc(j.job) : `<span class="meta">#${j.id}</span>`}</td><td>${esc(tT(j.target)).replace(/([%/])/g, '$1<wbr>')}${j.nodes ? ` <span class="meta">${j.nodes} node${j.nodes === 1 ? '' : 's'}${j.nodelist ? `: ${esc(j.nodelist).replace(/,/g, ',<wbr>')}` : ''}</span>` : ''}<div class="meta" title="${esc(KIND_TIP[j.kind] || '')}">${esc(KIND_SAID[j.kind] || j.kind || '')}</div></td>
-    ${shapes ? `<td class="mono jshape">${j.shape.map(o => `<span class="nobr">${esc(o)}</span>`).join(' ')}</td>` : ''}<td>${state}</td><td class="meta">${esc(times)}</td><td class="num">${j.node_hours ? fmtH(j.node_hours) : ''}</td><td>${atts}</td></tr>`;
+    ${shapes ? `<td class="mono jshape">${j.shape.map(o => `<span class="nobr">${esc(o)}</span>`).join(' ')}</td>` : ''}<td>${state}</td><td class="meta">${jobTimeHtml(j, off)}${esc(times)}</td><td class="num">${j.node_hours ? fmtH(j.node_hours) : ''}</td><td>${atts}</td></tr>`;
   return row + (open ? `<tr class="jpanel" data-under data-of="${j.id}"><td colspan="${shapes ? 7 : 6}"><div class="jbox">${jobPaneHtml(j, !!off)}</div></td></tr>` : '');
 }
 // what is below a job opened: its tabs, the one shown (each job its own)
@@ -140,9 +150,12 @@ function jobPaneHtml(j, off) {
 // how long an attempt took: so far, of one running (ticking: runs/view.js; none of a machine not connected); '–' of one that ran, but how long is
 // not known; none of one that did not run
 const RAN = ['completed', 'failed', 'timeout', 'oom', 'node_fail'];
-const tookHtml = (a, j, off) => a.took != null ? fmtTook(a.took) : a.since ? (off ? '' : `<span class="meta"><span data-since="${a.since}" data-took>${fmtTook(Date.now() / 1000 - a.since)}</span> so far</span>`)
+const tookHtml = (a, j, off) => a.took != null ? `<span${nearCls(a.took, a.limit, a.state)}>${fmtTook(a.took)}</span>` : a.since ? (off ? '' : a.limit ? `<span${nearCls(Date.now() / 1000 - a.since, a.limit)}>${sinceHtml(a.since)}</span>` : `<span class="meta">${sinceHtml(a.since)} so far</span>`)
   : RAN.includes(a.state) && (j.started || j.elapsed) ? '<span class="meta" title="Not known: of a run of before its study was converted to data points, its job\'s time is">–</span>' : '';
-const jobAttsHtml = (j, off) => j.attempts.length ? `<table class="jattl">${j.attempts.map(a => `<tr${focusOf().att === a.id ? ' class="attfocus"' : ''}><td class="nobr"><a href="#" data-jatt="${a.id}" data-jslug="${esc(a.slug)}" data-jtarget="${esc(j.target)}" title="its data point's tab, this attempt shown">#${a.id}</a></td><td class="mono jslug">${esc(a.slug)}</td><td class="nobr">${a.warm ? 'warm-up' : 'repeat'} ${a.rep}</td><td class="num jtook">${tookHtml(a, j, off)}</td><td class="jst">${badge(a.state)}${a.exit && a.exit !== '0:0' ? ` <span class="meta">exit ${esc(a.exit)}</span>` : ''}</td></tr>`).join('')}</table>` : '<p class="meta">None.</p>';
+// its limit beside it (none: not known, of a run of before)
+const limitHtml = (a, ran) => a.limit ? `${ran ? 'of' : 'limit'} ${fmtLimit(a.limit)}` : a.limit === 0 ? '<span title="None of its own: its job\'s holds">no limit</span>' : '';
+// (exit 0:15 of one past its limit: Slurm's doing, its state says so)
+const jobAttsHtml = (j, off) => j.attempts.length ? `<table class="jattl">${j.attempts.map(a => [a, tookHtml(a, j, off)]).map(([a, took]) => `<tr${focusOf().att === a.id ? ' class="attfocus"' : ''}><td class="nobr"><a href="#" data-jatt="${a.id}" data-jslug="${esc(a.slug)}" data-jtarget="${esc(j.target)}" title="its data point's tab, this attempt shown">#${a.id}</a></td><td class="mono jslug">${esc(a.slug)}</td><td class="nobr">${a.warm ? 'warm-up' : 'repeat'} ${a.rep}</td><td class="num jtook">${took}</td><td class="meta jlimit">${limitHtml(a, !!took)}</td><td class="jst">${badge(a.state)}${a.exit && a.exit !== '0:0' && !(a.state === 'timeout' && a.exit === '0:15') ? ` <span class="meta">exit ${esc(a.exit)}</span>` : ''}</td></tr>`).join('')}</table>` : '<p class="meta">None.</p>';
 function jobFileHtml(j) {
   const F = app.jobFiles.get(j.id), f = F && F.data;
   if (!j.dir) return '<p class="meta">Not there yet: it has no directory on the machine.</p>';

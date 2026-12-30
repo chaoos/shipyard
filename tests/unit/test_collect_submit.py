@@ -117,6 +117,24 @@ class SubmitCollectTest(CollectCase):
     self.assertEqual(r["plan"]["time_limit"]["given"], "00:20:00")
     self.assertEqual(self.y.study(self.name).job_time, "00:10:00")  # (the study's as it was)
 
+  def test_the_time_limit_of_each_attempt(self):
+    """Its step's, a warm-up's its own; as the job script has it, the step's changed since the Run was asked for."""
+    self.name = self.id().rpartition(".")[2]
+    text = STUDY.format(name=self.name).replace('time = "00:05:00"', 'time = "00:05:00"\nwarm_time = "00:07:00"')
+    f = self.sb.add_study(self.name, text) / "study.toml"
+    limits = lambda: {(bool(a["warm"]), a["limit_s"]) for a in self.attempts()}
+    (self.slurm / "gate").touch()
+    self.collect()
+    self.assertEqual(limits(), {(True, 420), (False, 300)})
+    f.write_text(text.replace("00:05:00", "00:00:00"))  # (none of its own)
+    self.go(2)
+    self.assertEqual(limits(), {(True, 420), (False, 0)})
+    job = self.jobs_()[0]
+    script = (self.sb.root / job["dir"].removeprefix(str(self.sb.root) + "/") / "job.sh").read_text()
+    for a in self.attempts():
+      if a["job"] == job["id"]:
+        self.assertRegex(script, rf"sy_step {a['id']} \S+ {420 if a['warm'] else 0}\b")
+
   def test_a_warm_up_that_fails_skips_its_repeats(self):
     self.dp()
     (self.sb.root / "studies" / self.name).mkdir(parents=True, exist_ok=True)

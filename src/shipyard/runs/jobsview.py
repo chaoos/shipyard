@@ -9,6 +9,7 @@ import json
 from ..hub import NotFound
 from ..names import base_of
 from .repeats import UNDER_WAY
+from .steptimes import time_seconds
 
 JOB_FILES = ("job.sh", "stdout", "stderr")  # (a job's own, in its directory: jobscript.py; of an array's task: stdout-TASK, stderr-TASK)
 
@@ -18,17 +19,19 @@ class JobsView:
 
   def points_jobs(self, name) -> dict:
     """{name, collects: [{id, note, created, counts (its attempts count), jobs: [{id, job (the scheduler's), target, kind, shape:
-    [options], state, reason, est_start, time_limit, submitted, started, finished, exit, nodes, nodelist, elapsed, node_hours,
+    [options], state, reason, est_start, limit (s: job_limit), submitted, started, finished, exit, nodes, nodelist, elapsed, node_hours,
     error, array, task, after, files (where its own are: True on the machine), attempts: [{id, slug, rep, warm, state, exit,
-    took (s, once it ended and where known), since (when it started, of one running)}],
+    limit (s, its step's; 0: none of its own; none: not known), took (s, once it ended and where known), since (when it started,
+    of one running)}],
     history: job_history}],
     states: {state: n} of its jobs}] (the newest first), offline: {machine: {state, since}}, under_way: n}."""
     s = self.points_study(name)
     batches = self.q("SELECT * FROM batches WHERE study=? AND kind='collect' ORDER BY id DESC", (s.name,))
     jobs = self.q("SELECT * FROM jobs WHERE study=? ORDER BY id", (s.name,))
     atts: dict = {}
-    for a in self.q("SELECT id, job, slug, rep, warm, state, exit_code, started, elapsed FROM attempts WHERE study=? ORDER BY seq, id", (s.name,)):
+    for a in self.q("SELECT id, job, slug, rep, warm, state, exit_code, started, elapsed, limit_s FROM attempts WHERE study=? ORDER BY seq, id", (s.name,)):
       atts.setdefault(a["job"], []).append({"id": a["id"], "slug": a["slug"], "rep": a["rep"], "warm": bool(a["warm"]), "state": a["state"], "exit": a["exit_code"],
+                                            **({"limit": a["limit_s"]} if a["limit_s"] is not None else {}),
                                             **({"since": a["started"]} if a["state"] == "running" and a["started"] else {}),
                                             **({"took": a["elapsed"]} if a["state"] != "running" and a["elapsed"] is not None else {})})
     evs: dict = {}
@@ -82,6 +85,11 @@ def job_history(j, events: list) -> list[dict]:
   return out
 
 
+def job_limit(j) -> float | None:
+  """A job's time limit (s): its --time. None: none, or not known (a run of before), or not held to (without Slurm: its steps' only)."""
+  return time_seconds(j["time_limit"]) or None if j["time_limit"] and not (j["job"] or "").startswith("shell") else None
+
+
 def job_shown(j, attempts: list, events: list = ()) -> dict:
   """A job as the tab lists it."""
   try:
@@ -89,7 +97,7 @@ def job_shown(j, attempts: list, events: list = ()) -> dict:
   except (TypeError, ValueError):
     shape = [str(j["shape"])]
   return {"id": j["id"], "job": j["job"] or None, "target": j["target"], "kind": j["kind"], "shape": shape, "state": j["state"], "reason": j["reason"],
-          "est_start": j["est_start"], "time_limit": j["time_limit"], "submitted": j["submitted"], "started": j["started"], "finished": j["finished"],
+          "est_start": j["est_start"], "limit": job_limit(j), "submitted": j["submitted"], "started": j["started"], "finished": j["finished"],
           "exit": j["exit_code"], "nodes": j["nnodes"], "nodelist": j["nodelist"], "elapsed": j["elapsed"], "node_hours": j["node_hours"], "error": j["error"],
           "array": j["array"], "task": j["task"], "after": j["after"], "dir": j["dir"], "attempts": attempts,
           "history": job_history(j, list(events))}

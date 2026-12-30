@@ -1222,8 +1222,10 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   *Count* / *Don't count*, *Accept as current…*, *Fetch…*, *Cancel*, *Clean up…*, *Delete…*, *Never run…* (a rule per machine that
   catches them; their attempts stay). **Jobs**: the study's jobs by Run: shape, Slurm job, state, once it started
   its progress (a bar of its steps: completed, failed, not run, the one running; *12 of 80 steps ended · step 13
-  running*), node-hours, its attempts by state, *Cancel*. Its caret ▸, or a click anywhere in its row, opens it, several at
-  once: its *Attempts* (a line each: its data point, repeat, how long it took, or so far, its state), its *History* (made,
+  running, 6m 46s of 15m*), how long it took, or so far, of its time limit (*took 12m 19s of 1h*; its limit alone before it
+  starts), node-hours, its attempts by state, *Cancel*. Its caret ▸, or a click anywhere in its row, opens it, several at
+  once: its *Attempts* (a line each: its data point, repeat, how long it took, or so far, of its step's time limit, a
+  warm-up's its own, its state), its *History* (made,
   submitted, queued and why, running, how it ended, cancel asked), the job's own `job.sh`, stdout and stderr, a tab each
   (`shipyard study jobs NAME [--run K]`). A job `sacct` says ended has ended,
   also while `squeue` still has it *completing* (its nodes not cleaned up yet). A job pending with nothing left to run

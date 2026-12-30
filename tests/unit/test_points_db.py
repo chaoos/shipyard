@@ -2,6 +2,7 @@
 attempts, an attempt's history is written by the database as a run's is, an attempt's id goes on from the runs', and an
 older database gets them added with nothing else changed."""
 
+import json
 import sqlite3
 import unittest
 
@@ -78,6 +79,47 @@ class PointTablesTest(unittest.TestCase):
     y = self.yard()
     self.assertEqual(y.q("SELECT state FROM runs WHERE id=?", (rid,))[0]["state"], "completed")
     self.assertGreater(y.x("INSERT INTO attempts (study, target, pkey, rep) VALUES ('demo', 'local%default', 'k', 1)")[0], rid)
+
+  def test_an_older_database_gets_the_time_limit_of_each_attempt(self):
+    """Once: its step's, a warm-up's its own, in the study's version its Run was made of; none of a run of before, nor
+    of a step that version does not have."""
+    y = self.yard()
+    toml = """\
+      name = "dp"
+      code = "demo"
+      targets = ["local%default"]
+      repeats = 2
+      warmup = 1
+      [axes]
+      n = [1, 2]
+      [[step]]
+      name = "a"
+      time = "00:05:00"
+      warm_time = "01:30:00"
+      script = "true"
+      [[step]]
+      name = "b"
+      time = "00:00:00"
+      script = "true"
+      """
+    f = self.sb.add_study("dp", toml) / "study.toml"
+    then = y.history_current_id("studies", "dp")
+    f.write_text(f.read_text().replace("00:05:00", "00:20:00"))
+    now = y.history_current_id("studies", "dp")
+    self.assertNotEqual(then, now)
+    job, before = [y.x("INSERT INTO jobs (study, target, old_run) VALUES ('dp', 'local%default', ?)", (r,))[0] for r in (None, 7)]
+    ids = [y.x("INSERT INTO attempts (study, target, pkey, rep, warm, point, job, settings) VALUES ('dp', 'local%default', 'k', 1, ?, ?, ?, ?)",
+               (warm, json.dumps({"step": step, "n": 1}), j, v))[0]
+           for step, warm, j, v in (("a", 0, job, then), ("a", 1, job, then), ("a", 0, job, now), ("b", 1, job, now), ("gone", 0, job, now), ("a", 0, before, then), ("a", 0, job, None))]
+    y.x("ALTER TABLE attempts DROP COLUMN limit_s")
+    y.db.close()
+    y = self.yard()
+    limits = lambda: [y.q("SELECT limit_s FROM attempts WHERE id=?", (i,))[0]["limit_s"] for i in ids]
+    self.assertEqual(limits(), [300, 5400, 1200, 0, None, None, None])
+    y.x("UPDATE attempts SET limit_s=NULL")
+    y.db.close()
+    y = self.yard()
+    self.assertEqual(set(limits()), {None})  # (once)
 
 
 if __name__ == "__main__":
