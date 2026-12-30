@@ -111,6 +111,19 @@ export function plotField(r, k) {
   }
   return {elapsed_s: r.elapsed, node_hours: r.node_hours, nodes: r.nnodes, repeat: r.rep ?? r.ran_rep, commit: r.commit ?? undefined, version: r.version ? `v${r.version}` : NO_VERSION, batch: r.batch ? `#${r.batch}` : undefined}[k];
 }
+// a value taken with a result for each Nf (Post-process): a run has a row for each, Nf among its values. The names of these; whether a run
+// has none because its step (its code) has none (WilsonDirac no Nf): it is not of one of them, so in none of them left out (fixed, a
+// plot, a line of its own); the names a number of a row is of ([] the whole run's: elapsed_s: in each of its rows, counted once)
+export const plotBy = () => (app.runPlot && app.runPlot.out && app.runPlot.out.by) || [];
+const byThere = new WeakMap(), plotStepKey = (r, k) => [k, (r.values || {}).code, (r.values || {}).step].join('\u0000');
+function plotWithout(r, k) {
+  if (!plotBy().includes(k) || plotField(r, k) !== undefined) return false;
+  const o = app.runPlot.out;
+  if (!byThere.has(o)) byThere.set(o, new Set((o.runs || []).flatMap(q => Object.keys(q.by || {}).map(n => plotStepKey(q, n)))));
+  return !byThere.get(o).has(plotStepKey(r, k));
+}
+const plotOf = (r, y) => !r.by ? [] : y in r.by ? [y] : y in (r.metrics || {}) || y in (r.derived || {}) ? (r.fewer || {})[y] || Object.keys(r.by) : [];
+export const plotFits = (r, fixed) => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v) || plotWithout(r, k));
 // what the runs are of beside their values, as a value to plot by (x, series, plot series, fixed): the machine, the
 // commit of the build, the study's version (its settings then: History), the Try or Run; those that differ between the runs
 const NO_VERSION = 'v?';  // (a run of before its study's versions were kept: not left out of a series of them)
@@ -179,17 +192,17 @@ export function plotStepFix(runs, p) {
 // the names of a plot's series or plot series: one (a text) or several (a list); none: []
 export const plotNames = v => Array.isArray(v) ? v : v ? [v] : [];
 // the combinations of the values of names ks there are in the runs, [{k: value}], each once, sorted name by name; a run without
-// one of them: in none. tupleKey: a combination as a key (of one name: the value as a text)
+// one of them: in none (but plotWithout: a combination without it, the last). tupleKey: a combination as a key (of one name: the value as a text)
 const tupleKey = (ks, t) => ks.map(k => String(t[k])).join('\u0000');
 export function plotTuples(runs, ks) {
   const at = new Map();
   for (const r of runs) {
     const t = {};
-    if (!ks.every(k => { const v = plotField(r, k); t[k] = v; return v !== undefined && v !== null; })) continue;
+    if (!ks.every(k => { const v = plotField(r, k); if (v === undefined || v === null) return plotWithout(r, k); t[k] = v; return true; })) continue;
     const key = tupleKey(ks, t);
     if (!at.has(key)) at.set(key, t);
   }
-  return [...at.values()].sort((a, b) => { for (const k of ks) { const c = plotCmp(a[k], b[k]); if (c) return c; } return 0; });
+  return [...at.values()].sort((a, b) => { for (const k of ks) { const c = k in a && k in b ? plotCmp(a[k], b[k]) : (k in b) - (k in a); if (c) return c; } return 0; });
 }
 export const plotUniq = vs => [...new Set(vs.filter(v => v !== undefined && v !== null).map(v => JSON.stringify(v)))].map(v => JSON.parse(v)).sort(plotCmp);  // (each once, sorted)
 export const plotDistinct = (runs, k) => plotUniq(runs.map(r => plotField(r, k)));
@@ -208,7 +221,7 @@ function plotStat(ys, stat, err) {  // a point of its repeats: {y, lo, hi, n, sd
 // whether a run has a point of y in a plot (missing, or the whole run's of one that did not complete: not drawn)
 const plotDrawn = (r, y) => plotNum(plotField(r, y)) && !(JOB_WIDE.includes(y) && r.state !== 'completed');
 // the x a plot's baseline can be (x₀, whose time is t₀): of its points before it, above 0
-const plotBases = (runs, p, ser) => plotUniq(runs.filter(r => ser.every(k => (plotField(r, k) ?? null) !== null) && (p.y || []).some(y => plotDrawn(r, y))).map(r => plotField(r, p.x))).filter(x => plotNum(x) && x > 0);
+const plotBases = (runs, p, ser) => plotUniq(runs.filter(r => ser.every(k => (plotField(r, k) ?? null) !== null || plotWithout(r, k)) && (p.y || []).some(y => plotDrawn(r, y))).map(r => plotField(r, p.x))).filter(x => plotNum(x) && x > 0);
 // the lines without a point at the baseline (list: a plot's, or those of a plot series, [{d, title}]), said
 export function plotNoBase(p, list) {
   const ls = list.flatMap(q => q.d.noBase.map(l => q.title ? `${q.title}: ${l}` : l)), n = ls.length;
@@ -217,8 +230,8 @@ export function plotNoBase(p, list) {
 }
 export const BASE_NAMES = 'the baseline needs x as numbers: not used';
 // the runs of the points drawn in the plots of a plot series ([{d}]), by their y
-const plotRunKey = (y, id, slug) => `${y}\u0000${id}\u0000${slug ?? ''}`;
-export const plotDrawnIn = list => new Set(list.flatMap(q => q.d.lines.flatMap(l => l.pts.flatMap(t => t.runs.map(r => plotRunKey(l.y, r.id ?? r.name, r.slug))))));
+const plotRunKey = (y, id, slug, by) => `${y}\u0000${id}\u0000${slug ?? ''}\u0000${JSON.stringify(by || {})}`;
+export const plotDrawnIn = list => new Set(list.flatMap(q => q.d.lines.flatMap(l => l.pts.flatMap(t => t.runs.map(r => plotRunKey(l.y, r.id ?? r.name, r.slug, r.by))))));
 // What a plot shows: {lines: [{label, y, key, at, pts: [{x, y, lo, hi, n, runs, also}], ideal: [[x, y]]}], all (those and the
 // ones not ticked, p.hidden: as if not there, but for their place), off (none of them ticked), order (the labels of all
 // its lines, also of those the baseline leaves out: a line's place there, at, is its colour and marker), cat (x not numbers),
@@ -227,7 +240,7 @@ export const plotDrawnIn = list => new Set(list.flatMap(q => q.d.lines.flatMap(l
 // only (plotDrawnIn): of the points of these alone
 export function plotData(p, only = null) {
   const all = plotRuns(p), fixed = p.fixed || {}, ser = plotNames(p.series), as = p.as || 'value', scaling = p.scaling || 'strong';
-  let runs = all.filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
+  let runs = all.filter(r => plotFits(r, fixed));
   const also = plotAlso(p), axes = ((app.runPlot.out || {}).axes || []).concat(plotRunFields(all));
   const out = {lines: [], all: [], off: false, warn: [], mixed: [], cat: false, cats: [], bases: [], noBase: [], order: []};
   if (!all.length) {  // (none: those there outdated; or none ended yet)
@@ -238,7 +251,7 @@ export function plotData(p, only = null) {
   }
   if (!runs.length) { out.none = 'No run has the values chosen under “fixed”.'; return out; }
   // (a line's key: y if several, then each name's value, k=value, the machine's alone; of one name as it always was: colours, labels … of saved plots go on)
-  const nameOf = (y, tu, show) => [p.y.length > 1 ? y : '', ...ser.map(k => (v => k === 'machine' ? v : `${k}=${v}`)(show ? plotShown(k, tu[k]) : String(tu[k])))].filter(Boolean).join(' · ') || y;
+  const nameOf = (y, tu, show) => [p.y.length > 1 ? y : '', ...ser.filter(k => tu[k] !== undefined).map(k => (v => k === 'machine' ? v : `${k}=${v}`)(show ? plotShown(k, tu[k]) : String(tu[k])))].filter(Boolean).join(' · ') || y;
   const each = runs, hide = new Set(p.hidden || []);  // (each: the lines are of all of them)
   if (hide.size) {  // (what the plot is of: the runs of the lines ticked)
     const on = runs.filter(r => { const tu = Object.fromEntries(ser.map(k => [k, plotField(r, k)])); return (p.y || []).some(y => !hide.has(nameOf(y, tu))); });
@@ -255,23 +268,28 @@ export function plotData(p, only = null) {
   const mixed = new Set(), tuples = ser.length ? plotTuples(each, ser) : [{}], of = new Map(tuples.map(t => [tupleKey(ser, t), []]));
   for (const r of each) { const k = ser.length ? tupleKey(ser, Object.fromEntries(ser.map(n => [n, plotField(r, n)]))) : ''; if (of.has(k)) of.get(k).push(r); }  // (the runs of each line, once)
   for (const y of p.y || []) for (const tu of tuples) {
-    const groups = new Map(), sk = tupleKey(ser, tu), mix = new Set();
+    const groups = new Map(), sk = tupleKey(ser, tu), mix = new Set(), once = new Set();
     let any = false;  // (a point, also before the baseline)
     for (const r of of.get(sk)) {
       const xv = plotField(r, p.x), yv = plotField(r, y);
       if (xv === undefined || xv === null || !plotDrawn(r, y)) continue;
       any = true;
-      if (base !== null && !(xv >= base) || only && !only.has(plotRunKey(y, r.id ?? r.name, r.sub === undefined ? null : r.slug))) continue;
-      const k = String(xv);
+      if (base !== null && !(xv >= base) || only && !only.has(plotRunKey(y, r.id ?? r.name, r.sub === undefined ? null : r.slug, r.by))) continue;
+      const k = String(xv), mine = plotOf(r, y);
+      if (r.by && mine.length < Object.keys(r.by).length) {  // (a number of the whole run, in each of its rows: once)
+        const q = [k, r.id, r.slug, ...mine.map(n => r.by[n])].join('\u0000');
+        if (once.has(q)) continue;
+        once.add(q);
+      }
       if (!groups.has(k)) groups.set(k, {x: out.cat ? String(xv) : xv, rs: []});
       groups.get(k).rs.push({r, y: yv});
     }
     let pts = [...groups.values()].sort((a, b) => plotCmp(a.x, b.x)).map(g => {
-      for (const a of axes) if (a !== 'batch' && a !== p.x && !ser.includes(a) && !(a in fixed) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mix.add(a);
-      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state})),
+      for (const a of axes) if (a !== 'batch' && a !== p.x && !ser.includes(a) && !(a in fixed) && (!plotBy().includes(a) || g.rs.some(q => plotOf(q.r, y).includes(a))) && new Set(g.rs.map(q => String(plotField(q.r, a)))).size > 1) mix.add(a);
+      return {x: g.x, ...plotStat(g.rs.map(q => q.y), p.stat || 'mean', p.error || 'std'), runs: g.rs.map(q => ({name: q.r.name, id: q.r.id, slug: q.r.sub === undefined ? null : q.r.slug, y: q.y, state: q.r.state, by: q.r.by})),
         also: Object.fromEntries(also.map(k => [k, plotDistinct(g.rs.map(q => q.r), k)]).filter(([, vs]) => vs.length))};  // (under the x-axis: each value of its runs once)
     });
-    const label = nameOf(y, tu, false), vars = {y, ...out.vars, ...tu};
+    const label = nameOf(y, tu, false), vars = {y, ...out.vars, ...Object.fromEntries(ser.map(k => [k, tu[k] ?? '–']))};
     if (!('nruns' in out.vars)) vars.nruns = plotNruns(pts);  // (in a line's label: the runs of the line)
     const own = (p.labels || {})[label], set = own !== undefined && own !== '' ? own : p.label;
     const shown = nameOf(y, tu, true), text = plotFill(set || shown, shownVars(vars)), data = plotFill(set || label, vars);  // (data: the CSV's, by id)

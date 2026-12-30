@@ -12,6 +12,7 @@ from ..logs import tests_text
 from ..names import as_word, on_branch
 from ..runs.helpers import refused_why
 from ..runs.steps import mixed_steps, step_at_text, steps_text
+from ..studies.by import by_text, metrics_text
 from ..studies.keys import FAILED, SUBMIT_FAILED
 
 
@@ -405,8 +406,10 @@ def print_runs(runs, args, metrics=(), titles=None, note=lambda rs: ""):
         st = "problem" if r.get("problem") else (run or {}).get("state", "new")
         text = said(titles, run_text(run)) if run else ("problem" if r.get("problem") else "new")
         m = (run or {}).get("metrics") or {}
-        if m:
-          text += " " + " ".join(f"{k}={v}" for k, v in m.items() if not isinstance(v, list))
+        if run and run.get("rows"):  # (a result for each Nf)
+          text += " " + "; ".join(f"{by_text(x['by'])}: {metrics_text(x['metrics'])}" for x in run["rows"])
+        elif m:
+          text += " " + metrics_text(m)
         if run and (len(rs) > 1 or not r.get("rep")):
           text = f"{rep_text(dict(run, rep=r.get('rep')))} {text}"
         if run and run.get("current") in ("outdated", "not in the study", "files missing", "accepted"):

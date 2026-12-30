@@ -31,13 +31,13 @@ function plotAlsoCols(p, P) {
 function plotCsv(p, P) {
   const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v), f = v => plotNum(v) ? String(+v.toPrecision(10)) : '';
   const pan = P.panels ? plotNames(p.panels) : [], also = plotAlsoCols(p, P), rows = [[...(P.panels ? plotPanelCols(p) : []), 'series', 'y', p.x, 'value', 'low', 'high', 'repeats', 'ideal', ...also.map(a => a[1])]];
-  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...pan.map(k => pq.v[k]), l.data ?? l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '',
+  for (const pq of P.list) for (const l of pq.d.lines) l.pts.forEach((pt, j) => rows.push([...pan.map(k => pq.v[k] ?? ''), l.data ?? l.text, l.y, P.d.cat ? pt.x : f(pt.x), f(pt.y), f(pt.lo), f(pt.hi), pt.n, l.ideal[j] ? f(l.ideal[j][1]) : '',
     ...also.map(([k]) => (pt.also || {})[k] ? plotAlsoText(k, pt.also[k], true) : '')]));
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
 function plotPy(p, P) {
   const drawn = P.list.filter(q => !q.d.none), columns = Math.min(P.cols, drawn.length);
-  if (P.panels) P = {...P, list: drawn, cols: columns, rows: Math.ceil(drawn.length / columns)};  // (a plot of a plot series without points: not in the script)
+  if (P.panels && !P.grid) P = {...P, list: drawn, cols: columns, rows: Math.ceil(drawn.length / columns)};  // (a plot of a plot series without points: not in the script; in a grid its place stays empty)
   const d = P.d, xsc = plotScale(p, 'x'), ysc = plotScale(p, 'y');
   const pyScale = (ax, sc, b) => sc.kind === 'log' ? `ax.set_${ax}scale("log"${b !== 10 ? `, base=${b}` : ''})\n`
     : sc.kind === 'symlog' ? `ax.set_${ax}scale("symlog"${b !== 10 ? `, base=${b}` : ''}${sc.lin ? `, linthresh=${sc.lin}` : ''})\n`
@@ -45,7 +45,7 @@ function plotPy(p, P) {
   const has = o => !!o && Object.keys(o).length > 0, ind = t => t.replace(/^(?=.)/gm, '    ');
   const py = v => JSON.stringify(v), name = plotFile(p);
   const loc = {'top right': 'upper right', 'top left': 'upper left', 'bottom right': 'lower right', 'bottom left': 'lower left'}[p.legend || 'top right'];
-  const pan = plotNames(p.panels), panKey = q => pan.length > 1 ? pan.map(k => String(q.v[k])) : String(q.v[pan[0]]), cols = plotPanelCols(p), ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
+  const pan = plotNames(p.panels), panKey = q => pan.length > 1 ? pan.map(k => String(q.v[k] ?? '')) : String(q.v[pan[0]] ?? ''), cols = plotPanelCols(p), ls = P.list.flatMap(q => q.d.lines), two = !d.cat && ls.flatMap(l => l.pts).every(q => Number.isInteger(Math.log2(q.x)));
   const colors = {}, marks = {}, styles = {};
   for (const q of P.list) q.d.lines.forEach((l, li) => {  // (a line: the same colour, line and marker in each plot)
     const j = P.at(l, li), lk = plotLook(p, l, j);
@@ -58,11 +58,11 @@ function plotPy(p, P) {
   const title = plotTitle(p, d), out = plotOutside(p), named = (loc || out) && (P.all.length > 1 || (p.y || []).length > 1 || fns.length > 0), legend = named && loc;
   // (outside the plots, one for all: put there once they have their place, the files as much larger)
   const outside = !named || !out ? '' : `${P.panels ? `handles = {}  # (the legend: each line once)
-for ax in axes.flat[:len(PLOTS)]:
+for ax in ${P.grid ? 'axes.flat' : 'axes.flat[:len(PLOTS)]'}:
     for h, label in zip(*ax.get_legend_handles_labels()):
         handles.setdefault(label, h)
-` : ''}${p.legend === 'outside below' ? 'fig.legend' : P.panels ? 'axes[0][-1].legend' : 'ax.legend'}(*ordered(${P.panels ? 'list(handles.values()), list(handles.keys())' : '*ax.get_legend_handles_labels()'}), ${p.legend === 'outside below'
-    ? `loc="upper center", bbox_to_anchor=(0.5, 0), ncol=${plotFigDims(p, P).n}` : 'loc="upper left", bbox_to_anchor=(1.02, 1), borderaxespad=0'}, frameon=False, fontsize=9)
+` : ''}${p.legend === 'outside below' || P.grid ? 'fig.legend' : P.panels ? 'axes[0][-1].legend' : 'ax.legend'}(*ordered(${P.panels ? 'list(handles.values()), list(handles.keys())' : '*ax.get_legend_handles_labels()'}), ${p.legend === 'outside below'
+    ? `loc="upper center", bbox_to_anchor=(0.5, 0), ncol=${plotFigDims(p, P).n}` : `loc="upper left", bbox_to_anchor=(${P.grid ? '1, 0.92' : '1.02, 1'}), borderaxespad=0`}, frameon=False, fontsize=9)
 `, tight = outside ? ', bbox_inches="tight"' : '';
   const places = [], {H, top} = (plotFigSvg(p, P, 'light', false, places), plotDims(p, P)), also = plotAlso(p).length > 0;  // (the rows under the x-axis: where the figure has their labels)
   const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;
@@ -72,24 +72,22 @@ ${also ? 'also(ax, ALSO)\n' : ''}ax.set_xlabel(XLABEL)
 ax.set_ylabel(YLABEL)
 ax.set_title(${py(title)}, loc="left")
 ${legend ? `ax.legend(*ordered(*ax.get_legend_handles_labels()), loc=${py(loc)})\n` : ''}` : `PLOTS = ${py(P.list.filter(q => !q.d.none).map(q => [panKey(q), q.title]))}  # (each plot: its ${pan.join(', ')}, its title)
-${also ? `ALSO = ${py(P.list.map((q, k) => [panKey(q), places[k]]).filter((_, k) => !P.list[k].d.none))}  # (each plot: its key, its rows under the x-axis${p.share_x ? ': shared x, under the bottom row' : ''})\n` : ''}${(({pw}) => `COLUMNS = ${P.cols}
+${P.grid ? `AT = ${py(drawn.map(q => q.k))}  # (its place, row by row: a column per ${p.columns})\n` : ''}${also ? `ALSO = ${py(P.list.map((q, k) => [panKey(q), places[k]]).filter((_, k) => !P.list[k].d.none))}  # (each plot: its key, its rows under the x-axis${p.share_x ? ': shared x, under the bottom row' : ''})\n` : ''}${(({pw}) => `COLUMNS = ${P.cols}
 fig, axes = plt.subplots(${P.rows}, COLUMNS, figsize=(${pw / 100 * P.cols}, ${+((H - top) / 100 + (title ? .4 : 0)).toFixed(2)}), sharex=${p.share_x ? 'True' : 'False'}, sharey=${p.share_y ? 'True' : 'False'}, squeeze=False)`)(plotDims(p, P))}
-for k, (key, title) in enumerate(PLOTS):
+for k, (key, title) in ${P.grid ? 'zip(AT, PLOTS)' : 'enumerate(PLOTS)'}:
     ax = axes[k // COLUMNS][k % COLUMNS]
     draw(ax, [r for r in ROWS if ${pan.length > 1 ? `[${cols.map(c => `r[${py(c)}]`).join(', ')}]` : `r[${py(cols[0])}]`} == key])
-${also ? '    also(ax, ALSO[k][1])\n' : ''}    ax.set_title(title, loc="left", fontsize=11)
-    if ${p.share_x ? 'k + COLUMNS >= len(PLOTS)' : 'True'}:  # (shared x: under the bottom row only)
+${also ? `    also(ax, ALSO[${P.grid ? 'AT.index(k)' : 'k'}][1])\n` : ''}    ax.set_title(title, loc="left", fontsize=11)
+    if ${!p.share_x ? 'True' : P.grid ? 'not any(j > k and j % COLUMNS == k % COLUMNS for j in AT)' : 'k + COLUMNS >= len(PLOTS)'}:  # (shared x: under the bottom row only)
         ax.set_xlabel(XLABEL)
         ax.xaxis.set_tick_params(labelbottom=True)
-    if ${p.share_y ? 'k % COLUMNS == 0' : 'True'}:  # (shared y: in the left column only)
+    if ${!p.share_y ? 'True' : P.grid ? 'not any(j < k and j // COLUMNS == k // COLUMNS for j in AT)' : 'k % COLUMNS == 0'}:  # (shared y: in the left column only)
         ax.set_ylabel(YLABEL)
-for ax in axes.flat[len(PLOTS):]:
-    ax.set_visible(False)
-${legend ? `handles = {}  # (the legend: each line once, in the first plot)
-for ax in axes.flat[:len(PLOTS)]:
+${P.grid ? '        ax.yaxis.set_tick_params(labelleft=True)\nfor k, ax in enumerate(axes.flat):\n    ax.set_visible(k in AT)\n' : 'for ax in axes.flat[len(PLOTS):]:\n    ax.set_visible(False)\n'}${legend ? `handles = {}  # (the legend: each line once, in the first plot)
+for ax in ${P.grid ? 'axes.flat' : 'axes.flat[:len(PLOTS)]'}:
     for h, label in zip(*ax.get_legend_handles_labels()):
         handles.setdefault(label, h)
-axes[0][0].legend(*ordered(list(handles.values()), list(handles.keys())), loc=${py(loc)})
+${P.grid ? 'axes.flat[AT[0]]' : 'axes[0][0]'}.legend(*ordered(list(handles.values()), list(handles.keys())), loc=${py(loc)})
 ` : ''}${title ? `fig.suptitle(${py(title)}, x=0.01, ha="left", fontweight="bold")\n` : ''}`;
   return `#!/usr/bin/env python3
 """${title.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')}: study ${studyTitle()}, as shipyard's tab Plot drew it. python3 ${name}.py writes ${name}.pdf and ${name}.png.

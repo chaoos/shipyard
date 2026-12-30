@@ -234,7 +234,7 @@ class StudyRoutes:
   def get_study_results(self, arg, name):  # (the results of a selection, data: its rows as results.csv has them)
     def results():
       r = self.hub.selection_results(name, arg.get("data"))
-      return {k: r[k] for k in ("data", "name", "said", "rows", "warm", "downloads")}
+      return {k: r[k] for k in ("data", "name", "said", "rows", "by", "warm", "downloads")}
     self.send_kept(arg, f"results:{name}:{arg.get('data') or ''}", results)
 
   def get_study_selections(self, arg, name):
@@ -263,7 +263,7 @@ class StudyRoutes:
                                             bool(arg.get("all")), arg.get("rel") or None, arg.get("heads") or None,
                                             arg.get("target") or None, arg.get("reps") or None,
                                             arg.get("code") or None, bool(arg.get("outdated")), arg.get("data") or None,
-                                            arg.get("sets") or None))
+                                            arg.get("sets") or None, arg.get("step") or None))
 
   def post_study_shared(self, arg, name):
     self.send_asked(arg, "the shared directories", None, lambda: self.hub.study_shared(name, arg.get("delete") or None))

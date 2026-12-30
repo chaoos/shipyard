@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from ..hub import EOF, git
 from ..params import split_instance, value_text
 from ..render import build_paths, prepare_body, recipe_text, script_label, template_dest
-from ..studies import (build_id, split_multi, uenv_run, point_rows, source_path, RUN_SCRIPT,
+from ..studies import (build_id, by_rows, by_text, is_by, split_multi, uenv_run, point_rows, source_path, RUN_SCRIPT,
                        check_extract, check_outputs, check_path, extract_from_form, outputs_from_form, extract_metrics,
                        job_script, merge_options, merge_run, task_file, own_options, point_dir_of, study_sources, study_to_form,
                        study_toml, point_values, runs_dropped)
@@ -532,6 +532,7 @@ class Previews:
         (d / rel).write_text(str(sample.get("text") or ""))
         values, pdir = {}, ""
       metrics, problems = extract_metrics(stub, d, values, pdir)
+      metrics = {f"{k} ({by_text(by)})" if by else k: m[k] for k, v in metrics.items() for by, m, _ in (by_rows({k: v}) if is_by(v) else [({}, {k: v}, {})])}
       files = sorted(str(f.relative_to(d)) for f in d.rglob("*") if f.is_file())
     return {"values": metrics, "problems": problems, "files": files[:200]}
 

@@ -17,6 +17,7 @@ from ..params import value_text
 from .keys import BIG_FILE, OUTPUT_KEYS, STD_FILES, EXTRACT_KEYS, EXTRACT_FILES, EXTRACT_HOW, ANY_PH, RESERVED_FILES
 from .values import parts_of, unit_factor, set_columns, col_of, split_names, units_text, alias_size
 from .exprs import DERIVE_FUNCS, calc_names, expr_value
+from .by import BY_MOST, by_names, by_order, by_text, by_value, check_by
 
 if TYPE_CHECKING:
   from .model import Study
@@ -58,6 +59,7 @@ def check_extract(rows, where: str, outputs=()) -> list[dict]:
       if not (isinstance(w, str) or isinstance(w, list) and all(isinstance(x, str) for x in w)):
         raise ValueError(f"{where}: {e['name']}: where = a condition (e.g. 'solver == \"cg\" and N >= 16'), or a list of them")
       csv_where(w, None, f"{where}: {e['name']}: where")
+    check_by(e, where)
     if str(e.get("file") or "").strip() and e["file"] not in outputs:
       check_path(e["file"], f"{where}: {e['name']}: the file")
     if e.get("type", "float") not in ("float", "int", "str"):
@@ -379,7 +381,8 @@ def big_binary(f: Path) -> bool:
 
 def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | None = "", off=()) -> tuple[dict, list[str]]:
   """({metric: value}, problems) from the collected files of a run: each [[extract]] (a regex's first group, a CSV
-  column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point). off: the output
+  column, a JSON key: the last value found, or the first, or all), then hooks.extract(run_dir, point). A CSV value with a
+  result for each (by): {by: [names], rows: [[[their values], value], …]} (by.by_rows). off: the output
   files not expected there (their condition: names and paths): their values none, and no problem."""
   out, problems = {}, []
   outputs = getattr(study, "output_paths", {})
@@ -406,7 +409,7 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
       rels = [str(x.relative_to(run_dir)) for x in files]
       out[col_of(e)] = rels[0] if len(rels) == 1 else rels
       continue
-    found, why = [], None
+    found, why, keys = [], None, [] if by_names(e) else None  # (keys: with by, what each value found is of)
     for f in files:
       rel = f.relative_to(run_dir).as_posix()
       try:
@@ -418,36 +421,63 @@ def extract_metrics(study: Study, run_dir: Path, values: dict, point_dir: str | 
         why = str(x)
         continue
       try:
-        found += extract_from(e, how, text, values)
+        found += extract_from(e, how, text, values, keys)
       except ValueError as x:
         why = f"{rel}: {x}"
     if not found:
       problems.append(f"{e['name']}: " + (why or {"regex": f"no match in {pat}", "csv": f"no rows in {pat}" + (f" where {where_text(e.get('where'))}" if where_text(e.get("where")) else ""),
                                                   "json": f"no {e.get('key')} in {pat}"}[how]))
       continue
-    conv = {"float": float, "int": int, "str": str}[e.get("type", "float")]
     try:
-      vals = [conv(x) for x in found]
-    except ValueError:
-      problems.append(f"{e['name']}: {found[-1]!r} is not a {e.get('type', 'float')}")
-      continue
-    k = unit_factor(e.get("unit"), e.get("show")) if conv is not str else 1.0
-    if k not in (1.0, None):  # (e.g. µs, shown in s: × 1e-06)
-      vals = [float(f"{v * k:.12g}") for v in vals]
-    m = e.get("match", "last")
-    if isinstance(m, int):  # (the n-th, from 0)
-      if m >= len(vals):
-        problems.append(f"{e['name']}: found {len(vals)} time{'s' if len(vals) != 1 else ''}, so there is no number {m} (from 0)")
-        continue
-      out[col_of(e)] = vals[m]
-      continue
-    out[col_of(e)] = {"first": vals[0], "last": vals[-1], "all": vals}[m]
+      if keys is None:
+        out[col_of(e)] = value_taken(e, found)
+      else:
+        got, more = values_by(e, found, keys)
+        problems += more
+        if got:
+          out[col_of(e)] = {"by": by_names(e), "rows": got}
+    except ValueError as x:
+      problems.append(f"{e['name']}: {x}")
   try:
     more = study.hook("extract", run_dir, dict(values))
     if more:
       out.update(more)
   except ValueError as e:
     problems.append(str(e))
+  return out, problems
+
+
+def value_taken(e: dict, found: list):
+  """The value of those found (as text, or what JSON has): of its type, in its unit; the last, the first, the n-th, or all."""
+  conv = {"float": float, "int": int, "str": str}[e.get("type", "float")]
+  try:
+    vals = [conv(x) for x in found]
+  except ValueError:
+    raise ValueError(f"{found[-1]!r} is not a {e.get('type', 'float')}") from None
+  k = unit_factor(e.get("unit"), e.get("show")) if conv is not str else 1.0
+  if k not in (1.0, None):  # (e.g. µs, shown in s: × 1e-06)
+    vals = [float(f"{v * k:.12g}") for v in vals]
+  m = e.get("match", "last")
+  if isinstance(m, int):  # (the n-th, from 0)
+    if m >= len(vals):
+      raise ValueError(f"found {len(vals)} time{'s' if len(vals) != 1 else ''}, so there is no number {m} (from 0)")
+    return vals[m]
+  return {"first": vals[0], "last": vals[-1], "all": vals}[m]
+
+
+def values_by(e: dict, found: list, keys: list) -> tuple[list, list[str]]:
+  """([[the values of by's columns, the value of theirs]], in their order, problems) of the values found, each with what it
+  is of (keys)."""
+  each, out, problems = {}, [], []
+  for x, k in zip(found, keys):
+    each.setdefault(k, []).append(x)
+  if len(each) > BY_MOST:
+    raise ValueError(f"a result for each {', '.join(by_names(e))}: {len(each)} of them in one run, more than {BY_MOST}")
+  for k in sorted(each, key=lambda k: [by_order(v) for v in k]):
+    try:
+      out.append([list(k), value_taken(e, each[k])])
+    except ValueError as x:
+      problems.append(f"{e['name']}: {by_text(dict(zip(by_names(e), k)))}: {x}")
   return out, problems
 
 
@@ -524,9 +554,10 @@ def csv_columns(text: str) -> list:
     return [(h, first[i] if i < len(first) else "") for i, h in enumerate(rows[0]) if h]
 
 
-def csv_cells(e: dict, text: str, values: dict | None = None) -> tuple:
+def csv_cells(e: dict, text: str, values: dict | None = None, keys: list | None = None) -> tuple:
   """Where a value's CSV column is in a text, as extract_from reads it: (its header cell (start, end) or None,
-  [(start, end) of each value cell, row by row: those where its condition holds]), for the page to mark them."""
+  [(start, end) of each value cell, row by row: those where its condition holds]), for the page to mark them. keys: a
+  list, what each of them is of (by) put into it."""
   offs, pos = [], 0
   for ln in text.splitlines(keepends=True):
     line = ln.rstrip("\r\n")
@@ -564,12 +595,18 @@ def csv_cells(e: dict, text: str, values: dict | None = None) -> tuple:
   rows = [(start, line, cells(start, line)) for start, line in rows]
   try:
     keep = csv_rows_where(e, values, named, max(len(c) for _, _, c in [(0, "", head), *rows]))
+    key = row_key(e, named)
   except ValueError:  # (said by the values taken)
     return hspan, []
   vals = []
   for start, line, cs in rows:
     if i < len(cs) and cs[i][2].strip() and (keep is None or keep([c[2].strip() for c in cs])):
+      k = key([c[2].strip() for c in cs])
+      if k is None:
+        continue
       vals.append(cs[i][:2])
+      if keys is not None:
+        keys.append(k)
   return hspan, vals
 
 
@@ -709,9 +746,27 @@ def csv_rows_where(e: dict, values: dict | None, head: list | None, width: int):
   return keep
 
 
-def extract_from(e: dict, how: str, text: str, values: dict | None = None) -> list:
+def row_key(e: dict, head: list | None):
+  """What a CSV row's value is of (by): a function of its cells, the values of by's columns (none: ()); None: one of them
+  empty, a row of none. A column the file has not: an error."""
+  by = by_names(e)
+  if not by:
+    return lambda cells: ()
+  missing = [n for n in by if n not in (head or [])]
+  if missing:
+    raise ValueError(f"a result for each {', '.join(by)}: no column {', '.join(missing)} (" + (f"the header: {', '.join(h for h in head if h)}" if head else "no header row") + ")")
+  at = [head.index(n) for n in by]
+
+  def key(cells):
+    k = tuple(by_value(cells[i]) if i < len(cells) else "" for i in at)
+    return None if "" in k else k
+  return key
+
+
+def extract_from(e: dict, how: str, text: str, values: dict | None = None, keys: list | None = None) -> list:
   """The values one file has for a value taken (as text, or what JSON has): a regex's group (each match), a CSV
-  column (each row; those where its condition holds, with the run's values), a JSON key (dotted: a.b.0.c)."""
+  column (each row; those where its condition holds, with the run's values), a JSON key (dotted: a.b.0.c). keys: a list,
+  what each CSV value is of (by) put into it."""
   if how == "regex":
     rx = re.compile(e["regex"], re.M)
     g = regex_group(e, rx)
@@ -738,7 +793,16 @@ def extract_from(e: dict, how: str, text: str, values: dict | None = None) -> li
     else:
       raise ValueError(f"no column {col!r} (the header: {', '.join(head)})")
     keep = csv_rows_where(e, values, named, width)
-    return [r[i].strip() for r in rows if i < len(r) and r[i].strip() and (keep is None or keep([c.strip() for c in r]))]
+    key, out = row_key(e, named), []
+    for r in rows:
+      if i < len(r) and r[i].strip() and (keep is None or keep([c.strip() for c in r])):
+        k = key([c.strip() for c in r])
+        if k is None:
+          continue
+        out.append(r[i].strip())
+        if keys is not None:
+          keys.append(k)
+    return out
   try:
     data = json.loads(text)
   except json.JSONDecodeError as x:

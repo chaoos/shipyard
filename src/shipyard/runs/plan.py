@@ -12,7 +12,7 @@ from ..common import ACTIVE, BAD, log
 from ..names import base_of
 from ..params import recipe_id, split_instance
 from ..render import recipe_text
-from ..studies import (column_units, col_of, split_names, env_levels, multi_inst, split_multi, failure_reason, derive_values,
+from ..studies import (by_rows, column_units, col_of, is_by, split_names, env_levels, multi_inst, split_multi, failure_reason, derive_values,
                        row_env, FAILED, FINAL, SUBMIT_FAILED)
 from ..studies.values import point_values, row_points
 from .helpers import UNDER_WAY, cells_of, code_of, on_target, view_of
@@ -311,14 +311,20 @@ class Planning:
         continue
       e = states[row["id"]]
       rd = dict(self.row_now(row, e))
-      if s.derive_cols:  # (its derived columns, as results.csv has them: with its values taken; of each point)
-        for x in r["run"].get("points") or [r["run"]]:
-          own = e["points"].get(x.get("slug", row["slug"]), e)
-          vals = {**point_values(rd), **json.loads(rd.get("computed") or "{}")} if x is r["run"] else \
-            {**x["values"], **json.loads(rd.get("computed") or "{}"), **x.get("computed", {})}  # (as point_rows)
-          got, why = derive_values(s.derive_cols, row_env(vals, x.get("metrics") or {}, dict(rd, rep=own["rep"] or row["rep"])))
-          x["metrics"] = {**(x.get("metrics") or {}), **got}
-          x["problems"] = [*(x.get("problems") or []), *why]
+      for x in r["run"].get("points") or [r["run"]]:  # (its derived columns, as results.csv has them: with its values taken; of each point)
+        each = by_rows(x.get("metrics") or {})
+        if not s.derive_cols and not each[0][0]:
+          continue
+        own = e["points"].get(x.get("slug", row["slug"]), e)
+        vals = {**point_values(rd), **json.loads(rd.get("computed") or "{}")} if x is r["run"] else \
+          {**x["values"], **json.loads(rd.get("computed") or "{}"), **x.get("computed", {})}  # (as point_rows)
+        got = [(by, m, *derive_values(s.derive_cols, row_env({**vals, **by}, m, dict(rd, rep=own["rep"] or row["rep"])))) for by, m, _ in each]
+        x["problems"] = list(dict.fromkeys([*(x.get("problems") or []), *(y for _, _, _, why in got for y in why)]))
+        if each[0][0]:  # (a result for each Nf: rows, what is not of them in metrics too)
+          x["rows"] = [{"by": by, "metrics": {**m, **d}} for by, m, d, _ in got]
+          x["metrics"] = {k: v for k, v in x["metrics"].items() if not is_by(v)}
+        else:
+          x["metrics"] = {**(x.get("metrics") or {}), **got[0][2]}
       if row["state"] == "waiting":  # (what it waits for: its builds)
         r["run"]["waits"] = self.run_waits(row, r["code"] or code_of(row) or s.code, waits)
       if row["state"] in ("waiting", "pending"):  # (and the warm-up runs under way)
@@ -390,7 +396,7 @@ class Planning:
             "runs": out_runs, "gone": gone, "builds": list(builds.values()), "node_hours": dict(hours), "arrays": len(groups),
             "problems": list(dict.fromkeys(problems)), "warnings": warnings, "shared": {**s.shared, "used": shared_used},
             "definition": s.path.read_text(),
-            "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])),
+            "metrics": list(dict.fromkeys(col_of(x) for x in [*s.extract, *s.derive_cols])), "by": self.by_of(s),
             "counts": self.counts(runs, gone_rows),
             "units": column_units([*s.extract, *s.derive_cols]), "split": split_names([*s.extract, *s.derive_cols])}
 

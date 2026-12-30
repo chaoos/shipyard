@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from ..hub import NotFound
 from ..names import base_of
 from ..params import value_text
-from ..studies import (CURRENT, FINAL, clean_selection, col_of, derive_values, extract_metrics, file_pattern, is_spec, listing_cache, parse_selection,
+from ..studies import (CURRENT, FINAL, by_names, by_rows, clean_selection, col_of, derive_values, extract_metrics, file_pattern, is_spec, listing_cache, parse_selection,
                        ph_names, point_dir_of, point_metrics, point_rows, results_csv, row_env, run_dir_name, run_files, selection_text, summary_csv)
 from ..studies.values import point_values
 from .helpers import ran_profiled
@@ -152,8 +152,8 @@ class Selecting:
     return all(any(one(k, w) for w in ws) for k, ws in where.items())
 
   def results_of(self, s: Study, sel: dict, put=lambda src, path: None, again=False, anew=False) -> list[dict]:
-    """The rows of the results (results.csv's) of a selection, by target, point and order; the runs the study's only
-    leaves out are not among them. put(src, path): called with each file kept whole, path: its place in the results
+    """The rows of the results (results.csv's) of a selection, by target, point and order (one of a run whose values
+    have a result for each Nf: one per Nf); the runs the study's only leaves out are not among them. put(src, path): called with each file kept whole, path: its place in the results
     folder (files/TARGET/POINT/ID/…). again: the values taken anew from the runs' files copied back, and kept with the
     runs; anew: taken anew, the runs' left as they are (those of before have what the study took then). Each run's directory
     is listed once."""
@@ -217,22 +217,29 @@ class Selecting:
           rels = [str(f.relative_to(local)) for f in run_files(local, file_pattern(s.output_paths.get(name, name), values, point_dir_of(r)))]
           if rels:
             metrics[name] = kept(name, rels[0] if len(rels) == 1 else rels)
-      if s.derive_cols:  # (the derived columns: of the values taken and the run's)
-        metrics.update(derive_values(s.derive_cols, row_env(values, metrics, dict(r, rep=rep)))[0])
       b = builds.get(r["build"])
       if r["build"] and b is None:
         b = builds[r["build"]] = (self.q("SELECT * FROM builds WHERE id=?", (r["build"],)) or [{}])[0]
       b = b or {}
-      out.append({"target": r["target"], "slug": ps, "values": values, "rep": rep, "ran_rep": r["rep"],
-                  "warm": now["warm"], "state": r["state"], "profiled": ran_profiled(s, r, self.blob_get),
-                  "build": r["build"], "commit": b.get("sha"),
-                  "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
-                  "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
-                  "metrics": metrics, **self.run_columns(r, e, now, vers, kinds)})
+      row = {"target": r["target"], "slug": ps, "values": values, "rep": rep, "ran_rep": r["rep"],
+             "warm": now["warm"], "state": r["state"], "profiled": ran_profiled(s, r, self.blob_get),
+             "build": r["build"], "commit": b.get("sha"),
+             "fingerprint": hashlib.sha1(b["fingerprint"].encode()).hexdigest()[:12] if b.get("fingerprint") else None,
+             "job": r["job"], "nnodes": r["nnodes"], "elapsed": r["elapsed"], "node_hours": r["node_hours"],
+             "metrics": metrics, **self.run_columns(r, e, now, vers, kinds)}
+      for by, mine, _ in by_rows(metrics):  # (a result for each Nf: a row each, Nf one of its values)
+        if s.derive_cols:  # (the derived columns: of the values taken and the run's)
+          mine = {**mine, **derive_values(s.derive_cols, row_env({**values, **by}, mine, dict(r, rep=rep)))[0]}
+        out.append({**row, "values": {**values, **by}, "metrics": mine} if by else {**row, "metrics": mine})
     return out
 
+  @staticmethod
+  def by_of(s: Study) -> list[str]:
+    """The columns the study's values taken have a result for each value of: values of its results beside its points'."""
+    return list(dict.fromkeys(n for e in s.extract for n in by_names(e)))
+
   def selection_results(self, name, data=None) -> dict:
-    """The results of a selection: {data: it as text, name, said (selection), rows (results_of, the values taken anew), warm:
+    """The results of a selection: {data: it as text, name, said (selection), rows (results_of, the values taken anew), by (by_of), warm:
     how many of them are warm-up runs, csv, summary (the repeats combined; None: the study does not), files: {its place
     in the results folder: the file here}, downloads: which of results.csv, summary.csv and results.zip there are}. Nothing is written. Kept while neither the study nor its runs change."""
     s = self.study(name)
@@ -254,7 +261,7 @@ class Selecting:
       for r in rows:
         self.saw_dirs(self.attempt_local(s, r) if s.data_points else self.local_run_dir(s, r))
       out = self.results_of(s, got["sel"], put, anew=True)
-      hit = (sig, time.time(), {"rows": out, "warm": sum(bool(r["warm"]) for r in out), "csv": results_csv(s, out),
+      hit = (sig, time.time(), {"rows": out, "by": self.by_of(s), "warm": len({(r["run"], r["slug"]) for r in out if r["warm"]}), "csv": results_csv(s, out),
                                 "summary": summary_csv(s, out, s.combine) if s.combine else None, "files": files,
                                 "downloads": ["results.csv", *(["summary.csv"] if s.combine else []), *(["results.zip"] if files else [])]})
       for k in [*memo][:max(0, len(memo) - 7)]:  # (the last few)

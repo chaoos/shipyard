@@ -126,8 +126,8 @@ def check_plots(rows, where: str) -> list[dict]:
     if "baseline" in p and (isinstance(b, bool) or not isinstance(b, (int, float)) or not 0 < b < float("inf")):
       raise ValueError(f"{w}: baseline = a number above 0 (the x whose value the speedup, the efficiency and the ideal line start from)")
     c = p.get("columns")
-    if "columns" in p and (isinstance(c, bool) or not isinstance(c, int) or c < 1):
-      raise ValueError(f"{w}: columns = a whole number, 1 or more (the plots in a row)")
+    if "columns" in p and not (isinstance(c, str) and c in plot_names(p.get("panels"))) and (isinstance(c, bool) or not isinstance(c, int) or c < 1):
+      raise ValueError(f"{w}: columns = a whole number, 1 or more (the plots in a row), or one of the names of panels (a column per value of it)")
     if is_spec(p.get("data") or ""):  # (else a saved one's name: shipyard's state has those)
       try:
         parse_selection(p["data"])
@@ -243,8 +243,8 @@ def plots_from_form(rows) -> list[dict]:
       for k in PLOT_PANEL:
         d.pop(k, None)
     if "columns" in d:
-      try:
-        d["columns"] = int(str(d["columns"]).strip())
+      try:  # (a number, or a name of the plot series: a column per value of it)
+        d["columns"] = c if (c := str(d["columns"]).strip()) in plot_names(d.get("panels")) else int(c)
       except ValueError:
         del d["columns"]
     for k in ("share_x", "share_y"):

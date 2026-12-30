@@ -3,7 +3,7 @@ import {app} from '../app.js';
 import {esc} from '../lib/util.js';
 import {colKeys, ppPost, showUnit} from '../runs/post.js';
 import {textWidth} from './pdffont.js';
-import {BASE_NAMES, PLOT_INK, PLOT_MARKS, PLOT_PAL, plotAlso, plotAlsoName, plotAlsoText, plotDashAttr, plotData, plotDrawnIn, plotField, plotFill, plotFns, plotLook, plotMany, plotNames, plotNoBase, plotNum, plotRuns, plotShown, plotTuples, plotTitle, plotUniq, plotXText, plotYText} from './data.js';
+import {BASE_NAMES, PLOT_INK, PLOT_MARKS, PLOT_PAL, plotAlso, plotAlsoName, plotAlsoText, plotDashAttr, plotData, plotDrawnIn, plotFill, plotFits, plotFns, plotLook, plotMany, plotNames, plotNoBase, plotNum, plotRuns, plotShown, plotTuples, plotTitle, plotUniq, plotXText, plotYText} from './data.js';
 // --- drawing: an SVG (its own colours: on the page as the theme, in a download light) ---
 function plotTicks(a, b, n = 6) {  // (nice ticks over [a, b])
   const span = b - a || Math.abs(a) || 1, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0)), f = s0 / mag;
@@ -268,20 +268,34 @@ export function plotAll(p) {
   const pan = plotNames(p.panels);
   if (!pan.length) { const d = plotData(p); return {d, list: [{d}], lines: d.lines, all: d.all, at: (l, j) => l.at ?? j, n: d.order.length, cols: 1, rows: 1, warn: [...d.warn, ...(d.none ? [] : plotNoBase(p, [{d}])), ...plotMany(d.lines.length), ...plotAlsoNone(p, d.lines)], note: d.note, none: d.none, panels: false}; }
   const fixed = {...(p.fixed || {})}; for (const k of pan) delete fixed[k];
-  const all = plotData({...p, fixed}), names = all.cat && p.baseline !== undefined, runs = plotRuns(p).filter(r => Object.entries(fixed).every(([k, v]) => String(plotField(r, k)) === String(v)));
+  const all = plotData({...p, fixed}), names = all.cat && p.baseline !== undefined, runs = plotRuns(p).filter(r => plotFits(r, fixed));
   const every = all.none ? [] : plotTuples(runs, pan).map(v => {
     const pd = plotData({...p, baseline: names ? undefined : p.baseline, fixed: {...fixed, ...v}});  // (names in one of the plots: names in all)
-    return {v, d: pd, title: plotFill(p.panel_title || plotPanelTitle(pan), {...(pd.vars || all.vars || {}), ...Object.fromEntries(pan.map(k => [k, plotShown(k, v[k])]))})};
+    return {v, d: pd, title: plotFill(p.panel_title || plotPanelTitle(pan.filter(k => k in v)), {...(pd.vars || all.vars || {}), ...Object.fromEntries(pan.map(k => [k, k in v ? plotShown(k, v[k]) : '–']))})};
   }), list = every.filter(q => !q.d.off);
   // (a line the baseline leaves out of one plot, not of all: the figure's texts, {nruns}, of what is drawn)
   const d = list.some(q => q.d.noBase.length) && list.some(q => !q.d.none) ? plotData({...p, fixed}, plotDrawnIn(list)) : all;
   const once = ls => { const seen = new Map(); for (const l of ls) if (!seen.has(l.label)) seen.set(l.label, l); return [...seen.values()]; };
-  const lines = once([...d.lines, ...list.flatMap(q => q.d.lines)]), n = list.length, cols = Math.max(1, Math.min(Math.round(+p.columns) || Math.min(n, 3), n || 1));
+  const lines = once([...d.lines, ...list.flatMap(q => q.d.lines)]), n = list.length, grid = plotGrid(p, pan, list), cols = grid ? grid.cols : Math.max(1, Math.min(Math.round(+p.columns) || Math.min(n, 3), n || 1)), places = grid ? grid.list : list;
   const none = d.none || (!n ? every.length ? every[0].d.none : `No run has a value of ${pan.length > 1 ? 'each of ' : ''}${pan.map(k => `<code>${esc(k)}</code>`).join(', ')}.` : list.every(q => q.d.none) ? list[0].d.none : null);
   const idx = new Map([...new Set([d, ...every.map(q => q.d)].flatMap(x => x.order))].map((l, j) => [l, j]));
   const those = once([...lines, ...all.all, ...every.flatMap(q => q.d.all)]).sort((a, b) => idx.get(a.label) - idx.get(b.label));
-  return {d, list, lines, all: those, idx, at: (l, j) => idx.get(l.label) ?? j, n: idx.size, cols, rows: Math.ceil(n / cols), panels: true, none, note: d.note,
+  return {d, list: places, lines, all: those, idx, at: (l, j) => idx.get(l.label) ?? j, n: idx.size, cols, rows: Math.ceil(places.length / cols), panels: true, grid: !!grid, count: n, none, note: d.note,
     warn: [...new Set([...(names ? [BASE_NAMES] : []), ...list.flatMap(q => q.d.warn)]), ...(none ? [] : plotNoBase(p, list)), ...plotMany(lines.length), ...plotAlsoNone(p, list.flatMap(q => q.d.lines))]};
+}
+// the plots of a plot series (columns = one of its names, Nf) in a grid: a column per value of it, a row per combination of the others
+// (step); one without a value of it (its step has none): in the first column of a row of its own. {cols, list: row by row, k: its
+// place there; a place without a plot: hole}; null: so many in a row
+function plotGrid(p, pan, list) {
+  const c = p.columns;
+  if (!pan.includes(c) || !list.length) return null;
+  const vals = plotUniq(list.map(q => q.v[c])), row = q => [...pan.filter(k => k !== c).map(k => String(q.v[k])), c in q.v].join('\u0000'), out = [], cols = Math.max(1, vals.length);
+  const hole = () => ({hole: true, v: {}, title: '', d: {none: ' ', lines: [], all: [], order: [], noBase: [], warn: []}});
+  for (const r of new Set(list.map(row))) {
+    const mine = list.filter(q => row(q) === r);
+    for (let j = 0; j < cols; j++) out.push(mine.find(q => c in q.v ? q.v[c] === vals[j] : !j) || hole());
+  }
+  return {cols, list: out.map((q, k) => ({...q, k}))};
 }
 // a row under the x-axis no point has a value of: said (its name stays, empty)
 const plotAlsoNone = (p, ls) => ls.length ? plotAlso(p).filter(k => !ls.some(l => l.pts.some(q => q.also && k in q.also))).map(k => `no value of <code>${esc(k)}</code> in these runs`) : [];
@@ -330,7 +344,7 @@ export function plotFigSvg(p, P, mode, hit = true, places = null, small = null) 
     if (!small && !lg.svg) return one;
     return figOpen(W + lg.w, h + lg.h, PLOT_INK[mode], small ? W : Math.round((W + lg.w) * 860 / 760)) + one + lg.svg + '</svg>';  // (the plot as large as without it: css/study.css .plotfig)
   }
-  if (small) { const cols = Math.max(1, Math.min(P.cols, Math.floor(small.w / 340))); P = {...P, cols, rows: Math.ceil(P.list.length / cols)}; }
+  if (small) { const cols = Math.max(1, Math.min(P.cols, Math.floor(small.w / 340))), list = cols < P.cols ? P.list.filter(q => !q.hole) : P.list; P = {...P, list, cols, rows: Math.ceil(list.length / cols)}; }  // (a grid that has no room: its plots one after another)
   const th = PLOT_INK[mode], {pw, ph, top, rh, W, H} = plotDims(p, P, small), title = plotTitle(p, P.d), nA = plotAlso(p).length;
   const ls = P.list.flatMap(q => q.d.lines), pts = ls.flatMap(l => l.pts), ideal = ls.flatMap(l => l.ideal);
   const cat = P.d.cat, xv = p.share_x && !cat ? [...pts.map(q => q.x), ...ideal.map(i => i[0])].filter(plotNum) : null;
@@ -343,9 +357,10 @@ export function plotFigSvg(p, P, mode, hit = true, places = null, small = null) 
   P.list.forEach((q, k) => {
     const r = Math.floor(k / P.cols), h = rh[r], at = [pw * (k % P.cols), top + rh.slice(0, r).reduce((a, b) => a + b, 0)];
     if (places) places[k] = [];
+    if (q.hole) return;
     if (q.d.none) { svg += `<svg x="${at[0]}" y="${at[1]}" width="${pw}" height="${h}"><text x="70" y="22" font-size="14" font-weight="600" fill="${th.ink}">${esc(q.title)}</text><text x="${pw / 2}" y="${ph / 2}" text-anchor="middle" font-size="12" fill="${th.muted}">no points</text></svg>`; return; }
     const cats = !cat ? null : p.share_x ? P.d.cats : q.d.cat ? q.d.cats : [...new Set(q.d.lines.flatMap(l => l.pts.map(x => String(x.x))))];
-    svg += plotSvg(p, q.d, mode, pw, h, hit, {k, at, title: q.title, idx: P.idx, cat, cats, xv, yv, ent: k === first ? inIt : null, small: small && {},
+    svg += plotSvg(p, q.d, mode, pw, h, hit, {k: q.k ?? k, at, title: q.title, idx: P.idx, cat, cats, xv, yv, ent: k === first ? inIt : null, small: small && {},
       noYLab: !!p.share_y && P.list.some((x, j) => j < k && Math.floor(j / P.cols) === r && !x.d.none), noXLab: !plotAlsoHere(p, P, k), alsoN: h > ph ? nA : 0, places: places ? places[k] : undefined,
       alsoLines: p.share_x ? P.list.filter((_, j) => j % P.cols === k % P.cols).flatMap(x => x.d.lines) : undefined});
   });

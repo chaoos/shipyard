@@ -344,6 +344,7 @@ mark.pm.other { background: color-mix(in srgb, var(--run) 7%, transparent); outl
 .plottip { position: absolute; pointer-events: none; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 12px; line-height: 1.45; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); display: none; z-index: 5; max-width: 340px; }
 .pmkey mark { padding: 0 3px; margin-left: 4px; }
 tr.sel td { background: color-mix(in srgb, var(--run) 10%, transparent); }
+tr.nth > td:nth-child(-n+5) { color: var(--muted); }  /* (Post-process: a run with a result for each Nf, its rows after the first) */
 .srow.outfile .omatch { grid-column: 1 / -1; margin-top: -2px; } .srow.outfile .omatch:empty { display: none; }
 .srow.outfile .owhen { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .owhen input[data-r="when"] { flex: 0 1 420px; min-width: 0; } .owhen .fielderr { flex-basis: 100%; }

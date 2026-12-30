@@ -1298,6 +1298,17 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   takes its place. `files/MACHINE/POINT/ID/…` has the files kept whole (hard links to the copied-back ones where it can).
   When the values taken change (saving the study, `shipyard study results`), they are taken anew from the attempts'
   copied-back files.
+- **A result for each:** a CSV file with a row per Nf has several results of one attempt. `by = ["Nf"]` in its
+  `[[extract]]` (*a result for each* in Post-process, which lists the file's columns with their values; of a CSV column
+  only) takes the value once for each value of the column Nf (of several, `by = ["Nf", "Nc"]`, for each combination), of the
+  rows where the condition holds. Nf is then a value of the results as those of the data points are: a row of results.csv for
+  each, with a column Nf (an attempt's elapsed time and node-hours are in each of its rows: count them once), the repeats
+  combined per data point and Nf, in Plot x, series, plot series or fixed. Ticking Nf takes what fixes it (`Nf==8`) out of
+  the condition, unticking puts it back; *Save* fixes Nf to 8 in the plots of that value (and of what is derived from it):
+  they stay as they were. Several rows for one Nf: it says in which columns they differ, and the first, last … of them is
+  taken as said there. A step script or a code without Nf has one row per attempt as before; a plot with Nf fixed, or a plot
+  or line for each Nf, has it still. A name the study or its results have already cannot be one. No attempt is outdated by
+  it; an older shipyard refuses the key.
 - **The page** (*Runs*): the studies, a study's plan (node-hours, builds, problems), its data points
   × machines with their repeats' states, their output, the results table and its settings;
   *Post-process* takes the values from the ended attempts' copied-back files: text patterns (a
@@ -1307,7 +1318,7 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   Nx*Ny*Nz*Nt == {prod(lattice)}'`: columns by name, `` `any name` `` or `` `3` `` (by number) in backticks,
   numbers, `"texts"`, the attempt's values as placeholders, `{lattice[0]}`, `{prod(lattice)}`, `{solver}` (also
   inside `"…"`), + - * / // % **, the functions below, == != < <= > >=, `and`, `or`, `not`; a number compares as
-  a number, with a text as text; a list of conditions: each must hold), JSON keys (in stdout, stderr or an output
+  a number, with a text as text; a list of conditions: each must hold; and *a result for each*, above), JSON keys (in stdout, stderr or an output
   file; the last, first, the n-th (from 0: `match = 2`) or all if found several times), derived columns (`gflops = flops / elapsed
   / 1e9`: numbers, the values, `elapsed_s`, `node_hours`, `repeat`, + - * / // % **, `x[0]`, `abs`,
   `min`, `max`, `round`, `sqrt`, `log`, `log2`, `log10`, `exp`, `len`, `sum`, `mean`, `prod`: the arithmetic of
@@ -1357,7 +1368,8 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   `code=kronos · P=1` in the order ticked; the other values are fixed to one each (a warning when a point would mix attempts that
   differ in a value, and when there are more than 20 lines). Values that vary together (paired in `[zip]`, a code with its variants) are fixed together:
   one fixed fixes the others to what goes with it, *all* frees them too; one that x, the series or the plot series decides is not offered. A plot series (`panels = "NAME"`, or several: `panels = ["machine", "P"]`, a plot per combination there is) draws a plot per value of NAME,
-  side by side, `columns` of them in a row (none: up to 3), each with the series' lines (one colour and
+  side by side, `columns` of them in a row (none: up to 3; `columns = "Nf"`, a name of the plot series: a column for each value
+  of Nf, a row for each of the others, e.g. per step script, a place without data empty; on a phone one below the other), each with the series' lines (one colour and
   marker per line in all of them; the legend in the first, or outside them all), titled `panel_title` (none: `NAME = {NAME}`)
   under the plot's title; `share_x`, `share_y`: one range on that axis in all of them, its numbers and
   label once (under the bottom row, in the left column), as matplotlib's `sharex`, `sharey`; the

@@ -222,18 +222,18 @@ function resultsTable(d) {
   const pts = isPoints(d), cur = isCurrent(), own = !cur || pts, R = app.runRes, unit = pts ? 'attempt' : 'run';
   if (own && (!R || R.name !== d.name || !(R.out || R.failed))) return loadingHtml();
   if (own && R.failed) return failedHtml(R.failed, 'results');
-  const ended = own ? resultRows(d, R.out.rows) : [...d.runs, ...(d.gone || [])].flatMap(pointsOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), warmup = hasWarm(d);
+  const ended = own ? resultRows(d, R.out.rows) : [...d.runs, ...(d.gone || [])].flatMap(pointsOf).flatMap(eachOf).filter(r => r.run && RUN_ENDED.includes(r.run.state)), warmup = hasWarm(d);
   const left = cur && !pts ? leftOutText(d.left) : '';  // (the data points Current leaves out)
   const all = cur && !pts ? ended.filter(r => !oldWhy(r).length) : ended;
-  const inRes = all.filter(r => r.in !== false && repsOk(r, warmup)), out = all.filter(r => r.in === false).length;
+  const inRes = all.filter(r => r.in !== false && repsOk(r, warmup)), once = rs => new Set(rs.map(r => `${r.run.id}\u0000${r.slug}`)).size, out = once(all.filter(r => r.in === false));  // (once: the runs, not a row for each Nf)
   const nWarm = warmup && !repsOk({warm: true}, warmup) ? new Set(all.filter(r => r.in !== false && isWarm(r)).map(r => r.run.id)).size : 0;
   const counts = {};
-  for (const r of inRes) counts[r.target] = (counts[r.target] || 0) + 1;
+  for (const t of new Set(inRes.map(r => r.target))) counts[t] = once(inRes.filter(r => r.target === t));
   const on = counts[app.runResTarget] ? app.runResTarget : '', done = on ? inRes.filter(r => r.target === on) : inRes;
   const dl = (cur && !pts ? d.downloads || [] : ended.length ? R.out.downloads : []).map(n => `<a href="/api/study/${encodeURIComponent(d.name)}/download/${n}${cur ? '' : `?data=${encodeURIComponent(R.data)}`}" download><button class="small" tabindex="-1" title="${n === 'results.zip' ? 'The tables, with the files kept whole (files/)' : n}${cur ? '' : ', of the runs chosen'}">Download ${n}</button></a>`).join(' ');
   const head = `<div class="row" style="margin:8px 0">${dl || (cur ? '<span class="meta">no results.csv yet</span>' : '')}${warmup ? `<span style="margin-left:auto" class="row">${repsHtml(warmup)}</span>` : ''}${nWarm ? `<span class="meta">${nWarm} warm-up ${unit}${nWarm > 1 ? 's' : ''} not shown</span>` : ''}${out ? `<span class="meta">${out} completed ${unit}${out > 1 ? 's' : ''} left out (Post-process → Runs)</span>` : ''}</div>`;
   if (!done.length) return head + `<p class="meta" style="padding:8px">${all.length ? (all.some(r => r.in !== false) ? `None ${repsText().replace(/^without/, 'with')}: see the boxes above.` : `Every completed ${unit} is left out (Post-process → Runs).`) : !cur ? `No ${unit} that ended is one of these (Data above).` : left ? `No current completed runs: ${left}.` : pts ? 'No repeat collected yet (Data points).' : 'No completed runs yet.'}</p>`;
-  const names = Object.keys(d.axes).length ? Object.keys(d.axes) : shownNames(Object.keys(done[0].values));
+  const names = [...new Set([...(Object.keys(d.axes).length ? Object.keys(d.axes) : shownNames(Object.keys(done[0].values))), ...((own ? R.out.by : d.by) || [])])];  // (by: a result for each Nf)
   // (of other runs than Current also what else they have: not the paths of the outputs kept, those are in results.csv)
   const path = v => [v].flat().every(x => typeof x === 'string' && x.startsWith('files/'));
   const filed = new Set(pts ? inRes.flatMap(r => Object.entries(r.run.metrics || {}).filter(([, v]) => path(v)).map(([m]) => m)) : []);  // (a study of data points: not the files kept, by their path, its outputs being among its columns)
@@ -263,6 +263,8 @@ function missingWhy(r, m) {
 }
 // A run of the plan as the rows of the results: itself, or (values in one run) one per point, with its values and metrics
 export const pointsOf = r => r.run && r.run.points ? r.run.points.map(p => ({...r, slug: p.slug, values: {...r.values, ...p.values, ...(p.computed || {})}, in: p.in, rep: p.rep, warm: p.warm,
-  run: {...r.run, metrics: p.metrics || {}, problems: p.problems || []}})) : [r];
+  run: {...r.run, metrics: p.metrics || {}, problems: p.problems || [], rows: p.rows}})) : [r];
+// such a row as those of each of its results (a value with a result for each Nf): Nf among its values
+const eachOf = r => r.run && r.run.rows ? r.run.rows.map(x => ({...r, values: {...r.values, ...x.by}, run: {...r.run, metrics: x.metrics}})) : [r];
 // a run of the plan by its id: one of the study's now, or one no longer in it (d.gone)
 export const runById = (d, id) => d ? [...(d.runs || []), ...(d.gone || [])].find(x => x.run && x.run.id === id) : undefined;

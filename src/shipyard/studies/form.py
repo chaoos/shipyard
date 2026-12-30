@@ -11,6 +11,7 @@ from .values import zip_groups, list_text, has_range, axis_values, values_text, 
 from .exprs import check_calc, computed_order
 from .patches import source_path, patch_file
 from .plots import SHOW_REPEATS, plot_form, plots_from_form
+from .by import by_names
 from .envs import build_id
 from .extract import glob_re, path_matches, where_text
 from .old import convert, args_left
@@ -214,7 +215,7 @@ def study_to_form(data: dict, d: Path) -> dict:
     "extract": [{"name": e.get("name", ""), "file": str(e.get("file", "")), "files": str(e.get("files", "all")), "how": e.get("how", "regex"),
                  "regex": e.get("regex", ""), "column": str(e.get("column", "")), "key": str(e.get("key", "")),
                  "type": e.get("type", "float"), "match": e.get("match", "last"), "group": str(e.get("group", "")),
-                 "unit": str(e.get("unit", "")), "show": str(e.get("show", "")), "where": where_text(e.get("where")), **of(e), "step": str(e.get("step") or "")}
+                 "unit": str(e.get("unit", "")), "show": str(e.get("show", "")), "where": where_text(e.get("where")), "by": by_names(e), **of(e), "step": str(e.get("step") or "")}
                 for e in data.get("extract", []) if e.get("how") != "file"],
     "derive": [{"name": str(x.get("name", "")), "expr": str(x.get("expr", "")), "unit": str(x.get("unit", "")), "show": str(x.get("show", "")),
                 "code": str(x.get("code", "") or ""), "step": str(x.get("step") or "")} for x in data.get("derive", [])],
@@ -327,6 +328,8 @@ def extract_from_form(rows: list) -> list[dict]:
       item["group"] = int(t("group", e)) if t("group", e).isdigit() else t("group", e)
     if how == "csv" and where_text(e.get("where")):
       item["where"] = where_text(e.get("where"))
+    if how == "csv" and by_names(e):  # (the columns a result is for each value of)
+      item["by"] = list(dict.fromkeys(n.strip() for n in by_names(e) if n.strip()))
     if t("code", e):
       item["code"] = t("code", e)
     if t("step", e):  # (of a study of data points: of one step script's rows)

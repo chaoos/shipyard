@@ -11,7 +11,7 @@ import {dataNow, paintDataBar} from '../runs/data.js';
 import {runsN} from '../runs/facts.js';
 import {discardPost, dontCount, loadPost, postDirty, ppPost, splitNames} from '../runs/post.js';
 import {repsArg, repsHtml, repsText} from '../runs/study.js';
-import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotAlso, plotAlsoName, plotAlsoText, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotNumbers, plotOwn, plotRuns, plotShown, plotStepFix, plotsDirty} from './data.js';
+import {PLOT_AS, PLOT_ERR, PLOT_LS, PLOT_MS, PLOT_PAL, PLOT_TPL, plotAlso, plotAlsoName, plotAlsoText, plotBy, plotDark, plotDirty, plotDecided, plotDistinct, plotExpr, plotField, plotFields, plotLineLabel, plotLook, plotNames, plotNum, plotPairs, plotRunFields, plotChosen, plotCurrent, plotNumbers, plotOwn, plotRuns, plotShown, plotStepFix, plotsDirty} from './data.js';
 import {plotDownload, plotPdfAll} from './export.js';
 import {PLOT_BASES, PLOT_SCALES, PLOT_SCALE_TIP, plotAll, plotColor, plotFigSvg, plotFmt, plotLabelY, plotPanelTitle, plotScale, unitOf} from './svg.js';
 // --- the tab ---
@@ -53,8 +53,8 @@ export function plotTabHtml() {
     <span class="meta">${plotSaid()}</span>
     <span style="margin-left:auto" class="row"><select data-pladd style="width:auto" title="A new plot (from a template: change anything after)"><option value="">+ Plot…</option>${PLOT_TPL.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select>
     ${repsHtml(o && o.warmup)}${app.runPlot.plots.length ? '<button class="small" data-plpdf title="All plots in one PDF, a page each (those without points left out)">PDF of all</button>' : ''}<button class="small" data-plrefresh title="The runs anew (e.g. after more finished)">Refresh</button></span></div>
-    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: ${plotCurrent() ? 'the completed runs in the results' : 'the runs chosen (Data above)'}${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.</div>${o && o.total > (o.runs || []).length
-      ? `<div class="banner warn" data-plcut style="margin-top:8px">Only the first ${nfmt(o.runs.length)} of ${nfmt(o.total)} runs are plotted (by machine, then data point): the plots lack the others, of the last machines most. Choose fewer runs (Data above) to see all of those.</div>` : ''}`;
+    <div class="meta">The values of Post-process${postDirty() ? ' <b>as edited there (not saved yet)</b>' : ''}: ${plotCurrent() ? 'the completed runs in the results' : 'the runs chosen (Data above)'}${o && o.warmup ? `, ${repsText()}` : ''}; each point the repeats of its runs combined, its error bar their spread.</div>${o && o.total > (o.shown ?? (o.runs || []).length)
+      ? `<div class="banner warn" data-plcut style="margin-top:8px">Only the first ${nfmt(o.shown ?? o.runs.length)} of ${nfmt(o.total)} runs are plotted (by machine, then data point): the plots lack the others, of the last machines most. Choose fewer runs (Data above) to see all of those.</div>` : ''}`;
   if (!o) return head + `<p class="meta${app.runPlot.busy ? ' pulse' : ''}" style="padding:8px">${app.runPlot.busy ? 'taking the values from the runs…' : ''}</p>`;
   if (o.error) return head + `<div class="banner err" style="margin-top:8px">${esc(o.error)}</div>`;
   app.runPlot.cache = [];
@@ -105,7 +105,7 @@ function plotCardHtml(p, i) {
   const fixedHtml = others.map(a => {
     const imp = fixed[a] === undefined ? pairImplied(fixed, pairs, a) : null;  // (paired with one fixed: what goes with it)
     const tip = imp ? `goes with ${imp.by.map(b => `${valueTitle(b)} = ${plotShown(b, fixed[b])}`).join(', ')} (they vary together)` : `only the runs with this ${valueTitle(a)} (all: they are mixed into the points)`;
-    return `<label title="${esc(tip)}">${esc(valueTitle(a))} <select data-pfix="${esc(a)}" style="width:auto">${opt('', fixed[a] ?? '', imp ? `${plotShown(a, imp.v)} (with ${imp.by.map(valueTitle).join(', ')})` : 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String(fixed[a] ?? ''), String(plotShown(a, v)))).join('')}</select></label>`;
+    return `<label title="${esc(tip)}">${esc(valueTitle(a))} <select data-pfix="${esc(a)}" style="width:auto">${opt('', fixed[a] ?? '', imp ? `${plotShown(a, imp.v)} (with ${imp.by.map(valueTitle).join(', ')})` : 'all')}${plotDistinct(runs, a).map(v => opt(String(v), String(fixed[a] ?? ''), String(plotShown(a, v)))).join('')}${fixed[a] === undefined || plotDistinct(runs, a).some(v => String(v) === String(fixed[a])) ? '' : opt(String(fixed[a]), String(fixed[a]), `${plotShown(a, fixed[a])} (not in the runs)`)}</select></label>`;
   }).join('');
   // (of a scaling plot, or one that has it, or had it just now: its field keeps the focus)
   const ae = document.activeElement, baseHtml = p.baseline !== undefined || ae && ae.matches(`.plotcard[data-plot="${i}"] [data-pk="baseline"]`) || !d.cat && (as === 'speedup' || as === 'efficiency' || p.ideal || ['strong', 'weak'].includes(p.template))
@@ -132,8 +132,9 @@ function plotCardHtml(p, i) {
   const chipsHtml = chips.length ? `<div class="row meta" style="gap:6px;margin:2px 0 4px">in these texts: ${chips.map(([n, t]) => `<a${asBtn()} class="phchip" data-plph="{${esc(n)}}" title="${esc(t)}: insert {${esc(n)}} at the cursor${n === 'nruns' ? '' : ` (a part of 4x8: {${esc(n)}[0]}, {${esc(n)}[1]})`}"><code>{${esc(n)}}</code></a>`).join(' ')}</div>` : '';
   const pk = app.runPlot.pick && app.runPlot.pick.i === i ? app.runPlot.pick : null, pq = pk && P.list[pk.k || 0], pd = pq && pq.d;
   const pick = pd && pd.lines[pk.li] && pd.lines[pk.li].pts[pk.pi];
+  const byText = r => r.by && pick.runs.some(q => JSON.stringify(q.by) !== JSON.stringify(r.by)) ? ` <span class="meta">${esc(Object.entries(r.by).map(([k, v]) => `${k} = ${v}`).join(', '))}</span>` : '';  // (a point that mixes them)
   const pickHtml = pick ? `<div class="plotpick"><div class="row">${P.panels ? `<span class="meta">${esc(pq.title)}:</span> ` : ''}<b>${esc(pd.lines[pk.li].text)}</b> <span class="meta">at ${esc(p.x)} = ${esc(plotFmt(pick.x))}: ${pick.runs.length} run${pick.runs.length > 1 ? 's' : ''} (${esc(plotLabelY(p) === (p.y || []).join(', ') ? '' : 'the y of each run: ')}${esc(pd.lines[pk.li].y)})</span><button class="small" data-plpickx style="margin-left:auto">Close</button></div>
-    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td>${plotCurrent(p) ? `<button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots, no repeat of its point (as unticking it in Post-process)">Leave out</button>` : ''}</td></tr>`).join('')}</table></div>` : '';
+    <table class="runs"><tr><th>run</th><th class="num">y</th><th></th></tr>${pick.runs.map(r => `<tr><td class="mono">${esc(r.name)}${byText(r)}${r.state && r.state !== 'completed' ? ' ' + badge(r.state) : ''}</td><td class="num mono">${esc(plotFmt(r.y))}</td><td>${plotCurrent(p) ? `<button class="small" data-plout="${r.id}" data-plslug="${esc(r.slug ?? '')}" title="Not to count: out of the results and the plots${r.by ? ', all its results' : ''}, no repeat of its point (as unticking it in Post-process)">Leave out</button>` : ''}</td></tr>`).join('')}</table></div>` : '';
   const set = `<div class="plotctl"><label>x ${sel('x', p.x, xs, 'along the x-axis: a value of the runs, or a number', '180px')}</label><span class="plnames" title="more rows of labels under the x-axis: another value (or number) of the same points, at each of them">also under x ${alsoHtml}</span>${plotScaleCtl(p, 'x', d.cat)}
       <label>y ${yRows}</label><button class="small" data-pyadd title="Another number on the same axis (same unit)">+ y</button>${plotScaleCtl(p, 'y')}
       <label>as ${sel('as', as, PLOT_AS, 'speedup t₀/t and the efficiency take the time at the baseline as t₀, x₀ its x (strong: t₀·x₀/(x·t); weak: t₀/t); per x: the value divided by x (e.g. GFLOP/s per node)')}</label>
@@ -141,7 +142,7 @@ function plotCardHtml(p, i) {
       ${baseHtml}
       ${chk('ideal', 'ideal line', 'the ideal of each line, from its point at the baseline (dashed)')}</div>
     <div class="plotctl"><span class="plnames" title="a plot per value of these (of several: per combination of theirs there is), side by side (columns of them in a row); in each the lines of the series">plot series ${names('panels', pan, ser, 'a plot per value of these, side by side (a plot series); of several a plot per combination there is')}</span>
-      ${pan.length ? `<label title="the plots in a row; then the next row (empty: ${Math.min(P.list.length || 1, 3)})">columns <input type="number" data-pk="columns" value="${esc(p.columns ?? '')}" placeholder="${Math.min(P.list.length || 1, 3)}" min="1" step="1" style="width:56px"></label>
+      ${pan.length ? `<label>columns ${sel('columns', p.columns ?? '', [['', `auto (${Math.min(P.count || 1, 3)})`], ...new Set([1, 2, 3, 4, 5, 6, ...(p.columns > 6 ? [p.columns] : [])]), ...pan.map(k => [k, `one per ${valueTitle(k)}`])], 'the plots in a row, then the next row; or a column per value of one of the plot series: then a row per value of the others')}</label>
         ${chk('share_x', 'shared x', 'one x-axis range in all the plots (its numbers under the bottom row only)')}${chk('share_y', 'shared y', 'one y-axis range in all the plots (its numbers in the left column only)')}
         <label>plot title ${txt('panel_title', plotPanelTitle(pan), '150px', 'the title of each plot: {NAME} of its value filled in; the figure\'s title (title, below) above them all')}</label>` : ''}</div>
     <div class="plotctl"><span class="plnames">series ${names('series', ser, pan, 'a line (and colour) per value of these; of several a line per combination there is')}</span>
@@ -251,6 +252,11 @@ export function leavePost() {
 // a plot's series or plot series: one name a text (as it always was), several a list, none no key; a name no longer of the plot
 // series: a title that names it gone (of the plot series before)
 function plotNamesSet(p, k, ns) {
+  if (k === 'panels') {  // (columns: one per value of one of them; Nf, a result for each, ticked beside another: that)
+    const b = plotBy().find(n => ns.includes(n));
+    if (typeof p.columns === 'string' && !ns.includes(p.columns)) delete p.columns;
+    if (b && ns.length > 1 && ns.length > plotNames(p.panels).length && p.columns === undefined) p.columns = b;
+  }
   if (k === 'panels' && plotNames(p.panels).some(n => !ns.includes(n) && String(p.panel_title || '').includes(`{${n}`))) delete p.panel_title;
   if (ns.length > 1) p[k] = ns; else if (ns.length) p[k] = ns[0]; else delete p[k];
 }
@@ -268,7 +274,7 @@ function plotSet(i, k, v) {
     p.x_also_labels = Object.fromEntries(Object.entries(p.x_also_labels).filter(([n]) => plotNames(p.x_also).includes(n)));
     if (!Object.keys(p.x_also_labels).length) delete p.x_also_labels;
   }
-  if (k === 'columns' && p.columns !== undefined) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
+  if (k === 'columns' && p.columns !== undefined && !plotNames(p.panels).includes(p.columns)) { const c = Math.round(+p.columns); if (c >= 1) p.columns = c; else delete p.columns; }
   if (k === 'x' || k === 'series' || k === 'panels') {  // (a name is x, a series or a plot series: the last one chosen; what is one of them is no longer fixed, nor what it alone decided with it)
     const now = k === 'x' ? [p.x] : plotNames(p[k]);
     for (const o of ['series', 'panels']) if (o !== k && plotNames(p[o]).some(n => now.includes(n))) plotNamesSet(p, o, plotNames(p[o]).filter(n => !now.includes(n)));

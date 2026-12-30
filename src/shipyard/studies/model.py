@@ -15,6 +15,7 @@ from .exprs import computed_order, check_calc, check_derive
 from .plots import SHOW_REPEATS, check_plots
 from .script import script_header_end
 from .envs import build_id, env_problem
+from .by import check_by_names
 from .extract import check_extract, check_outputs, check_columns, collect_globs
 from .views import StudyViews
 from .checks import OTHER_DIR, StudyChecks
@@ -275,6 +276,7 @@ class Study(StudyViews, StudyChecks, StudyPoints, StudyBuild, StudyOld, StudyNev
     for x in self.derive_cols:
       self.step_key(x, f"derived column {x['name']}")
     check_columns(self.extract, self.derive_cols, self.codes, self.name)  # (a name of values taken and derived columns: once, or of each code)
+    check_by_names(self.extract, self.derive_cols, {*self.value_names(), *self.computed}, self.name)
     self.plots = check_plots(d.get("plot", []), self.name)
     self.show_repeats = d.get("show_repeats", "repeats")  # (the runs Plot, Results and Post-process use: SHOW_REPEATS)
     if self.show_repeats not in SHOW_REPEATS:
