@@ -258,10 +258,10 @@ class PlotNamesTest(unittest.TestCase):
     self.assertEqual(tomllib.loads(text)["plot"], got)
 
   def test_legend(self):
-    """legend: a corner of the plot, or outside of it: on the right, below."""
-    for ok in ("top right", "outside right", "outside below", "none"):
+    """legend: a corner of the plot, or outside of it: on the right, on the left, above, below."""
+    for ok in ("top right", "outside right", "outside left", "outside above", "outside below", "none"):
       self.assertEqual(check_plots([{**self.P, "legend": ok}], "s")[0]["legend"], ok)
-    for bad in ("outside", "outside left", "right", 1):
+    for bad in ("outside", "outside top", "right", 1):
       with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "legend"):
         check_plots([{**self.P, "legend": bad}], "s")
 

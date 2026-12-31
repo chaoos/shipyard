@@ -299,7 +299,7 @@ class ByPlotTest(PageTest):
   def test_the_script(self):
     pg = self.plot(panels=["step", "Nf"], columns="Nf", fixed={})
     texts = []
-    for kw in ({}, {"legend": "outside right"}, {"share_x": True, "share_y": True}):
+    for kw in ({}, {"legend": "outside right"}, {"legend": "outside left"}, {"legend": "outside above", "title": "Times"}, {"share_x": True, "share_y": True}):
       self.set(pg, **kw)
       texts.append(self.got(pg, "py"))
       compile(texts[-1], "plot.py", "exec")

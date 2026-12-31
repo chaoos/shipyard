@@ -96,9 +96,9 @@ const legendWidth = e => Math.ceil(44 + 1.1 * textWidth(legendShown(e), 11.5)); 
 const legendRow = (e, lx, y, th) => (e.ideal ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="1.5" stroke-dasharray="5 4"/>`
   : (e.look.dash !== 'none' ? `<path d="M${lx + 8},${y}h22" fill="none" stroke="${e.c}" stroke-width="2"${plotDashAttr(e.look.dash)}/>` : '') + (e.look.mark ? plotMark(e.look.mark, lx + 19, y, 4, e.c, th.bg) : ''))
   + `<text x="${lx + 36}" y="${y + 4}" font-size="11.5" fill="${th.ink}">${esc(legendShown(e))}</text>`;
-// Below the figure (W wide, y0 high), as many beside each other as there is room for; cols: in columns of one width, from the
-// y-axis on (a phone: each as wide as it is, over the whole width): {svg, w: 0, h (how much higher the figure is), n (columns)}
-function legendBelow(ent, W, y0, th, cols) {
+// Below the figure (W wide, y0 high) or above its plots (from y0 on), as many beside each other as there is room for; cols: in columns
+// of one width, from the y-axis on (a phone: each as wide as it is, over the whole width): {svg, w: 0, h (how much higher the figure is), n (columns)}
+function legendAcross(ent, W, y0, th, cols) {
   const x0 = cols ? 62 : 8, es = ent.map(q => ({...q, label: plotCut(q.label, 11.5, W - x0 - 44), whole: true})), one = cols ? Math.max(...es.map(legendWidth)) : 0;
   let x = x0, y = y0 + 10, svg = '';
   for (const e of es) {
@@ -108,10 +108,10 @@ function legendBelow(ent, W, y0, th, cols) {
   }
   return {svg, w: 0, h: y - y0 + 16, n: Math.max(1, Math.floor((W - 4 - x0 + 6) / (one + 6)))};
 }
-// On the right of it, one below another from top on: {svg, w (how much wider the figure is), h (higher: more of them than it has room for)}
-function legendRight(ent, W, H, top, th) {
+// Beside it (H high), from x on, one below another from top on: {svg, w (how much wider the figure is), h (higher: more of them than it has room for)}
+function legendBeside(ent, x, H, top, th) {
   const es = ent.map(q => ({...q, label: plotCut(q.label, 11.5, 360), whole: true}));
-  return {svg: es.map((e, i) => legendRow(e, W - 10, top + 8 + 18 * i, th)).join(''), w: Math.max(...es.map(legendWidth)), h: Math.max(0, top + 18 * es.length + 8 - H)};
+  return {svg: es.map((e, i) => legendRow(e, x, top + 8 + 18 * i, th)).join(''), w: Math.max(...es.map(legendWidth)), h: Math.max(0, top + 18 * es.length + 8 - H)};
 }
 // (a text in lines of at most w px; one line cut to it)
 const wide = (t, size) => 1.1 * textWidth(t, size);
@@ -150,6 +150,7 @@ function plotAlsoSvg(p, d, ks, lines, sx, y0, x0, x1, th, out) {
 // o (a plot of a plot series): k its index (data-pt="k:line:point"), at [x, y] in the figure, title, idx (line label →
 // its index in all: the same colour and marker in each), cat, cats, xv, yv (shared axes: all the plots' values in its
 // range), noXLab, noYLab (shared: the ticks' numbers and the label once, bottom row, left column), ent (the legend in it; none: none),
+// over (left free between its title and the plot, of H: a legend above it),
 // alsoN (the rows under the x-axis it has room for; none: all), alsoLines (their points: shared x, of all the column's plots),
 // places (an array: the rows' places pushed, the script's), small (on a phone, W wide on the screen as here: less at its sides, its
 // title in lines, its ticks named where there is room; its height put in: h)
@@ -162,7 +163,7 @@ function plotSvg(p, d, mode, W = 760, H = 440, hit = true, o = {}) {
   const ml = sm ? 52 : 70, mr = sm ? 10 : 20, pw = W - ml - mr;
   const room = sm && cat ? pw / cats.length : 0, tilt = room && cats.some(c => wide(catT(c), 11) > room - 6), tiltW = tilt ? Math.min(110, Math.max(...cats.map(c => wide(catT(c), 11)))) : 0;  // (names that do not fit beside each other: at a slant)
   if (sm && !o.at) { H += Math.round(.6 * tiltW); o.small.h = H; }
-  const mt = sm && title ? 14 + 18 * names.length : title ? 36 : 14, mb = 48 + 32 * nA + Math.round(.6 * tiltW), ph = H - mt - mb;
+  const mt = (sm && title ? 14 + 18 * names.length : title ? 36 : 14) + (o.over || 0), mb = 48 + 32 * nA + Math.round(.6 * tiltW), ph = H - mt - mb;
   const font = 'font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"';
   let svg = `<svg xmlns="http://www.w3.org/2000/svg"${o.at ? ` x="${o.at[0]}" y="${o.at[1]}"` : ''} viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" ${font}><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
   if (sm) names.forEach((t, i) => { svg += `<text x="10" y="${19 + 18 * i}" font-size="14" font-weight="600" fill="${th.ink}">${xe(t)}</text>`; });
@@ -320,16 +321,20 @@ function plotLegend(p, P, mode) {
   if (P.list.some(q => q.d.lines.some(l => l.ideal.length > 1))) ent.push({label: 'ideal', c: PLOT_INK[mode].muted, ideal: true});
   return p.legend !== 'none' && (ent.length > 1 || (p.y || []).length > 1 || P.all.length > P.lines.length) ? ent : [];
 }
-// The legend outside the plot, one for all the plots of a plot series: below them, or on the right from the first row's top on;
-// a phone's always below. {svg, w, h}: how much wider, higher the figure (W × H, plotDims) is with it; none: 0
+// The legend outside the plot, one for all the plots of a plot series: below them, above (under the title), or on the right or left from
+// the first row's top on; a phone's always below. {svg, w, h}: how much wider, higher the figure (W × H, plotDims) is with it, x, y: how
+// far the plots move for it; none: 0
 export const plotOutside = p => String(p.legend || '').startsWith('outside');
 function legendOutside(p, P, mode, W, H, small) {
   const ent = small || plotOutside(p) ? plotLegend(p, P, mode) : [], th = PLOT_INK[mode];
-  if (!ent.length) return {svg: '', w: 0, h: 0};
-  if (small || p.legend === 'outside below') return legendBelow(ent, W, H, th, !small);
-  return legendRight(ent, W, H, P.panels ? plotDims(p, P).top + 36 : plotTitle(p, P.d) ? 36 : 14, th);
+  if (!ent.length) return {svg: '', w: 0, h: 0, x: 0, y: 0};
+  if (small || p.legend === 'outside below') return {...legendAcross(ent, W, H, th, !small), x: 0, y: 0};
+  const title = plotTitle(p, P.d);
+  if (p.legend === 'outside above') { const a = legendAcross(ent, W, title ? 30 : 2, th, true); return {...a, x: 0, y: a.h}; }
+  const left = p.legend === 'outside left', b = legendBeside(ent, left ? 0 : W - 10, H, P.panels ? plotDims(p, P).top + 36 : title ? 36 : 14, th);
+  return {...b, x: left ? b.w : 0, y: 0};
 }
-// the size of the figure with its legend (a download's); n: the columns of one below it
+// the size of the figure with its legend (a download's); n: the columns of one below or above it
 export function plotFigDims(p, P) { const {W, H} = plotDims(p, P), lg = legendOutside(p, P, 'light', W, H); return {W: W + lg.w, H: H + lg.h, n: lg.n}; }
 const figOpen = (W, H, th, max = W) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="max-width:${max}px" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="${th.bg}"/>`;
 // The figure (SVG): the plot, or the plots of a plot series in a grid; shared x, y: one range in all (the numbers once).
@@ -339,9 +344,11 @@ const figOpen = (W, H, th, max = W) => `<svg xmlns="http://www.w3.org/2000/svg" 
 export function plotFigSvg(p, P, mode, hit = true, places = null, small = null) {
   const inIt = small || plotOutside(p) ? null : plotLegend(p, P, mode);
   if (!P.panels) {
-    const {W, H} = plotDims(p, P, small), o = {ent: inIt, places: places ? (places[0] = []) : undefined, small: small && {}}, one = plotSvg(p, P.d, mode, W, H, hit, o);
-    const h = small ? o.small.h : H, lg = legendOutside(p, P, mode, W, h, small);
-    if (!small && !lg.svg) return one;
+    const {W, H} = plotDims(p, P, small), o = {ent: inIt, places: places ? (places[0] = []) : undefined, small: small && {}};
+    let lg = small ? null : legendOutside(p, P, mode, W, H, small);
+    const one = plotSvg(p, P.d, mode, W, H + (lg ? lg.y : 0), hit, lg && lg.svg ? {...o, at: [lg.x, 0], over: lg.y} : o), h = small ? o.small.h : H;
+    if (small) lg = legendOutside(p, P, mode, W, h, small);  // (as high as it came to be)
+    else if (!lg.svg) return one;
     return figOpen(W + lg.w, h + lg.h, PLOT_INK[mode], small ? W : Math.round((W + lg.w) * 860 / 760)) + one + lg.svg + '</svg>';  // (the plot as large as without it: css/study.css .plotfig)
   }
   if (small) { const cols = Math.max(1, Math.min(P.cols, Math.floor(small.w / 340))), list = cols < P.cols ? P.list.filter(q => !q.hole) : P.list; P = {...P, list, cols, rows: Math.ceil(list.length / cols)}; }  // (a grid that has no room: its plots one after another)
@@ -352,10 +359,10 @@ export function plotFigSvg(p, P, mode, hit = true, places = null, small = null) 
   const lg = legendOutside(p, P, mode, W, H, small);
   let svg = figOpen(W + lg.w, H + lg.h, th) + lg.svg;
   if (small && title) plotLines(title, 16, W - 20).forEach((t, i) => { svg += `<text x="10" y="${22 + 20 * i}" font-size="16" font-weight="600" fill="${th.ink}">${esc(t)}</text>`; });
-  else if (title) svg += `<text x="16" y="24" font-size="16" font-weight="600" fill="${th.ink}">${esc(title)}</text>`;
+  else if (title) svg += `<text x="${lg.x + 16}" y="24" font-size="16" font-weight="600" fill="${th.ink}">${esc(title)}</text>`;
   const first = P.list.findIndex(q => !q.d.none);  // (the first one drawn has the legend in it; of a row, the y-axis' numbers shared)
   P.list.forEach((q, k) => {
-    const r = Math.floor(k / P.cols), h = rh[r], at = [pw * (k % P.cols), top + rh.slice(0, r).reduce((a, b) => a + b, 0)];
+    const r = Math.floor(k / P.cols), h = rh[r], at = [lg.x + pw * (k % P.cols), lg.y + top + rh.slice(0, r).reduce((a, b) => a + b, 0)];
     if (places) places[k] = [];
     if (q.hole) return;
     if (q.d.none) { svg += `<svg x="${at[0]}" y="${at[1]}" width="${pw}" height="${h}"><text x="70" y="22" font-size="14" font-weight="600" fill="${th.ink}">${esc(q.title)}</text><text x="${pw / 2}" y="${ph / 2}" text-anchor="middle" font-size="12" fill="${th.muted}">no points</text></svg>`; return; }

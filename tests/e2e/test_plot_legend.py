@@ -1,4 +1,4 @@
-"""A plot's legend outside of it, on the right or below: one for all the plots of a plot series, its labels in full, the plots
+"""A plot's legend outside of it, on the right, on the left, above or below: one for all the plots of a plot series, its labels in full, the plots
 as large as without it; in the downloads too; a phone has it below, wherever it is elsewhere."""
 
 import re
@@ -106,12 +106,39 @@ class PlotLegendTest(PageTest):
     self.assertEqual(self.legend(pg, "none")["own"], [])
     self.assertEqual(pg.errors, [])
 
+  def test_left_and_above(self):
+    """On the left: the plot as large, moved to the right of it; above: under the title, the plot below it."""
+    pg = self.plots()
+    pg.set_viewport_size({"width": 1800, "height": 1000})
+    area = """() => { const f = document.querySelector('#pl [data-plot="0"] .plotfig > svg'), m = f.getScreenCTM(), r = f.querySelector('clipPath rect').getBBox(), g = f.querySelector('g[clip-path]').getScreenCTM();
+      const t = [...f.querySelectorAll('text[font-weight]')][0].getBoundingClientRect();
+      return {plot: [(g.e - m.e) / m.a + r.x, (g.f - m.f) / m.d + r.y, r.width, r.height].map(Math.round), titled: Math.round((t.bottom - m.f) / m.d)}; }"""
+    was = pg.evaluate(area)
+    self.assertEqual(was["plot"][:2], [70, 30])
+    right = self.legend(pg, "outside right")
+    left = self.legend(pg, "outside left")
+    self.assertEqual((left["size"], left["own"], left["inner"]), (right["size"], right["own"], []))
+    now, dx = pg.evaluate(area), left["size"][0] - 760
+    self.assertEqual(now["plot"], [70 + dx, 30, *was["plot"][2:]])
+    scale = (left["fig"][2] - left["fig"][0]) / left["size"][0]
+    self.assertTrue(all(left["fig"][0] <= b[0] and b[2] <= left["fig"][0] + dx * scale + 1 for b in left["at"]), left)
+    above = self.legend(pg, "outside above")
+    self.assertEqual((above["own"], above["size"][0]), (right["own"], 760))
+    now, dy = pg.evaluate(area), above["size"][1] - 440
+    self.assertGreater(dy, 0)
+    self.assertEqual(now["plot"], [70, 30 + dy, *was["plot"][2:]])
+    scale = (above["fig"][3] - above["fig"][1]) / above["size"][1]
+    self.assertTrue(all((b[1] - above["fig"][1]) / scale >= now["titled"] - 2 and (b[3] - above["fig"][1]) / scale <= now["plot"][1] for b in above["at"]), (above, now))
+    self.assertEqual(self.legend(pg, "outside below")["size"], above["size"])
+    self.assertEqual(pg.errors, [])
+
   def test_points(self):
     """A point is still found under the pointer: a click names its runs."""
     pg = self.plots()
-    self.legend(pg, "outside right")
-    pg.locator('#pl [data-plot="0"] [data-pt="0:1:1"]').click()
-    expect(pg.locator("#pl .plotpick")).to_contain_text("m=b")
+    for where in ("outside right", "outside left", "outside above"):
+      self.legend(pg, where)
+      pg.locator('#pl [data-plot="0"] [data-pt="0:1:1"]').click()
+      expect(pg.locator("#pl .plotpick")).to_contain_text("m=b")
     self.assertEqual(pg.errors, [])
 
   def test_a_plot_series(self):
@@ -119,9 +146,11 @@ class PlotLegendTest(PageTest):
     pg = self.plots()
     was = self.set(pg, panels="k", fixed={}, columns=2)
     self.assertEqual((len(was["plots"]), len(was["inner"]), was["own"]), (4, 3, []))
-    for where, grows, stays in (("outside right", 0, 1), ("outside below", 1, 0)):
+    for where, grows, stays, moved in (("outside right", 0, 1, False), ("outside below", 1, 0, False), ("outside left", 0, 1, True), ("outside above", 1, 0, True)):
       now = self.legend(pg, where)
-      self.assertEqual((now["plots"], now["own"], now["inner"]), (was["plots"], ["m=" + LONG, "m=b", "m=c"], []))
+      by = [now["size"][0] - was["size"][0], now["size"][1] - was["size"][1]] if moved else [0, 0]  # (on the left, above: the plots after it)
+      self.assertEqual(now["plots"], [[x + by[0], y + by[1], w, h] for x, y, w, h in was["plots"]])
+      self.assertEqual((now["own"], now["inner"]), (["m=" + LONG, "m=b", "m=c"], []))
       self.assertGreater(now["size"][grows], was["size"][grows])
       self.assertEqual(now["size"][stays], was["size"][stays])
       self.assertTrue(all(b[2] <= now["fig"][2] and b[3] <= now["fig"][3] for b in now["at"]), now)
@@ -135,6 +164,7 @@ class PlotLegendTest(PageTest):
     self.assertEqual(len(right["own"]), 36)
     self.assertGreater(right["size"][1], 36 * 18)
     self.assertLessEqual(max(b[3] for b in right["at"]), right["fig"][3])
+    self.assertEqual(self.legend(pg, "outside left")["size"], right["size"])
     below = self.legend(pg, "outside below")
     self.assertEqual(len({b[0] for b in below["at"]}), 1)
     self.set(pg, series=["m", "k", "n"], label="{k} {n}")
@@ -159,7 +189,7 @@ class PlotLegendTest(PageTest):
     pg = self.plots()
     for panels in (None, "k"):
       self.set(pg, panels=panels, fixed={} if panels else {"k": "one"})
-      for where in ("outside right", "outside below"):
+      for where in ("outside right", "outside left", "outside above", "outside below"):
         with self.subTest(panels=panels, where=where):
           w, h = self.legend(pg, where)["size"]
           svg = self.got(pg, "svg").decode()
@@ -172,7 +202,7 @@ class PlotLegendTest(PageTest):
           self.assertEqual([int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")], [2 * w, 2 * h])
           script = self.got(pg, "py").decode()
           compile(script, "plot.py", "exec")
-          self.assertEqual(len(re.findall(r"^(?:fig|ax|axes\[0\]\[-1\])\.legend\(", script, re.M)), 1)
+          self.assertEqual(len(re.findall(r"^(?:legend = )?(?:fig|ax|axes\[0\]\[-1\])\.legend\(", script, re.M)), 1)
           self.assertEqual(script.count('bbox_inches="tight"'), 2)
           self.assertLess(script.index("fig.tight_layout()"), script.index("frameon=False"))
     self.set(pg, panels=None, fixed={"k": "one"})
@@ -193,12 +223,13 @@ class PhonePlotLegendTest(phone.PhoneBase):
     pg = self.phone("#/runs/lg/plot", phone.PORTRAIT, "#pl .plotcard .plotfig svg")
     page_modules(pg)
     figs = []
-    for v in ("top right", "outside right", "outside below", "none"):
+    for v in ("top right", "outside right", "outside below", "none", "outside left", "outside above"):
       pg.evaluate("v => { shipyard.app.runPlot.plots[0].legend = v; shipyard.rerenderPlot(); }", v)
       figs.append(pg.evaluate(FIG))
     self.assertEqual(figs[0]["size"], figs[1]["size"])
     self.assertEqual(figs[0]["at"], figs[1]["at"])
     self.assertEqual(figs[0]["at"], figs[2]["at"])
+    self.assertEqual([f["at"] for f in figs[4:]], [figs[0]["at"]] * 2)
     self.assertEqual((len(figs[0]["own"]), figs[3]["own"]), (3, []))
     self.assertTrue(all(b[2] <= figs[0]["fig"][2] for b in figs[0]["at"]), figs[0])
     self.assertEqual(pg.errors, [])

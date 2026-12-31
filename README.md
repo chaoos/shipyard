@@ -1402,9 +1402,9 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   Title, axis labels, legend, colours, lines and markers can be set, and the label of each line in
   the legend: one for all (*line label*, e.g. `{SOLVER} solver`) or a line's own (beside its colour).
   The legend is in a corner of the plot (of a plot series: of its first one; labels cut at 36 letters) or
-  outside, on the right or below (`legend = "outside right"`, `"outside below"`): one for all the plots of a
-  plot series, its labels in full, the plots as large as without it, the figure and its downloads that much wider or
-  higher. A phone always has it below. An older shipyard refuses these two.
+  outside, on the right, on the left, above (under the title) or below (`legend = "outside right"`, `"outside left"`,
+  `"outside above"`, `"outside below"`): one for all the plots of a plot series, its labels in full, the plots as large
+  as without it, the figure and its downloads that much wider or higher. A phone always has it below. An older shipyard refuses these four.
   Where markers lie on top of each other, a line can be moved sideways by hand (*x-shift*, after
   its colour: pixels, negative to the left; saved as `offsets = {"BRANCH=main" = 6}` in `[[plot]]`,
   also in the matplotlib script); its values stay as they are. Each line can have a line of its own (solid,

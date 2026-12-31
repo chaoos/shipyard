@@ -35,6 +35,23 @@ function plotCsv(p, P) {
     ...also.map(([k]) => (pt.also || {})[k] ? plotAlsoText(k, pt.also[k], true) : '')]));
   return rows.map(r => r.map(q).join(',')).join('\n') + '\n';
 }
+// the script's legend outside the plots, once they have their place
+function pyOutside(p, P, title) {
+  const where = p.legend.slice(8), first = P.panels ? 'axes[0][0]' : 'ax', n = plotFigDims(p, P).n;
+  const at = (of, place) => `${of}.legend(*ordered(${P.panels ? 'list(handles.values()), list(handles.keys())' : '*ax.get_legend_handles_labels()'}), ${place}, frameon=False, fontsize=9)\n`;
+  if (where === 'below') return at('fig', `loc="upper center", bbox_to_anchor=(0.5, 0), ncol=${n}`);
+  if (where === 'right') return at(P.grid ? 'fig' : P.panels ? 'axes[0][-1]' : 'ax', `loc="upper left", bbox_to_anchor=(${P.grid ? '1, 0.92' : '1.02, 1'}), borderaxespad=0`);
+  if (where === 'left') return at('fig', `loc="upper right", bbox_to_anchor=(0, ${first}.get_position().y1), borderaxespad=0`);
+  // (above: the title over it)
+  if (!P.panels) return at('legend = ax', `loc="lower left", bbox_to_anchor=(0, 1), borderaxespad=0.2, ncol=${n}`) + (title ? `fig.canvas.draw()
+ax.set_title(ax.get_title("left"), loc="left", pad=6 + legend.get_window_extent().height * 72 / fig.dpi)
+` : '');
+  return `fig.canvas.draw()
+top = max(ax.get_tightbbox(fig.canvas.get_renderer()).y1 for ax in axes.flat if ax.get_visible()) / fig.bbox.height
+` + at('legend = fig', `loc="lower left", bbox_to_anchor=(${first}.get_position().x0, top), borderaxespad=0.2, ncol=${n}`) + (title ? `fig.canvas.draw()
+fig.suptitle(${JSON.stringify(title)}, x=0.01, y=legend.get_window_extent().y1 / fig.bbox.height + 0.01, ha="left", va="bottom", fontweight="bold")
+` : '');
+}
 function plotPy(p, P) {
   const drawn = P.list.filter(q => !q.d.none), columns = Math.min(P.cols, drawn.length);
   if (P.panels && !P.grid) P = {...P, list: drawn, cols: columns, rows: Math.ceil(drawn.length / columns)};  // (a plot of a plot series without points: not in the script; in a grid its place stays empty)
@@ -61,9 +78,7 @@ function plotPy(p, P) {
 for ax in ${P.grid ? 'axes.flat' : 'axes.flat[:len(PLOTS)]'}:
     for h, label in zip(*ax.get_legend_handles_labels()):
         handles.setdefault(label, h)
-` : ''}${p.legend === 'outside below' || P.grid ? 'fig.legend' : P.panels ? 'axes[0][-1].legend' : 'ax.legend'}(*ordered(${P.panels ? 'list(handles.values()), list(handles.keys())' : '*ax.get_legend_handles_labels()'}), ${p.legend === 'outside below'
-    ? `loc="upper center", bbox_to_anchor=(0.5, 0), ncol=${plotFigDims(p, P).n}` : `loc="upper left", bbox_to_anchor=(${P.grid ? '1, 0.92' : '1.02, 1'}), borderaxespad=0`}, frameon=False, fontsize=9)
-`, tight = outside ? ', bbox_inches="tight"' : '';
+` : ''}${pyOutside(p, P, title)}`, tight = outside ? ', bbox_inches="tight"' : '';
   const places = [], {H, top} = (plotFigSvg(p, P, 'light', false, places), plotDims(p, P)), also = plotAlso(p).length > 0;  // (the rows under the x-axis: where the figure has their labels)
   const axes = `${d.cat ? 'ax.set_xmargin(0.15)\n' : ''}${d.cat ? '' : pyScale('x', xsc, xsc.base || (two ? 2 : 10))}${pyScale('y', ysc, ysc.base || 10)}${ysc.kind === 'log' ? `ax.yaxis.set_major_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False))\nax.yaxis.set_minor_formatter(LogFormatter(${(ysc.base || 10) !== 10 ? `base=${ysc.base}, ` : ''}labelOnlyBase=False, minor_thresholds=(2, 0.6)))\n` : ''}${ysc.kind === 'linear' ? 'ax.set_ylim(bottom=min(0, ax.get_ylim()[0]))\n' : ''}${two && xsc.kind === 'log' && (xsc.base || 2) === 2 && !d.cat ? `ax.set_xticks(sorted({num(r[${py(p.x)}]) for r in ${P.panels && p.share_x ? 'ROWS' : 'rows'}}))\nax.get_xaxis().set_major_formatter(plt.ScalarFormatter())\n` : ''}ax.grid(True, alpha=0.3)\n`;
   const main = !P.panels ? `fig, ax = plt.subplots(figsize=(7.6, ${H / 100}))
