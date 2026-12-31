@@ -502,13 +502,13 @@ class PhoneTablesTest(PhoneBase):
         pg.locator("table.blist select[data-onfilter]").select_option("local%e2")
         expect(ticks).to_have_count(1)
 
-  def test_others_scroll_in_their_box(self):
-    """Results: wider than the screen, in a box that scrolls."""
+  def test_results(self):
+    """Results: cards too (their filters: test_results_page)."""
     for size in (PORTRAIT, SMALL):
       with self.subTest(size=size):
-        pg = self.phone(f"#/runs/{points.RES}/results", size, "#run-view .wrap table.runs")
+        pg = self.phone(f"#/runs/{points.RES}/results", size, "#res-tab table.res tr:has(td)")
         self.assertFits(pg)
-        self.assertGreater(pg.locator("#run-view .wrap").evaluate("e => e.scrollWidth - e.clientWidth"), 0)
+        self.assertCards(pg, "#res-tab table.res")
 
   def test_the_plan_of_run(self):
     pg = self.phone(f"#/runs/{points.NAME}/points", SMALL, "table.pgrid")

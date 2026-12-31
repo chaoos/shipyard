@@ -3,6 +3,7 @@
 // app.ptTable, of the study open (another: anew), no field of the form (.notform)
 import {app} from '../app.js';
 import {msgT, tT} from '../lib/names.js';
+import {pageTo, pagesHtml} from '../lib/pages.js';
 import {paint} from '../lib/paint.js';
 import {$, esc} from '../lib/util.js';
 import {errHtml} from './fields.js';
@@ -19,13 +20,6 @@ function ptState() {
   return app.ptTable;
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-// (the pages to go to: all of up to 9, else the first, the last and two on each side of this one)
-function pageNums(page, pages) {
-  if (pages <= 9) return [...Array(pages).keys()];
-  const out = [];
-  for (let i = 0; i < pages; i++) if (i === 0 || i === pages - 1 || Math.abs(i - page) <= 2) out.push(i);
-  return out;
-}
 // {bar, count, table} of the preview's points as app.ptTable has them; null: no points (yet)
 function ptView() {
   const p = app.runPrev;
@@ -51,12 +45,7 @@ function ptView() {
     `<tr>${r.cells.slice(0, given.length).map(td).join('')}${whereTd(r)}${r.problem && nd ? `<td class="pd" colspan="${nd + 1}">${bad(r)}</td>`
       : `${r.cells.slice(given.length).map((x, i) => td(x, i + given.length)).join('')}<td>${r.problem ? bad(r) : ''}</td>`}</tr>`).join('')}</table></div>
     ${!shown.length ? `<p class="meta">No point is as the filter asks.</p>` : ''}`;
-  const pgBtn = (i, label, name, off = '') => `<button type="button" data-ptpage="${i}" aria-label="${name}"${i === S.page ? ' class="on" aria-current="page"' : ''}${off ? ` disabled data-off="${off}"` : ''}>${label}</button>`;
-  let last = -1;
-  const nums = pageNums(S.page, pages).map(i => { const gap = i > last + 1 ? '<span class="meta">…</span>' : ''; last = i; return gap + pgBtn(i, i + 1, `page ${i + 1}`); }).join('');
-  const bar = rows.length > SIZES[0] ? `<div class="mbar ptpages notform"><span class="seg" role="group" aria-label="points on a page">${SIZES.map(n =>
-    `<button type="button" data-ptsize="${n}" class="${S.size === n ? 'on' : ''}" aria-pressed="${S.size === n}">${n || 'all'}</button>`).join('')}</span>
-    ${pages > 1 ? `<nav class="seg" aria-label="pages of the points">${pgBtn('prev', '‹', 'the page before', S.page === 0 && 'This is the first page')}${nums}${pgBtn('next', '›', 'the next page', S.page === pages - 1 && 'This is the last page')}</nav>` : ''}</div>` : '';
+  const bar = rows.length > SIZES[0] ? `<div class="mbar ptpages notform">${pagesHtml({page: S.page, pages, size: S.size, sizes: SIZES, at: 'pt', what: 'points'})}</div>` : '';
   const head = rows.length > 1 ? `<div class="mbar ptbar notform"><input type="search" id="sf-ptq" value="${esc(S.q)}" placeholder="filter: words, n>=2, SOLVER=cg,gmres" aria-label="filter the points" title="words, each somewhere in a row; a value by its name: NAME=a,b (one of them), !=, <, >, <=, >= (n>=2 n<=8)" spellcheck="false" autocomplete="off">
     ${bads ? `<label class="meta"><input type="checkbox" data-ptbad ${S.bad ? 'checked' : ''}> only with a problem</label>` : ''}
     <span class="meta" role="status" aria-live="polite" data-ptcount>${esc(count)}</span></div>` : '';
@@ -96,7 +85,7 @@ export function wirePoints() {
       const n = +b.dataset.ptsize;
       S.page = n && S.size ? Math.floor(S.page * S.size / n) : 0; S.size = n;
       try { localStorage.setItem('shipyard.points', String(n)); } catch { }
-    } else { const to = b.dataset.ptpage; S.page = to === 'prev' ? S.page - 1 : to === 'next' ? S.page + 1 : +to; }
+    } else S.page = pageTo(b.dataset.ptpage, S.page);
     redraw();
   });
 }

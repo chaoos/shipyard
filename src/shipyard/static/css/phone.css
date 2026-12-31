@@ -152,6 +152,19 @@
   .recent[data-cards][data-cards] > tbody > tr[data-id] > td { white-space: normal; } #recent.few > tbody > tr:first-child:has(> th) { display: none; }  /* (the last few: nothing to sort) */
   .recent[data-cards][data-cards] > tbody > tr > td:nth-child(3) { flex: 1 1 calc(100% - 150px); }
   .recent[data-cards][data-cards] > tbody > tr > td:last-child:not(:empty) { flex-basis: 100%; }
+  /* (the results: a card's number and title on its first line, a single value measured at its right; every head a chip that sorts, its
+     filter in the sheet of Filter) */
+  table.res[data-cards][data-cards] > * > tr > td { white-space: normal; } table.res[data-cards][data-cards] > * > tr > td.rn { order: -2; border: 0; padding: 0; } table.res[data-cards][data-cards] > * > tr > td[data-lt] { flex: 1 1 0; } table.res.one[data-cards][data-cards] > * > tr > td.met { order: -1; font-weight: 600; }
+  table.res[data-cards][data-cards] > * > tr > th[role="columnheader"]:has(.ptsort) { display: inline-flex; align-items: center; flex: none; order: 2; position: static; min-height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); }
+  table.res[data-cards][data-cards] > * > tr > th[role="columnheader"]:is(.sort-asc, .sort-desc) { border-color: var(--accent); } table.res button.ptsort { min-height: 36px; padding: 0 11px; } .resh2 { display: none; }
+  table.res[data-cards][data-cards] > * > tr:has(> th .ptsort)::before { content: 'sort by'; flex: none; order: 1; color: var(--muted); font-size: 12px; }
+  .rescount { gap: 0 8px; } .resbar .same { margin-left: 0; flex-basis: 100%; } .resline > .respages { display: none; }  /* (its pages: below the cards) */
+  .mbar.resbar { row-gap: 8px; } .reschips { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: 6px; } .reschips:not(:has(*)) { display: none; } #res-n { scroll-margin-top: calc(var(--hdr, 52px) + var(--svh, 0px) + 6px); } .mbar.resbar #res-q { flex: 1 1 0; width: auto; } .resall { display: inline-flex; align-items: center; min-height: 36px; } .reschip { line-height: 32px; font-size: 13.5px; max-width: 100%; } .reschip button { min-width: 32px; min-height: 32px; }
+  .mbar .respages { margin-left: 0; flex: 1 1 100%; flex-wrap: wrap; gap: 6px; } .mbar.respages.low { display: flex; flex-wrap: wrap; margin-top: 10px; }
+  .ressheet .rescol { display: flex; justify-content: space-between; gap: 14px; width: 100%; min-height: 44px; align-items: center; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; font-size: 15px; text-align: left; }
+  .ressheet .rescol > .on { color: var(--accent); font-weight: 600; } .ressheet .rescol > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ressheet .reslist { display: flex; flex-direction: column; max-height: none; } .ressheet .reslist label { min-height: 40px; align-items: center; padding: 0; font-size: 15px; } .ressheet .resfoot { position: sticky; bottom: calc(-1 * var(--pad)); margin: 10px calc(-1 * var(--pad)) calc(-1 * var(--pad)); padding: 8px var(--pad); background: var(--panel); border-top: 1px solid var(--line); }
+  .ressheet .resfoot > button { min-height: 40px; } .ressheet .resfoot > .primary { flex: 1; } .ressheet .resrange label { flex: 1; } .ressheet .resrange input { width: 100%; }
   /* (the jobs Run… would submit: what a job is, its five numbers below, each under its name) */
   table[data-cards="nums"][data-cards] > * > tr { grid-template-columns: repeat(5, minmax(0, 1fr)); column-gap: 6px; }
   table[data-cards="nums"][data-cards] > thead { display: none; }

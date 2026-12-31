@@ -58,6 +58,7 @@ import {wireJobs} from './points/jobs.js';
 import {wirePointsOverview} from './points/overview.js';
 import {wirePointGrid} from './points/grid.js';
 import {wirePost} from './runs/post.js';
+import {wireResults} from './runs/results.js';
 import {loadRun, wireStudy} from './runs/study.js';
 import {wireRunList} from './runs/view.js';
 import {loadVerify, wireVerify} from './runs/verify.js';
@@ -121,6 +122,7 @@ wireCleanup();  // (Configuration: Clean up)
 wireSettings();  // (Configuration: Settings)
 wireStudy();
 wireHistory();
+wireResults();  // (the tab Results: its search, filters, pages)
 wirePost();
 wirePlot();
 wireCopy();

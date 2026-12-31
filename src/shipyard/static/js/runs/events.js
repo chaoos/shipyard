@@ -118,7 +118,6 @@ export function wireRunView() {
   $('#run-view').addEventListener('mousedown', ev => { if (ev.target.closest('[data-ph], [data-wname]')) ev.preventDefault(); });  // (the field keeps its cursor)
   $('#run-view').addEventListener('change', ev => {
     const t = ev.target;
-    if (t.matches('[data-resfilter]')) { app.runResTarget = t.value; return renderRun(); }
     if (t.matches('[data-reps]')) {  // (warm-up and/or repeat runs: at least one)
       app.runReps = {...repsNow(), [t.dataset.reps]: t.checked};
       if (!app.runReps.warm && !app.runReps.rep) app.runReps[t.dataset.reps === 'warm' ? 'rep' : 'warm'] = true;

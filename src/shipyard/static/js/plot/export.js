@@ -6,14 +6,14 @@ import {PLOT_ERR, PLOT_MARKS, PLOT_PYLS, PLOT_PYMK, plotAlso, plotAlsoText, plot
 import {pdfOf} from './pdf.js';
 import {plotAll, plotColor, plotDims, plotFigDims, plotFigSvg, plotOutside, plotScale} from './svg.js';
 // --- downloads: made here (light) ---
-function plotSave(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+export function saveBlob(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 const plotFile = p => `${studyTitle()}-${String(p.name || 'plot').trim()}`.replace(/[^\w.-]+/g, '_');
 // figs: [{svg, W, H}], a page each; title: the document's
 function pdfSave(name, figs, title) {
   let r;
   try { r = pdfOf(figs, title); }
   catch (e) { return toast(`The PDF could not be made (${e.message}): download the SVG`, {kind: 'error'}); }
-  plotSave(name + '.pdf', new Blob([r.bytes], {type: 'application/pdf'}));
+  saveBlob(name + '.pdf', new Blob([r.bytes], {type: 'application/pdf'}));
   if (r.odd.length) toast(`PDF: no letters for ${r.odd.join(', ')} in its fonts, shown as ?: the SVG has them`, 8000);
 }
 const PLOT_CSV = ['series', 'y', 'value', 'low', 'high', 'repeats', 'ideal'];
@@ -172,16 +172,16 @@ fig.savefig(${py(name + '.png')}, dpi=200${tight})
 export function plotDownload(i, kind) {
   const p = app.runPlot.plots[i], P = plotAll(p), name = plotFile(p), {W, H} = plotFigDims(p, P);
   if (P.none) return toast('Nothing to download: the plot has no points');
-  if (kind === 'csv') return plotSave(name + '.csv', new Blob([plotCsv(p, P)], {type: 'text/csv'}));
-  if (kind === 'py') return plotSave(name + '.py', new Blob([plotPy(p, P)], {type: 'text/x-python'}));
+  if (kind === 'csv') return saveBlob(name + '.csv', new Blob([plotCsv(p, P)], {type: 'text/csv'}));
+  if (kind === 'py') return saveBlob(name + '.py', new Blob([plotPy(p, P)], {type: 'text/x-python'}));
   const svg = plotFigSvg(p, P, 'light', false);
   if (kind === 'pdf') return pdfSave(name, [{svg, W, H}], `${studyTitle()}: ${plotTitle(p, P.d) || p.name || 'plot'}`);
-  if (kind === 'svg') return plotSave(name + '.svg', new Blob([svg], {type: 'image/svg+xml'}));
+  if (kind === 'svg') return saveBlob(name + '.svg', new Blob([svg], {type: 'image/svg+xml'}));
   const img = new Image();
   img.onload = () => {
     const c = document.createElement('canvas'); c.width = W * 2; c.height = H * 2;
     const g = c.getContext('2d'); g.scale(2, 2); g.drawImage(img, 0, 0);
-    c.toBlob(b => plotSave(name + '.png', b), 'image/png');
+    c.toBlob(b => saveBlob(name + '.png', b), 'image/png');
   };
   img.onerror = () => toast('The PNG could not be made: download the SVG', 6000);
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);

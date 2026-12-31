@@ -418,12 +418,6 @@ class RunFactsTest(unittest.TestCase):
     self.assertEqual(run_js("runs/facts.js", "[m.outdatedOf({}), m.outdatedOf(null), m.isOutdated({outdated: []}), m.isOutdated({run: {outdated: ['c']}})]"),
                      [[], [], False, True])
 
-  def test_old_why(self):
-    """As the Results table reads it: a run the study no longer has, or one of its points, outdated too."""
-    got = run_js("runs/facts.js", """[m.oldWhy({run: {outdated: ['x']}, outdated: null}), m.oldWhy({gone: 'g', run: {state: 'completed'}}),
-      m.oldWhy({slug: 'n=1', run: {points: [{}], subs_gone: ['n=1']}}), m.oldWhy({run: null})]""")
-    self.assertEqual(got, [["x"], ["g"], ["no longer one of the study's points"], []])
-
   def test_builds_by_point(self):
     """The builds of each point where run groups make them differ; null where all are the same, or nothing is grouped."""
     runs = [{"slug": "a", "point": "a", "code": None, "variant": "demo:default|demo:x"}, {"slug": "b", "code": "other", "variant": "default"},
@@ -575,11 +569,6 @@ class CountChipsTest(unittest.TestCase):
 
   def test_gone(self):
     self.assertIn("1 no longer in the study", self.chips("{gone: 1}"))
-
-  def test_set_aside(self):
-    """Ended and not to count, by itself or as its Try or Run: what the number above leaves out of those no longer in the study."""
-    runs = [{"state": "completed", "off": True}, {"state": "failed", "aside": "Try #3 is not to count"}, {"state": "running", "off": True}, {"state": "completed", "off": False, "aside": None}]
-    self.assertEqual(run_js("runs/facts.js", f"{json.dumps(runs)}.map(x => m.setAside({{run: x}}))"), [True, True, False, False])
 
   def test_small(self):
     self.assertIn('class="chips counts small"', self.chips("{new: 1}, {small: true}"))

@@ -111,12 +111,12 @@ export async function loadResults(now = false, pts = false) {
   worked('results', r);
   app.runRes = {name, data, ...got};
 }
-// the rows of these results as the plan's runs have them (the run's badges; its place among those that count)
+// the rows of these results as the plan's runs have them (the run's badges; its place among those that count; at: which of them, as in results.csv)
 export function resultRows(d, rows) {
   const by = new Map([...d.runs, ...(d.gone || [])].filter(r => r.run).map(r => [r.run.id, r]));
-  return rows.map(x => {
+  return rows.map((x, at) => {
     const r = by.get(x.run), p = r && (pointsOf(r).find(q => q.slug === x.slug) || pointsOf(r)[0]), run = p ? p.run : {id: x.run, batch: x.batch};
-    return {...(p || {rep: x.rep}), target: x.target, slug: x.slug, values: x.values, warm: x.warm, version: x.version, in: true, run: {...run, state: x.state, metrics: x.metrics, elapsed: x.elapsed, node_hours: x.node_hours, nnodes: x.nnodes, ...(p ? {} : {current: x.current})}};
+    return {...(p || {rep: x.rep}), at, target: x.target, slug: x.slug, values: x.values, warm: x.warm, version: x.version, in: true, run: {...run, state: x.state, metrics: x.metrics, elapsed: x.elapsed, node_hours: x.node_hours, nnodes: x.nnodes, ...(p ? {} : {current: x.current})}};
   });
 }
 function setData(text) {

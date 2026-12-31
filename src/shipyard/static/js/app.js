@@ -92,7 +92,7 @@ export const app = {
   runReps: null,  // (as ticked, not saved yet; null: as saved)
   dataOf: {},  // (which runs Results, Post-process and Plot take, by study: a selection's text or the name of a saved one; none: the current ones. runs/data.js)
   runRes: null,  // (the results of that choice, other than the current ones: {name, data, out, failed}; runs/data.js loadResults)
-  runResTarget: '',  // (the results table: the runs of this target only; '' all)
+  resView: null,  // (how the Results tab is looked at: {of: the study, q, f, sort, dir, size, page}; runs/results.js)
   runHistOpen: null,  // (a study whose Settings → History opens when its form is loaded)
   runPost: null,  // {name, form: {extract, derive, combine}, orig, outputs, out, busy, run, file, timer, seq, error}
   runPlot: null,  // {name, plots, orig, out, busy, seq, pick: {i, k, li, pi}, cache: [the data of each plot (plotAll)]}

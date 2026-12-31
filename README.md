@@ -419,8 +419,8 @@ Every text box, the script editors too (job script, input files, scripts, TOML),
 smaller by its corner, as a textarea; it keeps that height while the page is open, and a double click on the
 corner makes it as tall as its text again.
 Every table with column headers sorts: click a header to sort by it, again for the other way, a third
-time for the order it came in (an arrow shows which). The target column of a study's Results and of
-Post-process → Runs is a select: the runs of one target only (with how many each has). In the tabs Runs (its first
+time for the order it came in (an arrow shows which). The target column of
+Post-process → Runs is a select: the runs of one target only (with how many each has); each column of a study's Results has a filter. In the tabs Runs (its first
 column's header) and Builds (target) it is the study's *on* beside the buttons: they show the runs or
 builds of that machine only, and Build, Run and the others act on it only. Numbers, sizes and times sort by value, text by
 its numbers too (`r2` before `r10`), empty cells last; in the matrix, builds by state (failed first). It
@@ -568,7 +568,7 @@ is kept while the page refreshes, and in the browser.
 - **On a phone** (a window up to 700 px wide, or a phone held sideways) the page is the same, everything in it, laid out for the
   screen: only the header stays as it scrolls, tabs and commands are lines that scroll sideways, *Save* and the commands on
   what is chosen are at the bottom of the screen. The list of the studies (the machines, the codes) is a line, open on a tap.
-  Tables are cards, a row each (sorted by the strip above them); Results scroll sideways in their box.
+  Tables are cards, a row each (sorted by the strip above them); the filters of Results' columns are in a sheet (*Filter*).
   *Builds* has the whole matrix on one screen: a column per machine, a small square per environment, always in the same place
   (more than 6 environments: how many of each state; more machines than fit: it scrolls sideways; *⋯* says what the colours mean, and has *Check remotes*). Tap a cell: a sheet with each of its builds, the environment's whole name, its state, error and *Update*; a line
   opens the build, *‹ Builds* goes back to where you were. Tap a code's or variant's name: its commit, its remote and its builds on every machine. Tap a
@@ -1204,6 +1204,16 @@ a value like `64x64x32`, `{a[0] * b[0]}` arithmetic of them, `{{NAME}}` writes `
   ```
   (`batches:` is still read.) Saved ones are in shipyard's database, not in study.toml (`shipyard study select NAME
   [--save NAME SPEC] [--delete NAME]`); a plot that names one not there draws the current attempts and says so.
+- **The Results tab:** above its table how many data points, repeats (of other *Data* than *Current*: attempts) and values taken from
+  them it has (*336 data points → 1,077 repeats → 13,428 values of `time`*; of several metrics: hover, how many of each); a
+  value that is the same in all rows is said there, not a column. `#` numbers the rows as they came: a row
+  keeps its number however the table is sorted or filtered. The table shows 100 rows at a time (or 50, 500).
+  The funnel in a column's head filters by it: its values to tick, each with how many rows it has as the other columns
+  are filtered; what a text contains; a number *from* – *to* (a time: `10m`, `1h 30m`); of a metric how its values spread, and the rows with or without one
+  where some are missing. The search field looks for each word in all columns (also a repeat's state), and takes
+  conditions by a column's name: `grace nodes>=8 Kernel=M,Mdag time<0.1` (`=`, `!=`, `<`, `>`, `<=`, `>=`; a comma: one of them). What is
+  asked is beside it, each with its ✕, and the counts say *42 of 336 data points*. *Download these N rows*: those rows of `results.csv`,
+  in the order shown. This is of the table only: what Post-process and Plot take is *Data*'s.
 - **The study's tabs:** **Overview** (first): the repeats as a bar (collected · failed · not run · queued/running · to do ·
   outdated · never run), by machine; *Since you last looked*: each Run since, by state (*#105 Thu 17:35: 2,790
   collected, 93 failed, 1,302 not run (warm-up failed), 1,116 queued (daint)*); a count chooses those repeats on Data

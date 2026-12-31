@@ -48,18 +48,11 @@ export const batchText = b => b ? `${b.kind === 'try' ? 'Try' : 'Run'} #${b.id}`
 // the study with one batch's runs only (what the table shows with it chosen: nothing to run)
 export const ofBatch = (d, b) => !b ? d : {...d, runs: d.runs.filter(r => r.run && r.run.batch === b.id), gone: (d.gone || []).filter(r => r.run.batch === b.id)};
 export const isOutdated = x => outdatedOf(x).length > 0;
-// the change since it ran accepted for it (Accept as current): {at, why}, or null; of a run of the plan or of /process
-export const acceptedOf = x => (x && x.run && x.run.accepted) || (x && x.accepted) || null;
 export const runsN = n => `${n} run${n === 1 ? '' : 's'}`;
 // why a run does not count whatever its own tick: its Try or Run is not to count (a trial of before); null
 export const asideOf = x => (x && x.run && x.run.aside) || (x && x.aside) || null;
 // (what keeps it out of the current results: not as it would run now, or that)
 export const outWhy = x => [...outdatedOf(x), ...(asideOf(x) ? [asideOf(x)] : [])];
-// The runs not as they would run now (outdated: the study, its build or its job script changed since; a point the
-// study no longer has): kept, but not of the current ones Results, Post-process and Plot take unless others are chosen (runs/data.js)
-export const oldWhy = r => !r || !r.run ? [] : r.gone ? [r.gone] : [...outWhy(r), ...(r.run.points && (r.run.subs_gone || []).includes(r.slug) ? ['no longer one of the study\'s points'] : [])];
-// a run that ended and is not to count, by itself or as its Try or Run
-export const setAside = r => !!r.run && (!!r.run.off || !!asideOf(r)) && !['waiting', 'submitting', 'pending', 'running'].includes(r.run.state);
 // what the empty tabs say of the data points (a point on a machine) Current leaves out (left: {outdated, off, gone} of the
 // server's answer; '': none, or a server of before)
 export function leftOutText(left) {
