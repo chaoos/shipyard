@@ -11,6 +11,7 @@ from pathlib import Path
 from tests.support import Sandbox  # (also puts src/ on sys.path)
 
 from shipyard import forms
+from shipyard.common import FieldError
 from shipyard.config import Config
 from shipyard.forms import (entity_text, entity_toml, flags_text, from_form, make_as_dirs, needs_text, parse_flags,
                             parse_needs, parse_tunnel, parse_vars, run_form, run_from_form, set_toml_key, split_key,
@@ -100,6 +101,13 @@ class EntityTomlTest(TempConfig, unittest.TestCase):
     d = {"path": "/x", "by": {"arch": {"default": {}}}}
     self.assertIn("[codes.x.by.arch.default]", entity_toml("codes", "x", d))
     self.assertEqual(roundtrip("codes", "x", d), d)
+
+  def test_empty_variant_table_written(self):
+    d = {"path": "/x", "machines": ["m"], "variants": {"plain": {}}}
+    self.assertIn("[codes.x.variants.plain]", entity_toml("codes", "x", d))  # (how a variant of nothing of its own is declared)
+    self.assertEqual(roundtrip("codes", "x", d), d)
+    cfg = self.config("\n".join([entity_toml("machines", "m", {"root": "/r"}), entity_toml("codes", "x", d)]))
+    self.assertEqual(sorted(cfg.variants("x")), ["default", "plain"])
 
   def test_key_order_and_subtables_after_keys(self):
     text = entity_toml("codes", "x", self.CODE)
@@ -225,6 +233,13 @@ branch = "v"
     self.assertNotIn("on", tomllib.loads(out)["codes"]["x"])
     self.assertNotIn("\n\n\n", out)
 
+  def test_removing_the_last_key_keeps_a_variant_or_by_table(self):
+    text = '[codes.x]\npath = "/x"\n\n[codes.x.variants.w]\nbuild_type = "Debug"\n\n[codes.x.by.arch.zen]\nbuild_type = "Debug"\n'
+    out = set_toml_key(text, ["codes", "x", "variants", "w"], "build_type", "")
+    self.assertEqual(tomllib.loads(out)["codes"]["x"]["variants"], {"w": {}})  # (the variant is still there)
+    out = set_toml_key(out, ["codes", "x", "by", "arch", "zen"], "build_type", None)
+    self.assertEqual(tomllib.loads(out)["codes"]["x"]["by"], {"arch": {"zen": {}}})  # (an empty one matches all the same)
+
   def test_removing_keeps_the_code_table_and_other_keys(self):
     out = set_toml_key(self.TEXT, ["codes", "x", "variants", "v"], "build_type", "")
     self.assertEqual(tomllib.loads(out)["codes"]["x"]["variants"]["v"], {"branch": "v"})
@@ -270,6 +285,14 @@ class VarsTest(unittest.TestCase):
         self.assertIn("machines.m vars", str(e.exception))
         self.assertIn(f"line {line}", str(e.exception))
 
+  def test_repeated_name_refused(self):
+    with self.assertRaises(ValueError) as e:
+      parse_vars("CC = gcc\nCC = clang", "machines.x vars")
+    self.assertIn("machines.x vars, line 2: CC again (first on line 1)", str(e.exception))
+    with self.assertRaises(ValueError) as e:  # (a list over several lines: the repeat's own line)
+      parse_vars('l = [\n  "a",\n  "b",\n]\nx = 1\nl = 2', "w")
+    self.assertIn("line 6: l again (first on line 1)", str(e.exception))
+
   def test_vars_text_reads_back(self):
     vals = {"a": "true", "b": "42", "c": "[a", "d": "{root}/x", "e": " padded", "f": "a=b", "g": "x # y",
             "h": 'with "quotes"', "i": "multi\nline", "j": "", "k": ["x" * 30, "y" * 30, "z" * 30], "l": 1.5,
@@ -278,6 +301,21 @@ class VarsTest(unittest.TestCase):
     self.assertIn("r = -O3 -g", text.splitlines())  # (plain text without quotes)
     self.assertIn('b = "42"', text.splitlines())  # (quoted: else a number)
     self.assertEqual(parse_vars(text, "w"), vals)
+
+  def test_dates_and_open_brackets_read_back(self):
+    vals = {"d": "2024-01-01", "t": "12:30:00", "dt": "2024-01-01T12:30:00Z", "ldt": "2024-01-01 12:30:00",
+            "x": "a[", "y": "1", "z": "a{", "w": "b[[c]", "v": "a]"}
+    text = vars_text(vals)
+    self.assertIn('d = "2024-01-01"', text.splitlines())  # (quoted: else a date)
+    self.assertIn('x = "a["', text.splitlines())  # (quoted: else a list that goes on)
+    self.assertEqual(parse_vars(text, "w"), vals)
+    data = from_form("machines", to_form("machines", {"root": "/r", "vars": vals}), "m")
+    self.assertEqual(roundtrip("machines", "m", data), {"root": "/r", "vars": vals})
+
+  def test_date_typed_unquoted_is_text(self):
+    got = parse_vars("d = 2024-01-01\nt = 12:30:00\ndt = 2024-01-01T12:30:00Z", "w")
+    self.assertEqual(got, {"d": "2024-01-01", "t": "12:30:00", "dt": "2024-01-01T12:30:00Z"})
+    self.assertEqual(tomllib.loads(entity_toml("machines", "m", {"vars": got}))["machines"]["m"]["vars"], got)
 
 
 class NeedsTunnelTest(unittest.TestCase):
@@ -348,6 +386,17 @@ class RunFormTest(unittest.TestCase):
     got = run_from_form({"run_sbatch": "  --a=1 \n\n--b", "run_requires_run_env": "A, B A\nC", "run_parallel": " 2 "}, "w")
     self.assertEqual(got, {"sbatch": ["--a=1", "--b"], "requires_run_env": ["A", "B", "C"], "parallel": 2})
 
+  def test_sbatch_lines(self):
+    got = run_from_form({"run_sbatch": "#SBATCH -p normal\n--account=x\n{opts}"}, "m")
+    self.assertEqual(got["sbatch"], ["-p normal", "--account=x", "{opts}"])
+    self.assertEqual(run_from_form({"run_sbatch": "  #SBATCH   --qos=a \n#SBATCH\n"}, "m")["sbatch"], ["--qos=a"])
+    for text, line in (("account=x", 1), ("\n-p a\n# comment", 3), ("#SBATCH time=1", 1)):
+      with self.subTest(text=text):
+        with self.assertRaises(ValueError) as e:
+          run_from_form({"run_sbatch": text}, "m")
+        self.assertIn(f"m run: sbatch options, line {line}:", str(e.exception))
+        self.assertIn("is no option", str(e.exception))
+
   def test_errors(self):
     for f, what in (({"run_launcher": "pbs"}, "scheduler"), ({"run_parallel": "0"}, "runs at once"),
                     ({"run_parallel": "two"}, "runs at once"), ({"run_requires_run_env": "OK 1BAD"}, "1BAD"),
@@ -388,7 +437,7 @@ class MakeAsDirsTest(unittest.TestCase):
 # --- whole forms ----------------------------------------------------------------------------------------
 
 MACHINE = {
-  "description": "A cluster", "host": "login.example.org", "root": "/scratch/me", "wrapper": "srun -n1",
+  "title": "Cluster A", "description": "A cluster", "host": "login.example.org", "root": "/scratch/me", "wrapper": "srun -n1",
   "jobs": 16, "max_builds": 2, "vars": {"arch": "zen3", "np": 128}, "flags": {"cxx": ["-O3", "-march=native"]},
   "run": {"launch": "srun", "scheduler": "slurm", "sbatch": ["--account=x"]},
   "envs": {"gnu:12": {"description": "GNU", "env": "module load gcc/12\nmodule load openmpi", "jobs": 8,
@@ -397,7 +446,7 @@ MACHINE = {
 }
 
 CODE = {
-  "description": "Solver", "path": "/src/solver", "branch": "develop", "build_system": "cmake", "machines": ["m"],
+  "title": "Solver", "description": "Solver", "path": "/src/solver", "branch": "develop", "build_system": "cmake", "machines": ["m"],
   "envs": ["default"], "build_type": "Release", "env": "module load cmake", "configure": "cmake -S {src}",
   "build": "make -j {jobs}", "install": "make install", "build_target": "make {build_target}",
   "test_target": "ctest -R {test_target}", "test": "ctest", "pre_configure": "echo pre", "list_targets": "make help",
@@ -433,6 +482,11 @@ class MachineFormTest(TempConfig, unittest.TestCase):
                      {"host": "h", "root": "/r", "jobs": 8, "max_builds": 3, "description": "about",
                       "envs": {"default": {"env": "a\nb", "jobs": "{nproc}"}}})
 
+  def test_empty_environment_form_takes_nothing_of_the_machine(self):
+    f = {"root": "/x", "jobs": "4", "wrapper": "w", "description": "d", "envs": {"e1": {}}}
+    self.assertEqual(from_form("machines", f, "m"),
+                     {"root": "/x", "jobs": 4, "wrapper": "w", "description": "d", "envs": {"e1": {}}})
+
   def test_env_list_shown_as_lines(self):
     f = to_form("machines", {"envs": {"e": {"env": ["module load a", "x=1\ny=2"]}}})
     self.assertEqual(f["envs"]["e"]["env"], "module load a\nx=1\ny=2")
@@ -441,6 +495,9 @@ class MachineFormTest(TempConfig, unittest.TestCase):
     f = to_form("machines", {})
     self.assertEqual(from_form("machines", f, "m"), {})
     self.assertEqual(f["envs"], {})
+    self.assertEqual(f["title"], "")  # (none: the page shows the id)
+    self.assertEqual(to_form("codes", {})["title"], "")
+    self.assertNotIn("title", from_form("codes", {"title": "  ", "path": "/x"}, "c"))
 
   def test_without_run_fields_no_run(self):
     f = to_form("machines", MACHINE)
@@ -469,6 +526,58 @@ class MachineFormTest(TempConfig, unittest.TestCase):
           from_form("machines", f, "m")
         for frag in frags:
           self.assertIn(frag, str(e.exception))
+
+
+class FieldErrorTest(unittest.TestCase):
+  """A bad value of a form: a FieldError at its field (path: the form's keys down to it) and step, the message as it
+  was."""
+
+  def error(self, kind, f):
+    with self.assertRaises(FieldError) as e:
+      from_form(kind, f, "m")
+    return e.exception
+
+  def test_paths(self):
+    cases = [  # (kind, form, path, step, message)
+      ("machines", {"max_builds": "-3"}, ["max_builds"], "builds", "machines.m: max_builds must be a number of builds (1 or more)"),
+      ("machines", {"envs": {"gnu": {"vars": "not a var"}}}, ["envs", "gnu", "vars"], "envs", "machines.m.envs.gnu vars, line 1: expected name = value"),
+      ("machines", {"envs": {"gnu": {"run_env": "", "run_parallel": "many"}}}, ["envs", "gnu", "run_parallel"], "runenvs",
+       "machines.m.envs.gnu run: runs at once: a number, 1 or more"),
+      ("machines", {"vars": "CC = a\nCC = b"}, ["vars"], "builds", "machines.m vars, line 2: CC again (first on line 1)"),
+      ("machines", {"flags": "zz = -O3"}, ["flags"], "builds", "machines.m flags, line 1: KIND = -flag -flag …"),
+      ("machines", {"run_env": "", "run_sbatch": "account=x"}, ["run_sbatch"], "run", "machines.m run: sbatch options, line 1: 'account=x' is no option"),
+      ("machines", {"envs": {"e": {"flags": "go = -O2"}}}, ["envs", "e", "flags"], "envs", "machines.m.envs.e flags, line 1"),
+      ("machines", {"envs": {"/x": {}}}, ["envs", "/x", "name"], "envs", "machines.m: environment name '/x'"),
+      ("codes", {"variants": {"debug": {"targets": "a b!"}}}, ["variants", "debug", "targets"], "variants",
+       "codes.m.variants.debug: build only these targets: b! is no target name"),
+      ("codes", {"variants": {"/x": {}}}, ["variants", "/x", "name"], "variants", "codes.m: variant name '/x'"),
+      ("codes", {"on": {"local": {"vars": "x"}}}, ["on", "local", "vars"], "on", "codes.m.on.local vars, line 1"),
+      ("codes", {"by": {"gpu": {"nvidia": {"tunnel": "all x"}}}}, ["by", "gpu", "nvidia", "tunnel"], "by", "codes.m.by.gpu.nvidia: tunnel: all"),
+      ("codes", {"by": {"1x": {"a": {}}}}, ["by", "1x", "a", "name"], "by", "codes.m: by '1x'"),
+      ("codes", {"build_target": "make"}, ["build_target"], "build", "codes.m: build target: {build_target}"),
+      ("codes", {"requires_env": "A-B"}, ["requires_env"], "env", "codes.m requires_env: A-B"),
+      ("codes", {"run_env": "", "run_launcher": "pbs"}, ["run_launcher"], "run", "codes.m run: scheduler is slurm or none"),
+    ]
+    for kind, f, path, step, msg in cases:
+      with self.subTest(f=f):
+        e = self.error(kind, f)
+        self.assertEqual((e.path, e.step), (path, step))
+        self.assertTrue(str(e).startswith(msg), str(e))
+
+  def test_parts_alone(self):
+    """parse_vars, parse_flags, run_from_form: a FieldError at the path given (none: still one, without a path)."""
+    with self.assertRaises(FieldError) as e:
+      parse_vars("a = 1\nthis is not", "w", ["envs", "e", "vars"])
+    self.assertEqual(e.exception.path, ["envs", "e", "vars"])
+    with self.assertRaises(FieldError) as e:
+      parse_vars("x", "w")
+    self.assertIsNone(e.exception.path)
+    with self.assertRaises(FieldError) as e:
+      parse_flags("cxx = '-O3", "w", ["flags"])
+    self.assertEqual(e.exception.path, ["flags"])
+    with self.assertRaises(FieldError) as e:
+      run_from_form({"run_vars": "1 = 2"}, "w", ["envs", "e"])
+    self.assertEqual(e.exception.path, ["envs", "e", "run_vars"])
 
 
 class CodeFormTest(TempConfig, unittest.TestCase):
@@ -515,6 +624,15 @@ class CodeFormTest(TempConfig, unittest.TestCase):
     got = from_form("codes", {"by": {"arch": {" zen ": {}, "default": {"vars": ""}}}}, "x")
     self.assertEqual(got, {"by": {"arch": {"zen": {}, "default": {}}}})  # (an empty one matches all the same)
 
+  def test_empty_variant_kept_and_takes_nothing_of_the_code(self):
+    f = {"path": "/x", "machines": ["a"], "env": "module load x", "build_type": "Release", "description": "d",
+         "branch": "main", "variants": {"v": {}}}
+    got = from_form("codes", f, "c")
+    self.assertEqual(got["variants"], {"v": {}})
+    self.assertEqual(roundtrip("codes", "c", got), got)
+    shown = to_form("codes", {"path": "/x", "machines": ["a"], "variants": {"v": {}}})
+    self.assertEqual(from_form("codes", shown, "c"), {"path": "/x", "machines": ["a"], "variants": {"v": {}}})
+
   def test_targets_normalised(self):
     got = from_form("codes", {"targets": "a, b\nc a", "requires_env": "A B,A", "test_targets": " t1 \n\nt2\nt1"}, "x")
     self.assertEqual(got, {"targets": ["a", "b", "c"], "requires_env": ["A", "B"], "test_targets": ["t1", "t2"]})
@@ -556,6 +674,25 @@ class StudyTomlTest(unittest.TestCase):
             "files": [{"source": "in.txt", "to": "input/in.txt"}]}
     self.assertEqual(tomllib.loads(study_toml(data)), data)
 
+  def test_an_outputs_condition_after_its_path(self):
+    from shipyard.studies import outputs_from_form, study_toml
+    out = outputs_from_form([{"name": "big", "path": "big.h5", "about": "x", "when": " code == kronos and nodes > 10 "}, {"path": "a", "when": ""}])
+    self.assertEqual(out, [{"name": "big", "path": "big.h5", "when": "code == kronos and nodes > 10", "about": "x"}, {"path": "a"}])
+    text = study_toml({"name": "s", "output": out})
+    self.assertIn('path = "big.h5"\nwhen = "code == kronos and nodes > 10"\nabout = "x"', text)
+    self.assertEqual(tomllib.loads(text)["output"], out)
+
+  def test_an_outputs_condition_at_its_field(self):
+    """A study's error of an output file's condition: at the form's row of its name, else of its path; another as it is."""
+    from shipyard.studies import when_field
+    rows = [{"name": "", "path": ""}, {"name": "", "path": "o.json"}, {"name": "big", "path": "big.h5"}]
+    for msg, path in (("s: output file big: when = 'm': m: no name", ["outputs", 2, "when"]), ("s: output file o.json: when = 'n >': invalid syntax", ["outputs", 1, "when"]),
+                      ("s: output file 'o.json': when = a condition, one line", ["outputs", 1, "when"])):
+      e = when_field(ValueError(msg), rows)
+      self.assertEqual((type(e), e.path, e.step, str(e)), (FieldError, path, "outputs", msg))
+    for e in (ValueError("s: output file big: its path"), ValueError("s: output file gone: when = 'm': m: no name"), FieldError("output file big: when = x", ["outputs", 0, "path"])):
+      self.assertIs(when_field(e, rows), e)
+
 
 # --- as the page saves them: config_view and save_entity --------------------------------------------------
 
@@ -591,46 +728,55 @@ class SaveEntityTest(unittest.TestCase):
         self.assertEqual(self.y.config_view()[kind][name]["form"], view[kind][name]["form"])
 
   def test_create_machine_from_form(self):
-    form = {"host": "", "root": str(self.sb.tmp / "root2"), "jobs": "3", "vars": "np = 8",
+    form = {"title": "formed", "host": "", "root": str(self.sb.tmp / "root2"), "jobs": "3", "vars": "np = 8",
             "envs": {"gnu": {"env": "export A=1", "jobs": ""}}}
-    r = self.y.save_entity("machines", None, form=form, new_name="formed", create=True)
-    self.assertEqual(Path(r["file"]), self.sb.cfg_dir / "machines" / "formed.toml")
-    self.assertEqual(self.file_data("machines", "formed"),
-                     {"root": str(self.sb.tmp / "root2"), "jobs": 3, "vars": {"np": 8}, "envs": {"gnu": {"env": "export A=1"}}})
-    shown = self.y.config_view()["machines"]["formed"]["form"]
-    self.assertEqual((shown["jobs"], shown["vars"], shown["envs"]["gnu"]["env"]), ("3", "np = 8", "export A=1"))
-    with self.assertRaises(ValueError):  # (there is one by that name now)
-      self.y.save_entity("machines", None, form=form, new_name="formed", create=True)
+    n = self.y.config_view()["next_id"]["machines"]
+    r = self.y.save_entity("machines", None, form=form, create=True)
+    self.addCleanup(self.y.delete_entity, "machines", n)
+    self.assertEqual((r["id"], r["title"]), (n, "formed"))
+    self.assertEqual(Path(r["file"]), self.sb.cfg_dir / "machines" / f"{n}.toml")
+    self.assertEqual(self.file_data("machines", n),
+                     {"title": "formed", "root": str(self.sb.tmp / "root2"), "jobs": 3, "vars": {"np": 8},
+                      "envs": {"gnu": {"env": "export A=1"}}})
+    shown = self.y.config_view()["machines"][n]["form"]
+    self.assertEqual((shown["title"], shown["jobs"], shown["vars"], shown["envs"]["gnu"]["env"]), ("formed", "3", "np = 8", "export A=1"))
+    with self.assertRaises(FieldError) as e:  # (there is one of that title now)
+      self.y.save_entity("machines", None, form=form, create=True)
+    self.assertEqual(e.exception.path, ["title"])
+    self.assertIn("also the title of machine " + n, str(e.exception))
 
   def test_invalid_form_writes_nothing(self):
+    files = sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir())
     with self.assertRaises(ValueError) as e:
-      self.y.save_entity("machines", None, form={"root": "/r", "max_builds": "0"}, new_name="never", create=True)
+      self.y.save_entity("machines", None, form={"title": "never", "root": "/r", "max_builds": "0"}, create=True)
     self.assertIn("max_builds", str(e.exception))
-    with self.assertRaises(ValueError):
-      self.y.save_entity("machines", None, form={"root": "/r"}, new_name="bad name", create=True)
-    self.assertFalse((self.sb.cfg_dir / "machines" / "never.toml").exists())
-    self.assertFalse(list((self.sb.cfg_dir / "machines").glob("bad*")))
+    with self.assertRaisesRegex(FieldError, "is the id of machine local"):  # (another's id)
+      self.y.save_entity("machines", None, form={"title": "local", "root": "/r"}, create=True)
+    self.assertEqual(sorted(p.name for p in (self.sb.cfg_dir / "machines").iterdir()), files)
 
-  def test_dry_shows_toml_and_problem_without_writing(self):
-    form = to_form("codes", {"path": str(self.sb.code), "machines": ["local"], "build_system": "cmake"})
-    r = self.y.save_entity("codes", None, form=form, new_name="drafted", create=True, dry=True)
+  def test_draft_shows_toml_and_problem_without_writing(self):
+    form = to_form("codes", {"title": "Drafted", "path": str(self.sb.code), "machines": ["local"], "build_system": "cmake"})
+    n = self.y.config_view()["next_id"]["codes"]
+    r = self.y.config_draft("codes", None, form=form)
     self.assertIsNone(r["error"])
-    self.assertEqual(tomllib.loads(r["toml"]), {"codes": {"drafted": {"path": str(self.sb.code), "machines": ["local"],
-                                                                      "build_system": "cmake"}}})
+    self.assertEqual(tomllib.loads(r["toml"]), {"codes": {n: {"title": "Drafted", "path": str(self.sb.code), "machines": ["local"],
+                                                              "build_system": "cmake"}}})
     form["machines"] = ["nosuch"]
-    r = self.y.save_entity("codes", None, form=form, new_name="drafted", create=True, dry=True)
+    r = self.y.config_draft("codes", None, form=form)
     self.assertIn("nosuch", r["error"] or "")
-    self.assertFalse((self.sb.cfg_dir / "codes" / "drafted.toml").exists())
+    self.assertFalse((self.sb.cfg_dir / "codes" / f"{n}.toml").exists())
+    self.assertEqual(self.y.config_view()["next_id"]["codes"], n)  # (nothing taken)
 
   def test_what_the_form_does_not_show_stays(self):
     self.y.save_entity("machines", None, create=True, raw=(
-      '[machines.keeper]\nroot = "/k"\nflags = { cxx = ["-O2"] }\nrun = { scheduler = "none" }\n\n'
+      '[machines.keeper]\ntitle = "Keeper"\nroot = "/k"\nflags = { cxx = ["-O2"] }\nrun = { scheduler = "none" }\n\n'
       '[machines.keeper.envs.e]\nflags = { c = ["-g"] }\nrun = { parallel = 2 }\n'))
-    form = {"root": "/k2", "envs": {"e": {"jobs": "2"}}}  # (no run_*, no flags: kept as they were)
+    form = {"root": "/k2", "envs": {"e": {"jobs": "2"}}}  # (no title, no run_*, no flags: kept as they were)
     self.y.save_entity("machines", "keeper", form=form)
     self.assertEqual(self.file_data("machines", "keeper"),
-                     {"root": "/k2", "flags": {"cxx": ["-O2"]}, "run": {"scheduler": "none"},
+                     {"title": "Keeper", "root": "/k2", "flags": {"cxx": ["-O2"]}, "run": {"scheduler": "none"},
                       "envs": {"e": {"jobs": 2, "flags": {"c": ["-g"]}, "run": {"parallel": 2}}}})
+    self.assertTrue((self.sb.cfg_dir / "machines" / "keeper.toml").read_text().startswith('[machines.keeper]\ntitle = "Keeper"\n'))
     form = dict(to_form("machines", self.file_data("machines", "keeper")), run_launcher="", flags="")
     self.y.save_entity("machines", "keeper", form=form)  # (shown and emptied: gone)
     data = self.file_data("machines", "keeper")
@@ -693,6 +839,57 @@ class SaveEntityTest(unittest.TestCase):
     self.assertNotIn("on", self.file_data("codes", "typed"))
     self.assertIn("# keep me", p.read_text())
 
+  def test_unchanged_form_keeps_an_empty_variant(self):
+    p = self.sb.write("codes/plainvar.toml", f"""\
+      [codes.plainvar]
+      path = "{self.sb.code}"
+      machines = ["local"]
+
+      [codes.plainvar.variants.plain]
+      """)
+
+    def undo():
+      p.unlink(missing_ok=True)
+      self.y._config = None
+    self.addCleanup(undo)
+    self.y._config = None
+    self.assertEqual(sorted(self.y.config().variants("plainvar")), ["default", "plain"])
+    self.y.save_entity("codes", "plainvar", form=self.y.config_view()["codes"]["plainvar"]["form"])
+    self.assertEqual(self.file_data("codes", "plainvar")["variants"], {"plain": {}})
+    self.assertEqual(sorted(self.y.config().variants("plainvar")), ["default", "plain"])
+
+  def test_variant_build_type_removed_keeps_the_variant(self):
+    p = self.sb.write("codes/dbgvar.toml", f"""\
+      # keep me
+      [codes.dbgvar]
+      path = "{self.sb.code}"
+      machines = ["local"]
+      build_system = "cmake"
+
+      [codes.dbgvar.variants.dbg]
+      """)
+
+    def undo():
+      p.unlink(missing_ok=True)
+      self.y._config = None
+    self.addCleanup(undo)
+    self.y._config = None
+    self.y.set_build_type("dbgvar", "local%default", "dbg", "Debug", scope="variant")
+    self.assertEqual(self.file_data("codes", "dbgvar")["variants"], {"dbg": {"build_type": "Debug"}})
+    r = self.y.set_build_type("dbgvar", "local%default", "dbg", "")
+    self.assertTrue(r["kept_comments"])
+    self.assertIn("# keep me", p.read_text())
+    self.assertEqual(self.file_data("codes", "dbgvar")["variants"], {"dbg": {}})
+    self.assertEqual(sorted(self.y.config().variants("dbgvar")), ["dbg", "default"])
+
+  def test_unchanged_form_with_date_vars_saves(self):
+    self.y.save_entity("machines", None, create=True, raw=(
+      f'[machines.dated]\nroot = "{self.sb.tmp / "dated"}"\nvars = {{ d = "2024-01-01", t = "12:30:00", b = "a[" }}\n'))
+    self.addCleanup(self.y.delete_entity, "machines", "dated")
+    before = self.file_data("machines", "dated")
+    self.y.save_entity("machines", "dated", form=self.y.config_view()["machines"]["dated"]["form"])
+    self.assertEqual(self.file_data("machines", "dated"), before)
+
   def test_build_type_line_inside_a_command_left_alone(self):
     configure = "build_type=Weird\ncmake -S {src} -B {build}"
     self.sb.write("codes/scripted.toml", f"""\
@@ -711,14 +908,17 @@ class SaveEntityTest(unittest.TestCase):
     self.assertEqual(data["build_type"], "Debug")
     self.assertEqual(data["configure"].strip("\n"), configure)  # (the line in the command as it was)
 
-  def test_rename_of_a_machine_in_use_refused(self):
+  def test_title_of_a_machine_in_use_changes(self):
+    """A code names local: its title changes all the same (the code names it by its id), in its own file."""
     form = self.y.config_view()["machines"]["local"]["form"]
-    before = self.file_data("machines", "local")
-    with self.assertRaises(ValueError) as e:
-      self.y.save_entity("machines", "local", form=form, new_name="elsewhere")
-    self.assertIn("codes.demo", str(e.exception))  # (where it is named)
-    self.assertFalse((self.sb.cfg_dir / "machines" / "elsewhere.toml").exists())
-    self.assertEqual(self.file_data("machines", "local"), before)
+    before, code = self.file_data("machines", "local"), (self.sb.cfg_dir / "codes" / "demo.toml").read_text()
+    self.addCleanup(self.y.save_entity, "machines", "local", form=form)
+    r = self.y.save_entity("machines", "local", form=dict(form, title="Elsewhere"))
+    self.assertEqual((r["id"], r["title"], r["moved"]), ("local", "Elsewhere", []))
+    self.assertEqual(Path(r["file"]), self.sb.cfg_dir / "machines" / "local.toml")
+    self.assertEqual(self.file_data("machines", "local"), {"title": "Elsewhere", **before})
+    self.assertEqual((self.sb.cfg_dir / "codes" / "demo.toml").read_text(), code)
+    self.assertEqual(self.y.config().title("machines", "local"), "Elsewhere")
 
   def test_raw_toml_of_one_entity_only(self):
     for raw in ('[machines.a]\nroot = "/a"\n[machines.b]\nroot = "/b"\n', '[codes.c]\npath = "/c"\n', "[machines.a\n"):

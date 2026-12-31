@@ -1,19 +1,23 @@
-"""Snapshots of builds (what a run's job runs) and the clean-up of a machine, through the server: a Try makes
+"""Snapshots of builds (what an attempt's job runs) and the clean-up of a machine, through the server: a Run makes
 <root>/snapshots/b<id> once and later ones use it; one missing a program the build has is made again; a program the
-build does not have fails the run. Clean up lists what is left (snapshots cut short or replaced, ones no study used for
-days), removes what is chosen; the CLI's prune and the machine's page do the same."""
+build does not have fails the attempt (its studies of runs converted at the start: data points). Clean up lists what is left (snapshots cut short or replaced, ones no study used for
+days), removes what is chosen; the CLI's prune and the page Clean up do the same."""
 
 import json
 import os
+import re
 import shutil
+import sqlite3
 import subprocess
 import time
 import unittest
+from contextlib import closing
+from pathlib import Path
 
 from tests.e2e.base import PageTest, ServerTest, expect
 
 TARGET = "local%default"
-FINAL = ("completed", "failed", "cancelled", "lost")
+FINAL = ("collected", "files missing", "outdated", "failed", "not run")  # (a repeat's, its attempt ended)
 
 STUDY = f"""\
   name = "snap"
@@ -77,7 +81,7 @@ class CleanupMixin:
 
 
 class SnapshotTest(CleanupMixin, ServerTest):
-  """One Try in the class's setup (the build of demo, its snapshot); later Trys of other points of the study."""
+  """One Run of n=1 in the class's setup (the build of demo, its snapshot); later Runs of other data points."""
   name = "snap"
 
   @classmethod
@@ -90,39 +94,55 @@ class SnapshotTest(CleanupMixin, ServerTest):
     super().setUpClass()
     try:
       self = cls("test_snapshot_made")
-      cls.reply = self.submit_try("n=1")
-      cls.first = self.wait_state("n=1", FINAL)
-      cls.bid = cls.first["build"]
+      cls.first = self.try_point(1)
+      cls.bid = max(int(p.name[1:]) for p in (cls.sb.root / "snapshots").glob("b*") if p.name[1:].isdigit())
       cls.snap = cls.sb.root / "snapshots" / f"b{cls.bid}"
     except BaseException:
       cls.tearDownClass()
       raise
 
   # helpers
-  def plan(self, study=None):
-    return self.sb.get(f"/api/study/{study or self.name}?trial=1")
+  def point(self, n, study=None):
+    """The data point of n on TARGET."""
+    pts = self.sb.get(f"/api/study/{study or self.name}/points")["points"]
+    return next(p for p in pts if p["target"] == TARGET and str(p["values"].get("n")) == str(n))
 
-  def trial_run(self, slug, study=None):
-    for r in self.plan(study)["runs"]:
-      if r["slug"] == slug and r["target"] == TARGET and r["rep"] == 1:
-        return r["run"]
-    return None
+  def submit_try(self, n, study=None):
+    """Run… of the next repeat of n's data point."""
+    return self.sb.post(f"/api/study/{study or self.name}/collect", {"sel": {"points": [self.point(n, study)["slug"]]}, "next": True})
 
-  def submit_try(self, slug, study=None):
-    return self.sb.post(f"/api/study/{study or self.name}/submit",
-                        {"mode": "try", "trial": {"repeats": 1, "warmup": 0}, "points": [slug], "on": [TARGET]})
-
-  def wait_state(self, slug, states, study=None, timeout=120):
-    """Until the trial run of slug is in one of states (the machine asked now and then); the run."""
-    n = [0]
+  def wait_state(self, n, study=None, timeout=120):
+    """Until the repeat of n has ended (the machine asked now and then), its files back; its attempt."""
+    k = [0]
 
     def look():
-      n[0] += 1
-      if n[0] % 10 == 0:
+      k[0] += 1
+      if k[0] % 10 == 0:
         self.sb.post(f"/api/study/{study or self.name}/poll")
-      x = self.trial_run(slug, study)
-      return x if x and x["state"] in states and not x["copying"] else None
-    return self.sb.wait_for(look, timeout, every=0.1, msg=f"{study or self.name} {slug}: {states}")
+      x = self.point(n, study)["slots"][0]
+      aid = x.get("newest") or x.get("attempt")
+      if x["state"] not in FINAL or not aid:
+        return None
+      a = self.sb.get(f"/api/attempt/{aid}")
+      return a if not a["copying"] else None
+    return self.sb.wait_for(look, timeout, every=0.1, msg=f"{study or self.name} n={n}: ended")
+
+  def wait_queued(self, n):
+    self.sb.wait_for(lambda: self.point(n)["slots"][0]["state"] == "queued", 120, every=0.1, msg=f"n={n}: queued")
+
+  def cancel(self, n):
+    """Cancel of n's repeat (queued): skipped, its job gone; until it says so."""
+    self.sb.post(f"/api/study/{self.name}/attempts", {"act": "cancel", "sel": {"points": [self.point(n)["slug"]]}})
+    self.sb.wait_for(lambda: self.point(n)["slots"][0]["state"] not in ("queued", "running"), 120, every=0.2, msg=f"n={n}: cancelled")
+
+  def try_point(self, n, study=None):
+    self.submit_try(n, study)
+    return self.wait_state(n, study)
+
+  def texts(self, a):
+    """What the attempt's job ran: the study's jobs' files and the attempt's own, on the machine (here: local)."""
+    dirs = [Path(a["dir"]), self.sb.root / "studies" / self.name / "jobs"]
+    return "\n".join(p.read_text(errors="replace") for d in dirs if d.is_dir() for p in d.rglob("*") if p.is_file())
 
   def manifest(self):
     return json.loads((self.snap / "manifest.json").read_text())
@@ -130,13 +150,9 @@ class SnapshotTest(CleanupMixin, ServerTest):
   def leftovers(self):
     return sorted(p.name for p in self.snap.parent.glob(f"b{self.bid}.*"))
 
-  def try_point(self, slug, study=None):
-    self.submit_try(slug, study)
-    return self.wait_state(slug, FINAL, study)
-
   # the snapshot of a build
   def test_snapshot_made(self):
-    """The first Try snapshots its build: a manifest of what it is of, a copy of the build's install, its env.sh."""
+    """The first Run snapshots its build: a manifest of what it is of, a copy of the build's install, its env.sh."""
     self.assertEqual(self.first["state"], "completed", (self.first, self.sb.server_log()[-3000:]))
     self.assertTrue(self.snap.is_dir())
     m = self.manifest()
@@ -159,44 +175,42 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertEqual(self.leftovers(), [], "nothing left of making it")
 
   def test_job_runs_the_snapshot(self):
-    """The run's job script runs the snapshot's program, not the build's (which a later build may change)."""
-    job = self.sb.get(f"/api/run/{self.first['id']}/file?where=machine&path=job.sh")["text"]
-    self.assertIn(f"{self.snap}/prefix/bin/demo --n 1", job)
-    self.assertNotIn(self.manifest()["prefix_of"] + "/bin/demo", job)
-    self.assertEqual(self.first["metrics"], {"time": 0.5})
+    """The attempt runs the snapshot's program, not the build's (which a later build may change)."""
+    texts = self.texts(self.first)
+    self.assertIn(f"{self.snap}/prefix/bin/demo", texts)
+    self.assertIn(f"{self.snap}/env.sh", texts)
+    self.assertNotIn(self.manifest()["prefix_of"] + "/bin/demo", texts)
 
   def test_second_try_reuses_snapshot(self):
-    """A Try of another point of the same build uses the snapshot there: not made again (its manifest as it was)."""
+    """A Run of another data point of the same build uses the snapshot there: not made again (its manifest as it was)."""
     before = (self.snap / "manifest.json").read_bytes()
-    x = self.try_point("n=2")
+    x = self.try_point(2)
     self.assertEqual(x["state"], "completed", (x, self.sb.server_log()[-3000:]))
-    self.assertEqual(x["build"], self.bid)
-    self.assertEqual(x["metrics"], {"time": 1.0})
     self.assertEqual((self.snap / "manifest.json").read_bytes(), before)
     self.assertEqual(self.leftovers(), [])
 
   def test_incomplete_snapshot_made_again(self):
-    """A snapshot without a program the build has (one cut short) is made again before the run goes in; the run
-    completes with it, and nothing of the old one is left."""
+    """A snapshot without a program the build has (one cut short) is made again before the attempt goes in; it completes
+    with it, and nothing of the old one is left."""
     prog = self.snap / "prefix" / "bin" / "demo"
     created = self.manifest()["created"]
     prog.unlink()
-    x = self.try_point("n=3")
+    x = self.try_point(3)
     self.assertEqual(x["state"], "completed", (x, self.sb.server_log()[-3000:]))
-    self.assertEqual(x["metrics"], {"time": 1.5}, "the program ran")
     self.assertTrue(prog.is_file() and os.access(prog, os.X_OK), "the program is in the snapshot again")
     self.assertGreater(self.manifest()["created"], created, "made anew")
     self.assertEqual(self.leftovers(), [], "the old one (moved aside) removed")
     self.assertIn(f"snapshot {self.snap} incomplete", self.sb.server_log())
 
   def test_program_build_lacks_fails_run(self):
-    """A job script naming a program the build does not have: the run fails without being submitted, and the
+    """A step script naming a program the build does not have: the attempt fails without being submitted, and the
     snapshot, complete, is not made again for it."""
     created = self.manifest()["created"]
-    x = self.try_point("n=1", study="ghost")
+    x = self.try_point(1, study="ghost")
     self.assertEqual(x["state"], "failed", x)
-    self.assertTrue(x["error"], x)
-    self.assertIsNone(x["job"], "nothing submitted")
+    self.assertIn(f"{{prefix}}/bin/ghost: not in build {self.bid}", x["error"] or "", x)  # (why, not an exit code)
+    self.assertIn("its bin/ has: demo", x["error"], x)
+    self.assertIsNone(x["job"] and x["job"]["job"], "nothing submitted")
     self.assertEqual(self.manifest()["created"], created)
 
   # the clean-up
@@ -273,19 +287,18 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertIn("nosuch", body["error"])
 
   def test_snapshot_by_days_and_use(self):
-    """The snapshot itself is listed only once no run has used it for days, and never while a run of its build is
-    under way (pending here): not even when it was chosen before the run went in."""
+    """The snapshot itself is listed only once no attempt has used it for days, and never while an attempt of its build is
+    under way (queued here): not even when it was chosen before the attempt went in."""
     self.assertNotIn(f"snapshots/{self.snap.name}", self.snapshot_items(self.look(days=30)))
     self.close_cleanup()
     pend = self.sb.slurm / "pend"
     pend.touch()
     self.addCleanup(pend.unlink, True)
-    self.submit_try("n=4")
-    self.wait_state("n=4", ("pending",))
-    self.assertNotIn(f"snapshots/{self.snap.name}", self.snapshot_items(self.look(days=0)), "a run of it pending")
+    self.submit_try(4)
+    self.wait_queued(4)
+    self.assertNotIn(f"snapshots/{self.snap.name}", self.snapshot_items(self.look(days=0)), "an attempt of it queued")
     self.close_cleanup()
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True, "points": ["n=4"]})["cancelled"], 1)
-    self.wait_state("n=4", ("cancelled",))
+    self.cancel(4)
     time.sleep(0.05)  # (its time strictly before the look's cut-off)
     i = self.snapshot_items(self.look(days=0)).get(f"snapshots/{self.snap.name}")
     self.assertIsNotNone(i, "none under way, none used since the cut-off")
@@ -294,17 +307,16 @@ class SnapshotTest(CleanupMixin, ServerTest):
     self.assertEqual(i["last"]["id"], self.bid)
     self.assertTrue(self.snap.is_dir(), "only listed")
     # chosen then, in use again by the time it is removed: not removed (what is removed is looked at again)
-    self.submit_try("n=4")
-    self.wait_state("n=4", ("pending",))
+    self.submit_try(4)
+    self.wait_queued(4)
     st = self.sb.post("/api/machine/local/prune",
                       {"items": [{"code": None, "dir": f"snapshots/{self.snap.name}", "env": None}], "days": 0})
     self.assertIn(st["state"], ("removing", "removed"), st)
     st = self.wait_idle()
     self.assertEqual((st["state"], st["removed"]), ("removed", []), st)
     self.assertTrue((self.snap / "manifest.json").is_file() and (self.snap / "prefix" / "bin" / "demo").is_file(),
-                    "a pending run's snapshot stays")
-    self.assertEqual(self.sb.post(f"/api/study/{self.name}/cancel", {"trial": True, "points": ["n=4"]})["cancelled"], 1)
-    self.wait_state("n=4", ("cancelled",))
+                    "a queued attempt's snapshot stays")
+    self.cancel(4)
 
   def test_unused_snapshot_listed_and_removed(self):
     """A complete snapshot no run ever used (of a build shipyard no longer knows) is listed at 30 days, not as
@@ -348,7 +360,9 @@ class SnapshotTest(CleanupMixin, ServerTest):
 
 
 class CleanupPageTest(CleanupMixin, PageTest):
-  """The machine's Clean up… on the page: incomplete snapshots and an unused one listed, the chosen removed."""
+  """Configuration, Clean up: one page for all machines, grouped by machine: looked at when opened (not one not connected),
+  nothing ticked, Select all of a machine, ticks kept over a poll, Remove selected on two machines at once (asked first,
+  by machine; one refused where a build is queued, the other goes on); a machine's Clean up… opens it for that machine."""
   study = False
 
   @classmethod
@@ -357,44 +371,162 @@ class CleanupPageTest(CleanupMixin, PageTest):
     make_dir(snaps / "b7.tmp.Ab12Cd")
     make_dir(snaps / "b7.old.Qw34Er", ("s/prefix/bin/demo",))
     make_dir(snaps / "b99", ("prefix/bin/demo", "manifest.json"))  # (complete, of a build no run used)
+    sb.write("machines/lsecond.toml", f"""\
+      [machines.lsecond]
+      root = "{sb.tmp / 'lsecond-root'}"
+      [machines.lsecond.envs.default]
+      """)
+    make_dir(sb.tmp / "lsecond-root" / "snapshots" / "b55", ("prefix/bin/demo", "manifest.json"))
+    sb.write("machines/lfar.toml", """\
+      [machines.lfar]
+      host = "far.invalid"
+      root = "/x"
+      [machines.lfar.envs.default]
+      """)
 
-  def test_clean_up_on_the_page(self):
-    snaps = self.sb.root / "snapshots"
-    pg = self.open("#/config/machines/local")
-    self.addCleanup(self.close_cleanup)
-    pg.locator("[data-cfg=orphans]").click()
-    clean = pg.locator("#cfg-clean")
-    rows = clean.locator("table.orphans tr:has([data-orphan])")
-    expect(rows).to_have_count(3, timeout=30000)
-    expect(rows.filter(has_text="incomplete")).to_have_count(2)
+  def db(self, sql, args=()):
+    with closing(sqlite3.connect(self.sb.state / "shipyard.sqlite")) as db, db:
+      return db.execute(sql, args).lastrowid
+
+  def close_all(self):
+    for m in ("local", "lsecond"):
+      self.sb.wait_for(lambda: self.sb.get(f"/api/machine/{m}/cleanup")["state"] not in ("looking", "removing"), 60, every=0.1)
+      self.sb.post(f"/api/machine/{m}/cleanup/close")
+
+  def group(self, pg, m):
+    return pg.locator(f'#cfg-cleanup tbody[data-cgroup="{m}"]')
+
+  def rows(self, pg, m):
+    return self.group(pg, m).locator("tr:has([data-orphan])")
+
+  def test_all_machines_on_one_page(self):
+    snaps, second = self.sb.root / "snapshots", self.sb.tmp / "lsecond-root" / "snapshots"
+    self.db("INSERT OR REPLACE INTO settings (key, value) VALUES ('disconnected:lfar', '1')")
+    self.addCleanup(self.close_all)
+    pg = self.open("#/config/machines/local", wait="#cfg-editor .editor h3")
+    expect(pg.locator("#cfg-editor [data-cfg=orphans], #cfg-clean")).to_have_count(0)  # (nothing of it below the form)
+    pg.locator("#cfg-list a.item[href='#/config/cleanup']").click()
+    self.assertEqual(pg.evaluate("location.hash"), "#/config/cleanup")
+    expect(self.rows(pg, "local")).to_have_count(3, timeout=30000)
+    expect(self.rows(pg, "lsecond")).to_have_count(1, timeout=30000)
+    expect(self.rows(pg, "lsecond")).to_contain_text("snapshots/b55")
+    expect(self.rows(pg, "local").filter(has_text="incomplete")).to_have_count(2)
+    far = self.group(pg, "lfar")
+    expect(far).to_contain_text("disconnected: Connect")
+    expect(far.locator("[data-orphan]")).to_have_count(0)
+    self.assertEqual(self.sb.get("/api/machine/lfar/cleanup"), {"state": "none"}, "not looked at, not connected")
+    # nothing ticked
+    boxes = pg.locator("#cfg-cleanup [data-orphan]")
+    expect(boxes).to_have_count(4)
+    for n in range(4):
+      expect(boxes.nth(n)).not_to_be_checked()
+    remove = pg.locator("#cfg-cleanup [data-clean=remove]")
+    expect(remove).to_be_disabled()
+    # ticked: all of lsecond, one of local; kept over a poll (local looked at again: its own are not ticked then)
+    self.group(pg, "lsecond").locator("[data-csel]").click()
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()
+    self.rows(pg, "local").filter(has_text="b99").locator("[data-orphan]").check()
+    expect(remove).to_have_text(re.compile(r"^Remove selected \(2, .* on 2 machines\)…$"))
+    self.group(pg, "local").locator("[data-clook]").click()
+    expect(self.rows(pg, "local")).to_have_count(3, timeout=30000)
+    expect(self.group(pg, "local").locator("[data-clook]")).to_be_enabled(timeout=30000)
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()
+    expect(self.rows(pg, "local").filter(has_text="b99").locator("[data-orphan]")).not_to_be_checked()
+    # and over the page drawn anew (another view and back)
+    pg.locator("#cfg-list a.item[href='#/config/machines/local']").click()
+    expect(pg.locator("#cfg-editor .editor h3")).to_contain_text("local")
+    pg.go_back()
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()
+    # removed on both: lsecond refuses (a build queued there), local goes on
+    bid = self.db("INSERT INTO builds (code, machine, variant, state, after, queued) VALUES ('demo', 'lsecond%default', 'default', 'queued', '[999999]', ?)",
+                  (time.time(),))
+    self.addCleanup(self.db, "DELETE FROM builds WHERE id=?", (bid,))
     for name in ("b7.tmp.Ab12Cd", "b7.old.Qw34Er"):
-      row = rows.filter(has_text=f"snapshots/{name}")
-      expect(row).to_contain_text("of build 7")
-      expect(row).to_contain_text("incomplete")
-    full = rows.filter(has_text="snapshots/b99")
-    expect(full).to_contain_text("of build 99")
-    expect(full).not_to_contain_text("incomplete")
-    # all ticked at first: untick the complete one, remove the rest
-    boxes = clean.locator("[data-orphan]")
-    for n in range(3):
-      expect(boxes.nth(n)).to_be_checked()
-    full.locator("[data-orphan]").uncheck()
+      self.rows(pg, "local").filter(has_text=f"snapshots/{name}").locator("[data-orphan]").check()
+    expect(remove).to_have_text(re.compile(r"^Remove selected \(3, .* on 2 machines\)…$"))
+    remove.click()
+    dlg = pg.locator("dialog#clean-dlg")
+    expect(dlg.locator("h4")).to_contain_text("these 3")
+    expect(dlg).to_contain_text("lsecond")
+    expect(dlg.locator("ul.cask li")).to_have_count(3)
+    expect(dlg).not_to_contain_text("build 99")
+    dlg.locator("button[value=ok]").click()
+    expect(self.group(pg, "local").locator(".banner.info")).to_contain_text("Removed incomplete snapshot of build 7", timeout=30000)
+    expect(self.group(pg, "lsecond").locator(".clean-err")).to_contain_text("Builds are queued or running on lsecond")
+    pg.errors[:] = [e for e in pg.errors if not re.search(r"status of 400\b", e)]  # (the refusal)
+    self.assertFalse((snaps / "b7.tmp.Ab12Cd").exists() or (snaps / "b7.old.Qw34Er").exists())
+    self.assertTrue((snaps / "b99").is_dir() and (second / "b55").is_dir(), "not ticked, or refused: still there")
+    expect(self.rows(pg, "local")).to_have_count(1)
+    expect(self.rows(pg, "lsecond").locator("[data-orphan]")).to_be_checked()  # (refused: still ticked)
+    # a machine's Clean up…: the page for it only
+    pg.locator("#cfg-list a.item[href='#/config/machines/lsecond']").click()
+    pg.locator("#cfg-editor a.btn", has_text="Clean up…").click()
+    self.assertEqual(pg.evaluate("location.hash"), "#/config/cleanup?machine=lsecond")
+    expect(pg.locator("#cfg-cleanup tbody[data-cgroup]")).to_have_count(1)
+    expect(self.rows(pg, "lsecond")).to_have_count(1)
+    expect(pg.locator("#cfg-cleanup .ehead")).to_contain_text("only lsecond")
+    self.assertNoPageErrors(pg)
+
+  def test_cancel(self):
+    """Removing: its bar and Cancel (asked first), then cancelling…"""
+    st = {"state": "removing", "removing_since": time.time(), "chosen": [[None, "snapshots/b99", None]], "cancel": False,
+          "items": [{"code": None, "dir": "snapshots/b99", "env": None, "variant": None, "whole": False, "kind": "snapshot", "build": 99,
+                     "paths": ["snapshots/b99"], "kb": 1024, "files": 40, "last": None}],
+          "progress": {"files": 40, "done": 10, "kb": 1024, "current": "snapshots/b99/prefix"}, "offline": None, "skipped": None}
     asked = []
-    pg.on("dialog", lambda d: (asked.append(d.message), d.accept()))
-    clean.locator("[data-clean=remove]").click()
-    expect(clean.locator(".banner.info")).to_contain_text("Removed incomplete snapshot of build 7", timeout=30000)
-    self.assertEqual(len(asked), 1, asked)
-    self.assertEqual(asked[0].count("incomplete snapshot of build 7"), 2, asked)
-    self.assertNotIn("build 99", asked[0])
-    self.assertFalse((snaps / "b7.tmp.Ab12Cd").exists())
-    self.assertFalse((snaps / "b7.old.Qw34Er").exists())
-    self.assertTrue((snaps / "b99").is_dir(), "not ticked: stays")
-    expect(rows).to_have_count(1)
-    expect(rows).to_contain_text("snapshots/b99")
-    # close: nothing shown, the server forgets it
-    clean.locator("[data-clean=close]").click()
-    expect(clean.locator("table.orphans")).to_have_count(0)
-    self.assertEqual(self.cleanup(), {"state": "none"})
+
+    def all_(route):
+      route.fulfill(json={"local": st, "lsecond": {"state": "found", "items": [], "offline": None, "skipped": None},
+                          "lfar": {"state": "none", "offline": None, "skipped": None}})
+
+    def cancel(route):
+      asked.append(route.request.url)
+      st["cancel"] = True
+      route.fulfill(json=st)
+    pg = self.open("#/config/cleanup", wait="#cfg-cleanup", setup=lambda p: (p.route("**/api/cleanup", all_), p.route("**/api/cleanup/look", all_),
+                                                                              p.route("**/api/machine/local/cleanup/cancel", cancel)))
+    g = self.group(pg, "local")
+    expect(g).to_contain_text("10 of 40 files and directories (25%)")
+    expect(g.locator("[data-orphan]")).to_be_disabled()
+    pg.once("dialog", lambda d: d.accept())
+    g.locator("[data-clean=cancel]").click()
+    expect(g).to_contain_text("cancelling…")
+    expect(g.locator("[data-clean=cancel]")).to_be_disabled()
+    self.assertEqual(len(asked), 1)
+
+  def test_core_dumps(self):
+    """The core dumps of a study: a row of their own (how many, their size, the paths behind a click), removed as ticked:
+    only the core files, an output beside them stays."""
+    d = self.sb.root / "studies" / "s9" / "runs" / "local" / "step=a"
+    old = time.time() - 600
+    for name, etype in (("1/core.node1.42", b"\x04\x00"), ("2/core", b"\x04\x00"), ("1/core.dat", b"\x02\x00")):
+      (d / name).parent.mkdir(parents=True, exist_ok=True)
+      (d / name).write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 9 + etype + b"\0" * 40000)
+      os.utime(d / name, (old, old))
+    self.addCleanup(shutil.rmtree, self.sb.root / "studies" / "s9", True)
+    self.addCleanup(self.close_all)
+    pg = self.open("#/config/cleanup?machine=local", wait="#cfg-cleanup")
+    self.group(pg, "local").locator("[data-clook]").click()
+    row = self.rows(pg, "local").filter(has_text="core dumps")
+    expect(row).to_have_count(1, timeout=30000)
+    expect(row.locator("td").nth(1)).to_contain_text("core dumps of study s9")
+    expect(row.locator("details summary")).to_have_text("2 core files under studies/s9/ (nothing else there goes)")
+    expect(row.locator("details > div.mono")).not_to_be_visible()
+    row.locator("details summary").click()
+    expect(row.locator("details > div.mono")).to_contain_text("studies/s9/runs/local/step=a/1/core.node1.42")
+    expect(row.locator("details > div.mono")).not_to_contain_text("core.dat")
+    expect(row.locator("td").nth(3)).to_have_text("2")
+    expect(row.locator("td").nth(4)).to_contain_text("the last written")
+    row.locator("[data-orphan]").check()
+    pg.locator("#cfg-cleanup [data-clean=remove]").click()
+    dlg = pg.locator("dialog#clean-dlg")
+    expect(dlg.locator("ul.cask li")).to_have_text("core dumps of study s9 2 core files under studies/s9/")
+    dlg.locator("button[value=ok]").click()
+    expect(self.group(pg, "local").locator(".banner.info")).to_contain_text("Removed core dumps of study s9", timeout=30000)
+    self.assertFalse((d / "1" / "core.node1.42").exists() or (d / "2" / "core").exists())
+    self.assertTrue((d / "1" / "core.dat").exists(), "not a core dump: stays")
+    expect(self.rows(pg, "local").filter(has_text="core dumps")).to_have_count(0)
+    self.assertNoPageErrors(pg)
 
 
 if __name__ == "__main__":

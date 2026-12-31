@@ -25,7 +25,7 @@ import subprocess
 import threading
 
 from .common import log
-from .hub import SSH, SSH_BASE
+from .oneconn import SSH_BASE
 
 HEALTH = "/shipyard-tunnel"  # (GET it: "shipyard-tunnel ID", whether the port leads to this shipyard)
 HEAD_MAX = 65536
@@ -77,8 +77,9 @@ def env_lines(allow, port: int) -> str:
     out.append(f"export SHIPYARD_TUNNEL_WHAT={shlex.quote('git to ' + ', '.join(allow))}")
   if git:
     out.append("n=${GIT_CONFIG_COUNT:-0}")
-    out += [f'export "GIT_CONFIG_KEY_$n="{shlex.quote(k)} "GIT_CONFIG_VALUE_$n="{f'"{v}"' if v == url else shlex.quote(v)}; n=$((n + 1))'
-            for k, v in git]
+    for k, v in git:
+      val = f'"{v}"' if v == url else shlex.quote(v)
+      out.append(f'export "GIT_CONFIG_KEY_$n="{shlex.quote(k)} "GIT_CONFIG_VALUE_$n="{val}; n=$((n + 1))')
     out.append("export GIT_CONFIG_COUNT=$n")
   return "\n".join(out) + "\n"
 
@@ -263,7 +264,7 @@ class Tunnels:
     if port and self.tunnel_answers(m, port):
       return port
     m.sh("true", timeout=60)  # (the shared connection: open)
-    r = subprocess.run([*SSH, "-O", "forward", "-R", f"127.0.0.1:0:127.0.0.1:{p.port}", m.host], capture_output=True, text=True, timeout=60)
+    r = subprocess.run([*SSH_BASE, "-O", "forward", "-R", f"127.0.0.1:0:127.0.0.1:{p.port}", m.host], capture_output=True, text=True, timeout=60)
     got = re.findall(r"\d+", r.stdout)
     if r.returncode or not got:
       err = " ".join((r.stderr or r.stdout).split()) or f"exit code {r.returncode}"

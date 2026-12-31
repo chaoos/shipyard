@@ -15,8 +15,8 @@ from pathlib import Path
 
 from tests.support import GIT_ENV  # (first: puts src/ on sys.path)
 from shipyard import logs
-from shipyard.capture import (CAPTURE_SH, MANIFEST, SYNOPSIS, add_capture, capture_problem, code_lines,
-                              parse_captures, strip_capture, uses_capture)
+from shipyard.capture import (CAPTURE_SH, MANIFEST, SYNOPSIS, add_capture, capture_marks, capture_problem, code_lines, parse_captures,
+                              strip_capture, times_lost, uses_capture)
 from shipyard.logs import (COUNT_SH, PROGRESS_GREP, PhaseFilter, detect_build_type, fingerprint_diff, fingerprint_sh,
                            log_sections, make_targets, missing_of, parse_listing, parse_progress, parse_tests,
                            project_build_types, project_targets, scan_diagnostics, tests_text)
@@ -277,13 +277,26 @@ class DiagnosticsTest(unittest.TestCase):
     [it] = d["items"]
     self.assertEqual(it, {"kind": "warning", "file": "src/a.cpp", "line": 10, "col": 5,
                           "msg": "unused variable 'x' [-Wunused-variable]", "flag": "-Wunused-variable", "n": 2,
-                          "phase": "build"})
+                          "phase": "build", "at": 1})
 
   def test_same_warning_in_two_parts_is_two(self):
     w = b"a.c:1:1: warning: w\n"
     d = scan_diagnostics(b"[shipyard] configure (cmake)\n" + w + b"[shipyard] build\n" + w)
     self.assertEqual([i["phase"] for i in d["items"]], ["configure", "build"])
     self.assertEqual(d["parts"], {"configure": [1, 0], "build": [1, 0]})
+
+  def test_line_in_its_part(self):
+    """at: the line of the first one in its part, from 0, as the page splits the log (the marker its first line)."""
+    d = scan_diagnostics(b"prep\n[shipyard] configure (cmake)\nx\n[shipyard] build\nok\na.c:1:2: error: bad\na.c:1:2: error: bad\n")
+    self.assertEqual([(i["kind"], i["phase"], i["at"], i["n"]) for i in d["items"]], [("error", "build", 2, 2)])
+    # (a line with \r in it, progress, is one; shipyard's other lines count; a timestamp before the marker)
+    log = (b"a: error: in prep\n2026-01-01 10:00:00 [shipyard] build\n[shipyard] note\n\n"
+           b"progress\ra.c:3:1: warning: w [-Wall]\n\x0cb.c:1:1: error: e\n")
+    self.assertEqual([(i["file"], i["phase"], i["at"]) for i in scan_diagnostics(log)["items"]],
+                     [("a", "prep", 0), ("a.c", "build", 3), ("b.c", "build", 4)])
+    # (no marker for the page, so none here: what comes after it on its line, spaces before it)
+    log = b"one\n[shipyard] build now\n  [shipyard] build\nprogress\r[shipyard] build\na.c:1:1: error: e\n"
+    self.assertEqual([(i["phase"], i["at"]) for i in scan_diagnostics(log)["items"]], [("prep", 4)])
 
   def test_compiler_forms(self):
     log = (b"[shipyard] build\n"
@@ -430,13 +443,24 @@ class FingerprintTest(unittest.TestCase):
     self.assertIn("nosuch_command_sy", stderr)
 
   def test_failing_command_over_two_lines_reported_at_its_first(self):
-    # (only the line number and the command's name: bash's LINENO of a continued command varies, see the report)
+    # (joined, at its first line, whichever line bash's LINENO gives: its first (two words before the \) or its last)
     d = tmpdir(self)
     self.run_fp(d, "true\nnosuch_cmd_sy a b \\\n  c\ntrue\nfalse\n")
     errs = (d / "errs").read_text().splitlines()
     self.assertEqual(len(errs), 2, errs)
-    self.assertRegex(errs[0], r"^line 2: nosuch_cmd_sy\b.*\(exit code 127\b")
+    self.assertRegex(errs[0], r"^line 2: nosuch_cmd_sy a b c \(exit code 127\b")
     self.assertEqual(errs[1], "line 5: false (exit code 1)")
+    (d / "errs").unlink()  # (appended to)
+    for env_sh, err in (("nosuch_q --flag \\\n  more\n", "line 1: nosuch_q --flag more"),
+                        ("nosuch_q \\\n  more\n", "line 1: nosuch_q more"),
+                        ("echo a\nnosuch_q --flag \\\n  x \\\n  more\nfalse \\\n  y\n", "line 2: nosuch_q --flag x more"),
+                        ("false \\\n  more\n", "line 1: false more")):
+      self.run_fp(d, env_sh)
+      errs = (d / "errs").read_text().splitlines()
+      self.assertTrue(errs and errs[0].startswith(err + " (exit code "), (env_sh, errs))
+      if env_sh.startswith("echo"):
+        self.assertEqual(errs[1:], ["line 5: false y (exit code 1)"])
+      (d / "errs").unlink()
 
   def test_loading_failed_and_diff_of_two(self):
     a, b = tmpdir(self), tmpdir(self)
@@ -546,10 +570,23 @@ class CaptureScriptTest(unittest.TestCase):
     self.assertEqual((c[2]["start"], c[2]["unbuffered"], c[2]["exit"], c[2]["file"]), (None, True, -15, "/abs/e.txt"))
     self.assertEqual(parse_captures(None), [])
 
+  def test_capture_marks(self):
+    """What is before each line of a file, by the calls that wrote it."""
+    call = lambda f, mode="b", flags="t", how="perl": f"start\t1\t0.1\t{mode}\t{flags}\t{how}\t{f}\n"
+    both, none = {"time": True, "stream": True}, None
+    for text, rel, want in [(call("run.out"), "run.out", both), (call("./a/../run.out"), "run.out", both), (call("run.out"), "other", none), (call("run.out", how="noperl"), "run.out", none),
+                            (call("run.out", "o"), "run.out", {"time": True, "stream": False}), (call("run.out", "b", ""), "run.out", {"time": False, "stream": True}),
+                            (call("run.out", "e", ""), "run.out", none), (call("run.out", "o", "") + call("run.out", "b", "at"), "run.out", both), ("", "run.out", none)]:
+      with self.subTest(text=text, rel=rel):
+        self.assertEqual(capture_marks(text, rel), want)
+    for text, want in [(call("run.out"), False), (call("run.out", how="noperl"), True), (call("run.out", "b", "", "noperl"), False), (call("other", how="noperl"), False), ("", False)]:
+      with self.subTest(text=text, lost=want):
+        self.assertEqual(times_lost(text, "run.out"), want)
+
 
 # --- capture: the function, run in bash --------------------------------------------------------------------------
 
-HAS_PERL = shutil.which("perl") and subprocess.run(["perl", "-MIO::Select", "-MTime::HiRes", "-e", "1"],
+HAS_PERL = shutil.which("perl") and subprocess.run(["perl", "-MIO::Select", "-e", "1"],
                                                    capture_output=True).returncode == 0
 
 
@@ -602,6 +639,23 @@ class CaptureRunTest(unittest.TestCase):
     self.assertRegex((d / "t.txt").read_text(), r"^\d+\.\d{3} out\| timed\n$")
     self.assertRegex((d / "t2.txt").read_text(), r"^\d+\.\d{3} plain\n$")
     self.assertTrue(all(c["timestamp"] for c in self.captures(d)))
+
+  def test_timestamps_without_time_hires(self):
+    """A perl without Time::HiRes (Red Hat's, its package not installed: jureca): the same marks, the times to the ms."""
+    d = tmpdir(self)
+    (d / "lib" / "Time").mkdir(parents=True)
+    (d / "lib" / "Time" / "HiRes.pm").write_text('die "not installed\\n";\n')
+    env = {"PERL5LIB": str(d / "lib")}
+    self.assertNotEqual(subprocess.run(["perl", "-MTime::HiRes", "-e", "1"], env={**os.environ, **env}, capture_output=True).returncode, 0)
+    r, d = self.run_sh("shipyard_capture -t -f t.txt -- sh -c 'echo a; sleep 0.25; echo b >&2; sleep 0.25; echo c'\n", d, {**env, "shipyard_t0": f"{time.time():.3f}"})
+    self.assertEqual(r.stderr, "")
+    ls = [re.fullmatch(r"(\d+\.\d{3}) (out|err)\| (.)", x) for x in (d / "t.txt").read_text().splitlines()]
+    self.assertEqual([(m[2], m[3]) for m in ls], [("out", "a"), ("err", "b"), ("out", "c")])
+    a, b, c = (float(m[1]) for m in ls)
+    self.assertTrue(0 <= a < 30 and 0.2 < b - a < 5 and 0.2 < c - b < 5, (a, b, c))
+    self.assertGreater(len({x % 1 for x in (a, b, c)}), 1)  # (not whole seconds)
+    [x] = self.captures(d)
+    self.assertTrue(x["perl"] and x["start"] <= a and c <= x["end"], (x, a, c))
 
   def test_times_since_the_run_started(self):
     # (shipyard_t0: when the job script started; the lines' times and the manifest's count from it)

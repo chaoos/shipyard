@@ -1,2 +1,6 @@
 #!/bin/bash
-cat "${FAKESLURM_STATE:?}"/done_* 2>/dev/null; true
+# Fake sacct (tests only): -X, the jobs (done_*); without it the steps of the jobs asked for (-j, steps_*: srun)
+D=${FAKESLURM_STATE:?}; x=; ids=
+while [ $# -gt 0 ]; do case "$1" in -X) x=1 ;; -j) ids=$2; shift ;; esac; shift; done
+if [ -n "$x" ]; then cat "$D"/done_* 2>/dev/null; true; exit 0; fi
+for j in ${ids//,/ }; do cat "$D/steps_$j" 2>/dev/null; done; true

@@ -13,7 +13,7 @@ from tests.support import Sandbox
 
 from shipyard import history as H
 from shipyard.common import COLUMNS, SCHEMA
-from shipyard.hub import NotFound
+from shipyard.hub import Conflict, NotFound
 
 EXTRA = """\
 [codes.extra]
@@ -182,6 +182,14 @@ class HistoryTest(unittest.TestCase):
 
   def create_extra(self, name="extra"):
     return self.y.save_entity("codes", None, raw=EXTRA.format(path=self.sb.code).replace("extra", name), create=True)
+
+  def rename_by_hand(self, old, new):
+    """codes/OLD.toml moved to NEW.toml, its key renamed (as shipyard renamed expects it)."""
+    p = self.sb.cfg_dir / "codes" / f"{old}.toml"
+    text = p.read_text()
+    p.unlink()
+    bump(self.sb.write(f"codes/{new}.toml", text.replace(f"[codes.{old}]", f"[codes.{new}]")))
+    self.y._config = None
 
   # recording
   def test_first_read_keeps_each_as_found(self):
@@ -366,14 +374,15 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual([(x["n"], x["origin"], x["note"]) for x in v][-1], (3, "found", "again"))
 
   def test_rename_takes_history_along(self):
+    """Renamed by hand, then shipyard renamed (renamed_by_hand): its history goes along."""
     self.create_extra()
     raw = self.y.history_now("codes", "extra")["TOML"]
     self.y.save_entity("codes", "extra", raw=raw.replace('"cmake"', '"make"'))
-    self.y.save_entity("codes", "extra", form=None, data={**self.y.config().codes["extra"]}, new_name="moved")
+    self.rename_by_hand("extra", "moved")
+    self.y.renamed_by_hand("codes", "extra", "moved")
     self.assertEqual(self.versions("codes", "extra"), [])
     v = self.versions("codes", "moved")
-    self.assertEqual([x["as_name"] for x in v], ["extra", "extra", "moved"])
-    self.assertEqual(v[-1]["note"], "renamed from extra")
+    self.assertEqual([(x["origin"], x["as_name"]) for x in v], [("created", "extra"), ("TOML", "extra"), ("outside", "moved")])
     h = self.y.history("codes", "moved")
     self.assertEqual(h["versions"][0]["changes"][0], "renamed extra → moved")
     self.assertEqual(h["versions"][1]["changes"], ['build_system: "cmake" → "make"'])
@@ -388,7 +397,8 @@ class HistoryTest(unittest.TestCase):
     self.y.delete_entity("codes", "gone")
     gone_id = self.versions("codes", "gone")[-1]["id"]
     self.create_extra()
-    self.y.save_entity("codes", "extra", data={**self.y.config().codes["extra"]}, new_name="gone")
+    self.rename_by_hand("extra", "gone")
+    self.y.renamed_by_hand("codes", "extra", "gone")
     self.assertEqual([x["as_name"] for x in self.versions("codes", "gone")], ["extra", "gone"])
     key = f"gone~{gone_id}"
     self.assertEqual(self.origins("codes", key), ["created", "deleted"])
@@ -416,6 +426,23 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual([(x["origin"], x["as_name"]) for x in v], [("created", "extra"), ("deleted", "extra"), ("restore", "back")])
     self.assertEqual(v[-1]["note"], "restored version 1 of removed code extra")
     self.assertEqual(self.y.history_deleted(("codes",)), [])
+
+  def test_restore_of_a_removed_code_from_the_form_keeps_its_id(self):
+    """Its TOML carried into the form (the page), then Add: its own id again, not the next number; taken: the next."""
+    self.create_extra()
+    self.y.delete_entity("codes", "extra")
+    raw = self.y.history_restore("codes", "extra", 1)["raw"]
+    form = {**self.y.config_draft("codes", None, raw=raw)["form"], "title": "Extra"}  # (the form asks for one)
+    d = self.y.config_draft("codes", None, form=form, restore_of="extra")
+    self.assertEqual(d["name"], "extra")
+    self.assertIn("[codes.extra]", d["toml"])
+    self.assertNotEqual(self.y.config_draft("codes", None, form=form)["name"], "extra")  # (a new one: the next number)
+    r = self.y.save_entity("codes", None, form=form, create=True, restore=1, restore_of="extra")
+    self.assertEqual(r["name"], "extra")
+    self.assertEqual([x["origin"] for x in self.versions("codes", "extra")], ["created", "deleted", "restore"])
+    self.y.delete_entity("codes", "extra")
+    self.y.save_entity("codes", None, raw=EXTRA.format(path=self.sb.code).replace("[codes.extra]", '[codes.other]\ntitle = "extra"'), create=True)
+    self.assertNotEqual(self.y.config_draft("codes", None, form=form, restore_of="extra")["name"], "extra")
 
   # diffs
   def test_diff_against_prev_number_and_now(self):
@@ -479,6 +506,55 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual([(x["origin"], x["note"]) for x in v][-1], ("restore", "restored version 1"))
     self.assertEqual(f.read_text(), old)
 
+  def test_study_save_with_a_stale_base_is_a_conflict(self):
+    """The form's and the TOML's Save with the base the form was loaded with: refused (409, nothing written) once
+    study.toml or its job script changed since, unless forced; the base after a save (Post-process, Plot too) in
+    the reply, as the form has it then (no 409 after them)."""
+    f, job = self.sb.studies / "demo/study.toml", self.sb.studies / "demo/job.sh"
+    sf = self.y.study_form("demo")
+    self.assertEqual(len(sf["base"]), 16)
+    self.assertEqual(next(x for x in self.y.study_list() if x["name"] == "demo")["mtime"], sf["mtime"])  # (the list's: its live reload)
+    job.write_text(job.read_text() + "echo more\n")
+    bump(job)
+    edited = (f.read_text(), job.read_text())
+    form = dict(sf["form"], description="mine")
+    with self.assertRaises(Conflict) as c:
+      self.y.save_study("demo", form, base=sf["base"])
+    self.assertIn("study demo changed since you opened it", str(c.exception))
+    self.assertEqual(c.exception.extra["current"], edited[0])
+    with self.assertRaises(Conflict):
+      self.y.save_study_raw("demo", sf["raw"], base=sf["base"])
+    self.assertEqual((f.read_text(), job.read_text()), edited)
+    now = self.y.study_form("demo")
+    self.assertNotEqual(now["base"], sf["base"])
+    self.assertGreater(now["mtime"], sf["mtime"])
+    r = self.y.save_study("demo", dict(now["form"], description="mine"), base=now["base"])
+    self.assertEqual(r["base"], self.y.study_form("demo")["base"])
+    r = self.y.save_study_raw("demo", sf["raw"], base=sf["base"], force=True)
+    self.assertEqual(f.read_text(), sf["raw"])
+    r = self.y.save_post("demo", {"extract": [], "derive": []})
+    self.assertEqual(r["base"], self.y.study_form("demo")["base"])
+    self.y.save_study("demo", self.y.study_form("demo")["form"], base=r["base"])  # (no 409 after Post-process)
+
+  def test_study_mtime_of_each_file_its_base_is_of(self):
+    """The study's time in the list (the page's live reload of its form) moves on with each file its base is of, its
+    hooks and files too (the form shows their texts), not only study.toml and the job script."""
+    d = self.sb.studies / "demo"
+    (d / "h.py").write_text("def check(p):\n  pass\n")
+    (d / "in.txt").write_text("a\n")
+    (d / "study.toml").write_text((d / "study.toml").read_text().replace(
+      'script = "job.sh"', 'script = "job.sh"\nhooks = "h.py"\nfiles = [{name = "in.txt", source = "in.txt"}]'))
+    mtime = lambda: next(x for x in self.y.study_list() if x["name"] == "demo")["mtime"]
+    sf = self.y.study_form("demo")
+    self.assertIsNone(sf["error"])
+    self.assertEqual(mtime(), sf["mtime"])
+    for rel in ("h.py", "in.txt"):
+      with self.subTest(rel=rel):
+        was = mtime()
+        bump(d / rel)
+        self.assertGreater(mtime(), was)
+        self.assertGreater(self.y.study_form("demo")["mtime"], was)
+
   def test_study_restore_with_other_files_gives_the_form(self):
     self.y.studies()
     job = self.sb.studies / "demo/job.sh"
@@ -492,6 +568,20 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual(r["form"]["name"], "demo")
     self.assertEqual(r["form"]["script"], was)  # (the job script of version 1 in its form)
     self.assertEqual(r["form"]["axes"][0]["name"], "n")
+
+  def test_study_restore_of_a_toml_that_does_not_read(self):
+    self.y.studies()
+    f = self.sb.studies / "demo/study.toml"
+    good = f.read_text()
+    f.write_text("name = \n")  # (version 2: only its study.toml, which does not read: its job script differs from now)
+    bump(f)
+    self.y.studies()
+    f.write_text(good)
+    bump(f)
+    self.y.studies()
+    self.assertEqual(self.origins("studies", "demo"), ["found", "outside", "outside"])
+    with self.assertRaisesRegex(ValueError, r"^its study\.toml does not read as TOML .*other files are not those of now"):
+      self.y.history_restore("studies", "demo", 2)
 
   def test_study_deleted_and_made_again_starts_its_own_history(self):
     self.y.studies()
@@ -523,6 +613,39 @@ class HistoryTest(unittest.TestCase):
     self.assertTrue(h["deleted"])
     self.assertEqual(h["shown"], "demo")
     self.assertFalse(self.y.history("studies", "demo")["deleted"])
+
+  def test_what_ran_with_each_version(self):
+    """A study's versions each say what ran with it: its batches and runs (by the version's id: a study removed and made
+    again under that id counts its own); one without runs says nothing; a machine's has none."""
+    self.y.studies()
+    v1 = self.versions("studies", "demo")[0]["id"]
+    self.y.x("INSERT INTO batches (id, study, kind, created) VALUES (7, 'demo', 'try', 1), (8, 'demo', 'run', 2)")
+    for b in (7, 7, 8):
+      self.sb.add_run(self.y, "demo", "n=1", settings=v1, batch=b)
+    self.sb.add_run(self.y, "demo", "n=2", settings=v1)  # (one of before batches: counted, no batch)
+    p = self.sb.studies / "demo" / "job.sh"
+    p.write_text(p.read_text() + "# again\n")
+    bump(p)
+    self.y.studies()
+    vs = self.y.history("studies", "demo")["versions"]
+    self.assertEqual([(v["n"], v.get("ran")) for v in vs], [(2, None), (1, {"batches": 2, "runs": 4})])
+    self.assertEqual(vs[1]["id"], v1)
+    self.assertNotIn("ran", self.y.history("machines", "local")["versions"][0])
+    self.y.delete_study("demo")
+    self.sb.add_study("demo")
+    self.y.studies()
+    again = self.versions("studies", "demo")[0]["id"]
+    self.sb.add_run(self.y, "demo", "n=1", settings=again)
+    key = self.y.history_deleted(("studies",))[0]["key"]
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", key)["versions"]], [None, None, None])  # (its runs went with it)
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", "demo")["versions"]], [{"batches": 0, "runs": 1}])
+    j = self.y.x("INSERT INTO jobs (study, target, batch) VALUES ('demo', 'local%default', 9)")[0]
+    for rep in (1, 2):  # (attempts: their batch is their job's)
+      self.y.x("INSERT INTO attempts (study, target, pkey, slug, rep, state, job, settings) VALUES ('demo', 'local%default', 'n=1', 'n=1', ?, 'completed', ?, ?)",
+               (rep, j, again))
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", "demo")["versions"]], [{"batches": 1, "runs": 1, "attempts": 2}])
+    self.y.x("DELETE FROM runs WHERE study='demo'")
+    self.assertEqual([v.get("ran") for v in self.y.history("studies", "demo")["versions"]], [{"batches": 1, "attempts": 2}])
 
   def test_study_removed_outside_only_when_its_file_is_gone(self):
     self.y.studies()
@@ -561,7 +684,7 @@ class HistoryTest(unittest.TestCase):
     code_v, machine_v = self.versions("codes", "demo")[0], self.versions("machines", "local")[0]
     self.assertEqual(s, {"code": code_v["id"], "machine": machine_v["id"], "needs": {}})
     ref = self.y.history_ref(s["code"])
-    self.assertEqual(ref, {"kind": "codes", "key": "demo", "shown": "demo", "n": 1, "now": 1, "deleted": False})
+    self.assertEqual(ref, {"kind": "codes", "key": "demo", "shown": "demo", "title": "demo", "n": 1, "now": 1, "deleted": False})
     self.assertIsNone(self.y.history_ref(None))
     self.assertIsNone(self.y.history_ref(999999))
     raw = self.y.history_now("codes", "demo")["TOML"]
@@ -576,6 +699,27 @@ class HistoryTest(unittest.TestCase):
     self.assertEqual([(x["role"], x["key"], x["n"]) for x in view], [("code", "demo", 2), ("machine", "local", 1)])
     self.assertEqual(self.y.build_settings_view({"settings": "not json"}), [])
     self.assertEqual(self.y.history_ids("codes", "nothing"), {"ids": {}, "now": None})
+
+  def test_titles(self):
+    """A title change: one version of the form; the history, a build's settings and the removed ones by title."""
+    self.y.config()
+    form = self.y.config_view()["machines"]["local"]["form"]
+    self.y.save_entity("machines", "local", form=dict(form, title="a"))
+    s = json.loads(self.y.build_settings("demo", "local%default", {}))
+    self.y.save_entity("machines", "local", form=dict(form, title="b"))
+    vs = self.y.history("machines", "local")
+    self.assertEqual([(v["origin"], v["changes"]) for v in vs["versions"][:2]], [("form", ['title: "a" → "b"']), ("form", ['title = "a"'])])
+    self.assertEqual((vs["shown"], vs["title"]), ("local", "b"))
+    self.assertEqual({v["as_name"] for v in vs["versions"]}, {"local"})  # (no rename)
+    ref = self.y.history_ref(s["machine"])
+    self.assertEqual((ref["shown"], ref["title"], ref["now"]), ("local", "a", ref["n"] + 1))  # (as that version had it)
+    self.create_extra()
+    raw = self.y.history_now("codes", "extra")["TOML"]
+    self.y.save_entity("codes", "extra", raw=raw.replace("[codes.extra]\n", '[codes.extra]\ntitle = "Extra code"\n'))
+    self.y.delete_entity("codes", "extra")
+    d, = self.y.history_deleted(("codes",))
+    self.assertEqual((d["name"], d["title"]), ("extra", "Extra code"))
+    self.assertEqual(self.y.history("codes", "extra")["title"], "Extra code")
 
   def test_current_id_of_a_removed_one_is_none(self):
     self.create_extra()

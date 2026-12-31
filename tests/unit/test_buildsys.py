@@ -1,4 +1,4 @@
-"""Build systems (buildsys.py): checking the [cmake]/[make]/[autotools]/[meson] tables, merging them layer by layer,
+"""Build systems (shipyard.buildsys): checking the [cmake]/[make]/[autotools]/[meson] tables, merging them layer by layer,
 the commands generated from them, CMake presets, and what a project's tree says (scan_cmake, scan_make, …)."""
 
 import json
@@ -398,6 +398,21 @@ class PresetsTest(unittest.TestCase):
                                                      "configurePresets": [{"name": "self"}, {"hidden": True}]})})
     self.assertEqual(set(bs.configure_presets(t.root)), {"self"})  # (and a preset without a name is left out)
 
+  def test_nested_includes_are_relative_to_the_file_that_includes_them(self):
+    # (as CMake: more/a.json's "b.json" is more/b.json; "../c.json" the top's c.json)
+    t = Tree(self, {"CMakeLists.txt": "project(p)\n",
+                    "CMakePresets.json": json.dumps({"version": 4, "include": ["more/a.json", "c.json"],
+                                                     "configurePresets": [{"name": "top"}]}),
+                    "more/a.json": json.dumps({"version": 4, "include": ["b.json", "../d.json"],
+                                               "configurePresets": [{"name": "a"}]}),
+                    "more/b.json": json.dumps({"version": 4, "configurePresets": [{"name": "b"}]}),
+                    "c.json": json.dumps({"version": 4, "configurePresets": [{"name": "c"}]}),
+                    "d.json": json.dumps({"version": 4, "configurePresets": [{"name": "d"}]})})
+    self.assertEqual(set(bs.configure_presets(t.root)), {"top", "a", "b", "c", "d"})
+    p = bs.scan_cmake(t.root, max_age=0)
+    self.assertIsNone(p["error"])
+    self.assertEqual(set(p["presets"]), {"top", "a", "b", "c", "d"})
+
   def merge(self, *tables, user=None):
     project = bs.scan_cmake(self.tree(user=user).root, max_age=0)
     return bs.merge_cmake(list(enumerate(tables, 1)), {}, {}, table_of, project)
@@ -591,7 +606,8 @@ class CheckSystemTest(unittest.TestCase):
   def test_not_a_table(self):
     self.bad("meson", ["options"])
     self.bad("autotools", "x")
-    # (not make: check_system("make", 5, …) raises TypeError before its table check, a known bug left out here)
+    for t in (5, "dirs", "abc", ["x"], ["dirs"]):  # (make: checked as a table before its dirs)
+      self.bad("make", t, "a table")
 
   def test_valid_tables(self):
     bs.check_system("make", {"variables": {"OPT": "-O3", "N_{x}": 1}, "environment": {"E": True}, "cflags": ["-g"],
@@ -1004,6 +1020,35 @@ class ScanProjectTest(unittest.TestCase):
     (t.root / "Makefile").write_text("install:\n\tcp x $(PREFIX)\n")
     self.assertIs(bs.scan_project("make", t.root, {}), top)  # (kept)
     self.assertTrue(bs.scan_project("make", t.root, {}, max_age=0)["defaults"]["install"][0])
+
+  def test_path_check(self):
+    """What a code's path is here: there, a git clone, the build system its files say (CMake: with its presets)."""
+    presets = {"version": 3, "configurePresets": [{"name": "base", "hidden": True}, {"name": "dev", "inherits": "base"},
+                                                  {"name": "rel", "inherits": "base"}]}
+    t = Tree(self, {"CMakeLists.txt": "project(p)\n", "CMakePresets.json": json.dumps(presets)}, git=True)
+    c = bs.path_check(t.root)
+    self.assertEqual((c["exists"], c["dir"], c["git"], c["system"]), (True, True, True, "cmake"))
+    self.assertEqual(c["why"], "CMakeLists.txt, 2 presets")
+    self.assertIsNone(bs.path_problem(t.root))
+    for files, system, why in (({"meson.build": "project('p')\n"}, "meson", "meson.build"), ({"configure.ac": "AC_INIT\n"}, "autotools", "configure.ac"),
+                               ({"configure.ac": "AC_INIT\n", "Makefile": "all:\n"}, "autotools", "configure.ac"), ({"Makefile": "all:\n"}, "make", "Makefile"),
+                               ({"CMakeLists.txt": "project(p)\n"}, "cmake", "CMakeLists.txt")):
+      with self.subTest(files=list(files)):
+        c = bs.path_check(Tree(self, files).root)
+        self.assertEqual((c["system"], c["why"], c["git"]), (system, why, False))
+    empty = Tree(self, {}).root
+    c = bs.path_check(empty)
+    self.assertEqual((c["exists"], c["dir"], c["git"], c["system"], c["why"]), (True, True, False, None, None))
+    self.assertEqual(bs.path_problem(empty), f"path: {empty} is not a git clone (no .git)")
+    gone = bs.path_check(empty / "nosuch")
+    self.assertEqual((gone["exists"], gone["dir"], gone["system"]), (False, False, None))
+    self.assertEqual(bs.path_problem(empty / "nosuch"), f"path: {empty / 'nosuch'} is not a directory here")
+    self.assertEqual((bs.path_check("")["exists"], bs.path_problem("")), (False, None))
+    with mock.patch.dict(os.environ, {"HOME": str(empty)}):  # (~ expanded, and kept as given for display)
+      c = bs.path_check("~/x")
+      self.assertEqual((c["path"], c["shown"], c["exists"]), (str(empty / "x"), "~/x", False))
+      self.assertEqual(bs.path_problem("~/x"), "path: ~/x is not a directory here")
+    self.assertEqual(bs.path_problem("~nosuchuser9/x"), "path: ~nosuchuser9/x is not a directory here")  # (no such home: not there)
 
 
 # ---- the environment of a build ---------------------------------------------------------------------------------------

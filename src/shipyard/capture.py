@@ -6,17 +6,21 @@ the other (out| err|) and, if asked, timed (seconds since the run started).
 A shell function shipyard adds to a run's job script when the script uses it (else the script is as written). A
 small perl program reads the command's streams (named pipes) and writes the file: -o or -e alone without -t, exactly
 as > FILE or 2> FILE would; -b (the default): both, each line marked; -t: each line begins with its time. Without
-perl (or Time::HiRes) on the node: plain redirects (> FILE, 2> FILE, > FILE 2>&1; >> with -a), no marks, no times.
+perl on the node: plain redirects (> FILE, 2> FILE, > FILE 2>&1; >> with -a), no marks, no times.
 Each call is recorded in the run's shipyard.capture (start, end, exit code, the file, how): the run view shows a
-capture file with its streams (stderr red) and the box timestamps; Post-process reads it as any file."""
+capture file without these marks: its times beside its lines, stderr's lines red; Post-process reads it as any file."""
 
 from __future__ import annotations
+import posixpath
 import re
 import shlex
 
 MANIFEST = "shipyard.capture"  # (in the run's directory: a line per start and end of each call)
 SYNOPSIS = "shipyard_capture -f FILE [-o | -e | -b] [-a] [-t] [-u] -- COMMAND [ARGS…]"
 FLAGS = {"o": "out", "e": "err", "b": "both", "a": "append", "t": "timestamp", "u": "unbuffered"}
+# what the reader puts before a line of the file (-t: its time; -b: its stream, out+| err+| the rest of one broken), as
+# the attempt's view (lib/logline.js) takes it off
+CAPTURE_RE = re.compile(r"^(?:(\d+\.\d+) )?(?:(out|err)(\+?)\| )?")
 
 # the name where a command begins: at the start of a line, after ; & | ( ) { } !, or then, do, else, time
 CALL_RE = re.compile(r"(?:^|[;&|(){}!]|\b(?:then|do|else|time)\b)\s*shipyard_capture(?=\s|$)")
@@ -29,8 +33,13 @@ DEFINE_RE = re.compile(r"(?:^|[;&|(){}\s])(?:function\s+shipyard_capture\b|shipy
 # HUP and INT (a time limit: it writes what still comes), ends at the end of the streams, or 2 s after the command
 # ended without more (something it started still holds them). A write that fails: said once, the rest read and dropped
 # (the command never waits on it). Both streams in one read (written within the same moment): out first, err
-# then (two pipes have no common order).
-READER_PL = r'''use strict; use warnings; use IO::Select; use Time::HiRes qw(time);
+# then (two pipes have no common order). The time: Time::HiRes's; without it (Red Hat's perl has it in a package of its own, not
+# installed on jureca) the kernel's gettimeofday, by its number there. Without args: whether it can run here (its exit code).
+READER_PL = r'''use strict; use warnings; use IO::Select;
+my $hires = eval { require Time::HiRes; 1 };
+my $call = $hires ? 0 : {x86_64 => 96, aarch64 => 169, ppc64le => 78}->{(split " ", `uname -m`)[0] // ""};
+sub now { return Time::HiRes::time() if $hires; my $t = "\0" x 16; syscall($call, $t, 0) == 0 or die "shipyard_capture: no time: $!\n"; my ($s, $us) = unpack("q2", $t); return $s + $us / 1e6; }
+if (!@ARGV) { exit(defined $call && abs(now() - time) < 5 ? 0 : 1); }
 $SIG{TERM} = $SIG{HUP} = $SIG{INT} = "IGNORE";
 my ($file, $mode, $ts, $t0, $dir) = @ARGV;
 my @ss = $mode eq "o" ? ("o") : $mode eq "e" ? ("e") : ("o", "e");
@@ -41,9 +50,9 @@ my $plain = !$ts && $mode ne "b"; my %name = (o => "out", e => "err"); my $bad =
 sub put { my $w = shift; return if $bad; while (length $w) { my $n = syswrite($out, $w); if (!defined $n) { print STDERR "shipyard_capture: $file: $!\n"; $bad = 1; return; } substr($w, 0, $n, ""); } }
 sub head { my ($s, $t) = @_; my $h = $ts ? sprintf("%.3f ", $t - $t0) : ""; $h .= $name{$s} . ($cont{$s} ? "+" : "") . "| " if $mode eq "b"; return $h; }
 sub part { my ($s, $more) = @_; return "" unless length $buf{$s}; my $w = head($s, $at{$s}) . $buf{$s} . "\n"; $buf{$s} = ""; $cont{$s} = $more; return $w; }
-my $sel = IO::Select->new(values %fh); my ($done, $last) = (0, time);
+my $sel = IO::Select->new(values %fh); my ($done, $last) = (0, now());
 while ($sel->count) {
-  my @r = $sel->can_read(0.5); my $now = time; my $w = "";
+  my @r = $sel->can_read(0.5); my $now = now(); my $w = "";
   for my $h (@r) {
     my $s = $of{fileno $h}; my $n = sysread($h, my $data, 65536);
     if (!$n) { $sel->remove($h); $w .= part($s, 0) unless $plain; next; }
@@ -99,7 +108,7 @@ shipyard_capture() {
     local -x PYTHONUNBUFFERED=1 GFORTRAN_UNBUFFERED_PRECONNECTED=y
     if command -v stdbuf > /dev/null 2>&1 && [ "$(type -t "$1")" = file ]; then set -- stdbuf -oL -eL "$@"; fi
   fi
-  if command -v perl > /dev/null 2>&1 && perl -MIO::Select -MTime::HiRes -e 1 2> /dev/null \
+  if command -v perl > /dev/null 2>&1 && perl -e "$shipyard_capture_pl" 2> /dev/null \
      && d=$(mktemp -d "${TMPDIR:-/tmp}/shipyard_capture.XXXXXX" 2> /dev/null) && mkfifo "$d/o" "$d/e" 2> /dev/null; then how=perl; fi
   printf 'start\t%s\t%s\t%s\t%s\t%s\t%s\n' "$id" "$(shipyard_capture_now)" "$m" "$a$t$u" "$how" "$rel" >> "$shipyard_capture_dir/shipyard.capture"
   if [ "$how" = perl ]; then
@@ -224,6 +233,24 @@ def parse_captures(text: str) -> list[dict]:
     elif p[0] == "end" and len(p) >= 4 and p[1] in by:
       by[p[1]].update(end=num(p[2]), exit=int(p[3]) if p[3].lstrip("-").isdigit() else p[3])
   return out
+
+
+def capture_marks(manifest: str, rel: str) -> dict | None:
+  """What is before each line of a file (rel: its path below the run's directory), of its calls in shipyard.capture: {time,
+  stream: whether}; None: nothing, it is as the command wrote it (-o or -e without -t, no perl there, none of its files)."""
+  cs = [c for c in calls_of(manifest, rel) if c["perl"]]
+  marks = {"time": any(c["timestamp"] for c in cs), "stream": any(c["mode"] == "b" for c in cs)}
+  return marks if any(marks.values()) else None
+
+
+def times_lost(manifest: str, rel: str) -> bool:
+  """Whether the times of a file's lines were asked for (-t) and never written: no perl that could, where it ran."""
+  cs = [c for c in calls_of(manifest, rel) if c["timestamp"]]
+  return bool(cs) and not any(c["perl"] for c in cs)
+
+
+def calls_of(manifest: str, rel: str) -> list[dict]:
+  return [c for c in parse_captures(manifest) if posixpath.normpath(c["file"]) == posixpath.normpath(rel)]
 
 
 def num(x):

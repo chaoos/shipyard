@@ -13,7 +13,7 @@ from tests.support import Sandbox  # (puts src on sys.path)
 
 from shipyard.config import Config
 from shipyard.machines import Machine
-from shipyard.names import (VARIANT_RE, base_of, dir_name, env_of, on_branch, parse_spec, ref_name, spec_splits,
+from shipyard.names import (VARIANT_RE, base_of, dir_name, env_of, on_branch, parse_spec, ref_name, sh_path, spec_splits,
                             variant_dir)
 from shipyard.params import (base_variant, instance_dir, instance_name, is_instance, recipe_id, split_instance,
                              value_text)
@@ -86,6 +86,34 @@ class TargetNamesTest(unittest.TestCase):
     self.assertEqual(on_branch({"branch": SHA[:10], "sha": SHA}), "")  # (a commit: its branch is the hash)
     self.assertEqual(on_branch({"branch": None, "sha": SHA}), "")
     self.assertEqual(on_branch({}), "")
+
+
+# a path and what Tab in bash types for it (measured: bash 5.2); the page's shPath has the same (test_page_logic.py)
+SH_PATHS = [
+  ("/s/2/runs/beverin@gpu+mi300+prgenv-gnu+25.07-6.3.3=v12/n=1/r3", "/s/2/runs/beverin\\@gpu+mi300+prgenv-gnu+25.07-6.3.3\\=v12/n\\=1/r3"),
+  ("a b\tc", "a\\ b\\\tc"),
+  ("""!"$&'()*:;<=>?@[\\`{|""", """\\!\\"\\$\\&\\'\\(\\)\\*\\:\\;\\<\\=\\>\\?\\@\\[\\\\\\`\\{\\|"""),
+  ("%+,-./]^_}é", "%+,-./]^_}é"),  # (not these: Tab neither)
+  ("~x/~y#z", "\\~x/~y#z"), ("#x", "\\#x"), ("a~#", "a~#"),  # (~ and # first only)
+  ("a\nb'c\\d", "$'a\\nb\\'c\\\\d'"),  # (a newline: a backslash would lose it)
+  ("", ""),
+]
+
+
+class ShPathTest(unittest.TestCase):
+  def test_as_tab_types_it(self):
+    for p, want in SH_PATHS:
+      self.assertEqual(sh_path(p), want, p)
+
+  def test_bash_gives_the_path_back(self):
+    """Each ASCII character but NUL, alone, first, in the middle, last: bash makes of it the path again."""
+    if not shutil.which("bash"):
+      self.skipTest("no bash")
+    paths = [x for c in map(chr, range(1, 128)) for x in (c, f"{c}a", f"a{c}b", f"a/{c}")] + [p for p, _ in SH_PATHS if p]
+    script = "".join(f"printf '%s\\0' {sh_path(p)}\n" for p in paths)
+    out = subprocess.run(["bash", "--norc", "--noprofile", "-c", script], capture_output=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"})
+    self.assertEqual(out.returncode, 0, out.stderr)
+    self.assertEqual(out.stdout.decode("utf-8").split("\0")[:-1], paths)
 
 
 class SpecSplitsTest(unittest.TestCase):
@@ -172,6 +200,96 @@ class ParseSpecTest(unittest.TestCase):
 
   def test_unknown_machine_keeps_the_first_reading(self):
     self.assertEqual(parse_spec("demo@nowhere:debug", self.cfg), ("demo", "nowhere:debug", None))
+
+
+class TitledSpecTest(unittest.TestCase):
+  """A code or machine by its id or its title in a spec (parse_spec gives ids); specs printed by title paste back."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.tmp = Path(tempfile.mkdtemp(prefix="shipyard-names-"))
+    cls.cfg = config(cls.tmp, f"""\
+      [machines.3]
+      title = "Daint GPU"
+      host = "daint.invalid"
+      [machines.3.envs.gnu]
+      [machines.3.envs."gnu:12"]
+      [machines.local]
+      title = "Box"
+      [machines.local.envs.default]
+
+      [codes.7]
+      title = "QUDA"
+      path = "{cls.tmp}/quda"
+      [codes.7.variants.debug]
+      [codes.demo]
+      title = "Demo app"
+      path = "{cls.tmp}/demo"
+      """)
+
+  @classmethod
+  def tearDownClass(cls):
+    shutil.rmtree(cls.tmp, ignore_errors=True)
+
+  def test_titles_give_ids(self):
+    self.assertEqual(parse_spec("QUDA@Daint GPU%gnu:debug", self.cfg), ("7", "3%gnu", "debug"))
+    self.assertEqual(parse_spec("7@3%gnu:debug", self.cfg), ("7", "3%gnu", "debug"))
+    self.assertEqual(parse_spec("Demo app@local", self.cfg), ("demo", "local", None))
+    self.assertEqual(parse_spec("quda:debug@daint gpu", self.cfg), ("7", "3", "debug"))  # (without case: the one)
+    self.assertEqual(parse_spec("@Box%default", self.cfg), (None, "local%default", None))
+
+  def test_the_reading_whose_machine_resolves(self):
+    # Daint GPU%gnu:debug is no target (and no name): only Daint GPU%gnu with variant debug is left
+    self.assertEqual(parse_spec("Demo app@Daint GPU%gnu:debug", self.cfg), ("demo", "3%gnu", "debug"))
+    self.assertEqual(parse_spec("QUDA@Daint GPU%gnu:12", self.cfg), ("7", "3%gnu:12", None))
+
+  def test_what_names_nothing_is_no_spec(self):
+    for bad in ("a b@!!", "no such@local", "demo@no such", "Demo app@Box:va riant"):
+      with self.subTest(bad=bad), self.assertRaises(ValueError) as e:
+        parse_spec(bad, self.cfg)
+      self.assertIn("Not code@machine:variant", str(e.exception))
+    self.assertEqual(parse_spec("nosuch@local", self.cfg), ("nosuch", "local", None))  # (expand says what there is)
+
+  def test_spec_text_by_title_when_a_spec_can_have_it(self):
+    from shipyard.cli.text import label, spec_text
+    titles = {"machines": {"local": "Box"}, "codes": {"demo": "demo"}}
+    self.assertEqual(spec_text(titles, "demo", "local%default", "default"), "demo@Box%default:default")
+    self.assertEqual(spec_text({"machines": {"local": "My box"}, "codes": {}}, "demo", "local%default", "default"),
+                     "demo@local%default:default")
+    self.assertEqual(spec_text(titles, "gone", "old%x"), "gone@old%x")  # (removed: the ids)
+    self.assertEqual(label(titles, "machines", "local"), "Box [local]")
+    self.assertEqual(label(titles, "targets", "local%default"), "Box%default [local%default]")
+    self.assertEqual(label(titles, "codes", "demo", ":debug"), "demo:debug")
+    self.assertEqual(label(self.cfg.titles(), "codes", "demo", ":debug"), "Demo app:debug [demo:debug]")
+    for code, target, variant in (("7", "3%gnu", "debug"), ("demo", "local%default", "default"), ("7", "3%gnu:12", "debug")):
+      text = spec_text(self.cfg.titles(), code, target, variant)
+      self.assertEqual(parse_spec(text, self.cfg), (code, target, variant), text)
+    self.assertEqual(spec_text(self.cfg.titles(), "7", "3%gnu", "debug"), "QUDA@3%gnu:debug")
+
+  def test_status_globs_match_ids_or_titles(self):
+    from shipyard.cli.text import t_ok
+    cell, titles = {"code": "7", "machine": "3%gnu", "variant": "default"}, self.cfg.titles()
+    for t in ((None, "Daint*", None), ("QUDA", None, None), ("7", "3", None), (None, "Daint GPU%gnu", None), ("Q*", "*%gnu", None), (None, "Daint*gnu", None)):
+      self.assertTrue(t_ok(t, cell, titles), t)
+    for t in ((None, "Box", None), ("demo", None, None), (None, "Daint GPU%cray", None)):
+      self.assertFalse(t_ok(t, cell, titles), t)
+
+  def test_status_globs_titles_in_any_case(self):
+    """A title in any case, as a spec's (find); ids, environments and variants as written."""
+    from shipyard.cli.text import like, t_ok
+    titles = {"machines": {"3": "Daint GPU", "local": "local"}, "codes": {"7": "QUDA", "demo": "demo"}}
+    cell, own = {"code": "7", "machine": "3%gnu", "variant": "dbg"}, {"code": "demo", "machine": "local%gnu", "variant": "dbg"}
+    for t in (("quda", None, None), ("qU*", None, None), (None, "daint*", None), (None, "daint gpu%gnu", None), (None, "*gpu%g*", "dbg")):
+      self.assertTrue(t_ok(t, cell, titles), t)
+    for pat in ("*daint*gnu", "DAINT*gnu", "daint gpu?g*", "*gpu[%]gnu", "*nu"):  # (into the environment, without a %)
+      self.assertTrue(t_ok((None, pat, None), cell, titles), pat)
+    for t in ((None, "*daint*GNU", None), (None, "*daint*cray", None), (None, "*daint*gnu", None, "3")):
+      self.assertFalse(t_ok(t[:3], {**cell, "machine": t[3]} if t[3:] else cell, titles), t)
+    for t in ((None, "daint gpu%GNU", None), (None, "3%GNU", None), ("quda", None, "DBG")):
+      self.assertFalse(t_ok(t, cell, titles), t)
+    for t in (("Demo", None, None), (None, "Local", None), (None, "LOCAL%gnu", None)):  # (no title: the id)
+      self.assertFalse(t_ok(t, own, titles), t)
+    self.assertEqual([like(titles, "codes", c, "QuDa") for c in ("7", "demo")], [True, False])  # (shipyard remote's)
 
 
 # --- params.py --------------------------------------------------------------------------------------------
@@ -336,6 +454,17 @@ class MachineTest(unittest.TestCase):
   def test_resolve_root_keeps_spaces_and_quotes(self):
     self.assertEqual(self.local('~/my "dir" x').resolve_root(), f'{self.home}/my "dir" x')
     self.assertEqual(self.local("~/a;b").resolve_root(), f"{self.home}/a;b")
+
+  def test_resolve_root_keeps_backslashes_and_runs_nothing(self):
+    # (a backslash is itself, also last or before a quote; ` and $( ) are text: only $VARIABLES are expanded)
+    self.assertEqual(self.local("/tmp/a\\").root_sh(), '"/tmp/a\\\\"')
+    self.assertEqual(self.local("/tmp/a\\").resolve_root(), "/tmp/a\\")
+    self.assertEqual(self.local('/tmp/a\\"b').resolve_root(), '/tmp/a\\"b')
+    self.assertEqual(self.local("/tmp/a\\$HOME").resolve_root(), f"/tmp/a\\{self.home}")
+    self.assertEqual(self.local("/tmp/a`echo hi`b").resolve_root(), "/tmp/a`echo hi`b")
+    self.assertEqual(self.local("/tmp/a$(echo hi)b").resolve_root(), "/tmp/a$(echo hi)b")
+    self.assertEqual(self.local("~/x$((1+1))").resolve_root(), f"{self.home}/x$((1+1))")
+    self.assertEqual(self.local("~/$HOME").resolve_root(), f"{self.home}/{self.home}")
 
   def test_a_disconnected_local_machine_still_runs(self):
     m = Machine(None, "here", {"root": "~/r"}, disconnected=True)

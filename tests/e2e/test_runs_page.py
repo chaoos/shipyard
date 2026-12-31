@@ -1,0 +1,328 @@
+"""The Runs view: switching study (the list's highlight and the new study loading at once; a late answer of the study
+left dropped); the list of studies in view (sticky, its own scroll, the study chosen in its sight; narrow: a short box
+above the study; the filter, two lines a study, the deleted ones readable); the first run (no study, no code)."""
+
+import json
+import re
+import unittest
+
+from tests.e2e.base import PageTest, expect, page_modules, patched
+
+
+class StudySwitchTest(PageTest):
+  """Another study chosen: the list and the pane say so at once, its buttons off; the old study's answers dropped."""
+
+  @classmethod
+  def prepare(cls, sb):
+    sb.add_study("other")
+
+  def header(self, pg, name):
+    expect(pg.locator("#run-view h3")).to_have_text(name)
+    expect(pg.locator("#run-view [data-run=poll]")).to_be_enabled()
+
+  def test_switch_shows_the_new_study_loading(self):
+    pg = self.open("#/runs/demo/runs", wait="#run-view [data-run=poll]")
+    self.header(pg, "demo")
+    held = []
+    pg.route("**/api/study/other*", lambda r: held.append(r))
+    pg.locator("#run-list a.item", has_text="other").click()
+    expect(pg.locator("#run-list a.item.on")).to_have_attribute("href", "#/runs/other")
+    expect(pg.locator("#run-view h3")).to_have_text("other")
+    expect(pg.locator('#run-view [data-rtab="overview"]')).to_have_class("on")  # (its Overview: a grey bar where what is loading comes)
+    expect(pg.locator("#run-view #ov .ph")).not_to_have_count(0)
+    expect(pg.locator("#run-view [data-run]:enabled")).to_have_count(0)
+    pg.wait_for_timeout(300)
+    self.assertTrue(held)
+    for r in held:
+      r.continue_()
+    pg.unroute("**/api/study/other*")  # (a request held meanwhile: let through)
+    self.header(pg, "other")
+    expect(pg.locator("#run-view .pulse, #run-view .ph")).to_have_count(0)
+
+  def test_late_answer_of_the_old_study_dropped(self):
+    held = []
+    pg = self.open("#/runs/demo/runs", wait="#run-list a.item:has-text('other')",
+                   setup=lambda p: p.route("**/api/study/demo*", lambda r: held.append(r)))
+    expect(pg.locator("#run-view h3")).to_have_text("demo")  # (loading: its title from the list)
+    pg.locator("#run-list a.item", has_text="other").click()
+    self.header(pg, "other")
+    self.assertTrue(held)
+    with pg.expect_response(lambda r: "/api/study/demo" in r.url):
+      for r in held:
+        r.continue_()
+    pg.unroute("**/api/study/demo*")  # (a request held meanwhile: let through)
+    pg.wait_for_timeout(500)  # (its answer would be drawn by now; read once: a later poll would draw other again)
+    self.assertEqual(pg.locator("#run-view h3").text_content(), "other")
+    self.assertEqual(pg.locator("#run-list a.item.on").get_attribute("href"), "#/runs/other")
+    self.assertEqual(pg.locator("#run-banner").inner_html(), "")
+
+  def test_buttons_of_another_study_do_nothing(self):
+    """A button drawn for demo, clicked once other is the study chosen (not drawn yet): nothing sent."""
+    pg = self.open("#/runs/demo/runs", wait="#run-view [data-run=poll]:enabled")
+    page_modules(pg)
+    sent = []
+    pg.on("request", lambda r: "/poll" in r.url and sent.append(r.url))
+    pg.evaluate("shipyard.app.runSel = 'other'")
+    pg.locator("#run-view [data-run=poll]").click()
+    pg.wait_for_timeout(500)
+    self.assertEqual(sent, [])
+
+
+class RunsListTest(PageTest):
+  """25 studies more: the list longer than the window, so it scrolls on its own; gone1 removed (under Deleted)."""
+
+  @classmethod
+  def prepare(cls, sb):
+    for i in range(1, 26):
+      sb.add_study(f"list-{i:02}")
+    sb.add_study("gone1")
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    cls.sb.post("/api/study/gone1/delete", {})
+
+  def at(self, w, h, hash_):
+    self.viewport = {"width": w, "height": h}
+    return self.open(hash_, wait="#run-list a.item.on")
+
+  def rect(self, pg, sel):
+    return pg.eval_on_selector(sel, "e => { const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height}; }")
+
+  def inside(self, pg, sel, box_sel):
+    r, b = self.rect(pg, sel), self.rect(pg, box_sel)
+    head = pg.locator(f"{box_sel} .lhead")
+    top = self.rect(pg, f"{box_sel} .lhead")["bottom"] if head.count() else b["top"]  # (below the sticky head: R-05)
+    self.assertGreaterEqual(r["top"], top - 1, f"{sel} above {box_sel}'s sight")
+    self.assertLessEqual(r["bottom"], b["bottom"] + 1, f"{sel} below {box_sel}'s sight")
+
+  def test_pick_low_study_scrolls_in(self):
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
+    pg.eval_on_selector("#run-list", "el => { el.scrollTop = el.scrollHeight; }")
+    pg.locator('#run-list a.item[href="#/runs/list-25"]').click()
+    pg.wait_for_function("() => location.hash === '#/runs/list-25'")
+    expect(pg.locator("#run-view h3")).to_have_text("list-25")
+    pg.wait_for_timeout(600)  # (a smooth scroll)
+    top = self.rect(pg, "#run-view")["top"]
+    self.assertTrue(0 <= top < 200, top)
+    self.assertTrue(pg.evaluate("scrollY + innerHeight <= document.documentElement.scrollHeight + 1"), "a blank area below the page")
+
+  def test_reveal_when_page_scrolled(self):
+    pg = self.at(760, 700, "#/runs/list-01/runs")
+    pg.evaluate("scrollTo(0, document.documentElement.scrollHeight)")
+    pg.evaluate("location.hash = '#/runs/list-02/runs'")
+    expect(pg.locator("#run-view h3")).to_have_text("list-02")
+    pg.wait_for_function("() => { const t = document.querySelector('#run-view').getBoundingClientRect().top; return t >= 0 && t < 700; }", timeout=2000)
+
+  def test_list_is_sticky_and_scrolls(self):
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
+    self.assertEqual(pg.eval_on_selector("#run-list", "e => getComputedStyle(e).position"), "sticky")
+    self.assertTrue(pg.eval_on_selector("#run-list", "e => e.scrollHeight > e.clientHeight"), "the list does not scroll")
+    self.assertLessEqual(self.rect(pg, "#run-list")["bottom"], 800)
+    pg.mouse.move(800, 400)
+    pg.mouse.wheel(0, 400)  # (the page scrolled: the list stays where it is)
+    pg.wait_for_timeout(300)
+    top = self.rect(pg, "#run-list")["top"]
+    self.assertGreaterEqual(top, pg.evaluate("document.querySelector('header').offsetHeight"))
+
+  def test_deep_link_reveals_item(self):
+    pg = self.at(1400, 600, "#/runs/list-25/runs")
+    self.inside(pg, "#run-list a.item.on", "#run-list")
+    self.assertEqual(pg.locator("#run-list a.item.on").get_attribute("href"), "#/runs/list-25")
+
+  def test_listed_later_revealed(self):
+    """A study not in the list asked for before (made, restored since): brought into sight once a later one lists it."""
+    def without(d):  # (the first list: list-25 not there yet)
+      d["studies"] = [s for s in d["studies"] if s["name"] != "list-25"]
+    self.viewport = {"width": 1400, "height": 600}
+    pg = self.open("#/runs/list-01/runs", wait="#run-list a.item.on", setup=lambda pg: patched(pg, "**/api/studies?*", without))
+    pg.unroute("**/api/studies?*")
+    pg.evaluate("location.hash = '#/runs/list-25/runs'")
+    pg.wait_for_selector('#run-list a.item.on[href="#/runs/list-25"]')
+    self.inside(pg, "#run-list a.item.on", "#run-list")
+
+  def test_narrow_stacks_capped(self):
+    pg = self.at(760, 900, "#/runs/list-01/runs")
+    self.assertEqual(pg.eval_on_selector("#run-list", "e => getComputedStyle(e).position"), "static")
+    self.assertLessEqual(self.rect(pg, "#run-list")["height"], 0.35 * 900 + 2)
+    self.assertLess(self.rect(pg, "#run-view")["top"], 900)
+
+  def names(self, pg):  # (the studies listed, not the deleted ones)
+    return [x.strip() for x in pg.locator("#run-items > a.item .ttl").all_inner_texts()]
+
+  def test_filter(self):
+    """Each word in a study's name, title, codes or machines; the open one stays listed; drawn anew (a poll) the box keeps
+    its focus and caret; Escape empties it."""
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
+    page_modules(pg)
+    pg.locator("#run-q").fill("list-2")
+    expect(pg.locator("#run-items > a.item")).to_have_count(7)
+    self.assertEqual(self.names(pg), ["list-01", *(f"list-{i}" for i in range(20, 26))])  # (list-01: open)
+    expect(pg.locator("#run-items")).not_to_contain_text("gone1")
+    pg.eval_on_selector("#run-q", "e => e.setSelectionRange(2, 2)")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    self.assertTrue(pg.evaluate("document.activeElement === document.querySelector('#run-q')"), "the box lost its focus")
+    self.assertEqual(pg.eval_on_selector("#run-q", "e => e.selectionStart"), 2)
+    pg.keyboard.press("Escape")
+    expect(pg.locator("#run-q")).to_have_value("")
+    expect(pg.locator("#run-items > a.item")).to_have_count(26)  # (list-01 … list-25 and demo; gone1 deleted)
+    pg.locator("#run-q").fill("zzz")
+    expect(pg.locator("#run-items")).to_contain_text("No study matches “zzz”")
+    pg.reload()  # (kept for the tab's session)
+    expect(pg.locator("#run-q")).to_have_value("zzz")
+    expect(pg.locator("#run-items > a.item")).to_have_count(1)
+    pg.evaluate("sessionStorage.clear()")
+
+  def test_slash_focuses_filter(self):
+    pg = self.open("#/runs", wait="#run-items a.item")
+    pg.evaluate("document.activeElement.blur()")
+    pg.keyboard.press("/")
+    self.assertTrue(pg.evaluate("document.activeElement === document.querySelector('#run-q')"), "/ did not focus the filter")
+    expect(pg.locator("#run-q")).to_have_value("")
+
+  def test_item_two_lines(self):
+    """A study in two lines (its title, its codes and machines); its codes and machines in full in its title."""
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
+    hs = pg.eval_on_selector_all("#run-items > a.item", """xs => xs.map(x => [x.getBoundingClientRect().height,
+      x.querySelector('.ttl').getBoundingClientRect().height])""")  # (a line: the title's)
+    self.assertEqual(len(hs), 26)
+    for h, line in hs:
+      self.assertLess(h, 3 * line)
+    title = pg.locator('#run-items a.item[href="#/runs/list-01"]').get_attribute("title")
+    self.assertIn("machines: local%default", title)
+    self.assertIn("codes: demo", title)
+    expect(pg.locator('#run-items a.item[href="#/runs/list-01"] > .meta')).to_have_text("demo · 1 machine")
+
+  def test_deleted_stays_open_and_reads(self):
+    pg = self.at(1400, 800, "#/runs/list-01/runs")
+    page_modules(pg)
+    d = pg.locator('#run-items details.cfgdel')
+    expect(d.locator("summary")).to_have_text("Deleted (1)")
+    d.locator("summary").click()
+    expect(d).to_have_attribute("open", "")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(300)
+    expect(d).to_have_attribute("open", "")
+    item = d.locator("a.item")
+    expect(item).to_contain_text(re.compile(r"removed .* ago"))
+    self.assertNotIn("study,", item.inner_text())
+
+  def asked(self, pg):  # (the paths the page asks for from now on)
+    paths = []
+    pg.on("request", lambda r: paths.append(re.sub(r"^https?://[^/]+|\?.*$", "", r.url)))
+    return paths
+
+  def not_found(self, pg):  # (the browser's 'Failed to load resource' lines of a 404 out of pg.errors: how many)
+    n = len(pg.errors)
+    pg.errors[:] = [e for e in pg.errors if not re.fullmatch(r"console: Failed to load resource: .*\b404\b.*", e)]
+    return n - len(pg.errors)
+
+  def test_unknown_study(self):
+    """A study that is not there: said so at once (no endless loading, no banner), and not asked for again."""
+    pg = self.open("#/runs/nosuch/runs", wait="#run-items a.item")
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here", timeout=3000)
+    expect(pg.locator("#run-view .pulse")).to_have_count(0)
+    self.assertEqual(pg.locator("#run-banner").inner_html(), "")
+    page_modules(pg)
+    paths = self.asked(pg)
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(1000)
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    self.assertIn("/api/studies", paths)
+    self.assertEqual([p for p in paths if p.startswith("/api/study/nosuch")], [])
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
+    self.assertEqual(self.not_found(pg), 2)  # (asked for once, on opening: its head, its plan)
+
+  def test_unknown_study_settings_tab(self):
+    pg = self.open("#/runs/nosuch/runs", wait="#run-items a.item")
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
+    page_modules(pg)
+    paths = self.asked(pg)
+    pg.evaluate("shipyard.app.runTab = 'settings'")
+    pg.evaluate("shipyard.loadRun(true)")
+    pg.wait_for_timeout(500)
+    self.assertNotIn("/api/study/nosuch/form", paths)
+    self.assertEqual(pg.locator("#run-banner").inner_html(), "")
+    expect(pg.locator("#run-view")).to_contain_text("No study nosuch here")
+    self.assertEqual(self.not_found(pg), 2)
+
+  def test_deleted_study_link(self):
+    pg = self.open("#/runs/gone1/runs", wait="#run-items a.item")
+    link = pg.locator("#run-view a", has_text="Its versions")
+    expect(link).to_be_visible()
+    link.click()
+    expect(pg.locator("#vhist-dlg")).to_be_visible()
+    expect(pg.locator("#vhist-dlg h4")).to_contain_text("gone1")
+    self.not_found(pg)
+
+  def test_gone_while_on_settings(self):
+    """A study removed while its form is open (nothing changed in it): a poll says so; back again: its form."""
+    pg = self.open("#/runs/list-24/settings", wait="#study-form")
+    pg.route("**/api/study/list-24**", lambda r: r.fulfill(status=404, content_type="application/json", body=json.dumps({"error": "Not found: No study 'list-24'"})))
+    patched(pg, "**/api/studies?*", lambda d: d.update(studies=[s for s in d["studies"] if s["name"] != "list-24"]))
+    expect(pg.locator("#run-view")).to_contain_text("No study list-24 here", timeout=15000)
+    expect(pg.locator('#run-items a.item[href="#/runs/list-24"]')).to_have_count(0)  # (the list's answer in too: none in its handler when unrouted)
+    pg.unroute("**/api/study/list-24**")
+    pg.unroute("**/api/studies?*")
+    expect(pg.locator("#study-form")).to_have_count(1, timeout=15000)
+    self.assertGreaterEqual(self.not_found(pg), 1)
+
+  def test_filter_box_stays_when_list_scrolls(self):
+    pg = self.at(1400, 600, "#/runs/list-01/runs")
+    pg.eval_on_selector("#run-list", "e => { e.scrollTop = e.scrollHeight; }")
+    pg.wait_for_timeout(200)
+    q, b = self.rect(pg, "#run-q"), self.rect(pg, "#run-list")
+    self.assertGreaterEqual(q["top"], b["top"])
+    self.assertLessEqual(q["bottom"], b["bottom"])
+    self.assertGreater(pg.eval_on_selector("#run-list", "e => e.scrollTop"), 0)
+
+
+class RunsFirstRunTest(PageTest):
+  """Runs with no study: a machine and a code are there (nothing built: Run… builds what it needs), the usual text and
+  + New's form; no code: what comes first, with links, and + New says that too (no form that cannot work)."""
+  study = False
+
+  def test_a_machine_and_code_no_study(self):
+    pg = self.open("#/runs", wait="#v-run:not([hidden])")
+    expect(pg.locator("#run-items")).to_contain_text("No studies yet: + New")
+    expect(pg.locator("#run-view")).to_contain_text("Choose a study")
+    expect(pg.locator("#run-view .firstrun")).to_have_count(0)
+    pg.locator("#run-list [data-rnew]").click()
+    expect(pg.locator("#study-form")).to_have_count(1)
+
+  def test_b_no_code(self):
+    demo = self.sb.cfg_dir / "codes/demo.toml"
+    text = demo.read_text()
+    self.addCleanup(demo.write_text, text)
+    demo.unlink()
+    pg = self.open("#/runs", wait="#v-run:not([hidden])")
+    view = pg.locator("#run-view")
+    expect(view.locator(".firstrun")).to_contain_text("A study runs a code")
+    expect(view.locator("a[href='#/config/codes/_new']")).to_be_visible()
+    expect(view.locator("a[href='#/config/machines/_new']")).to_have_count(0)  # (the machine is there)
+    expect(view.locator("li.done")).to_contain_text("✓ a machine")
+    expect(pg.locator("#run-items")).to_have_text("No studies yet.")
+    rnew = pg.locator("#run-list [data-rnew]")
+    expect(rnew).to_have_attribute("title", re.compile("add a machine and a code first"))
+    sent = []
+    pg.on("request", lambda r: "/api/studies/preview" in r.url and sent.append(r.url))
+    rnew.click()
+    expect(view.locator("h3")).to_contain_text("New study")
+    expect(view.locator(".firstrun a[href='#/config/codes/_new']")).to_be_visible()
+    expect(view.locator("a[href='#/config/machines/_new']")).to_have_count(0)
+    expect(view.locator("[data-rnew-cancel]")).to_be_visible()
+    expect(pg.locator("#study-form")).to_have_count(0)
+    expect(pg.locator("#rglob")).to_have_count(0)
+    pg.wait_for_timeout(300)  # (a preview would be asked for 50 ms after the form)
+    self.assertEqual(sent, [])
+    # its ✕: back to the steps
+    view.locator("[data-rnew-cancel]").click()
+    expect(view.locator("h3")).to_have_count(0)
+    expect(view.locator(".firstrun")).to_be_visible()
+
+
+if __name__ == "__main__":
+  unittest.main()

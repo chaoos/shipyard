@@ -1,6 +1,8 @@
 """Runs: snapshots of builds (made once in a directory of their own, moved in whole, one maker at a time), the
 programs a job script runs (missing_programs), what a submission is doing (submit_step), which of its runs are still
-its own (still_submitting) and the files of a run made or changed here (mark_made_here)."""
+its own (still_submitting), the files of a run made or changed here (mark_made_here), a run's job.sh copied back with it
+(collect_run, run_files_log) and a study's runs counted the same in the list of studies and its plan (study_summary,
+counts)."""
 
 import contextlib
 import json
@@ -12,16 +14,25 @@ import time
 import unittest
 from pathlib import Path
 
+from shipyard.runs.pack import step_study
+from tests.pointcase import PointCase
 from tests.support import Sandbox
 
-# a program the build does not have, and one it has (named last: missing_programs' look on the machine exits nonzero
-# when the last program it looks at is in neither the snapshot nor the build)
+# a program the build does not have, and one it has
 OTHER_JOB = """\
 #!/bin/bash
 #SBATCH --nodes=1
 {env}
 {launcher} {prefix}/bin/nosuch --n {n}
 {launcher} {prefix}/bin/demo --n {n}
+"""
+
+# a program the build does not have, named last (the last thing the look on the machine looks at: not there)
+LAST_JOB = """\
+#!/bin/bash
+{env}
+{launcher} {prefix}/bin/demo --n {n}
+{launcher} {prefix}/bin/nosuch --n {n}
 """
 
 # a program and a data file of the build (a file outside bin/: only there, not executable)
@@ -79,6 +90,7 @@ class SnapshotTest(unittest.TestCase):
     try:
       sb.add_study("other", script=OTHER_JOB)
       sb.add_study("data", script=DATA_JOB)
+      sb.add_study("last", script=LAST_JOB)
       sb.cli("update", "demo@local%default")
       (sb.slurm / "pend").touch()  # (the runs of a Try stay pending: nothing runs in the background)
       cls.stack.enter_context(sb.patched_env())
@@ -114,6 +126,12 @@ class SnapshotTest(unittest.TestCase):
   def setUp(self):
     self.snaps = Path(self.rootdir) / "snapshots"
     shutil.rmtree(self.snaps, ignore_errors=True)
+
+  def study(self, name, step=None):
+    """The study (converted at the start of the CLI: of data points, a step script per launch) as an attempt of its first
+    data point (of that step) sees it."""
+    s = self.y.study(name)
+    return step_study(s, next(p for p in self.y.data_points(s)[0] if step in (None, p["step"])))
 
   def snap(self, bid=None, **kw):
     return self.y.snapshot_build(self.m, self.rootdir, bid or self.b1["id"], **kw)
@@ -301,26 +319,62 @@ class SnapshotTest(unittest.TestCase):
 
   def test_makers_at_once_without_the_lock_leave_a_whole_snapshot(self):
     # (each copies into a directory of its own and moves it in whole: none deletes what another copied into the one
-    # moved in. Two makers at once without the lock (two processes) may still fail to move theirs in and leave its
-    # b<id>.tmp…: not looked at here)
+    # moved in. Makers at once without the lock (two processes: the CLI and serve) all succeed: the ones finding it
+    # moved in already drop their copy; no b<id>.tmp… left; one cut short there (no manifest): moved aside by one of
+    # them, never a whole one another moved in meanwhile)
     s = self.snaps / f"b{self.b1['id']}"
-    for _ in range(3):
+    for cut in [False] * 5 + [True] * 10:
       shutil.rmtree(self.snaps, ignore_errors=True)
+      if cut:
+        (s / "prefix").mkdir(parents=True)
+        (s / "prefix/half").write_text("x")
+      gate, errors = threading.Barrier(6 if cut else 3, timeout=20), []
 
       def go():
-        with contextlib.suppress(Exception):
+        try:
+          gate.wait()
           self.y._snapshot_build(self.m, self.rootdir, self.b1["id"])
-      ts = [threading.Thread(target=go, daemon=True) for _ in range(2)]
+        except Exception as e:
+          errors.append(e)
+      ts = [threading.Thread(target=go, daemon=True) for _ in range(gate.parties)]
       for t in ts:
         t.start()
       for t in ts:
         t.join(120)
         self.assertFalse(t.is_alive())
+      self.assertEqual(errors, [], f"cut short: {cut}")
+      self.assert_clean()
       self.assertTrue(is_exe(s / "prefix/bin/demo"))
       self.assertTrue((s / "manifest.json").is_file())
       self.assertTrue((s / "env.sh").is_file())
       self.assertEqual(sorted(p.name for p in s.iterdir()), ["env.sh", "manifest.json", "prefix"])
       self.assertEqual(sorted(p.name for p in (s / "prefix").iterdir()), ["bin"])
+
+  def test_one_there_without_a_manifest_replaced(self):
+    # (cut short where it is: moved aside, the copy moved in, the one moved aside removed)
+    s = self.snaps / f"b{self.b1['id']}"
+    (s / "prefix").mkdir(parents=True)
+    (s / "prefix/half").write_text("x")
+    d, _ = self.snap()
+    self.assertTrue(is_exe(Path(d) / "prefix/bin/demo"))
+    self.assertTrue((Path(d) / "manifest.json").is_file())
+    self.assertFalse((Path(d) / "prefix/half").exists())
+    self.assert_clean()
+
+  def test_failed_copy_leaves_nothing_behind(self):
+    # (set -e: the copy fails (a file it cannot read); the directory it copied into removed)
+    if os.geteuid() == 0:
+      self.skipTest("root reads any file")
+    secret = self.b3_build / "bin/secret"
+    secret.write_text("x\n")
+    secret.chmod(0)
+    try:
+      with self.assertRaises(RuntimeError):
+        self.snap(self.b3)
+    finally:
+      secret.unlink()
+    self.assertFalse((self.snaps / f"b{self.b3}").exists())
+    self.assert_clean()
 
   # the programs the job script runs
   def resolved(self, prefix, ids=(101,)):
@@ -328,7 +382,7 @@ class SnapshotTest(unittest.TestCase):
 
   def test_programs_in_the_snapshot(self):
     d, values = self.snap()
-    s = self.y.study("demo")
+    s = self.study("demo")
     missing, broken = self.y.missing_programs(self.m, s, self.b1["id"], self.resolved(values["prefix"], (101, 102)),
                                               values["_replace"])
     self.assertEqual((missing, broken), ({}, set()))
@@ -337,7 +391,7 @@ class SnapshotTest(unittest.TestCase):
     bid = self.b1["id"]
     d, values = self.snap()
     (Path(d) / "prefix/bin/demo").unlink()
-    s = self.y.study("demo")
+    s = self.study("demo")
     missing, broken = self.y.missing_programs(self.m, s, bid, self.resolved(values["prefix"], (101, 102)),
                                               values["_replace"])
     self.assertEqual(set(missing), {101, 102})
@@ -350,7 +404,7 @@ class SnapshotTest(unittest.TestCase):
 
   def test_program_the_build_does_not_have_is_missing_not_broken(self):
     d, values = self.snap()
-    s = self.y.study("other")
+    s = self.study("other")
     with self.assertLogs("shipyard", "WARNING") as logs:  # (runs not submitted, and why: in the log)
       missing, broken = self.y.missing_programs(self.m, s, self.b1["id"], self.resolved(values["prefix"]),
                                                 values["_replace"])
@@ -364,10 +418,22 @@ class SnapshotTest(unittest.TestCase):
     self.assertIn("its bin/ has:", why)
     self.assertIn("demo", why.split("its bin/ has:")[1].split(")")[0].replace(",", " ").split())  # (what is there instead)
 
+  def test_program_the_build_does_not_have_named_last(self):
+    # (the last look on the machine finds it in neither the snapshot nor the build: still why, not an exit code; the
+  # conversion made each launch a step script of its own: that of the program last)
+    d, values = self.snap()
+    missing, broken = self.y.missing_programs(self.m, self.study("last", "nosuch"), self.b1["id"],
+                                              self.resolved(values["prefix"]), values["_replace"])
+    self.assertEqual(broken, set())
+    self.assertEqual(list(missing), [101])
+    self.assertIn("{prefix}/bin/nosuch", missing[101])
+    self.assertIn(f"not in build {self.b1['id']}", missing[101])
+    self.assertNotIn("{prefix}/bin/demo", missing[101])
+
   def test_program_not_executable(self):
     d, values = self.snap()
     (Path(d) / "prefix/bin/demo").chmod(0o644)
-    missing, broken = self.y.missing_programs(self.m, self.y.study("demo"), self.b1["id"],
+    missing, broken = self.y.missing_programs(self.m, self.study("demo"), self.b1["id"],
                                               self.resolved(values["prefix"]), values["_replace"])
     self.assertEqual(list(missing), [101])
     self.assertIn("not an executable file", missing[101])
@@ -379,47 +445,43 @@ class SnapshotTest(unittest.TestCase):
     data.parent.mkdir()
     data.write_text("1 2 3\n")
     data.chmod(0o644)
-    self.assertEqual(self.y.missing_programs(self.m, self.y.study("data"), self.b1["id"],
+    self.assertEqual(self.y.missing_programs(self.m, self.study("data"), self.b1["id"],
                                              self.resolved(values["prefix"]), values["_replace"]), ({}, set()))
     (Path(d) / "prefix/bin/demo").chmod(0o644)  # (a program, though: executable)
-    missing, _ = self.y.missing_programs(self.m, self.y.study("data"), self.b1["id"], self.resolved(values["prefix"]),
+    missing, _ = self.y.missing_programs(self.m, self.study("data"), self.b1["id"], self.resolved(values["prefix"]),
                                          values["_replace"])
     self.assertIn("{prefix}/bin/demo", missing[101])
     self.assertNotIn("data.txt", missing[101])
 
   def test_no_runs_nothing_to_look_at(self):
-    self.assertEqual(self.y.missing_programs(self.m, self.y.study("demo"), self.b1["id"], []), ({}, set()))
+    self.assertEqual(self.y.missing_programs(self.m, self.study("demo"), self.b1["id"], []), ({}, set()))
 
-  # a Try, through the CLI
-  def try_run(self):
-    # (a Try of a point already pending submits nothing: the trial's runs before it, over)
-    self.y.x("UPDATE runs SET state='cancelled', finished=? WHERE study LIKE 'demo#%' AND state IN ('pending', 'running')",
-             (time.time(),))
-    self.sb.cli("study", "try", "demo", "--point", "n=1", "--on", "local%default", "--repeats", "1")
-    rows = self.y.q("SELECT * FROM runs WHERE study='demo#trial' AND state != 'cancelled'")
-    self.assertEqual(len(rows), 1, [dict(r) for r in rows])  # (one point, one repeat)
-    return rows[0]
+  # a Run, through the CLI
+  def collect(self):
+    n = len(self.y.q("SELECT id FROM attempts"))
+    self.sb.cli("study", "more" if n else "run", "demo", "--point", "step=demo_n=1", "--on", "local%default")
+    rows = self.y.q("SELECT * FROM attempts WHERE study='demo' ORDER BY id")
+    self.assertEqual(len(rows), n + 1, [dict(r) for r in rows])  # (one data point: one attempt, new each time)
+    return rows[-1]
 
-  def test_try_runs_the_snapshot_made_again_when_incomplete(self):
+  def test_collect_runs_the_snapshot_made_again_when_incomplete(self):
     bid = self.b1["id"]
     s = self.snaps / f"b{bid}"
-    r = self.try_run()
-    self.assertEqual(r["state"], "pending", r["error"])
-    self.assertIsNone(r["reason"])  # (what the submission did: cleared once pending)
-    self.assertEqual(r["build"], bid)
+    a = self.collect()
+    self.assertEqual(a["state"], "queued", a["error"])
+    self.assertEqual(a["build"], bid)
     self.assertTrue(is_exe(s / "prefix/bin/demo"))
     self.assert_clean()
-    jobdir = Path(self.y.one("SELECT jobdir FROM arrays WHERE id=?", (r["array"],))["jobdir"])
-    texts = "\n".join(p.read_text() for p in [jobdir / "tasks/0.sh", *Path(r["run_dir"]).iterdir()] if p.is_file())
-    self.assertIn(f"{s}/prefix/bin/demo", texts)  # (the run runs the snapshot's program, with its env.sh)
+    jobdir = Path(self.y.one("SELECT dir FROM jobs WHERE id=?", (a["job"],))["dir"])
+    texts = "\n".join(p.read_text() for p in [*jobdir.rglob("*"), *Path(a["dir"]).iterdir()] if p.is_file())
+    self.assertIn(f"{s}/prefix/bin/demo", texts)  # (the attempt runs the snapshot's program, with its env.sh)
     self.assertIn(f"{s}/env.sh", texts)
     self.assertNotIn(f"{self.paths1['install']}/bin/demo", texts)
     (s / "prefix/bin/demo").unlink()  # (one cut short)
-    r = self.try_run()
-    self.assertEqual(r["state"], "pending", r["error"])  # (not failed: made again before the run went in)
+    a = self.collect()
+    self.assertEqual(a["state"], "queued", a["error"])  # (not failed: made again before the job went in)
     self.assertTrue(is_exe(s / "prefix/bin/demo"))
     self.assert_clean()
-
 
 class SubmittingTest(unittest.TestCase):
   """still_submitting and submit_step on rows of runs."""
@@ -571,6 +633,287 @@ class MarkMadeHereTest(unittest.TestCase):
     self.file("here")
     marks = self.mark(None, [{"name": "gone", "dir": False}, {"name": "here", "dir": False}])
     self.assertEqual(marks, {"gone": None, "here": "made"})
+
+
+class CollectRunTest(unittest.TestCase):
+  """collect_run copies a run's job.sh back with it (not shipyard's other files); run_files_log says where it is
+  (script) and counts shipyard's own files apart."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def run_dir(self, name):
+    d = self.sb.tmp / "rundirs" / name
+    d.mkdir(parents=True)
+    for f, text in (("job.sh", "#!/bin/bash\ndemo --n 1\n"), ("stdout", "time: 0.5\n"), ("stderr", ""), ("shipyard.exit", "0 1\n"),
+                    ("shipyard.started", "1\n"), ("out.txt", "1\n")):
+      (d / f).write_text(text)
+    return d
+
+  def add(self, study, slug, run_dir):
+    rid = self.y.x("INSERT INTO runs (study, target, pkey, rep, slug, state, run_dir) VALUES (?, 'local%default', ?, 1, ?, 'completed', ?)",
+                   (study, slug, slug, str(run_dir)))[0]
+    return self.y.one("SELECT * FROM runs WHERE id=?", (rid,))
+
+  def test_job_script_copied_back(self):
+    r = self.add("demo", "n=1", self.run_dir("a"))
+    local = self.y.collect_run(self.y.machine("local%default"), self.y.study("demo"), r)
+    self.assertEqual(sorted(p.name for p in local.iterdir()), ["job.sh", "shipyard.exit", "stderr", "stdout"])
+    self.assertEqual((local / "job.sh").read_text(), "#!/bin/bash\ndemo --n 1\n")
+    log = self.y.run_files_log(r["id"])
+    self.assertEqual(log["script"], "local")
+    self.assertEqual(log["more"]["own"], 4)
+    self.assertEqual(log["files"], [], "job.sh: not a file it wrote")
+
+  def test_job_script_on_the_machine(self):
+    """Not copied back (a run copied back before it was): on the machine; one whose directory there is another run's
+    now: neither."""
+    r = self.add("demo", "n=2", self.run_dir("b"))
+    self.assertEqual(self.y.run_files_log(r["id"])["script"], "machine")
+    gone = self.add("demo", "n=2", self.run_dir("c"))
+    self.y.x("UPDATE runs SET dir_gone=1 WHERE id=?", (gone["id"],))
+    self.assertIsNone(self.y.run_files_log(gone["id"])["script"])
+    self.assertIsNone(self.y.run_files_log(self.add("demo", "n=3", "")["id"])["script"])
+
+
+class StudyCountsTest(unittest.TestCase):
+  """The list of studies and a study's plan count its runs the same (plan_rows, counts): the same counts, the
+  outdated ones apart from completed, those gone apart too; the list's kept until something changes."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def add_run(self, slug):
+    self.sb.add_run(self.y, "demo", slug)
+
+  def test_list_and_plan_agree(self):
+    self.add_run("n=1")
+    job = self.sb.studies / "demo" / "job.sh"
+    job.write_text(job.read_text() + "echo changed\n")  # (n=1's run: outdated)
+    self.add_run("n=2")
+    plan = self.y.study_plan("demo")
+    self.assertEqual(sorted(len(r["run"]["outdated"]) > 0 for r in plan["runs"] if r["run"]), [False, True])
+    st = next(x for x in self.y.study_list() if x["name"] == "demo")
+    self.assertEqual(st["counts"], plan["counts"])
+    self.assertEqual(plan["counts"], {"completed": 1, "outdated": 1, "new": 1})  # (n=1 again: Run would fill it)
+    self.assertFalse(st["done"])  # (n=1 short of a current run)
+    calls, run_states = [], self.y.run_states
+    self.y.run_states = lambda *a, **k: calls.append(1) or run_states(*a, **k)
+    try:
+      self.assertEqual(next(x for x in self.y.study_list() if x["name"] == "demo"), st)
+      self.assertEqual(calls, [], "worked out again with nothing changed")
+    finally:
+      del self.y.run_states
+
+  def test_counts(self):
+    """The runs that count and those under way, each; a point none of whose runs count once, as its newest is."""
+    from shipyard.runs import Runs
+    run = lambda p, state="completed", counts=True, missing=(), off=False: {  # noqa: E731
+      "target": "t", "point": {"key": p}, "problem": None, "run": {"state": state, "counts": counts, "missing": list(missing), "off": off}}
+    new = lambda p, problem=None: {"target": "t", "point": {"key": p}, "problem": problem, "run": None}  # noqa: E731
+    old = lambda p: run(p, counts=False)  # noqa: E731
+    for runs, want in (
+        ([run("a"), run("a"), old("a"), new("b")], {"completed": 2, "new": 1}),  # (an outdated one, others count)
+        ([old("a"), old("a"), new("a")], {"outdated": 1, "new": 1}),
+        ([old("a"), run("a", "failed", False), new("a")], {"failed": 1, "new": 1}),  # (the newest failed)
+        ([run("a", "failed", False), run("a")], {"completed": 1}),
+        ([run("a", "failed", False), run("a", "running", False)], {"running": 1}),
+        ([run("a", missing=["o.txt"]), run("b")], {"files missing": 1, "completed": 1}),
+        ([run("a", counts=False, off=True), new("a", "no build")], {"problem": 1})):  # (one that is not to count)
+      self.assertEqual(Runs.counts(runs), want)
+    self.assertEqual(Runs.counts([run("a")], gone=[old("x"), run("x", counts=False, off=True)]), {"completed": 1, "gone": 1})
+
+
+class RunInfoTest(unittest.TestCase):
+  """run_info: a run by its id alone (#/run/ID), its study's name, its place among the runs of its point."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def add(self, study, rep):
+    return self.y.x("INSERT INTO runs (study, target, pkey, rep, slug, state) VALUES (?, 'local%default', 'n=1', ?, 'n=1', 'completed')",
+                    (study, rep))[0]
+
+  def test_its_place(self):
+    """rep: the place shown (not the repeat it was submitted with), None: it does not count; the id a further copy of
+    it had before one pool: the run's."""
+    a, b, c = (self.sb.add_run(self.y, "demo", "n=1") for _ in range(3))
+    self.y.x("UPDATE runs SET dont_count=1 WHERE id=?", (a,))
+    self.assertEqual(self.y.run_info(a), {"id": a, "study": "demo", "target": "local%default", "slug": "n=1", "rep": None, "state": "completed"})
+    self.assertEqual([self.y.run_info(x)["rep"] for x in (b, c)], [1, 2])
+    self.y.x("INSERT INTO moves (run, old_run, old_study, old_rep, done) VALUES (?, 9000, 'demo#kept:2', 1, 1)", (c,))
+    self.assertEqual(self.y.run_info(9000), self.y.run_info(c))
+
+  def test_missing_run_or_study(self):
+    from shipyard.hub import NotFound
+    with self.assertRaisesRegex(NotFound, r"^No run 999999$"):
+      self.y.run_info(999999)
+    gone = self.add("gone", 7)
+    with self.assertRaisesRegex(NotFound, rf"No run {gone}: its study gone is gone"):
+      self.y.run_info(gone)
+
+
+class AttemptInfoTest(PointCase):
+  """run_info of an attempt's id, or of a run's converted to attempts (its job's old_run: its first): the attempt."""
+
+  def test_an_attempt_or_a_run_converted(self):
+    self.study()
+    a = self.att("step=a_n=2", state="failed")
+    want = {"id": a, "study": self.name, "target": "local%default", "slug": "step=a_n=2", "state": "failed", "attempt": a}
+    self.assertEqual(self.y.run_info(a), want)
+    self.y.x("UPDATE jobs SET old_run=8765 WHERE id=(SELECT job FROM attempts WHERE id=?)", (a,))
+    self.assertEqual(self.y.run_info(8765), want)
+
+class StudyCheckTest(unittest.TestCase):
+  """study_check: the study form (or its study.toml as typed) checked as Save would, nothing written: the errors of the
+  form with the field they are of (path, tab), what Save would change, and never an exception for a draft that is wrong."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.sb = Sandbox()
+    cls.stack = contextlib.ExitStack()
+    cls.stack.enter_context(cls.sb.patched_env())
+    cls.y = cls.sb.yard()
+    cls.f = cls.y.study_form("demo")
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.y.db.close()
+    cls.stack.close()
+    cls.sb.close()
+
+  def form(self, **kw):
+    return {**json.loads(json.dumps(self.f["form"])), **kw}
+
+  def files(self):
+    d = self.sb.studies / "demo"
+    return {p.name: p.read_text() for p in d.iterdir() if p.is_file()}
+
+  def test_scaling_counts_marked(self):
+    r = self.y.study_check("demo", self.form(scaling={"kind": "strong", "over": "nodes", "counts": "x", "size": "8"}))
+    self.assertEqual(len(r["errors"]), 1, r["errors"])
+    self.assertEqual(r["errors"][0]["path"], ["scaling", "counts"])
+    self.assertEqual(r["errors"][0]["tab"], "varies")
+    self.assertIn("'x'", r["errors"][0]["msg"])
+    r = self.y.study_check("demo", self.form(scaling={"kind": "strong", "over": "nodes", "counts": "1, 2x2", "size": "8"}))
+    self.assertEqual(r["errors"], [])
+    self.assertIn("[scaling]", r["toml"])
+
+  def test_unchanged_form(self):
+    before = self.files()
+    r = self.y.study_check("demo", self.form(), base=self.f["base"])
+    self.assertEqual((r["errors"], r["files"], r["changed"], r["stale_base"]), ([], [], False, False))
+    self.assertEqual(r["base"], self.f["base"])
+    self.assertEqual(r["toml"], (self.sb.studies / "demo" / "study.toml").read_text())
+    self.assertEqual(self.files(), before, "nothing written")
+    self.assertTrue(self.y.study_check("demo", self.form(), base="0" * 16)["stale_base"])
+
+  def test_what_save_changes(self):
+    before = self.files()
+    r = self.y.study_check("demo", self.form(script="#!/bin/bash\n{env}\necho {n}\n", axes=[{"name": "n", "values": "1, 2, 3"}]))
+    self.assertTrue(r["changed"])
+    self.assertEqual([(x["file"], x["action"]) for x in r["files"]], [("study.toml", "write"), ("job.sh", "write")])
+    self.assertIn("+n = [1, 2, 3]", r["files"][0]["diff"])
+    self.assertIn("+echo {n}", r["files"][1]["diff"])
+    self.assertEqual(self.files(), before, "nothing written")
+    loc = self.y.study_locations()[0]["pattern"]
+    r = self.y.study_check(None, self.form(title="A new one"), location=loc)
+    self.assertEqual(r["errors"], [])
+    self.assertEqual({x["action"] for x in r["files"]}, {"create"})
+    self.assertEqual(sorted(p.name for p in self.sb.studies.iterdir() if not p.name.startswith(".")), ["demo"])
+
+  def test_raw(self):
+    raw = (self.sb.studies / "demo" / "study.toml").read_text()
+    r = self.y.study_check("demo", raw=raw)
+    self.assertEqual((r["errors"], r["changed"], r["toml"]), ([], False, raw))
+    self.assertEqual(r["form"], self.f["form"])
+    r = self.y.study_check("demo", raw=raw.replace("n = [1, 2]", "n = [1, 2, 4]  # more"))
+    self.assertEqual(r["errors"], [])
+    self.assertTrue(r["changed"])
+    self.assertEqual(r["form"]["axes"][0]["values"], "1, 2, 4")
+    for bad, says in (("x = [", "study.toml"), (raw.replace('name = "demo"', 'name = "other"'), "'demo'"),
+                      (raw.replace('code = "demo"', 'code = "nosuch"'), "nosuch")):
+      with self.subTest(says=says):
+        r = self.y.study_check("demo", raw=bad)
+        self.assertEqual(len(r["errors"]), 1)
+        self.assertIn(says, r["errors"][0]["msg"])
+        self.assertIsNone(r["errors"][0]["path"])
+    self.assertEqual(sorted(p.name for p in (self.sb.studies / "demo").iterdir() if p.name.startswith(".")), [], "no check file left")
+
+  def test_every_field_error_has_its_path(self):
+    """Each check of the form gives the field it is of (and its tab), never an exception."""
+    sc = {"kind": "strong", "over": "nodes", "counts": "1", "size": "8"}
+    cases = [
+      ({"repeats": "x"}, ["repeats"], "repeats"),
+      ({"repeats": "2", "warmup": "2"}, ["warmup"], "repeats"),
+      ({"shared": {"scope": "nosuch"}}, ["shared", "scope"], "repeats"),
+      ({"tasks": "1 +"}, ["tasks"], "script"),
+      ({"script": " "}, ["script"], "script"),
+      ({"array_limit": "x"}, ["array_limit"], "where"),
+      ({"scaling": {**sc, "over": "1x"}}, ["scaling", "over"], "varies"),
+      ({"scaling": {**sc, "counts": ""}}, ["scaling", "counts"], "varies"),
+      ({"scaling": {**sc, "size": "big"}}, ["scaling", "size"], "varies"),
+      ({"axes": [{"name": "n", "values": "1"}, {"name": "", "values": "3"}]}, ["axes", 1, "name"], "varies"),
+      ({"axes": [{"name": "n", "values": "1"}, {"name": "2k", "values": "3"}]}, ["axes", 1, "name"], "varies"),
+      ({"axes": [{"name": "n", "values": "1"}, {"name": "n", "values": "3"}]}, ["axes", 1, "name"], "varies"),
+      ({"axes": [{"name": "n", "values": " "}]}, ["axes", 0, "values"], "varies"),
+      ({"axes": [{"name": "n", "values": "1", "zip": "a b"}]}, ["axes", 0, "zip"], "varies"),
+      ({"axes": [{"name": "n", "values": "1, 2", "zip": "A"}, {"name": "k", "values": "1", "zip": "A"}]}, ["axes", 1, "values"], "varies"),  # (the group's last)
+      ({"computed": [{"name": "", "expr": "n * 2"}]}, ["computed", 0, "name"], "varies"),
+      ({"computed": [{"name": "m", "expr": ""}]}, ["computed", 0, "expr"], "varies"),
+      ({"computed": [{"name": "m", "expr": "n +"}]}, ["computed", 0, "expr"], "varies"),
+      ({"computed": [{"name": "n", "expr": "2"}]}, ["computed", 0, "name"], "varies"),
+      ({"files": [{"name": "../in.txt", "text": "x"}]}, ["files", 0, "name"], "files"),
+      ({"files": [{"name": "", "text": "x"}]}, ["files", 0, "name"], "files"),
+      ({"outputs": [{"name": "t", "path": ""}]}, ["outputs", 0, "path"], "outputs"),
+      ({"jobs": [{"machines": [], "script": "echo"}]}, ["jobs", 0, "machines"], "script"),
+      ({"jobs": [{"machines": ["local%default"], "script": " "}]}, ["jobs", 0, "script"], "script"),
+      ({"script": "", "jobs": [{"machines": ["local%default"], "script": "echo"}]}, ["script"], "script"),
+    ]
+    for change, path, tab in cases:
+      with self.subTest(change=change):
+        r = self.y.study_check("demo", self.form(**change))
+        self.assertEqual([(e["path"], e["tab"]) for e in r["errors"]], [(path, tab)], r["errors"])
+        self.assertIsNone(r["toml"])
+
+  def test_an_error_of_the_forms_own_job_script_names_it(self):
+    """Where others are of some machines: its own machines; alone: as ever."""
+    jobs, two = [{"machines": ["local%other"], "script": "echo"}], ["local%default", "local%other"]
+    msg = lambda **change: self.y.study_check("demo", self.form(targets=two, **change))["errors"][0]["msg"]  # noqa: E731
+    self.assertTrue(msg(script="").startswith("the job script: what each run runs"))
+    self.assertTrue(msg(script="", jobs=jobs).startswith("the job script for local%default: what each run runs"))
+    self.assertTrue(msg(tasks="abc(").startswith("tasks per run = abc("))
+    self.assertTrue(msg(tasks="abc(", jobs=jobs).startswith("tasks per run for local%default = abc("))
 
 
 if __name__ == "__main__":
